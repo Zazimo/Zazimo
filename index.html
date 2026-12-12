@@ -40,16 +40,28 @@ footer{text-align:center;padding:30px;color:#667085}
 <input id="place" placeholder="Ort" required maxlength="100">
 <input id="date" type="datetime-local" required>
 <textarea id="description" placeholder="Beschreibung" required maxlength="1000"></textarea>
-<button type="submit">Aktivität veröffentlichen</button>
+<p class="small">Demo: Aktivitäten bleiben nur in diesem Browser gespeichert.</p>
+<p id="saveStatus" role="status" hidden></p>
+<button type="submit">Aktivität speichern</button>
 </form>
 </section>
 </main>
 <footer>ZAZIMO © 2026</footer>
 <script>
-const activities=[
+const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen."},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben."}
 ];
+const storageKey="zazimo.demo.activities.v1";
+function loadActivities(){
+  try {
+    const saved=JSON.parse(window.localStorage.getItem(storageKey)||"[]");
+    return Array.isArray(saved)?saved.filter(a=>a&&["name","place","date","description"].every(k=>typeof a[k]==="string")):[];
+  } catch {
+    return [];
+  }
+}
+let savedActivities=loadActivities();
 function showForm(){
 document.getElementById("form").classList.remove("hidden");
 document.getElementById("form").scrollIntoView({behavior:"smooth"});
@@ -57,7 +69,7 @@ document.getElementById("form").scrollIntoView({behavior:"smooth"});
 function render(){
 const container=document.getElementById("activities");
 container.replaceChildren();
-activities.forEach(a=>{
+[...savedActivities,...sampleActivities].forEach(a=>{
 const card=document.createElement("article");
 card.className="card";
 const title=document.createElement("h3");
@@ -75,12 +87,23 @@ container.append(card);
 }
 document.getElementById("activityForm").addEventListener("submit",e=>{
 e.preventDefault();
-activities.unshift({
+const activity={
 name:document.getElementById("name").value,
 place:document.getElementById("place").value,
 date:document.getElementById("date").value,
 description:document.getElementById("description").value
-});
+};
+const next=[activity,...savedActivities];
+const status=document.getElementById("saveStatus");
+try {
+  window.localStorage.setItem(storageKey,JSON.stringify(next));
+} catch {
+  status.textContent="Speichern nicht möglich. Prüfe, ob dein Browser lokale Speicherung erlaubt.";
+  status.hidden=false;
+  return;
+}
+savedActivities=next;
+status.hidden=true;
 render();
 e.target.reset();
 document.getElementById("form").classList.add("hidden");
