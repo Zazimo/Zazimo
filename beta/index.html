@@ -12,6 +12,7 @@ main{max-width:760px;margin:auto;padding:16px}
 .card{background:white;padding:20px;margin:15px 0;border-radius:16px;box-shadow:0 3px 15px #0001}
 input,textarea,button{width:100%;padding:13px;margin:7px 0;border:1px solid #ccd5e2;border-radius:9px;font:inherit}
 button{background:#1762ac;color:white;border:0;font-weight:bold;cursor:pointer}
+button[hidden]{display:none}
 button.secondary{background:#e8eef6;color:#1762ac}
 #message{white-space:pre-wrap}
 </style>
@@ -38,12 +39,13 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <button id="reload" class="secondary">Obnoviť</button>
 </div>
 <div class="card">
-<h2>Vytvoriť aktivitu</h2>
+<h2 id="editorHeading">Vytvoriť aktivitu</h2>
 <input id="title" placeholder="Názov aktivity">
 <textarea id="description" placeholder="Popis"></textarea>
 <input id="location" placeholder="Miesto">
 <input id="date" type="datetime-local">
 <button id="create">Vytvoriť aktivitu</button>
+<button id="cancelEdit" class="secondary" hidden>Zrušiť úpravy</button>
 </div>
 <button id="logout" class="secondary">Odhlásiť sa</button>
 </section>
@@ -59,6 +61,7 @@ function showSession(session){
  el("login").hidden=signedIn;
  el("app").hidden=!signedIn;
  if(!signedIn){
+  clearEditor();
   ++loadVersion;
   el("events").replaceChildren();
  }
@@ -78,7 +81,7 @@ async function load(){
  const user=sessionData?.session?.user;
  if(!user)return;
  const [eventResult,joinResult]=await Promise.all([
-  db.from("events").select("id,title,description,location,starts_at").order("starts_at"),
+  db.from("events").select("id,title,description,location,starts_at,organizer_id").order("starts_at"),
   db.from("event_participants").select("event_id").eq("user_id",user.id)
  ]);
  if(version!==loadVersion || el("app").hidden)return;
@@ -132,6 +135,13 @@ async function load(){
    }
   };
   card.append(heading,info,description,participation,button);
+  if(event.organizer_id===user.id){
+   const edit=document.createElement("button");
+   edit.className="secondary";
+   edit.textContent="Upraviť aktivitu";
+   edit.onclick=()=>beginEdit(event);
+   card.append(edit);
+  }
   list.append(card);
  });
 }
@@ -153,22 +163,63 @@ el("logout").onclick=async()=>{
  say("Odhlásenie úspešné.");
 };
 el("reload").onclick=load;
+let editingId=null;
+let saving=false;
+function clearEditor(){
+ editingId=null;
+ for(const id of ["title","date","description","location"])el(id).value="";
+ el("editorHeading").textContent="Vytvoriť aktivitu";
+ el("create").textContent="Vytvoriť aktivitu";
+ el("cancelEdit").hidden=true;
+}
+function beginEdit(event){
+ if(saving)return;
+ editingId=event.id;
+ el("editorHeading").textContent="Upraviť aktivitu";
+ el("create").textContent="Uložiť zmeny";
+ el("cancelEdit").hidden=false;
+ el("title").value=event.title;
+ el("description").value=event.description||"";
+ el("location").value=event.location||"";
+ const original=new Date(event.starts_at);
+ const local=new Date(original.getTime()-original.getTimezoneOffset()*60000);
+ el("date").value=Number.isFinite(local.getTime())?local.toISOString().slice(0,16):"";
+ el("editorHeading").scrollIntoView({block:"start",behavior:"smooth"});
+ el("title").focus({preventScroll:true});
+}
+el("cancelEdit").onclick=()=>{if(!saving)clearEditor();};
 el("create").onclick=async()=>{
- const {data:{user}}=await db.auth.getUser();
- if(!user)return;
- if(!el("title").value.trim()||!el("date").value){
-  say("Vyplň názov a dátum.");
-  return;
+ if(saving)return;
+ const title=el("title").value.trim();
+ const startsAt=new Date(el("date").value);
+ if(!title||!Number.isFinite(startsAt.getTime())){say("Vyplň názov a platný dátum.");return;}
+ const eventId=editingId;
+ const values={title,description:el("description").value.trim(),location:el("location").value.trim(),starts_at:startsAt.toISOString()};
+ saving=true;
+ el("create").disabled=true;
+ el("cancelEdit").disabled=true;
+ try{
+  const {data,error:authError}=await db.auth.getUser();
+  if(authError||!data?.user){say("Prihlás sa znova.");return;}
+  if(el("app").hidden)return;
+  const user=data.user;
+  const events=db.from("events");
+  const result=eventId
+   ?await events.update(values).eq("id",eventId).eq("organizer_id",user.id).select("id").maybeSingle()
+   :await events.insert({...values,organizer_id:user.id});
+  if(el("app").hidden)return;
+  if(result.error){say(result.error.message);return;}
+  if(eventId&&!result.data){say("Aktivitu už nemôžeš upraviť. Obnov zoznam.");return;}
+  clearEditor();
+  say(eventId?"Zmeny uložené.":"Aktivita vytvorená.");
+  await load();
+ }catch{
+  if(!el("app").hidden)say("Uloženie sa nepodarilo. Skús to znova.");
+ }finally{
+  saving=false;
+  el("create").disabled=false;
+  el("cancelEdit").disabled=false;
  }
- const {error}=await db.from("events").insert({
-  organizer_id:user.id,
-  title:el("title").value.trim(),
-  description:el("description").value,
-  location:el("location").value,
-  starts_at:new Date(el("date").value).toISOString()
- });
- say(error?error.message:"Aktivita vytvorená.");
- if(!error)await load();
 };
 refresh();
 </script>
