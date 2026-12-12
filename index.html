@@ -24,13 +24,13 @@ footer{text-align:center;padding:30px;color:#667085}
 </style>
 </head>
 <body>
-<header><div class="logo">ZAZIMO</div></header>
+<header><div class="logo">ZAZIMO</div><nav style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button id="authOpen" type="button">Anmelden / Registrieren</button><button id="logout" type="button" class="hidden">Abmelden</button><span id="userState" class="small" role="status">Gastmodus</span></nav></header>
 <section class="hero">
 <h1>Gemeinsam mehr erleben</h1>
 <p>Entdecke Aktivitäten, lerne neue Menschen kennen und erlebe unvergessliche Momente.</p>
 <button onclick="showForm()">Aktivität erstellen</button>
 </section>
-<main>
+<main><section id="authPanel" class="card hidden"><h2>Dein ZAZIMO Konto</h2><form id="authForm"><input id="email" type="email" placeholder="E-Mail" required autocomplete="email"><input id="password" type="password" placeholder="Passwort (mindestens 6 Zeichen)" required minlength="6" autocomplete="current-password"><button type="submit" data-mode="login" id="loginBtn">Anmelden</button><button type="button" id="registerBtn">Registrieren</button></form><p id="authStatus" role="status" class="small"></p></section><section id="profilePanel" class="card hidden"><h2>Mein Profil</h2><form id="profileForm"><input id="displayName" placeholder="Anzeigename" maxlength="80"><input id="city" placeholder="Wohnort" maxlength="80"><button type="submit">Profil speichern</button></form><p id="profileStatus" role="status"></p></section>
 <h2>Aktivitäten entdecken</h2>
 <div class="toolbar"><input id="activitySearch" type="search" placeholder="Titel, Ort oder Beschreibung suchen" aria-label="Aktivitäten suchen"><select id="categoryFilter" aria-label="Kategorie"><option value="">Alle Kategorien</option><option>Wandern</option><option>Sport</option><option>Treffen</option><option>Kultur</option><option>Sonstiges</option></select><select id="sortOrder" aria-label="Sortierung"><option value="newest">Neueste zuerst</option><option value="date">Nächster Termin</option><option value="title">Titel A–Z</option></select></div><label class="small"><input id="favoritesOnly" type="checkbox" style="width:auto"> Nur Merkliste anzeigen</label>
 <p id="activityCount" class="small" role="status"></p>
@@ -42,7 +42,7 @@ footer{text-align:center;padding:30px;color:#667085}
 <input id="place" placeholder="Ort" required maxlength="100"><select id="category" required><option value="">Kategorie auswählen</option><option>Wandern</option><option>Sport</option><option>Treffen</option><option>Kultur</option><option>Sonstiges</option></select>
 <input id="date" type="datetime-local" required>
 <textarea id="description" placeholder="Beschreibung" required maxlength="1000"></textarea>
-<p class="small">Demo: Aktivitäten bleiben nur in diesem Browser gespeichert.</p>
+<p class="small" id="storageNotice">Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.</p>
 <p id="saveStatus" role="status" hidden></p>
 <button type="submit">Aktivität speichern</button>
 </form>
@@ -50,6 +50,14 @@ footer{text-align:center;padding:30px;color:#667085}
 </main>
 <footer>ZAZIMO © 2026</footer>
 <script>
+const API="https://yurqbwylqbzuvpgdcyvv.supabase.co";
+const KEY="sb_publishable_tRnF5DJnXC-L0T4dRxle-w_d1sIrvyW";
+let session=null;let remoteActivities=[];
+const headers=(token)=>({"apikey":KEY,"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})});
+async function api(path,options={}){const response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});const body=await response.json().catch(()=>null);if(!response.ok)throw Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);return body;}
+async function refreshRemote(){try{const rows=await api("/rest/v1/events?select=id,title,description,location,starts_at,organizer_id,capacity&order=starts_at.asc&limit=100");remoteActivities=rows.map(x=>({id:x.id,name:x.title,place:x.location||"",date:x.starts_at,description:x.description||"",category:"Sonstiges",organizer_id:x.organizer_id}));render();}catch(e){document.getElementById("activityCount").textContent="Online-Aktivitäten konnten nicht geladen werden: "+e.message;}}
+function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
+async function setSession(s){session=s;const user=s?.user;document.getElementById("userState").textContent=user?"Angemeldet: "+user.email:"Gastmodus";document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){try{const p=await api("/rest/v1/profiles?id=eq."+encodeURIComponent(user.id)+"&select=display_name,city");document.getElementById("displayName").value=p[0]?.display_name||"";document.getElementById("city").value=p[0]?.city||"";}catch(e){document.getElementById("profileStatus").textContent=e.message;}}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -80,7 +88,7 @@ const query=document.getElementById("activitySearch").value.trim().toLocaleLower
 const category=document.getElementById("categoryFilter").value;
 const onlyFavorites=document.getElementById("favoritesOnly").checked;
 const sort=document.getElementById("sortOrder").value;
-const filtered=[...savedActivities,...sampleActivities].filter(a=>(a.name+" "+a.place+" "+a.description).toLocaleLowerCase("de-DE").includes(query)&&(!category||(a.category||"Sonstiges")===category)&&(!onlyFavorites||favorites.includes(activityId(a))));
+const filtered=[...remoteActivities,...savedActivities,...sampleActivities].filter(a=>(a.name+" "+a.place+" "+a.description).toLocaleLowerCase("de-DE").includes(query)&&(!category||(a.category||"Sonstiges")===category)&&(!onlyFavorites||favorites.includes(activityId(a))));
 if(sort==="title")filtered.sort((a,b)=>a.name.localeCompare(b.name,"de"));
 if(sort==="date")filtered.sort((a,b)=>(a.date?new Date(a.date).getTime():Infinity)-(b.date?new Date(b.date).getTime():Infinity));
 document.getElementById("activityCount").textContent=filtered.length+" Aktivitäten gefunden";
@@ -102,7 +110,7 @@ card.append(pill,title,place,date,desc,favorite);
 container.append(card);
 });
 }
-document.getElementById("activityForm").addEventListener("submit",e=>{
+document.getElementById("activityForm").addEventListener("submit",async e=>{
 e.preventDefault();
 const activity={
 name:document.getElementById("name").value,
@@ -114,13 +122,14 @@ category:document.getElementById("category").value
 const next=[activity,...savedActivities];
 const status=document.getElementById("saveStatus");
 try {
-  window.localStorage.setItem(storageKey,JSON.stringify(next));
+  if(session?.user){await api("/rest/v1/events",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({organizer_id:session.user.id,title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:20})});await refreshRemote();}
+  else window.localStorage.setItem(storageKey,JSON.stringify(next));
 } catch {
   status.textContent="Speichern nicht möglich. Prüfe, ob dein Browser lokale Speicherung erlaubt.";
   status.hidden=false;
   return;
 }
-savedActivities=next;
+if(!session?.user)savedActivities=next;
 status.hidden=true;
 render();
 e.target.reset();
@@ -129,6 +138,12 @@ window.scrollTo({top:0,behavior:"smooth"});
 });
 document.getElementById("activitySearch").addEventListener("input",render);
 ["categoryFilter","sortOrder","favoritesOnly"].forEach(id=>document.getElementById(id).addEventListener("change",render));
+document.getElementById("authOpen").addEventListener("click",showAuth);
+async function authenticate(mode){const status=document.getElementById("authStatus");status.textContent="Bitte warten…";try{const email=document.getElementById("email").value;const password=document.getElementById("password").value;const result=await api(mode==="register"?"/auth/v1/signup":"/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email,password})});if(result.access_token){await setSession(result);status.textContent="Erfolgreich angemeldet.";}else status.textContent="Bitte bestätige deine E-Mail und melde dich danach an.";}catch(e){status.textContent=e.message;}}
+document.getElementById("authForm").addEventListener("submit",e=>{e.preventDefault();authenticate("login");});document.getElementById("registerBtn").addEventListener("click",()=>{if(document.getElementById("authForm").reportValidity())authenticate("register");});
+document.getElementById("logout").addEventListener("click",async()=>{try{await api("/auth/v1/logout",{method:"POST"});}catch{}await setSession(null);});
+document.getElementById("profileForm").addEventListener("submit",async e=>{e.preventDefault();const status=document.getElementById("profileStatus");try{await api("/rest/v1/profiles",{method:"POST",headers:{"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({id:session.user.id,display_name:document.getElementById("displayName").value,city:document.getElementById("city").value})});status.textContent="Profil gespeichert.";}catch(err){status.textContent=err.message;}});
+refreshRemote();
 render();
 </script>
 </body>
