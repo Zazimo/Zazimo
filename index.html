@@ -32,6 +32,8 @@ footer{text-align:center;padding:30px;color:#667085}
 </section>
 <main>
 <h2>Aktivitäten entdecken</h2>
+<input id="activitySearch" type="search" placeholder="Aktivitäten nach Titel oder Ort suchen" aria-label="Aktivitäten suchen">
+<p id="activityCount" class="small" role="status"></p>
 <div id="activities"></div>
 <section id="form" class="card hidden">
 <h2>Neue Aktivität</h2>
@@ -69,7 +71,10 @@ document.getElementById("form").scrollIntoView({behavior:"smooth"});
 function render(){
 const container=document.getElementById("activities");
 container.replaceChildren();
-[...savedActivities,...sampleActivities].forEach(a=>{
+const query=document.getElementById("activitySearch").value.trim().toLocaleLowerCase("de-DE");
+const filtered=[...savedActivities,...sampleActivities].filter(a=>(a.name+" "+a.place+" "+a.description).toLocaleLowerCase("de-DE").includes(query));
+document.getElementById("activityCount").textContent=filtered.length+" Aktivitäten gefunden";
+filtered.forEach(a=>{
 const card=document.createElement("article");
 card.className="card";
 const title=document.createElement("h3");
@@ -109,6 +114,7 @@ e.target.reset();
 document.getElementById("form").classList.add("hidden");
 window.scrollTo({top:0,behavior:"smooth"});
 });
+document.getElementById("activitySearch").addEventListener("input",render);
 render();
 </script>
 </body>
