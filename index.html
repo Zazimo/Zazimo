@@ -7,31 +7,31 @@
 <title>ZAZIMO – Gemeinsam mehr erleben</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;font-family:Arial,sans-serif;background:#f5f7fa;color:#243044}
-header{background:#fff;padding:18px 20px;box-shadow:0 2px 8px #0001}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#f3f6f8;color:#213047;line-height:1.5}
+header{background:#fff;padding:16px max(20px,calc((100vw - 1100px)/2));box-shadow:0 2px 12px #0001;position:sticky;top:0;z-index:10}
 .logo{font-size:28px;font-weight:bold;color:#087f73}
-.hero{background:linear-gradient(135deg,#087f73,#15b6a1);color:white;padding:45px 20px;text-align:center}
+.hero{background:linear-gradient(120deg,#075d59,#0c968b 60%,#3fc6a4);color:white;padding:70px 20px;text-align:center}.hero p{max-width:620px;margin:14px auto 24px;font-size:18px}.hero button{background:white;color:#087f73}.hero button:hover{background:#e8faf6}
 .hero h1{font-size:30px;margin:0 0 12px}
 .hero p{line-height:1.5}
 main{max-width:1100px;margin:auto;padding:20px}.toolbar{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}.toolbar input,.toolbar select{margin:0}.activity-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.activity-grid .card{margin:0}.pill{display:inline-block;background:#e4f5f1;color:#087f73;border-radius:30px;padding:6px 10px;font-size:12px;font-weight:700}.muted{color:#667085}.favorite{background:#fff;color:#087f73;border:1px solid #087f73}.favorite[aria-pressed="true"]{background:#087f73;color:white}@media(max-width:650px){.toolbar{grid-template-columns:1fr}.hero{padding:32px 18px}}
 button{background:#087f73;color:white;border:0;border-radius:9px;padding:13px 18px;font-weight:bold;cursor:pointer}
 input,textarea{width:100%;padding:13px;margin:7px 0;border:1px solid #ccc;border-radius:8px;font:inherit}
-.card{background:white;border-radius:12px;padding:20px;margin:15px 0;box-shadow:0 2px 8px #0001}
+.card{background:white;border:1px solid #e6edf0;border-radius:18px;padding:22px;margin:15px 0;box-shadow:0 5px 20px #19344b0b}.activity-grid .card{transition:transform .2s,box-shadow .2s}.activity-grid .card:hover{transform:translateY(-3px);box-shadow:0 12px 30px #19344b16}
 .card h3{margin-top:0}
 .small{color:#667085;font-size:14px}
-.hidden{display:none}
+.hidden{display:none}.eyebrow{letter-spacing:2px;text-transform:uppercase;font-size:12px;font-weight:800;opacity:.85}.section-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.section-heading h2{font-size:27px;margin-bottom:10px}.feature-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:22px 0}.feature{background:#fff;padding:18px;border-radius:14px;border:1px solid #e6edf0}.feature strong{display:block;color:#087f73}.empty{grid-column:1/-1;padding:32px;text-align:center;background:white;border-radius:14px;color:#667085}@media(max-width:650px){.feature-strip{grid-template-columns:1fr}.section-heading h2{font-size:23px}}
 footer{text-align:center;padding:30px;color:#667085}
 </style>
 </head>
 <body>
 <header><div class="logo">ZAZIMO</div><nav style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button id="authOpen" type="button">Anmelden / Registrieren</button><button id="logout" type="button" class="hidden">Abmelden</button><span id="userState" class="small" role="status">Gastmodus</span></nav></header>
 <section class="hero">
-<h1>Gemeinsam mehr erleben</h1>
+<div class="eyebrow">ZAZIMO · Menschen verbinden</div><h1>Gemeinsam mehr erleben</h1>
 <p>Entdecke Aktivitäten, lerne neue Menschen kennen und erlebe unvergessliche Momente.</p>
 <button onclick="showForm()">Aktivität erstellen</button>
 </section>
 <main><section id="authPanel" class="card hidden"><h2>Dein ZAZIMO Konto</h2><form id="authForm"><input id="email" type="email" placeholder="E-Mail" required autocomplete="email"><input id="password" type="password" placeholder="Passwort (mindestens 6 Zeichen)" required minlength="6" autocomplete="current-password"><button type="submit" data-mode="login" id="loginBtn">Anmelden</button><button type="button" id="registerBtn">Registrieren</button></form><p id="authStatus" role="status" class="small"></p></section><section id="profilePanel" class="card hidden"><h2>Mein Profil</h2><form id="profileForm"><input id="displayName" placeholder="Anzeigename" maxlength="80"><input id="city" placeholder="Wohnort" maxlength="80"><button type="submit">Profil speichern</button></form><p id="profileStatus" role="status"></p></section>
-<h2>Aktivitäten entdecken</h2>
+<div class="feature-strip"><div class="feature"><strong>🧭 Entdecken</strong>Finde Erlebnisse in deiner Nähe.</div><div class="feature"><strong>🤝 Mitmachen</strong>Triff Menschen mit gleichen Interessen.</div><div class="feature"><strong>✨ Organisieren</strong>Starte dein eigenes Treffen.</div></div><div class="section-heading"><h2>Aktivitäten entdecken</h2><span class="small">Deine Community, deine Erlebnisse</span></div>
 <div class="toolbar"><input id="activitySearch" type="search" placeholder="Titel, Ort oder Beschreibung suchen" aria-label="Aktivitäten suchen"><select id="categoryFilter" aria-label="Kategorie"><option value="">Alle Kategorien</option><option>Wandern</option><option>Sport</option><option>Treffen</option><option>Kultur</option><option>Sonstiges</option></select><select id="sortOrder" aria-label="Sortierung"><option value="newest">Neueste zuerst</option><option value="date">Nächster Termin</option><option value="title">Titel A–Z</option></select></div><label class="small"><input id="favoritesOnly" type="checkbox" style="width:auto"> Nur Merkliste anzeigen</label>
 <p id="activityCount" class="small" role="status"></p>
 <div id="activities" class="activity-grid"></div>
@@ -90,9 +90,11 @@ const category=document.getElementById("categoryFilter").value;
 const onlyFavorites=document.getElementById("favoritesOnly").checked;
 const sort=document.getElementById("sortOrder").value;
 const filtered=[...remoteActivities,...savedActivities,...sampleActivities].filter(a=>(a.name+" "+a.place+" "+a.description).toLocaleLowerCase("de-DE").includes(query)&&(!category||(a.category||"Sonstiges")===category)&&(!onlyFavorites||favorites.includes(activityId(a))));
+if(sort==="newest")filtered.sort((a,b)=>(b.id?1:0)-(a.id?1:0));
 if(sort==="title")filtered.sort((a,b)=>a.name.localeCompare(b.name,"de"));
 if(sort==="date")filtered.sort((a,b)=>(a.date?new Date(a.date).getTime():Infinity)-(b.date?new Date(b.date).getTime():Infinity));
 document.getElementById("activityCount").textContent=filtered.length+" Aktivitäten gefunden";
+if(!filtered.length){const empty=document.createElement("div");empty.className="empty";empty.textContent="Keine Aktivitäten gefunden. Versuche andere Filter.";container.append(empty);}
 filtered.forEach(a=>{
 const card=document.createElement("article");
 card.className="card";
@@ -108,7 +110,7 @@ const desc=document.createElement("p");
 desc.textContent=a.description;
 const favorite=document.createElement("button");favorite.type="button";favorite.className="favorite";favorite.setAttribute("aria-pressed",String(favorites.includes(activityId(a))));favorite.textContent=favorites.includes(activityId(a))?"♥ Gemerkt":"♡ Merken";favorite.addEventListener("click",()=>toggleFavorite(a));
 card.append(pill,title,place,date,desc,favorite);
-if(a.id){const count=participants.filter(p=>p.event_id===a.id).length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" Teilnehmer";card.append(info);const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";join.textContent=joined?"Teilnahme absagen":"Teilnehmen";join.disabled=!session?.user;join.title=session?.user?"":"Bitte zuerst anmelden";join.addEventListener("click",async()=>{join.disabled=true;try{if(joined)await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(session.user.id),{method:"DELETE"});else await api("/rest/v1/event_participants",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:a.id,user_id:session.user.id})});await refreshParticipants();}catch(e){alert(e.message);join.disabled=false;}});card.append(join);if(a.organizer_id===session?.user?.id){const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent="Aktivität löschen";remove.addEventListener("click",async()=>{if(!confirm("Aktivität wirklich löschen?"))return;try{await api("/rest/v1/events?id=eq."+encodeURIComponent(a.id),{method:"DELETE"});await refreshRemote();}catch(e){alert(e.message);}});card.append(remove);}}
+if(a.id){const count=participants.filter(p=>p.event_id===a.id).length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" Teilnehmer";card.append(info);const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent="Ausgebucht";}if(joined||count<a.capacity)join.textContent=joined?"Teilnahme absagen":"Teilnehmen";join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":"Bitte zuerst anmelden";join.addEventListener("click",async()=>{join.disabled=true;try{if(joined)await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(session.user.id),{method:"DELETE"});else await api("/rest/v1/event_participants",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:a.id,user_id:session.user.id})});await refreshParticipants();}catch(e){alert(e.message);join.disabled=false;}});card.append(join);if(a.organizer_id===session?.user?.id){const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent="Aktivität löschen";remove.addEventListener("click",async()=>{if(!confirm("Aktivität wirklich löschen?"))return;try{await api("/rest/v1/events?id=eq."+encodeURIComponent(a.id),{method:"DELETE"});await refreshRemote();}catch(e){alert(e.message);}});card.append(remove);}}
 container.append(card);
 });
 }
