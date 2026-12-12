@@ -58,7 +58,10 @@ function showSession(session){
  const signedIn=Boolean(session?.user);
  el("login").hidden=signedIn;
  el("app").hidden=!signedIn;
- if(!signedIn)el("events").replaceChildren();
+ if(!signedIn){
+  ++loadVersion;
+  el("events").replaceChildren();
+ }
 }
 async function refresh(){
  const {data,error}=await db.auth.getSession();
@@ -66,37 +69,69 @@ async function refresh(){
  if(error){say(error.message);return;}
  if(data?.session)await load();
 }
+let loadVersion=0;
 async function load(){
- const {data,error}=await db.from("events")
- .select("id,title,description,location,starts_at")
- .order("starts_at");
+ const version=++loadVersion;
+ const {data:sessionData,error:sessionError}=await db.auth.getSession();
+ if(version!==loadVersion || el("app").hidden)return;
+ if(sessionError){say(sessionError.message);return;}
+ const user=sessionData?.session?.user;
+ if(!user)return;
+ const [eventResult,joinResult]=await Promise.all([
+  db.from("events").select("id,title,description,location,starts_at").order("starts_at"),
+  db.from("event_participants").select("event_id").eq("user_id",user.id)
+ ]);
+ if(version!==loadVersion || el("app").hidden)return;
+ const {data:events,error}=eventResult;
  if(error){say(error.message);return;}
  const list=el("events");
  list.replaceChildren();
- if(!data.length){
+ if(!events.length){
   list.textContent="Zatiaľ žiadne aktivity.";
   return;
  }
- data.forEach(event=>{
+ if(joinResult.error)say("Účasť sa nepodarilo načítať. Skús obnoviť zoznam.");
+ const joinedIds=new Set((joinResult.data||[]).map(item=>item.event_id));
+ events.forEach(event=>{
   const card=document.createElement("div");
   card.className="card";
   const heading=document.createElement("h3");
   heading.textContent=event.title;
   const info=document.createElement("p");
-  info.textContent=(event.location||"")+" · "+
-   new Date(event.starts_at).toLocaleString("sk-SK");
+  info.textContent=(event.location||"")+" · "+new Date(event.starts_at).toLocaleString("sk-SK");
   const description=document.createElement("p");
   description.textContent=event.description||"";
+  const participation=document.createElement("p");
+  participation.setAttribute("role","status");
   const button=document.createElement("button");
-  button.textContent="Pridať sa";
+  let joined=joinedIds.has(event.id);
+  function renderParticipation(){
+   participation.textContent=joinResult.error?"Stav účasti nie je dostupný.":joined?"Tvoja účasť je potvrdená.":"Na túto aktivitu nie si prihlásený.";
+   button.textContent=joined?"Odhlásiť sa z aktivity":"Pridať sa";
+   button.className=joined?"secondary":"";
+  }
+  renderParticipation();
+  button.disabled=Boolean(joinResult.error);
   button.onclick=async()=>{
-   const {data:{user}}=await db.auth.getUser();
-   if(!user)return;
-   const {error}=await db.from("event_participants")
-    .insert({event_id:event.id,user_id:user.id});
-   say(error?error.message:"Účasť zaznamenaná.");
+   if(button.disabled || el("app").hidden)return;
+   button.disabled=true;
+   try{
+    const participants=db.from("event_participants");
+    const result=joined
+     ?await participants.delete().eq("event_id",event.id).eq("user_id",user.id)
+     :await participants.insert({event_id:event.id,user_id:user.id});
+    if(el("app").hidden)return;
+    if(result.error){say(result.error.message);return;}
+    joined=!joined;
+    renderParticipation();
+    say(joined?"Účasť zaznamenaná.":"Účasť zrušená.");
+   }catch{
+    if(!el("app").hidden)say("Zmenu účasti sa nepodarilo uložiť. Obnov zoznam a skús to znova.");
+   }finally{
+    button.disabled=Boolean(joinResult.error);
+   }
   };
-  card.append(heading,info,description,button);
+  card.append(heading,info,description,participation,button);
   list.append(card);
  });
 }
