@@ -37,10 +37,10 @@ footer{text-align:center;padding:30px;color:#667085}
 <div id="activities" class="activity-grid"></div>
 <section id="form" class="card hidden">
 <h2>Neue Aktivität</h2>
-<form id="activityForm">
+<form id="activityForm"><input id="editEventId" type="hidden">
 <input id="name" placeholder="Titel der Aktivität" required maxlength="100">
 <input id="place" placeholder="Ort" required maxlength="100"><select id="category" required><option value="">Kategorie auswählen</option><option>Wandern</option><option>Sport</option><option>Treffen</option><option>Kultur</option><option>Sonstiges</option></select>
-<input id="date" type="datetime-local" required>
+<input id="date" type="datetime-local" required><input id="capacity" type="number" min="1" max="500" value="20" required aria-label="Maximale Teilnehmerzahl">
 <textarea id="description" placeholder="Beschreibung" required maxlength="1000"></textarea>
 <p class="small" id="storageNotice">Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.</p>
 <p id="saveStatus" role="status" hidden></p>
@@ -54,11 +54,11 @@ const API="https://yurqbwylqbzuvpgdcyvv.supabase.co";
 const KEY="sb_publishable_tRnF5DJnXC-L0T4dRxle-w_d1sIrvyW";
 let session=null;let remoteActivities=[];let participants=[];const sessionKey="zazimo.auth.session.v1";
 const headers=(token)=>({"apikey":KEY,"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})});
-async function api(path,options={}){const response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});const body=await response.json().catch(()=>null);if(!response.ok)throw Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);return body;}
+async function api(path,options={}){if(session?.refresh_token&&session.expires_at&&Date.now()/1000>session.expires_at-90&&!path.startsWith("/auth/")){const refreshed=await api("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:session.refresh_token})});await setSession(refreshed);}const response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});const body=await response.json().catch(()=>null);if(!response.ok)throw Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);return body;}
 async function refreshParticipants(){try{participants=await api("/rest/v1/event_participants?select=event_id,user_id&limit=1000");}catch{participants=[];}render();}
 async function refreshRemote(){try{const rows=await api("/rest/v1/events?select=id,title,description,location,starts_at,organizer_id,capacity&order=starts_at.asc&limit=100");remoteActivities=rows.map(x=>({id:x.id,name:x.title,place:x.location||"",date:x.starts_at,description:x.description||"",category:"Sonstiges",organizer_id:x.organizer_id,capacity:x.capacity}));await refreshParticipants();render();}catch(e){document.getElementById("activityCount").textContent="Online-Aktivitäten konnten nicht geladen werden: "+e.message;}}
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){session=s;try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:Math.floor(Date.now()/1000)+(s.expires_in||3600)}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;document.getElementById("userState").textContent=user?"Angemeldet: "+user.email:"Gastmodus";document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){await refreshParticipants();try{const p=await api("/rest/v1/profiles?id=eq."+encodeURIComponent(user.id)+"&select=display_name,city");document.getElementById("displayName").value=p[0]?.display_name||"";document.getElementById("city").value=p[0]?.city||"";}catch(e){document.getElementById("profileStatus").textContent=e.message;}}}
+async function setSession(s){session=s;if(s?.access_token&&!s.expires_at)s.expires_at=Math.floor(Date.now()/1000)+(s.expires_in||3600);try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:Math.floor(Date.now()/1000)+(s.expires_in||3600)}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;document.getElementById("userState").textContent=user?"Angemeldet: "+user.email:"Gastmodus";document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){await refreshParticipants();try{const p=await api("/rest/v1/profiles?id=eq."+encodeURIComponent(user.id)+"&select=display_name,city");document.getElementById("displayName").value=p[0]?.display_name||"";document.getElementById("city").value=p[0]?.city||"";}catch(e){document.getElementById("profileStatus").textContent=e.message;}}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -110,7 +110,7 @@ const desc=document.createElement("p");
 desc.textContent=a.description;
 const favorite=document.createElement("button");favorite.type="button";favorite.className="favorite";favorite.setAttribute("aria-pressed",String(favorites.includes(activityId(a))));favorite.textContent=favorites.includes(activityId(a))?"♥ Gemerkt":"♡ Merken";favorite.addEventListener("click",()=>toggleFavorite(a));
 card.append(pill,title,place,date,desc,favorite);
-if(a.id){const count=participants.filter(p=>p.event_id===a.id).length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" Teilnehmer";card.append(info);const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent="Ausgebucht";}if(joined||count<a.capacity)join.textContent=joined?"Teilnahme absagen":"Teilnehmen";join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":"Bitte zuerst anmelden";join.addEventListener("click",async()=>{join.disabled=true;try{if(joined)await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(session.user.id),{method:"DELETE"});else await api("/rest/v1/event_participants",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:a.id,user_id:session.user.id})});await refreshParticipants();}catch(e){alert(e.message);join.disabled=false;}});card.append(join);if(a.organizer_id===session?.user?.id){const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent="Aktivität löschen";remove.addEventListener("click",async()=>{if(!confirm("Aktivität wirklich löschen?"))return;try{await api("/rest/v1/events?id=eq."+encodeURIComponent(a.id),{method:"DELETE"});await refreshRemote();}catch(e){alert(e.message);}});card.append(remove);}}
+if(a.id){const count=participants.filter(p=>p.event_id===a.id).length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" Teilnehmer";card.append(info);const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent="Ausgebucht";}if(joined||count<a.capacity)join.textContent=joined?"Teilnahme absagen":"Teilnehmen";join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":"Bitte zuerst anmelden";join.addEventListener("click",async()=>{join.disabled=true;try{if(joined)await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(session.user.id),{method:"DELETE"});else await api("/rest/v1/event_participants",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:a.id,user_id:session.user.id})});await refreshParticipants();}catch(e){alert(e.message);join.disabled=false;}});card.append(join);if(a.organizer_id===session?.user?.id){const edit=document.createElement("button");edit.type="button";edit.className="favorite";edit.textContent="Bearbeiten";edit.addEventListener("click",()=>{document.getElementById("editEventId").value=a.id;document.getElementById("name").value=a.name;document.getElementById("place").value=a.place;document.getElementById("date").value=a.date?new Date(new Date(a.date).getTime()-new Date(a.date).getTimezoneOffset()*60000).toISOString().slice(0,16):"";document.getElementById("description").value=a.description;document.getElementById("capacity").value=a.capacity||20;document.getElementById("category").value=a.category||"Sonstiges";showForm();});card.append(edit);const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent="Aktivität löschen";remove.addEventListener("click",async()=>{if(!confirm("Aktivität wirklich löschen?"))return;try{await api("/rest/v1/events?id=eq."+encodeURIComponent(a.id),{method:"DELETE"});await refreshRemote();}catch(e){alert(e.message);}});card.append(remove);}}
 container.append(card);
 });
 }
@@ -121,22 +121,23 @@ name:document.getElementById("name").value,
 place:document.getElementById("place").value,
 date:document.getElementById("date").value,
 description:document.getElementById("description").value,
-category:document.getElementById("category").value
+category:document.getElementById("category").value,
+capacity:Number(document.getElementById("capacity").value)
 };
 const next=[activity,...savedActivities];
 const status=document.getElementById("saveStatus");
 try {
-  if(session?.user){await api("/rest/v1/events",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({organizer_id:session.user.id,title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:20})});await refreshRemote();}
+  if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity};if(!editId)payload.organizer_id=session.user.id;await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify(payload)});await refreshRemote();}
   else window.localStorage.setItem(storageKey,JSON.stringify(next));
-} catch {
-  status.textContent="Speichern nicht möglich. Prüfe, ob dein Browser lokale Speicherung erlaubt.";
+} catch (error) {
+  status.textContent="Speichern nicht möglich: "+error.message;
   status.hidden=false;
   return;
 }
 if(!session?.user)savedActivities=next;
 status.hidden=true;
 render();
-e.target.reset();
+e.target.reset();document.getElementById("editEventId").value="";
 document.getElementById("form").classList.add("hidden");
 window.scrollTo({top:0,behavior:"smooth"});
 });
