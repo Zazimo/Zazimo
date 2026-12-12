@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZAZIMO – Spoločne za zážitkami</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fb;color:#1c2940;font-family:system-ui}
+header{background:#1762ac;color:white;padding:25px 18px}
+main{max-width:760px;margin:auto;padding:16px}
+.card{background:white;padding:20px;margin:15px 0;border-radius:16px;box-shadow:0 3px 15px #0001}
+input,textarea,button{width:100%;padding:13px;margin:7px 0;border:1px solid #ccd5e2;border-radius:9px;font:inherit}
+button{background:#1762ac;color:white;border:0;font-weight:bold;cursor:pointer}
+button.secondary{background:#e8eef6;color:#1762ac}
+#message{white-space:pre-wrap}
+</style>
+<meta name="robots" content="noindex, nofollow">
+</head>
+<body>
+<header>
+<h1>ZAZIMO</h1>
+<p>Spoločne za zážitkami · skúšobná verzia</p>
+</header>
+<main>
+<p id="message" role="status"></p>
+<section id="login" class="card">
+<h2>Vitaj späť</h2>
+<input id="email" type="email" placeholder="E-mail">
+<input id="password" type="password" placeholder="Heslo">
+<button id="signin">Prihlásiť sa</button>
+<p>Táto beta je zatiaľ určená pre existujúce účty.</p>
+</section>
+<section id="app" hidden>
+<div class="card">
+<h2>Aktivity</h2>
+<div id="events"></div>
+<button id="reload" class="secondary">Obnoviť</button>
+</div>
+<div class="card">
+<h2>Vytvoriť aktivitu</h2>
+<input id="title" placeholder="Názov aktivity">
+<textarea id="description" placeholder="Popis"></textarea>
+<input id="location" placeholder="Miesto">
+<input id="date" type="datetime-local">
+<button id="create">Vytvoriť aktivitu</button>
+</div>
+<button id="logout" class="secondary">Odhlásiť sa</button>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const db=window.supabase.createClient("https://yurqbwylqbzuvpgdcyvv.supabase.co","sb_publishable_tRnF5DJnXC-L0T4dRxle-w_d1sIrvyW");
+const el=id=>document.getElementById(id);
+const say=text=>el("message").textContent=text;
+
+function showSession(session){
+ const signedIn=Boolean(session?.user);
+ el("login").hidden=signedIn;
+ el("app").hidden=!signedIn;
+ if(!signedIn)el("events").replaceChildren();
+}
+async function refresh(){
+ const {data,error}=await db.auth.getSession();
+ showSession(data?.session);
+ if(error){say(error.message);return;}
+ if(data?.session)await load();
+}
+async function load(){
+ const {data,error}=await db.from("events")
+ .select("id,title,description,location,starts_at")
+ .order("starts_at");
+ if(error){say(error.message);return;}
+ const list=el("events");
+ list.replaceChildren();
+ if(!data.length){
+  list.textContent="Zatiaľ žiadne aktivity.";
+  return;
+ }
+ data.forEach(event=>{
+  const card=document.createElement("div");
+  card.className="card";
+  const heading=document.createElement("h3");
+  heading.textContent=event.title;
+  const info=document.createElement("p");
+  info.textContent=(event.location||"")+" · "+
+   new Date(event.starts_at).toLocaleString("sk-SK");
+  const description=document.createElement("p");
+  description.textContent=event.description||"";
+  const button=document.createElement("button");
+  button.textContent="Pridať sa";
+  button.onclick=async()=>{
+   const {data:{user}}=await db.auth.getUser();
+   if(!user)return;
+   const {error}=await db.from("event_participants")
+    .insert({event_id:event.id,user_id:user.id});
+   say(error?error.message:"Účasť zaznamenaná.");
+  };
+  card.append(heading,info,description,button);
+  list.append(card);
+ });
+}
+el("signin").onclick=async()=>{
+ const {data,error}=await db.auth.signInWithPassword({
+  email:el("email").value.trim(),
+  password:el("password").value
+ });
+ if(error){say(error.message);return;}
+ showSession(data?.session);
+ if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
+ say("Prihlásenie úspešné.");
+ await load();
+};
+el("logout").onclick=async()=>{
+ const {error}=await db.auth.signOut();
+ if(error){say(error.message);return;}
+ showSession(null);
+ say("Odhlásenie úspešné.");
+};
+el("reload").onclick=load;
+el("create").onclick=async()=>{
+ const {data:{user}}=await db.auth.getUser();
+ if(!user)return;
+ if(!el("title").value.trim()||!el("date").value){
+  say("Vyplň názov a dátum.");
+  return;
+ }
+ const {error}=await db.from("events").insert({
+  organizer_id:user.id,
+  title:el("title").value.trim(),
+  description:el("description").value,
+  location:el("location").value,
+  starts_at:new Date(el("date").value).toISOString()
+ });
+ say(error?error.message:"Aktivita vytvorená.");
+ if(!error)await load();
+};
+refresh();
+</script>
+</body>
+</html>
