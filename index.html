@@ -154,7 +154,7 @@ async function fetchAllRestRows(path,pageSize=500,maxPages=100){
  const result=[];
  const account=session?.user?.id;
  const token=session?.access_token;
- if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1000||!Number.isInteger(maxPages)||maxPages<1)throw Error("Invalid pagination settings");
+ if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1000||!Number.isInteger(maxPages)||maxPages<1||!Number.isSafeInteger(pageSize*maxPages))throw Error("Invalid pagination settings");
  const separator=path.includes("?")?"&":"?";
  for(let page=0;page<maxPages;page++){
   if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");
@@ -163,6 +163,7 @@ async function fetchAllRestRows(path,pageSize=500,maxPages=100){
   if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");
   if(!Array.isArray(rows))throw Error("Invalid paginated response");
   if(rows.length>pageSize)throw Error("Paginated response exceeded requested page size");
+  if(rows.length===0)return result;
   result.push(...rows);
   if(rows.length<pageSize)return result;
  }
