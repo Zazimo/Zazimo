@@ -544,10 +544,6 @@
         "de": "Tischfußball"
       },
       {
-        "id": "darts-7",
-        "de": "Bogenschießen"
-      },
-      {
         "id": "darts-8",
         "de": "Minigolf"
       }
@@ -832,6 +828,40 @@
       {
         "id": "other-5",
         "de": "Sonstiges"
+      }
+    ]
+  },
+  {
+    "id": "archery",
+    "sk": "Lukostreľba",
+    "subcategories": [
+      {
+        "id": "darts-7",
+        "de": "Bogenschießen"
+      },
+      {
+        "id": "archery-1",
+        "de": "Recurvebogen"
+      },
+      {
+        "id": "archery-2",
+        "de": "Compoundbogen"
+      },
+      {
+        "id": "archery-3",
+        "de": "Traditionelles Bogenschießen"
+      },
+      {
+        "id": "archery-4",
+        "de": "3D-Bogenschießen"
+      },
+      {
+        "id": "archery-5",
+        "de": "Hallenbogenschießen"
+      },
+      {
+        "id": "archery-6",
+        "de": "Feldbogenschießen"
       }
     ]
   }
