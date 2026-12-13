@@ -76,3 +76,14 @@ test('rejects padded staging URLs and whitespace-only API keys',()=>{
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_ANON_KEY:key}),/Missing staging/);
  }
 });
+
+test('rejects missing, non-string and whitespace-only staging API keys',()=>{
+ for(const key of [undefined,null,0,{},' ','\t\n']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_ANON_KEY:key}),/Missing staging/);
+ }
+});
+test('rejects non-string staging URLs',()=>{
+ for(const url of [undefined,null,0,{},[]]){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
+ }
+});
