@@ -69,6 +69,10 @@ async function simulate() {
   const pendingFailure = load(failed);
   failed.resolve('recovered after failed request'); await pendingFailure;
   assert.equal(rendered, 'recovered after failed request', 'subsequent valid fetch should recover');
+  const switchedBackOld = deferred(); const switchedBackLoad = load(switchedBackOld);
+  generation++; recipient = 'bob'; generation++; recipient = 'carol';
+  switchedBackOld.resolve('stale ABA response'); await switchedBackLoad;
+  assert.equal(rendered, 'recovered after failed request', 'A-B-A switch must invalidate old request');
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
