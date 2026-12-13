@@ -6,7 +6,7 @@
     if (!["http:", "https:"].includes(base.protocol)) throw new TypeError("Invalid URL protocol");
     base.search = "";
     base.hash = "";
-    base.searchParams.set("activity", String(id));
+    base.searchParams.set("event", String(id));
     return base.toString();
   }
   async function shareActivity(activity, options) {
