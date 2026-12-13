@@ -219,6 +219,69 @@
         "en": "Martial arts",
         "pl": "Sztuki walki",
         "hu": "Küzdősportok"
+      },
+      {
+        "id": "darts-7",
+        "de": "Bogenschießen",
+        "sk": "Lukostreľba",
+        "cs": "Lukostřelba",
+        "en": "Archery",
+        "pl": "Łucznictwo",
+        "hu": "Íjászat"
+      },
+      {
+        "id": "archery-1",
+        "de": "Recurvebogen",
+        "sk": "Reflexný luk",
+        "cs": "Reflexní luk",
+        "en": "Recurve archery",
+        "pl": "Łuk refleksyjny",
+        "hu": "Reflexíj"
+      },
+      {
+        "id": "archery-2",
+        "de": "Compoundbogen",
+        "sk": "Kladkový luk",
+        "cs": "Kladkový luk",
+        "en": "Compound archery",
+        "pl": "Łuk bloczkowy",
+        "hu": "Csigás íj"
+      },
+      {
+        "id": "archery-3",
+        "de": "Traditionelles Bogenschießen",
+        "sk": "Tradičná lukostreľba",
+        "cs": "Tradiční lukostřelba",
+        "en": "Traditional archery",
+        "pl": "Łucznictwo tradycyjne",
+        "hu": "Hagyományos íjászat"
+      },
+      {
+        "id": "archery-4",
+        "de": "3D-Bogenschießen",
+        "sk": "3D lukostreľba",
+        "cs": "3D lukostřelba",
+        "en": "3D archery",
+        "pl": "Łucznictwo 3D",
+        "hu": "3D íjászat"
+      },
+      {
+        "id": "archery-5",
+        "de": "Hallenbogenschießen",
+        "sk": "Halová lukostreľba",
+        "cs": "Halová lukostřelba",
+        "en": "Indoor archery",
+        "pl": "Łucznictwo halowe",
+        "hu": "Teremíjászat"
+      },
+      {
+        "id": "archery-6",
+        "de": "Feldbogenschießen",
+        "sk": "Terénna lukostreľba",
+        "cs": "Terénní lukostřelba",
+        "en": "Field archery",
+        "pl": "Łucznictwo terenowe",
+        "hu": "Terepíjászat"
       }
     ],
     "cs": "Sport a fitness",
@@ -1786,78 +1849,5 @@
     "en": "Other",
     "pl": "Inne",
     "hu": "Egyéb"
-  },
-  {
-    "id": "archery",
-    "sk": "Lukostreľba",
-    "subcategories": [
-      {
-        "id": "darts-7",
-        "de": "Bogenschießen",
-        "sk": "Lukostreľba",
-        "cs": "Lukostřelba",
-        "en": "Archery",
-        "pl": "Łucznictwo",
-        "hu": "Íjászat"
-      },
-      {
-        "id": "archery-1",
-        "de": "Recurvebogen",
-        "sk": "Reflexný luk",
-        "cs": "Reflexní luk",
-        "en": "Recurve archery",
-        "pl": "Łuk refleksyjny",
-        "hu": "Reflexíj"
-      },
-      {
-        "id": "archery-2",
-        "de": "Compoundbogen",
-        "sk": "Kladkový luk",
-        "cs": "Kladkový luk",
-        "en": "Compound archery",
-        "pl": "Łuk bloczkowy",
-        "hu": "Csigás íj"
-      },
-      {
-        "id": "archery-3",
-        "de": "Traditionelles Bogenschießen",
-        "sk": "Tradičná lukostreľba",
-        "cs": "Tradiční lukostřelba",
-        "en": "Traditional archery",
-        "pl": "Łucznictwo tradycyjne",
-        "hu": "Hagyományos íjászat"
-      },
-      {
-        "id": "archery-4",
-        "de": "3D-Bogenschießen",
-        "sk": "3D lukostreľba",
-        "cs": "3D lukostřelba",
-        "en": "3D archery",
-        "pl": "Łucznictwo 3D",
-        "hu": "3D íjászat"
-      },
-      {
-        "id": "archery-5",
-        "de": "Hallenbogenschießen",
-        "sk": "Halová lukostreľba",
-        "cs": "Halová lukostřelba",
-        "en": "Indoor archery",
-        "pl": "Łucznictwo halowe",
-        "hu": "Teremíjászat"
-      },
-      {
-        "id": "archery-6",
-        "de": "Feldbogenschießen",
-        "sk": "Terénna lukostreľba",
-        "cs": "Terénní lukostřelba",
-        "en": "Field archery",
-        "pl": "Łucznictwo terenowe",
-        "hu": "Terepíjászat"
-      }
-    ],
-    "cs": "Lukostřelba",
-    "en": "Archery",
-    "pl": "Łucznictwo",
-    "hu": "Íjászat"
   }
 ]
