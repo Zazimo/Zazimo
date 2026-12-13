@@ -22,6 +22,19 @@ begin
  return share_id;
 end $function$;
 
+-- Recovery is not an authorization bypass, even if an old grant has not yet
+-- been processed by the revocation trigger.
+create or replace function private.my_active_live_locations()
+returns table(share_id uuid, recipient_id uuid, expires_at timestamptz, updated_at timestamptz)
+language sql stable security definer set search_path = '' as $function$
+ select s.id,s.recipient_id,s.expires_at,s.updated_at from public.live_location_shares s
+ where auth.uid() is not null and s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>now()
+ and not exists(select 1 from public.user_blocks b where
+ (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or
+ (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
+ order by s.started_at desc limit 30
+$function$;
+
 create or replace function private.revoke_gps_on_block()
 returns trigger language plpgsql security definer set search_path = '' as $function$
 begin
