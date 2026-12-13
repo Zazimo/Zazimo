@@ -6,7 +6,7 @@ self.addEventListener("push",event=>{
   const known={message:"Máš novú správu.",friend_request:"Máš novú žiadosť o priateľstvo.",event_change:"Aktivita bola zmenená."};
   const category=typeof payload.category==="string"&&Object.hasOwn(known,payload.category)?payload.category:"";
   const body=known[category]||"Máš nové upozornenie. Otvor ZAZIMO.";
-  await self.registration.showNotification("ZAZIMO",{body,tag:"zazimo-"+(category||"update"),icon:"./icons/icon-192.png",badge:"./icons/icon-192.png",data:{url:DEFAULT_URL}});
+  await self.registration.showNotification("ZAZIMO",{body,tag:"zazimo-"+(category||"update"),data:{url:DEFAULT_URL}});
  })());
 });
 self.addEventListener("notificationclick",event=>{
