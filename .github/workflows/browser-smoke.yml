@@ -1,0 +1,50 @@
+name: Browser smoke tests
+on:
+  push:
+    paths: ['index.html', '.github/workflows/browser-smoke.yml']
+  pull_request:
+    paths: ['index.html', '.github/workflows/browser-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Run offline-safe browser smoke checks
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/zazimo-http.log 2>&1 &
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch();
+          try {
+            for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+              const page=await browser.newPage({viewport});
+              const errors=[];
+              page.on('pageerror',e=>errors.push(e.message));
+              await page.route('**/*',route=>{
+                const url=new URL(route.request().url());
+                return url.origin==='http://127.0.0.1:8765'?route.continue():route.abort();
+              });
+              await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+              await page.locator('#premiumOpen').click();
+              assert(await page.locator('#premiumPanel').isVisible());
+              await page.locator('input[name="premiumPlan"][value="yearly"]').check();
+              assert((await page.locator('#premiumPlanSummary').textContent()).trim().length>0);
+              await page.locator('#premiumClose').click();
+              assert(!(await page.locator('#premiumPanel').isVisible()));
+              await page.locator('#authOpen').click();
+              assert(await page.locator('#authPanel').isVisible());
+              assert.deepEqual(errors,[]);
+              await page.close();
+            }
+          } finally {await browser.close();}
+          JS
