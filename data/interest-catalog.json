@@ -6,54 +6,65 @@
       {
         "id": "hiking-1",
         "de": "Wandern",
-        "sk": "Turistika"
+        "sk": "Turistika",
+        "cs": "Turistika"
       },
       {
         "id": "hiking-2",
         "de": "Bergwandern",
-        "sk": "Horská turistika"
+        "sk": "Horská turistika",
+        "cs": "Horská turistika"
       },
       {
         "id": "hiking-3",
         "de": "Klettersteig",
-        "sk": "Ferraty"
+        "sk": "Ferraty",
+        "cs": "Ferraty"
       },
       {
         "id": "hiking-4",
         "de": "Bergsteigen",
-        "sk": "Horolezectvo"
+        "sk": "Horolezectvo",
+        "cs": "Horolezectví"
       },
       {
         "id": "hiking-5",
         "de": "Fernwandern",
-        "sk": "Diaľková turistika"
+        "sk": "Diaľková turistika",
+        "cs": "Dálková turistika"
       },
       {
         "id": "hiking-6",
         "de": "Winterwandern",
-        "sk": "Zimná turistika"
+        "sk": "Zimná turistika",
+        "cs": "Zimní turistika"
       },
       {
         "id": "hiking-7",
         "de": "Trekking",
-        "sk": "Treking"
+        "sk": "Treking",
+        "cs": "Treking"
       },
       {
         "id": "hiking-8",
         "de": "Nordic Walking",
-        "sk": "Nordic walking"
+        "sk": "Nordic walking",
+        "cs": "Nordic walking"
       },
       {
         "id": "hiking-9",
         "de": "Spaziergänge",
-        "sk": "Prechádzky"
+        "sk": "Prechádzky",
+        "cs": "Procházky"
       },
       {
         "id": "hiking-10",
         "de": "Bouldern",
-        "sk": "Bouldering"
+        "sk": "Bouldering",
+        "cs": "Bouldering"
       }
-    ]
+    ],
+    "cs": "Turistika a hory"
   },
   {
     "id": "sport",
@@ -62,69 +73,83 @@
       {
         "id": "sport-1",
         "de": "Laufen",
-        "sk": "Beh"
+        "sk": "Beh",
+        "cs": "Běh"
       },
       {
         "id": "sport-2",
         "de": "Fitness",
-        "sk": "Fitnes"
+        "sk": "Fitnes",
+        "cs": "Fitness"
       },
       {
         "id": "sport-3",
         "de": "Fußball",
-        "sk": "Futbal"
+        "sk": "Futbal",
+        "cs": "Fotbal"
       },
       {
         "id": "sport-4",
         "de": "Tennis",
-        "sk": "Tenis"
+        "sk": "Tenis",
+        "cs": "Tenis"
       },
       {
         "id": "sport-5",
         "de": "Badminton",
-        "sk": "Bedminton"
+        "sk": "Bedminton",
+        "cs": "Badminton"
       },
       {
         "id": "sport-6",
         "de": "Volleyball",
-        "sk": "Volejbal"
+        "sk": "Volejbal",
+        "cs": "Volejbal"
       },
       {
         "id": "sport-7",
         "de": "Basketball",
-        "sk": "Basketbal"
+        "sk": "Basketbal",
+        "cs": "Basketbal"
       },
       {
         "id": "sport-8",
         "de": "Tischtennis",
-        "sk": "Stolný tenis"
+        "sk": "Stolný tenis",
+        "cs": "Stolní tenis"
       },
       {
         "id": "sport-9",
         "de": "Yoga",
-        "sk": "Joga"
+        "sk": "Joga",
+        "cs": "Jóga"
       },
       {
         "id": "sport-10",
         "de": "Pilates",
-        "sk": "Pilates"
+        "sk": "Pilates",
+        "cs": "Pilates"
       },
       {
         "id": "sport-11",
         "de": "Squash",
-        "sk": "Squash"
+        "sk": "Squash",
+        "cs": "Squash"
       },
       {
         "id": "sport-12",
         "de": "Padel",
-        "sk": "Padel"
+        "sk": "Padel",
+        "cs": "Padel"
       },
       {
         "id": "sport-13",
         "de": "Kampfsport",
-        "sk": "Bojové športy"
+        "sk": "Bojové športy",
+        "cs": "Bojové sporty"
       }
-    ]
+    ],
+    "cs": "Sport a fitness"
   },
   {
     "id": "cycling",
@@ -133,39 +158,47 @@
       {
         "id": "cycling-1",
         "de": "Mountainbike",
-        "sk": "Horská cyklistika"
+        "sk": "Horská cyklistika",
+        "cs": "Horská cyklistika"
       },
       {
         "id": "cycling-2",
         "de": "Rennrad",
-        "sk": "Cestná cyklistika"
+        "sk": "Cestná cyklistika",
+        "cs": "Silniční cyklistika"
       },
       {
         "id": "cycling-3",
         "de": "Gravel",
-        "sk": "Gravel"
+        "sk": "Gravel",
+        "cs": "Gravel"
       },
       {
         "id": "cycling-4",
         "de": "E-Bike",
-        "sk": "Elektrobicykle"
+        "sk": "Elektrobicykle",
+        "cs": "Elektrokola"
       },
       {
         "id": "cycling-5",
         "de": "Radwandern",
-        "sk": "Cykloturistika"
+        "sk": "Cykloturistika",
+        "cs": "Cykloturistika"
       },
       {
         "id": "cycling-6",
         "de": "Downhill",
-        "sk": "Zjazd"
+        "sk": "Zjazd",
+        "cs": "Sjezd"
       },
       {
         "id": "cycling-7",
         "de": "BMX",
-        "sk": "BMX"
+        "sk": "BMX",
+        "cs": "BMX"
       }
-    ]
+    ],
+    "cs": "Cyklistika"
   },
   {
     "id": "winter",
@@ -174,39 +207,47 @@
       {
         "id": "winter-1",
         "de": "Skifahren",
-        "sk": "Lyžovanie"
+        "sk": "Lyžovanie",
+        "cs": "Lyžování"
       },
       {
         "id": "winter-2",
         "de": "Snowboard",
-        "sk": "Snowboarding"
+        "sk": "Snowboarding",
+        "cs": "Snowboarding"
       },
       {
         "id": "winter-3",
         "de": "Langlauf",
-        "sk": "Bežkovanie"
+        "sk": "Bežkovanie",
+        "cs": "Běžkování"
       },
       {
         "id": "winter-4",
         "de": "Skitouren",
-        "sk": "Skialpinizmus"
+        "sk": "Skialpinizmus",
+        "cs": "Skialpinismus"
       },
       {
         "id": "winter-5",
         "de": "Rodeln",
-        "sk": "Sánkovanie"
+        "sk": "Sánkovanie",
+        "cs": "Sáňkování"
       },
       {
         "id": "winter-6",
         "de": "Eislaufen",
-        "sk": "Korčuľovanie"
+        "sk": "Korčuľovanie",
+        "cs": "Bruslení"
       },
       {
         "id": "winter-7",
         "de": "Schneeschuhwandern",
-        "sk": "Turistika na snežniciach"
+        "sk": "Turistika na snežniciach",
+        "cs": "Turistika na sněžnicích"
       }
-    ]
+    ],
+    "cs": "Zimní sporty"
   },
   {
     "id": "water",
@@ -215,44 +256,53 @@
       {
         "id": "water-1",
         "de": "Schwimmen",
-        "sk": "Plávanie"
+        "sk": "Plávanie",
+        "cs": "Plavání"
       },
       {
         "id": "water-2",
         "de": "Kajak",
-        "sk": "Kajak"
+        "sk": "Kajak",
+        "cs": "Kajak"
       },
       {
         "id": "water-3",
         "de": "Kanu",
-        "sk": "Kanoistika"
+        "sk": "Kanoistika",
+        "cs": "Kanoistika"
       },
       {
         "id": "water-4",
         "de": "SUP",
-        "sk": "Paddleboarding"
+        "sk": "Paddleboarding",
+        "cs": "Paddleboarding"
       },
       {
         "id": "water-5",
         "de": "Tauchen",
-        "sk": "Potápanie"
+        "sk": "Potápanie",
+        "cs": "Potápění"
       },
       {
         "id": "water-6",
         "de": "Surfen",
-        "sk": "Surfovanie"
+        "sk": "Surfovanie",
+        "cs": "Surfování"
       },
       {
         "id": "water-7",
         "de": "Rafting",
-        "sk": "Rafting"
+        "sk": "Rafting",
+        "cs": "Rafting"
       },
       {
         "id": "water-8",
         "de": "Segeln",
-        "sk": "Plachtenie"
+        "sk": "Plachtenie",
+        "cs": "Plachtění"
       }
-    ]
+    ],
+    "cs": "Vodní sporty"
   },
   {
     "id": "nature",
@@ -261,44 +311,53 @@
       {
         "id": "nature-1",
         "de": "Camping",
-        "sk": "Kempovanie"
+        "sk": "Kempovanie",
+        "cs": "Kempování"
       },
       {
         "id": "nature-2",
         "de": "Biwak",
-        "sk": "Bivakovanie"
+        "sk": "Bivakovanie",
+        "cs": "Bivakování"
       },
       {
         "id": "nature-3",
         "de": "Bushcraft",
-        "sk": "Bushcraft"
+        "sk": "Bushcraft",
+        "cs": "Bushcraft"
       },
       {
         "id": "nature-4",
         "de": "Geocaching",
-        "sk": "Geocaching"
+        "sk": "Geocaching",
+        "cs": "Geocaching"
       },
       {
         "id": "nature-5",
         "de": "Naturbeobachtung",
-        "sk": "Pozorovanie prírody"
+        "sk": "Pozorovanie prírody",
+        "cs": "Pozorování přírody"
       },
       {
         "id": "nature-6",
         "de": "Garten",
-        "sk": "Záhradkárstvo"
+        "sk": "Záhradkárstvo",
+        "cs": "Zahradničení"
       },
       {
         "id": "nature-7",
         "de": "Pilze sammeln",
-        "sk": "Hubárčenie"
+        "sk": "Hubárčenie",
+        "cs": "Houbaření"
       },
       {
         "id": "nature-8",
         "de": "Angeln",
-        "sk": "Rybolov"
+        "sk": "Rybolov",
+        "cs": "Rybaření"
       }
-    ]
+    ],
+    "cs": "Příroda a kempování"
   },
   {
     "id": "travel",
@@ -307,39 +366,47 @@
       {
         "id": "travel-1",
         "de": "Städtereisen",
-        "sk": "Výlety do miest"
+        "sk": "Výlety do miest",
+        "cs": "Výlety do měst"
       },
       {
         "id": "travel-2",
         "de": "Roadtrip",
-        "sk": "Roadtrip"
+        "sk": "Roadtrip",
+        "cs": "Roadtrip"
       },
       {
         "id": "travel-3",
         "de": "Backpacking",
-        "sk": "Cestovanie s batohom"
+        "sk": "Cestovanie s batohom",
+        "cs": "Cestování s batohem"
       },
       {
         "id": "travel-4",
         "de": "Wochenendtrip",
-        "sk": "Víkendové výlety"
+        "sk": "Víkendové výlety",
+        "cs": "Víkendové výlety"
       },
       {
         "id": "travel-5",
         "de": "Fernreisen",
-        "sk": "Diaľkové cestovanie"
+        "sk": "Diaľkové cestovanie",
+        "cs": "Dálkové cestování"
       },
       {
         "id": "travel-6",
         "de": "Wohnmobil",
-        "sk": "Karavaning"
+        "sk": "Karavaning",
+        "cs": "Karavaning"
       },
       {
         "id": "travel-7",
         "de": "Gruppenreisen",
-        "sk": "Skupinové cestovanie"
+        "sk": "Skupinové cestovanie",
+        "cs": "Skupinové cestování"
       }
-    ]
+    ],
+    "cs": "Cestování"
   },
   {
     "id": "social",
@@ -348,39 +415,47 @@
       {
         "id": "social-1",
         "de": "Kaffee",
-        "sk": "Káva"
+        "sk": "Káva",
+        "cs": "Káva"
       },
       {
         "id": "social-2",
         "de": "Brunch",
-        "sk": "Brunch"
+        "sk": "Brunch",
+        "cs": "Brunch"
       },
       {
         "id": "social-3",
         "de": "Afterwork",
-        "sk": "Stretnutia po práci"
+        "sk": "Stretnutia po práci",
+        "cs": "Setkání po práci"
       },
       {
         "id": "social-4",
         "de": "Picknick",
-        "sk": "Piknik"
+        "sk": "Piknik",
+        "cs": "Piknik"
       },
       {
         "id": "social-5",
         "de": "Stammtisch",
-        "sk": "Pravidelné stretnutia"
+        "sk": "Pravidelné stretnutia",
+        "cs": "Pravidelná setkání"
       },
       {
         "id": "social-6",
         "de": "Stadtspaziergang",
-        "sk": "Prechádzky mestom"
+        "sk": "Prechádzky mestom",
+        "cs": "Procházky městem"
       },
       {
         "id": "social-7",
         "de": "Freundschaften",
-        "sk": "Priateľstvá"
+        "sk": "Priateľstvá",
+        "cs": "Přátelství"
       }
-    ]
+    ],
+    "cs": "Káva a setkávání"
   },
   {
     "id": "food",
@@ -389,39 +464,47 @@
       {
         "id": "food-1",
         "de": "Kochen",
-        "sk": "Varenie"
+        "sk": "Varenie",
+        "cs": "Vaření"
       },
       {
         "id": "food-2",
         "de": "Grillen",
-        "sk": "Grilovanie"
+        "sk": "Grilovanie",
+        "cs": "Grilování"
       },
       {
         "id": "food-3",
         "de": "Restaurants",
-        "sk": "Reštaurácie"
+        "sk": "Reštaurácie",
+        "cs": "Restaurace"
       },
       {
         "id": "food-4",
         "de": "Backen",
-        "sk": "Pečenie"
+        "sk": "Pečenie",
+        "cs": "Pečení"
       },
       {
         "id": "food-5",
         "de": "Streetfood",
-        "sk": "Street food"
+        "sk": "Street food",
+        "cs": "Street food"
       },
       {
         "id": "food-6",
         "de": "Vegetarisch",
-        "sk": "Vegetariánstvo"
+        "sk": "Vegetariánstvo",
+        "cs": "Vegetariánství"
       },
       {
         "id": "food-7",
         "de": "Verkostung",
-        "sk": "Ochutnávky"
+        "sk": "Ochutnávky",
+        "cs": "Ochutnávky"
       }
-    ]
+    ],
+    "cs": "Gastronomie"
   },
   {
     "id": "music",
@@ -430,49 +513,59 @@
       {
         "id": "music-1",
         "de": "Rock",
-        "sk": "Rock"
+        "sk": "Rock",
+        "cs": "Rock"
       },
       {
         "id": "music-2",
         "de": "Metal",
-        "sk": "Metal"
+        "sk": "Metal",
+        "cs": "Metal"
       },
       {
         "id": "music-3",
         "de": "Pop",
-        "sk": "Pop"
+        "sk": "Pop",
+        "cs": "Pop"
       },
       {
         "id": "music-4",
         "de": "Jazz",
-        "sk": "Jazz"
+        "sk": "Jazz",
+        "cs": "Jazz"
       },
       {
         "id": "music-5",
         "de": "Klassik",
-        "sk": "Klasická hudba"
+        "sk": "Klasická hudba",
+        "cs": "Klasická hudba"
       },
       {
         "id": "music-6",
         "de": "Elektronische Musik",
-        "sk": "Elektronická hudba"
+        "sk": "Elektronická hudba",
+        "cs": "Elektronická hudba"
       },
       {
         "id": "music-7",
         "de": "Festivals",
-        "sk": "Festivaly"
+        "sk": "Festivaly",
+        "cs": "Festivaly"
       },
       {
         "id": "music-8",
         "de": "Gesang",
-        "sk": "Spev"
+        "sk": "Spev",
+        "cs": "Zpěv"
       },
       {
         "id": "music-9",
         "de": "Instrumente",
-        "sk": "Hudobné nástroje"
+        "sk": "Hudobné nástroje",
+        "cs": "Hudební nástroje"
       }
-    ]
+    ],
+    "cs": "Hudba a koncerty"
   },
   {
     "id": "nightlife",
@@ -481,34 +574,41 @@
       {
         "id": "nightlife-1",
         "de": "Disco",
-        "sk": "Diskotéky"
+        "sk": "Diskotéky",
+        "cs": "Diskotéky"
       },
       {
         "id": "nightlife-2",
         "de": "Clubs",
-        "sk": "Kluby"
+        "sk": "Kluby",
+        "cs": "Kluby"
       },
       {
         "id": "nightlife-3",
         "de": "Tanzabend",
-        "sk": "Tanečné večery"
+        "sk": "Tanečné večery",
+        "cs": "Taneční večery"
       },
       {
         "id": "nightlife-4",
         "de": "Karaoke",
-        "sk": "Karaoke"
+        "sk": "Karaoke",
+        "cs": "Karaoke"
       },
       {
         "id": "nightlife-5",
         "de": "Mottoparty",
-        "sk": "Tematické párty"
+        "sk": "Tematické párty",
+        "cs": "Tematické večírky"
       },
       {
         "id": "nightlife-6",
         "de": "Quiz",
-        "sk": "Kvízy"
+        "sk": "Kvízy",
+        "cs": "Kvízy"
       }
-    ]
+    ],
+    "cs": "Noční život"
   },
   {
     "id": "culture",
@@ -517,39 +617,47 @@
       {
         "id": "culture-1",
         "de": "Theater",
-        "sk": "Divadlo"
+        "sk": "Divadlo",
+        "cs": "Divadlo"
       },
       {
         "id": "culture-2",
         "de": "Museen",
-        "sk": "Múzeá"
+        "sk": "Múzeá",
+        "cs": "Muzea"
       },
       {
         "id": "culture-3",
         "de": "Ausstellungen",
-        "sk": "Výstavy"
+        "sk": "Výstavy",
+        "cs": "Výstavy"
       },
       {
         "id": "culture-4",
         "de": "Oper",
-        "sk": "Opera"
+        "sk": "Opera",
+        "cs": "Opera"
       },
       {
         "id": "culture-5",
         "de": "Geschichte",
-        "sk": "História"
+        "sk": "História",
+        "cs": "Historie"
       },
       {
         "id": "culture-6",
         "de": "Architektur",
-        "sk": "Architektúra"
+        "sk": "Architektúra",
+        "cs": "Architektura"
       },
       {
         "id": "culture-7",
         "de": "Literatur",
-        "sk": "Literatúra"
+        "sk": "Literatúra",
+        "cs": "Literatura"
       }
-    ]
+    ],
+    "cs": "Kultura a divadlo"
   },
   {
     "id": "film",
@@ -558,29 +666,35 @@
       {
         "id": "film-1",
         "de": "Kino",
-        "sk": "Kino"
+        "sk": "Kino",
+        "cs": "Kino"
       },
       {
         "id": "film-2",
         "de": "Serien",
-        "sk": "Seriály"
+        "sk": "Seriály",
+        "cs": "Seriály"
       },
       {
         "id": "film-3",
         "de": "Dokumentationen",
-        "sk": "Dokumenty"
+        "sk": "Dokumenty",
+        "cs": "Dokumenty"
       },
       {
         "id": "film-4",
         "de": "Filmfestivals",
-        "sk": "Filmové festivaly"
+        "sk": "Filmové festivaly",
+        "cs": "Filmové festivaly"
       },
       {
         "id": "film-5",
         "de": "Filmabende",
-        "sk": "Filmové večery"
+        "sk": "Filmové večery",
+        "cs": "Filmové večery"
       }
-    ]
+    ],
+    "cs": "Kino a filmy"
   },
   {
     "id": "games",
@@ -589,39 +703,47 @@
       {
         "id": "games-1",
         "de": "Brettspiele",
-        "sk": "Spoločenské hry"
+        "sk": "Spoločenské hry",
+        "cs": "Deskové hry"
       },
       {
         "id": "games-2",
         "de": "Kartenspiele",
-        "sk": "Kartové hry"
+        "sk": "Kartové hry",
+        "cs": "Karetní hry"
       },
       {
         "id": "games-3",
         "de": "Schach",
-        "sk": "Šach"
+        "sk": "Šach",
+        "cs": "Šachy"
       },
       {
         "id": "games-4",
         "de": "Videospiele",
-        "sk": "Videohry"
+        "sk": "Videohry",
+        "cs": "Videohry"
       },
       {
         "id": "games-5",
         "de": "E-Sport",
-        "sk": "E-šport"
+        "sk": "E-šport",
+        "cs": "E-sport"
       },
       {
         "id": "games-6",
         "de": "Escape Room",
-        "sk": "Únikové hry"
+        "sk": "Únikové hry",
+        "cs": "Únikové hry"
       },
       {
         "id": "games-7",
         "de": "Puzzle",
-        "sk": "Puzzle"
+        "sk": "Puzzle",
+        "cs": "Puzzle"
       }
-    ]
+    ],
+    "cs": "Hry"
   },
   {
     "id": "darts",
@@ -630,39 +752,47 @@
       {
         "id": "darts-1",
         "de": "Steeldarts",
-        "sk": "Klasické šípky"
+        "sk": "Klasické šípky",
+        "cs": "Klasické šipky"
       },
       {
         "id": "darts-2",
         "de": "Softdarts",
-        "sk": "Elektronické šípky"
+        "sk": "Elektronické šípky",
+        "cs": "Elektronické šipky"
       },
       {
         "id": "darts-3",
         "de": "Billard",
-        "sk": "Biliard"
+        "sk": "Biliard",
+        "cs": "Kulečník"
       },
       {
         "id": "darts-4",
         "de": "Snooker",
-        "sk": "Snooker"
+        "sk": "Snooker",
+        "cs": "Snooker"
       },
       {
         "id": "darts-5",
         "de": "Bowling",
-        "sk": "Bowling"
+        "sk": "Bowling",
+        "cs": "Bowling"
       },
       {
         "id": "darts-6",
         "de": "Tischfußball",
-        "sk": "Stolný futbal"
+        "sk": "Stolný futbal",
+        "cs": "Stolní fotbal"
       },
       {
         "id": "darts-8",
         "de": "Minigolf",
-        "sk": "Minigolf"
+        "sk": "Minigolf",
+        "cs": "Minigolf"
       }
-    ]
+    ],
+    "cs": "Šipky a kulečník"
   },
   {
     "id": "photo",
@@ -671,39 +801,47 @@
       {
         "id": "photo-1",
         "de": "Naturfotografie",
-        "sk": "Fotografovanie prírody"
+        "sk": "Fotografovanie prírody",
+        "cs": "Fotografování přírody"
       },
       {
         "id": "photo-2",
         "de": "Porträts",
-        "sk": "Portréty"
+        "sk": "Portréty",
+        "cs": "Portréty"
       },
       {
         "id": "photo-3",
         "de": "Streetfotografie",
-        "sk": "Pouličná fotografia"
+        "sk": "Pouličná fotografia",
+        "cs": "Pouliční fotografie"
       },
       {
         "id": "photo-4",
         "de": "Astrofotografie",
-        "sk": "Astrofotografia"
+        "sk": "Astrofotografia",
+        "cs": "Astrofotografie"
       },
       {
         "id": "photo-5",
         "de": "Makrofotografie",
-        "sk": "Makrofotografia"
+        "sk": "Makrofotografia",
+        "cs": "Makrofotografie"
       },
       {
         "id": "photo-6",
         "de": "Video",
-        "sk": "Video"
+        "sk": "Video",
+        "cs": "Video"
       },
       {
         "id": "photo-7",
         "de": "Fototouren",
-        "sk": "Fotografické výlety"
+        "sk": "Fotografické výlety",
+        "cs": "Fotografické výlety"
       }
-    ]
+    ],
+    "cs": "Fotografie"
   },
   {
     "id": "creative",
@@ -712,39 +850,47 @@
       {
         "id": "creative-1",
         "de": "Malen",
-        "sk": "Maľovanie"
+        "sk": "Maľovanie",
+        "cs": "Malování"
       },
       {
         "id": "creative-2",
         "de": "Zeichnen",
-        "sk": "Kreslenie"
+        "sk": "Kreslenie",
+        "cs": "Kreslení"
       },
       {
         "id": "creative-3",
         "de": "Keramik",
-        "sk": "Keramika"
+        "sk": "Keramika",
+        "cs": "Keramika"
       },
       {
         "id": "creative-4",
         "de": "Handarbeit",
-        "sk": "Ručné práce"
+        "sk": "Ručné práce",
+        "cs": "Ruční práce"
       },
       {
         "id": "creative-5",
         "de": "DIY",
-        "sk": "Domáce tvorenie"
+        "sk": "Domáce tvorenie",
+        "cs": "Domácí tvoření"
       },
       {
         "id": "creative-6",
         "de": "Design",
-        "sk": "Dizajn"
+        "sk": "Dizajn",
+        "cs": "Design"
       },
       {
         "id": "creative-7",
         "de": "Schreiben",
-        "sk": "Písanie"
+        "sk": "Písanie",
+        "cs": "Psaní"
       }
-    ]
+    ],
+    "cs": "Umění a kreativita"
   },
   {
     "id": "animals",
@@ -753,34 +899,41 @@
       {
         "id": "animals-1",
         "de": "Hunde",
-        "sk": "Psy"
+        "sk": "Psy",
+        "cs": "Psi"
       },
       {
         "id": "animals-2",
         "de": "Katzen",
-        "sk": "Mačky"
+        "sk": "Mačky",
+        "cs": "Kočky"
       },
       {
         "id": "animals-3",
         "de": "Reiten",
-        "sk": "Jazda na koni"
+        "sk": "Jazda na koni",
+        "cs": "Jízda na koni"
       },
       {
         "id": "animals-4",
         "de": "Hundespaziergänge",
-        "sk": "Venčenie psov"
+        "sk": "Venčenie psov",
+        "cs": "Venčení psů"
       },
       {
         "id": "animals-5",
         "de": "Hundetraining",
-        "sk": "Výcvik psov"
+        "sk": "Výcvik psov",
+        "cs": "Výcvik psů"
       },
       {
         "id": "animals-6",
         "de": "Tierhaltung",
-        "sk": "Chov zvierat"
+        "sk": "Chov zvierat",
+        "cs": "Chov zvířat"
       }
-    ]
+    ],
+    "cs": "Zvířata"
   },
   {
     "id": "wellness",
@@ -789,34 +942,41 @@
       {
         "id": "wellness-1",
         "de": "Sauna",
-        "sk": "Sauna"
+        "sk": "Sauna",
+        "cs": "Sauna"
       },
       {
         "id": "wellness-2",
         "de": "Therme",
-        "sk": "Termálne kúpele"
+        "sk": "Termálne kúpele",
+        "cs": "Termální lázně"
       },
       {
         "id": "wellness-3",
         "de": "Meditation",
-        "sk": "Meditácia"
+        "sk": "Meditácia",
+        "cs": "Meditace"
       },
       {
         "id": "wellness-4",
         "de": "Achtsamkeit",
-        "sk": "Všímavosť"
+        "sk": "Všímavosť",
+        "cs": "Všímavost"
       },
       {
         "id": "wellness-5",
         "de": "Entspannung",
-        "sk": "Relaxácia"
+        "sk": "Relaxácia",
+        "cs": "Relaxace"
       },
       {
         "id": "wellness-6",
         "de": "Wellnessreisen",
-        "sk": "Wellness pobyty"
+        "sk": "Wellness pobyty",
+        "cs": "Wellness pobyty"
       }
-    ]
+    ],
+    "cs": "Wellness"
   },
   {
     "id": "education",
@@ -825,34 +985,41 @@
       {
         "id": "education-1",
         "de": "Kurse",
-        "sk": "Kurzy"
+        "sk": "Kurzy",
+        "cs": "Kurzy"
       },
       {
         "id": "education-2",
         "de": "Workshops",
-        "sk": "Workshopy"
+        "sk": "Workshopy",
+        "cs": "Workshopy"
       },
       {
         "id": "education-3",
         "de": "Wissenschaft",
-        "sk": "Veda"
+        "sk": "Veda",
+        "cs": "Věda"
       },
       {
         "id": "education-4",
         "de": "Psychologie",
-        "sk": "Psychológia"
+        "sk": "Psychológia",
+        "cs": "Psychologie"
       },
       {
         "id": "education-5",
         "de": "Persönlichkeitsentwicklung",
-        "sk": "Osobný rozvoj"
+        "sk": "Osobný rozvoj",
+        "cs": "Osobní rozvoj"
       },
       {
         "id": "education-6",
         "de": "Vorträge",
-        "sk": "Prednášky"
+        "sk": "Prednášky",
+        "cs": "Přednášky"
       }
-    ]
+    ],
+    "cs": "Vzdělávání"
   },
   {
     "id": "languages",
@@ -861,44 +1028,53 @@
       {
         "id": "languages-1",
         "de": "Englisch",
-        "sk": "Angličtina"
+        "sk": "Angličtina",
+        "cs": "Angličtina"
       },
       {
         "id": "languages-2",
         "de": "Deutsch",
-        "sk": "Nemčina"
+        "sk": "Nemčina",
+        "cs": "Němčina"
       },
       {
         "id": "languages-3",
         "de": "Slowakisch",
-        "sk": "Slovenčina"
+        "sk": "Slovenčina",
+        "cs": "Slovenština"
       },
       {
         "id": "languages-4",
         "de": "Tschechisch",
-        "sk": "Čeština"
+        "sk": "Čeština",
+        "cs": "Čeština"
       },
       {
         "id": "languages-5",
         "de": "Französisch",
-        "sk": "Francúzština"
+        "sk": "Francúzština",
+        "cs": "Francouzština"
       },
       {
         "id": "languages-6",
         "de": "Spanisch",
-        "sk": "Španielčina"
+        "sk": "Španielčina",
+        "cs": "Španělština"
       },
       {
         "id": "languages-7",
         "de": "Italienisch",
-        "sk": "Taliančina"
+        "sk": "Taliančina",
+        "cs": "Italština"
       },
       {
         "id": "languages-8",
         "de": "Sprachtandem",
-        "sk": "Jazykový tandem"
+        "sk": "Jazykový tandem",
+        "cs": "Jazykový tandem"
       }
-    ]
+    ],
+    "cs": "Jazyky"
   },
   {
     "id": "volunteer",
@@ -907,29 +1083,35 @@
       {
         "id": "volunteer-1",
         "de": "Charity",
-        "sk": "Charita"
+        "sk": "Charita",
+        "cs": "Charita"
       },
       {
         "id": "volunteer-2",
         "de": "Naturschutz",
-        "sk": "Ochrana prírody"
+        "sk": "Ochrana prírody",
+        "cs": "Ochrana přírody"
       },
       {
         "id": "volunteer-3",
         "de": "Tierschutz",
-        "sk": "Ochrana zvierat"
+        "sk": "Ochrana zvierat",
+        "cs": "Ochrana zvířat"
       },
       {
         "id": "volunteer-4",
         "de": "Soziale Projekte",
-        "sk": "Sociálne projekty"
+        "sk": "Sociálne projekty",
+        "cs": "Sociální projekty"
       },
       {
         "id": "volunteer-5",
         "de": "Gemeinschaftsprojekte",
-        "sk": "Komunitné projekty"
+        "sk": "Komunitné projekty",
+        "cs": "Komunitní projekty"
       }
-    ]
+    ],
+    "cs": "Dobrovolnictví"
   },
   {
     "id": "tech",
@@ -938,39 +1120,47 @@
       {
         "id": "tech-1",
         "de": "Programmieren",
-        "sk": "Programovanie"
+        "sk": "Programovanie",
+        "cs": "Programování"
       },
       {
         "id": "tech-2",
         "de": "KI",
-        "sk": "Umelá inteligencia"
+        "sk": "Umelá inteligencia",
+        "cs": "Umělá inteligence"
       },
       {
         "id": "tech-3",
         "de": "Kryptowährungen",
-        "sk": "Kryptomeny"
+        "sk": "Kryptomeny",
+        "cs": "Kryptoměny"
       },
       {
         "id": "tech-4",
         "de": "Robotik",
-        "sk": "Robotika"
+        "sk": "Robotika",
+        "cs": "Robotika"
       },
       {
         "id": "tech-5",
         "de": "Elektronik",
-        "sk": "Elektronika"
+        "sk": "Elektronika",
+        "cs": "Elektronika"
       },
       {
         "id": "tech-6",
         "de": "3D-Druck",
-        "sk": "3D tlač"
+        "sk": "3D tlač",
+        "cs": "3D tisk"
       },
       {
         "id": "tech-7",
         "de": "Computer",
-        "sk": "Počítače"
+        "sk": "Počítače",
+        "cs": "Počítače"
       }
-    ]
+    ],
+    "cs": "Technologie"
   },
   {
     "id": "other",
@@ -979,29 +1169,35 @@
       {
         "id": "other-1",
         "de": "Motoren",
-        "sk": "Motory"
+        "sk": "Motory",
+        "cs": "Motory"
       },
       {
         "id": "other-2",
         "de": "Sammeln",
-        "sk": "Zberateľstvo"
+        "sk": "Zberateľstvo",
+        "cs": "Sběratelství"
       },
       {
         "id": "other-3",
         "de": "Mode",
-        "sk": "Móda"
+        "sk": "Móda",
+        "cs": "Móda"
       },
       {
         "id": "other-4",
         "de": "Familienaktivitäten",
-        "sk": "Rodinné aktivity"
+        "sk": "Rodinné aktivity",
+        "cs": "Rodinné aktivity"
       },
       {
         "id": "other-5",
         "de": "Sonstiges",
-        "sk": "Ostatné"
+        "sk": "Ostatné",
+        "cs": "Ostatní"
       }
-    ]
+    ],
+    "cs": "Ostatní"
   },
   {
     "id": "archery",
@@ -1010,38 +1206,46 @@
       {
         "id": "darts-7",
         "de": "Bogenschießen",
-        "sk": "Lukostreľba"
+        "sk": "Lukostreľba",
+        "cs": "Lukostřelba"
       },
       {
         "id": "archery-1",
         "de": "Recurvebogen",
-        "sk": "Reflexný luk"
+        "sk": "Reflexný luk",
+        "cs": "Reflexní luk"
       },
       {
         "id": "archery-2",
         "de": "Compoundbogen",
-        "sk": "Kladkový luk"
+        "sk": "Kladkový luk",
+        "cs": "Kladkový luk"
       },
       {
         "id": "archery-3",
         "de": "Traditionelles Bogenschießen",
-        "sk": "Tradičná lukostreľba"
+        "sk": "Tradičná lukostreľba",
+        "cs": "Tradiční lukostřelba"
       },
       {
         "id": "archery-4",
         "de": "3D-Bogenschießen",
-        "sk": "3D lukostreľba"
+        "sk": "3D lukostreľba",
+        "cs": "3D lukostřelba"
       },
       {
         "id": "archery-5",
         "de": "Hallenbogenschießen",
-        "sk": "Halová lukostreľba"
+        "sk": "Halová lukostreľba",
+        "cs": "Halová lukostřelba"
       },
       {
         "id": "archery-6",
         "de": "Feldbogenschießen",
-        "sk": "Terénna lukostreľba"
+        "sk": "Terénna lukostreľba",
+        "cs": "Terénní lukostřelba"
       }
-    ]
+    ],
+    "cs": "Lukostřelba"
   }
 ]
