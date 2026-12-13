@@ -1,12 +1,25 @@
 name: ZAZIMO checks
 on:
   push:
+    paths:
+      - 'index.html'
+      - 'tests/check-html.mjs'
+      - '.github/workflows/check.yml'
   pull_request:
+    paths:
+      - 'index.html'
+      - 'tests/check-html.mjs'
+      - '.github/workflows/check.yml'
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: zazimo-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   static:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
