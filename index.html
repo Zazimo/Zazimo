@@ -298,25 +298,35 @@ languageSelect.onchange=()=>{currentLanguage=languageSelect.value;try{localStora
 
 // Personalized member recommendations: opt-out is stored per account on this device.
 const recToggle=document.getElementById("recommendationsEnabled"),recRoot=document.getElementById("recommendationsResults"),recStatus=document.getElementById("recommendationsStatus");
+const recommendationMessages={
+ "Empfehlungseinstellung nicht verfügbar.":["Recommendation settings unavailable.","Nastavenia odporúčaní nie sú dostupné.","Nastavení doporučení není dostupné."],
+ "Empfehlungen deaktiviert.":["Recommendations disabled.","Odporúčania vypnuté.","Doporučení vypnuta."],
+ "Bitte anmelden, um Empfehlungen zu sehen.":["Sign in to see recommendations.","Prihlás sa pre zobrazenie odporúčaní.","Přihlas se pro zobrazení doporučení."],
+ "Empfehlungen werden geladen…":["Loading recommendations…","Načítavam odporúčania…","Načítání doporučení…"],
+ "Noch keine Empfehlungen verfügbar.":["No recommendations yet.","Zatiaľ žiadne odporúčania.","Zatím žádná doporučení."],
+ "Empfehlungen derzeit nicht verfügbar.":["Recommendations currently unavailable.","Odporúčania momentálne nie sú dostupné.","Doporučení momentálně nejsou dostupná."],
+ "Einstellung wird gespeichert…":["Saving preference…","Ukladám nastavenie…","Ukládání nastavení…"],
+ "Speichern fehlgeschlagen. Bitte erneut versuchen.":["Could not save. Please try again.","Uloženie zlyhalo. Skús znova.","Uložení selhalo. Zkus to znovu."]
+};function recText(key){if(currentLanguage==="de")return key;const values=recommendationMessages[key];return values?.[currentLanguage==="sk"?1:currentLanguage==="cs"?2:0]||key;}
 let recRequest=0;
 async function refreshMemberRecommendations(){
  const request=++recRequest,uid=session?.user?.id;
  recRoot.replaceChildren();recStatus.textContent="";
  const key="zazimo.recommendations."+(uid||"guest");
  let enabled=true;try{enabled=localStorage.getItem(key)!=="false";}catch{}
- if(uid){recToggle.disabled=true;recRoot.hidden=true;try{const prefs=await api("/rest/v1/recommendation_preferences?select=enabled&user_id=eq."+encodeURIComponent(uid));if(request!==recRequest||session?.user?.id!==uid)return;if(typeof prefs?.[0]?.enabled==="boolean"){enabled=prefs[0].enabled;try{localStorage.setItem(key,String(enabled));}catch{}}}catch{if(request!==recRequest||session?.user?.id!==uid)return;recStatus.textContent="Empfehlungseinstellung nicht verfügbar.";recToggle.checked=false;recToggle.disabled=false;return;}}
+ if(uid){recToggle.disabled=true;recRoot.hidden=true;try{const prefs=await api("/rest/v1/recommendation_preferences?select=enabled&user_id=eq."+encodeURIComponent(uid));if(request!==recRequest||session?.user?.id!==uid)return;if(typeof prefs?.[0]?.enabled==="boolean"){enabled=prefs[0].enabled;try{localStorage.setItem(key,String(enabled));}catch{}}}catch{if(request!==recRequest||session?.user?.id!==uid)return;recStatus.textContent=recText("Empfehlungseinstellung nicht verfügbar.");recToggle.checked=false;recToggle.disabled=false;return;}}
  recToggle.checked=enabled;
  recToggle.disabled=!uid;
  recRoot.hidden=!uid||!enabled;
- if(!uid||!enabled){recStatus.textContent=uid?"Empfehlungen deaktiviert.":"Bitte anmelden, um Empfehlungen zu sehen.";return;}
- recStatus.textContent="Empfehlungen werden geladen…";
+ if(!uid||!enabled){recStatus.textContent=uid?recText("Empfehlungen deaktiviert."):recText("Bitte anmelden, um Empfehlungen zu sehen.");return;}
+ recStatus.textContent=recText("Empfehlungen werden geladen…");
  try{
   const data=await api("/rest/v1/rpc/recommend_members",{method:"POST",body:JSON.stringify({})});
   if(request!==recRequest||session?.user?.id!==uid||!recToggle.checked||recRoot.hidden)return;
   const rows=Array.isArray(data)?data:[];
   const seenRecommended=new Set();
   const visibleRows=rows.filter(member=>{const id=member?.user_id||member?.id;if(typeof id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)||id===uid||blockedIds.includes(id)||seenRecommended.has(id))return false;seenRecommended.add(id);return true;}).slice(0,20);
-  recStatus.textContent=visibleRows.length?visibleRows.length+(visibleRows.length===1?" Mitglied empfohlen":" Mitglieder empfohlen"):"Noch keine Empfehlungen verfügbar.";
+  recStatus.textContent=visibleRows.length?visibleRows.length+(visibleRows.length===1?" Mitglied empfohlen":" Mitglieder empfohlen"):recText("Noch keine Empfehlungen verfügbar.");
   const fragment=document.createDocumentFragment();
   for(const member of visibleRows){
    const id=member.user_id||member.id;
@@ -329,9 +339,9 @@ async function refreshMemberRecommendations(){
    const button=document.createElement("button");button.type="button";button.textContent="Profil ansehen";button.onclick=async()=>{const viewer=session?.user?.id,version=recRequest;if(!viewer||!recToggle.checked||recRoot.hidden)return;button.disabled=true;try{const profiles=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq."+encodeURIComponent(id)+"&limit=1");if(session?.user?.id!==viewer||version!==recRequest||!recToggle.checked||recRoot.hidden)return;const profile=profiles?.[0];if(profile&&profile.id===id&&!blockedIds.includes(profile.id))openMemberProfile(profile);else recStatus.textContent="Profil nicht verfügbar.";}catch{if(session?.user?.id===viewer&&version===recRequest&&recToggle.checked&&!recRoot.hidden)recStatus.textContent="Profil konnte nicht geöffnet werden.";}finally{button.disabled=false;}};card.append(button);fragment.append(card);
   }
   if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recRoot.replaceChildren(fragment);
- }catch(e){if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recStatus.textContent="Empfehlungen derzeit nicht verfügbar.";}
+ }catch(e){if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recStatus.textContent=recText("Empfehlungen derzeit nicht verfügbar.");}
 }
-recToggle.addEventListener("change",async()=>{const uid=session?.user?.id;if(!uid)return;const enabled=recToggle.checked,request=++recRequest;recToggle.disabled=true;recRoot.replaceChildren();recRoot.hidden=true;recStatus.textContent="Einstellung wird gespeichert…";try{await api("/rest/v1/recommendation_preferences",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:uid,enabled})});if(session?.user?.id!==uid||request!==recRequest)return;try{localStorage.setItem("zazimo.recommendations."+uid,String(enabled));}catch{}await refreshMemberRecommendations();}catch{if(session?.user?.id!==uid||request!==recRequest)return;recToggle.checked=!enabled;recToggle.disabled=false;recStatus.textContent="Speichern fehlgeschlagen. Bitte erneut versuchen.";}});
+recToggle.addEventListener("change",async()=>{const uid=session?.user?.id;if(!uid)return;const enabled=recToggle.checked,request=++recRequest;recToggle.disabled=true;recRoot.replaceChildren();recRoot.hidden=true;recStatus.textContent=recText("Einstellung wird gespeichert…");try{await api("/rest/v1/recommendation_preferences",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:uid,enabled})});if(session?.user?.id!==uid||request!==recRequest)return;try{localStorage.setItem("zazimo.recommendations."+uid,String(enabled));}catch{}await refreshMemberRecommendations();}catch{if(session?.user?.id!==uid||request!==recRequest)return;recToggle.checked=!enabled;recToggle.disabled=false;recStatus.textContent=recText("Speichern fehlgeschlagen. Bitte erneut versuchen.");}});
 window.addEventListener("storage",event=>{const uid=session?.user?.id;if(!uid||event.key!=="zazimo.recommendations."+uid)return;refreshMemberRecommendations();});
 document.getElementById("logout")?.addEventListener("click",()=>{++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recToggle.disabled=true;recStatus.textContent="";});
 
