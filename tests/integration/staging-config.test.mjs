@@ -52,3 +52,18 @@ test('rejects malformed project references',()=>{
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_PROJECT_REF:bad}),/Dedicated staging/,bad);
  }
 });
+
+test('requires exact opt-in value, not truthy alternatives',()=>{
+ for(const flag of ['TRUE','1','yes','true ',' true',undefined]){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_ALLOW_STAGING_TESTS:flag}),/not enabled/);
+ }
+});
+test('rejects staging URL redirects disguised as hostnames',()=>{
+ for(const url of [
+  'https://'+ref+'.supabase.co.attacker.example/',
+  'https://'+ref+'.supabase.co@attacker.example/',
+  'https://attacker.example/'+ref+'.supabase.co/'
+ ]){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
+ }
+});
