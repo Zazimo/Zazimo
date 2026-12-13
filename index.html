@@ -52,6 +52,11 @@ button:disabled{cursor:not-allowed;opacity:.65}
 /* Prevent accidental horizontal scrolling on mobile and preserve visible focus. */
 body{overflow-x:clip}
 input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #35bfa9;outline-offset:2px}
+/* Better readability for system text scaling and long translated labels. */
+button,select,input,textarea{font:inherit}
+button{white-space:normal;overflow-wrap:anywhere}
+.section-heading,.toolbar,.detail-meta{min-width:0}
+
 @media(max-width:650px){.feature-strip,.activity-grid{min-width:0}.card img{max-width:100%;height:auto}}
 
 @media(forced-colors:active){button{border:1px solid ButtonText}button:disabled{border-color:GrayText}.detail-dialog{border:1px solid CanvasText}}
