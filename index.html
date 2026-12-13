@@ -155,7 +155,7 @@ let occupancyRefreshInFlight=false;
 async function refreshActivityOccupancy(){
  if(occupancyRefreshInFlight||document.hidden||!navigator.onLine||!session?.user?.id)return;
  occupancyRefreshInFlight=true;
- try{await refreshRemote();}finally{occupancyRefreshInFlight=false;}
+ try{const viewer=session.user.id;const [capacities,attendance]=await Promise.all([api("/rest/v1/events?select=id,capacity&limit=100"),api("/rest/v1/event_participants?select=event_id,user_id&limit=1000")]);if(session?.user?.id!==viewer)return;const capacityById=new Map(capacities.map(e=>[String(e.id),e.capacity]));remoteActivities=remoteActivities.map(e=>capacityById.has(String(e.id))?{...e,capacity:capacityById.get(String(e.id))}:e);participants=attendance;render();}catch(error){console.warn("Occupancy refresh failed",error);}finally{occupancyRefreshInFlight=false;}
 }
 setInterval(refreshActivityOccupancy,45000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshActivityOccupancy();});
