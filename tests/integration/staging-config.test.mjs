@@ -108,3 +108,9 @@ test('rejects production project even with alternate casing or URL formatting',(
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url,ZAZIMO_STAGING_PROJECT_REF:production}),/Dedicated staging/);
  }
 });
+
+test('rejects IPv4, localhost and unrelated Supabase domains',()=>{
+ for(const url of ['https://127.0.0.1/','http://localhost:54321/','https://supabase.co/','https://'+ref+'.supabase.in/']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
+ }
+});
