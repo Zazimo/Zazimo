@@ -265,21 +265,24 @@ const next=[activity,...savedActivities];
 const status=document.getElementById("saveStatus");
 activity.name=activity.name.trim();activity.place=activity.place.trim();activity.description=activity.description.trim();
 if(!activity.name||!activity.place||!activity.description||!Number.isFinite(new Date(activity.date).getTime())||!Number.isInteger(activity.capacity)||activity.capacity<1){status.textContent="Bitte Titel, Ort, Beschreibung, einen gültigen Termin und eine positive Teilnehmerzahl eingeben.";status.hidden=false;return;}
+const saveUser=session?.user?.id;const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(id=>document.getElementById(id).value));const savedSnapshot=snapshot();const sameEditor=()=>session?.user?.id===saveUser&&snapshot()===savedSnapshot;
 activitySavePending=true;
 const submitButton=e.target.querySelector('button[type="submit"],input[type="submit"]');if(submitButton)submitButton.disabled=true;
 try {
   if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity};if(!editId){payload.organizer_id=session.user.id;const groupId=document.getElementById("eventGroupId").value;if(groupId)payload.group_id=groupId;}await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify(payload)});await refreshRemote();}
   else {if(document.getElementById("eventGroupId").value)throw Error("Bitte erneut anmelden.");window.localStorage.setItem(storageKey,JSON.stringify(next));}
 } catch (error) {
+  if(!sameEditor())return;
   status.textContent="Speichern nicht möglich: "+error.message;
   status.hidden=false;
   return;
 } finally {activitySavePending=false;if(submitButton)submitButton.disabled=false;}
-if(!session?.user)savedActivities=next;
+if(!saveUser)savedActivities=next;
+if(!sameEditor())return;
 status.hidden=true;
 if(!document.getElementById("editEventId").value&&!document.getElementById("eventGroupId").value)clearActivityDraft();
 render();
-e.target.reset();updateActivityPreview();document.getElementById("editEventId").value="";
+e.target.reset();updateActivityPreview();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
 document.getElementById("form").classList.add("hidden");
 window.scrollTo({top:0,behavior:"smooth"});
 });
