@@ -1,0 +1,838 @@
+[
+  {
+    "id": "hiking",
+    "sk": "Turistika a hory",
+    "subcategories": [
+      {
+        "id": "hiking-1",
+        "de": "Wandern"
+      },
+      {
+        "id": "hiking-2",
+        "de": "Bergwandern"
+      },
+      {
+        "id": "hiking-3",
+        "de": "Klettersteig"
+      },
+      {
+        "id": "hiking-4",
+        "de": "Bergsteigen"
+      },
+      {
+        "id": "hiking-5",
+        "de": "Fernwandern"
+      },
+      {
+        "id": "hiking-6",
+        "de": "Winterwandern"
+      },
+      {
+        "id": "hiking-7",
+        "de": "Trekking"
+      },
+      {
+        "id": "hiking-8",
+        "de": "Nordic Walking"
+      },
+      {
+        "id": "hiking-9",
+        "de": "Spaziergänge"
+      },
+      {
+        "id": "hiking-10",
+        "de": "Bouldern"
+      }
+    ]
+  },
+  {
+    "id": "sport",
+    "sk": "Šport a fitness",
+    "subcategories": [
+      {
+        "id": "sport-1",
+        "de": "Laufen"
+      },
+      {
+        "id": "sport-2",
+        "de": "Fitness"
+      },
+      {
+        "id": "sport-3",
+        "de": "Fußball"
+      },
+      {
+        "id": "sport-4",
+        "de": "Tennis"
+      },
+      {
+        "id": "sport-5",
+        "de": "Badminton"
+      },
+      {
+        "id": "sport-6",
+        "de": "Volleyball"
+      },
+      {
+        "id": "sport-7",
+        "de": "Basketball"
+      },
+      {
+        "id": "sport-8",
+        "de": "Tischtennis"
+      },
+      {
+        "id": "sport-9",
+        "de": "Yoga"
+      },
+      {
+        "id": "sport-10",
+        "de": "Pilates"
+      },
+      {
+        "id": "sport-11",
+        "de": "Squash"
+      },
+      {
+        "id": "sport-12",
+        "de": "Padel"
+      },
+      {
+        "id": "sport-13",
+        "de": "Kampfsport"
+      }
+    ]
+  },
+  {
+    "id": "cycling",
+    "sk": "Cyklistika",
+    "subcategories": [
+      {
+        "id": "cycling-1",
+        "de": "Mountainbike"
+      },
+      {
+        "id": "cycling-2",
+        "de": "Rennrad"
+      },
+      {
+        "id": "cycling-3",
+        "de": "Gravel"
+      },
+      {
+        "id": "cycling-4",
+        "de": "E-Bike"
+      },
+      {
+        "id": "cycling-5",
+        "de": "Radwandern"
+      },
+      {
+        "id": "cycling-6",
+        "de": "Downhill"
+      },
+      {
+        "id": "cycling-7",
+        "de": "BMX"
+      }
+    ]
+  },
+  {
+    "id": "winter",
+    "sk": "Zimné športy",
+    "subcategories": [
+      {
+        "id": "winter-1",
+        "de": "Skifahren"
+      },
+      {
+        "id": "winter-2",
+        "de": "Snowboard"
+      },
+      {
+        "id": "winter-3",
+        "de": "Langlauf"
+      },
+      {
+        "id": "winter-4",
+        "de": "Skitouren"
+      },
+      {
+        "id": "winter-5",
+        "de": "Rodeln"
+      },
+      {
+        "id": "winter-6",
+        "de": "Eislaufen"
+      },
+      {
+        "id": "winter-7",
+        "de": "Schneeschuhwandern"
+      }
+    ]
+  },
+  {
+    "id": "water",
+    "sk": "Vodné športy",
+    "subcategories": [
+      {
+        "id": "water-1",
+        "de": "Schwimmen"
+      },
+      {
+        "id": "water-2",
+        "de": "Kajak"
+      },
+      {
+        "id": "water-3",
+        "de": "Kanu"
+      },
+      {
+        "id": "water-4",
+        "de": "SUP"
+      },
+      {
+        "id": "water-5",
+        "de": "Tauchen"
+      },
+      {
+        "id": "water-6",
+        "de": "Surfen"
+      },
+      {
+        "id": "water-7",
+        "de": "Rafting"
+      },
+      {
+        "id": "water-8",
+        "de": "Segeln"
+      }
+    ]
+  },
+  {
+    "id": "nature",
+    "sk": "Príroda a kempovanie",
+    "subcategories": [
+      {
+        "id": "nature-1",
+        "de": "Camping"
+      },
+      {
+        "id": "nature-2",
+        "de": "Biwak"
+      },
+      {
+        "id": "nature-3",
+        "de": "Bushcraft"
+      },
+      {
+        "id": "nature-4",
+        "de": "Geocaching"
+      },
+      {
+        "id": "nature-5",
+        "de": "Naturbeobachtung"
+      },
+      {
+        "id": "nature-6",
+        "de": "Garten"
+      },
+      {
+        "id": "nature-7",
+        "de": "Pilze sammeln"
+      },
+      {
+        "id": "nature-8",
+        "de": "Angeln"
+      }
+    ]
+  },
+  {
+    "id": "travel",
+    "sk": "Cestovanie",
+    "subcategories": [
+      {
+        "id": "travel-1",
+        "de": "Städtereisen"
+      },
+      {
+        "id": "travel-2",
+        "de": "Roadtrip"
+      },
+      {
+        "id": "travel-3",
+        "de": "Backpacking"
+      },
+      {
+        "id": "travel-4",
+        "de": "Wochenendtrip"
+      },
+      {
+        "id": "travel-5",
+        "de": "Fernreisen"
+      },
+      {
+        "id": "travel-6",
+        "de": "Wohnmobil"
+      },
+      {
+        "id": "travel-7",
+        "de": "Gruppenreisen"
+      }
+    ]
+  },
+  {
+    "id": "social",
+    "sk": "Káva a stretnutia",
+    "subcategories": [
+      {
+        "id": "social-1",
+        "de": "Kaffee"
+      },
+      {
+        "id": "social-2",
+        "de": "Brunch"
+      },
+      {
+        "id": "social-3",
+        "de": "Afterwork"
+      },
+      {
+        "id": "social-4",
+        "de": "Picknick"
+      },
+      {
+        "id": "social-5",
+        "de": "Stammtisch"
+      },
+      {
+        "id": "social-6",
+        "de": "Stadtspaziergang"
+      },
+      {
+        "id": "social-7",
+        "de": "Freundschaften"
+      }
+    ]
+  },
+  {
+    "id": "food",
+    "sk": "Gastronómia",
+    "subcategories": [
+      {
+        "id": "food-1",
+        "de": "Kochen"
+      },
+      {
+        "id": "food-2",
+        "de": "Grillen"
+      },
+      {
+        "id": "food-3",
+        "de": "Restaurants"
+      },
+      {
+        "id": "food-4",
+        "de": "Backen"
+      },
+      {
+        "id": "food-5",
+        "de": "Streetfood"
+      },
+      {
+        "id": "food-6",
+        "de": "Vegetarisch"
+      },
+      {
+        "id": "food-7",
+        "de": "Verkostung"
+      }
+    ]
+  },
+  {
+    "id": "music",
+    "sk": "Hudba a koncerty",
+    "subcategories": [
+      {
+        "id": "music-1",
+        "de": "Rock"
+      },
+      {
+        "id": "music-2",
+        "de": "Metal"
+      },
+      {
+        "id": "music-3",
+        "de": "Pop"
+      },
+      {
+        "id": "music-4",
+        "de": "Jazz"
+      },
+      {
+        "id": "music-5",
+        "de": "Klassik"
+      },
+      {
+        "id": "music-6",
+        "de": "Elektronische Musik"
+      },
+      {
+        "id": "music-7",
+        "de": "Festivals"
+      },
+      {
+        "id": "music-8",
+        "de": "Gesang"
+      },
+      {
+        "id": "music-9",
+        "de": "Instrumente"
+      }
+    ]
+  },
+  {
+    "id": "nightlife",
+    "sk": "Párty a nočný život",
+    "subcategories": [
+      {
+        "id": "nightlife-1",
+        "de": "Disco"
+      },
+      {
+        "id": "nightlife-2",
+        "de": "Clubs"
+      },
+      {
+        "id": "nightlife-3",
+        "de": "Tanzabend"
+      },
+      {
+        "id": "nightlife-4",
+        "de": "Karaoke"
+      },
+      {
+        "id": "nightlife-5",
+        "de": "Mottoparty"
+      },
+      {
+        "id": "nightlife-6",
+        "de": "Quiz"
+      }
+    ]
+  },
+  {
+    "id": "culture",
+    "sk": "Kultúra a divadlo",
+    "subcategories": [
+      {
+        "id": "culture-1",
+        "de": "Theater"
+      },
+      {
+        "id": "culture-2",
+        "de": "Museen"
+      },
+      {
+        "id": "culture-3",
+        "de": "Ausstellungen"
+      },
+      {
+        "id": "culture-4",
+        "de": "Oper"
+      },
+      {
+        "id": "culture-5",
+        "de": "Geschichte"
+      },
+      {
+        "id": "culture-6",
+        "de": "Architektur"
+      },
+      {
+        "id": "culture-7",
+        "de": "Literatur"
+      }
+    ]
+  },
+  {
+    "id": "film",
+    "sk": "Kino a filmy",
+    "subcategories": [
+      {
+        "id": "film-1",
+        "de": "Kino"
+      },
+      {
+        "id": "film-2",
+        "de": "Serien"
+      },
+      {
+        "id": "film-3",
+        "de": "Dokumentationen"
+      },
+      {
+        "id": "film-4",
+        "de": "Filmfestivals"
+      },
+      {
+        "id": "film-5",
+        "de": "Filmabende"
+      }
+    ]
+  },
+  {
+    "id": "games",
+    "sk": "Hry a gaming",
+    "subcategories": [
+      {
+        "id": "games-1",
+        "de": "Brettspiele"
+      },
+      {
+        "id": "games-2",
+        "de": "Kartenspiele"
+      },
+      {
+        "id": "games-3",
+        "de": "Schach"
+      },
+      {
+        "id": "games-4",
+        "de": "Videospiele"
+      },
+      {
+        "id": "games-5",
+        "de": "E-Sport"
+      },
+      {
+        "id": "games-6",
+        "de": "Escape Room"
+      },
+      {
+        "id": "games-7",
+        "de": "Puzzle"
+      }
+    ]
+  },
+  {
+    "id": "darts",
+    "sk": "Šípky a biliard",
+    "subcategories": [
+      {
+        "id": "darts-1",
+        "de": "Steeldarts"
+      },
+      {
+        "id": "darts-2",
+        "de": "Softdarts"
+      },
+      {
+        "id": "darts-3",
+        "de": "Billard"
+      },
+      {
+        "id": "darts-4",
+        "de": "Snooker"
+      },
+      {
+        "id": "darts-5",
+        "de": "Bowling"
+      },
+      {
+        "id": "darts-6",
+        "de": "Tischfußball"
+      },
+      {
+        "id": "darts-7",
+        "de": "Bogenschießen"
+      },
+      {
+        "id": "darts-8",
+        "de": "Minigolf"
+      }
+    ]
+  },
+  {
+    "id": "photo",
+    "sk": "Fotografovanie",
+    "subcategories": [
+      {
+        "id": "photo-1",
+        "de": "Naturfotografie"
+      },
+      {
+        "id": "photo-2",
+        "de": "Porträts"
+      },
+      {
+        "id": "photo-3",
+        "de": "Streetfotografie"
+      },
+      {
+        "id": "photo-4",
+        "de": "Astrofotografie"
+      },
+      {
+        "id": "photo-5",
+        "de": "Makrofotografie"
+      },
+      {
+        "id": "photo-6",
+        "de": "Video"
+      },
+      {
+        "id": "photo-7",
+        "de": "Fototouren"
+      }
+    ]
+  },
+  {
+    "id": "creative",
+    "sk": "Umenie a kreativita",
+    "subcategories": [
+      {
+        "id": "creative-1",
+        "de": "Malen"
+      },
+      {
+        "id": "creative-2",
+        "de": "Zeichnen"
+      },
+      {
+        "id": "creative-3",
+        "de": "Keramik"
+      },
+      {
+        "id": "creative-4",
+        "de": "Handarbeit"
+      },
+      {
+        "id": "creative-5",
+        "de": "DIY"
+      },
+      {
+        "id": "creative-6",
+        "de": "Design"
+      },
+      {
+        "id": "creative-7",
+        "de": "Schreiben"
+      }
+    ]
+  },
+  {
+    "id": "animals",
+    "sk": "Zvieratá",
+    "subcategories": [
+      {
+        "id": "animals-1",
+        "de": "Hunde"
+      },
+      {
+        "id": "animals-2",
+        "de": "Katzen"
+      },
+      {
+        "id": "animals-3",
+        "de": "Reiten"
+      },
+      {
+        "id": "animals-4",
+        "de": "Hundespaziergänge"
+      },
+      {
+        "id": "animals-5",
+        "de": "Hundetraining"
+      },
+      {
+        "id": "animals-6",
+        "de": "Tierhaltung"
+      }
+    ]
+  },
+  {
+    "id": "wellness",
+    "sk": "Wellness a relax",
+    "subcategories": [
+      {
+        "id": "wellness-1",
+        "de": "Sauna"
+      },
+      {
+        "id": "wellness-2",
+        "de": "Therme"
+      },
+      {
+        "id": "wellness-3",
+        "de": "Meditation"
+      },
+      {
+        "id": "wellness-4",
+        "de": "Achtsamkeit"
+      },
+      {
+        "id": "wellness-5",
+        "de": "Entspannung"
+      },
+      {
+        "id": "wellness-6",
+        "de": "Wellnessreisen"
+      }
+    ]
+  },
+  {
+    "id": "education",
+    "sk": "Vzdelávanie",
+    "subcategories": [
+      {
+        "id": "education-1",
+        "de": "Kurse"
+      },
+      {
+        "id": "education-2",
+        "de": "Workshops"
+      },
+      {
+        "id": "education-3",
+        "de": "Wissenschaft"
+      },
+      {
+        "id": "education-4",
+        "de": "Psychologie"
+      },
+      {
+        "id": "education-5",
+        "de": "Persönlichkeitsentwicklung"
+      },
+      {
+        "id": "education-6",
+        "de": "Vorträge"
+      }
+    ]
+  },
+  {
+    "id": "languages",
+    "sk": "Jazyky",
+    "subcategories": [
+      {
+        "id": "languages-1",
+        "de": "Englisch"
+      },
+      {
+        "id": "languages-2",
+        "de": "Deutsch"
+      },
+      {
+        "id": "languages-3",
+        "de": "Slowakisch"
+      },
+      {
+        "id": "languages-4",
+        "de": "Tschechisch"
+      },
+      {
+        "id": "languages-5",
+        "de": "Französisch"
+      },
+      {
+        "id": "languages-6",
+        "de": "Spanisch"
+      },
+      {
+        "id": "languages-7",
+        "de": "Italienisch"
+      },
+      {
+        "id": "languages-8",
+        "de": "Sprachtandem"
+      }
+    ]
+  },
+  {
+    "id": "volunteer",
+    "sk": "Dobrovoľníctvo",
+    "subcategories": [
+      {
+        "id": "volunteer-1",
+        "de": "Charity"
+      },
+      {
+        "id": "volunteer-2",
+        "de": "Naturschutz"
+      },
+      {
+        "id": "volunteer-3",
+        "de": "Tierschutz"
+      },
+      {
+        "id": "volunteer-4",
+        "de": "Soziale Projekte"
+      },
+      {
+        "id": "volunteer-5",
+        "de": "Gemeinschaftsprojekte"
+      }
+    ]
+  },
+  {
+    "id": "tech",
+    "sk": "Technológie",
+    "subcategories": [
+      {
+        "id": "tech-1",
+        "de": "Programmieren"
+      },
+      {
+        "id": "tech-2",
+        "de": "KI"
+      },
+      {
+        "id": "tech-3",
+        "de": "Kryptowährungen"
+      },
+      {
+        "id": "tech-4",
+        "de": "Robotik"
+      },
+      {
+        "id": "tech-5",
+        "de": "Elektronik"
+      },
+      {
+        "id": "tech-6",
+        "de": "3D-Druck"
+      },
+      {
+        "id": "tech-7",
+        "de": "Computer"
+      }
+    ]
+  },
+  {
+    "id": "other",
+    "sk": "Ostatné",
+    "subcategories": [
+      {
+        "id": "other-1",
+        "de": "Motoren"
+      },
+      {
+        "id": "other-2",
+        "de": "Sammeln"
+      },
+      {
+        "id": "other-3",
+        "de": "Mode"
+      },
+      {
+        "id": "other-4",
+        "de": "Familienaktivitäten"
+      },
+      {
+        "id": "other-5",
+        "de": "Sonstiges"
+      }
+    ]
+  }
+]
