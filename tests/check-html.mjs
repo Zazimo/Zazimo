@@ -109,3 +109,17 @@ await checkSender();
 assert.ok(html.includes('if(!current())return;stop.disabled=true;'),'Recovered-share action must reject stale account or list');
 assert.ok(html.includes('if(!await endLiveShare())throw Error("Stop not confirmed");'),'Recovery must share the active sender stop path');
 console.log('Live GPS sender revocation checks passed');
+
+const recoveryDictionary=html.match(/const liveRecoveryMessages=(\{[^\n]*?\});function liveRecoveryText/)?.[1];
+assert.ok(recoveryDictionary,'GPS recovery translations missing');
+const recoveryTranslations=JSON.parse(recoveryDictionary);
+const recoveryLanguages=JSON.parse(html.match(/const supportedLanguages=(\[[^\n]*?\]);/)?.[1]);
+assert.deepEqual(Object.keys(recoveryTranslations).sort(),recoveryLanguages.sort());
+for(const [lang,strings] of Object.entries(recoveryTranslations)){
+ assert.equal(strings.length,8,lang);
+ assert.ok(strings.every(s=>typeof s==='string'&&s.trim()),lang);
+}
+assert.ok(html.includes('if(!Array.isArray(rows))throw Error("Invalid recovery response");'));
+assert.ok(html.includes('label.textContent=labelText+" · "+liveStopText(2)'));
+assert.ok(html.includes('document.getElementById("liveLocationRecover").textContent=liveRecoveryText(0)'));
+console.log('GPS recovery localization checks passed');
