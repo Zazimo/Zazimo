@@ -49,6 +49,11 @@ html[data-theme="dark"] .logo,html[data-theme="dark"] .feature strong{color:#68d
 @media(forced-colors:active){.favorite[aria-pressed="true"]{outline:2px solid Highlight}.pill{border:1px solid CanvasText}}
 /* Make controls clearly distinguishable for keyboard and high-contrast users. */
 button:disabled{cursor:not-allowed;opacity:.65}
+/* Prevent accidental horizontal scrolling on mobile and preserve visible focus. */
+body{overflow-x:clip}
+input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #35bfa9;outline-offset:2px}
+@media(max-width:650px){.feature-strip,.activity-grid{min-width:0}.card img{max-width:100%;height:auto}}
+
 @media(forced-colors:active){button{border:1px solid ButtonText}button:disabled{border-color:GrayText}.detail-dialog{border:1px solid CanvasText}}
 
 
