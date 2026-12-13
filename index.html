@@ -332,6 +332,7 @@ async function refreshMemberRecommendations(){
 recToggle.addEventListener("change",()=>{const enabled=recToggle.checked;try{localStorage.setItem("zazimo.recommendations."+(session?.user?.id||"guest"),String(enabled));}catch{}if(!enabled){++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recStatus.textContent="Empfehlungen deaktiviert.";}else refreshMemberRecommendations();});
 document.getElementById("logout")?.addEventListener("click",()=>{++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recToggle.disabled=true;recStatus.textContent="";});
 
+let reconnectRefreshPending=false;window.addEventListener("online",async()=>{if(reconnectRefreshPending)return;reconnectRefreshPending=true;try{await refreshRemote();if(session?.user){await refreshUnreadBadge();if(!document.getElementById("messagesPanel").classList.contains("hidden")){await loadConversationOverview();await loadMessages();}}}finally{reconnectRefreshPending=false;}});
 restoreSession().then(refreshRemote).then(refreshMemberRecommendations).then(refreshSocialFeed).then(translateStatic);
 render();
 </script>
