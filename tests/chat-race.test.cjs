@@ -14,7 +14,7 @@ assert.match(source, /document\.getElementById\("messagesPanel"\)\.classList\.co
 
 // Important: switching A -> B -> A without a new load request can evade
 // recipient-only checks; UI handlers should invalidate the generation on switch.
-const deferred = () { let resolve; const promise = new Promise(r => resolve = r); return {promise, resolve}; };
+const deferred = () => { let resolve; const promise = new Promise(r => resolve = r); return {promise, resolve}; };
 async function simulate() {
   let generation = 0, viewer = 'alice', token = 'token-1', recipient = 'bob', visible = true, rendered = '';
   const load = async request => {
