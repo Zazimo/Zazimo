@@ -23,8 +23,13 @@
       catch (error) { if (error && error.name === "AbortError") return { method: "cancelled", url }; }
     }
     if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
-      await nav.clipboard.writeText(url);
-      return { method: "clipboard", url };
+      try {
+        await nav.clipboard.writeText(url);
+        return { method: "clipboard", url };
+      } catch (_) {
+        // Clipboard access may be blocked on insecure origins or by permissions.
+        // Return the URL so the interface can offer manual copying instead.
+      }
     }
     return { method: "manual", url };
   }
