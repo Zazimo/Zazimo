@@ -4,7 +4,7 @@ self.addEventListener("push",event=>{
   let payload={};
   try{payload=event.data?.json()||{};}catch{}
   const known={message:"Máš novú správu.",friend_request:"Máš novú žiadosť o priateľstvo.",event_change:"Aktivita bola zmenená."};
-  const category=typeof payload.category==="string"&&Object.hasOwn(known,payload.category)?payload.category:"";
+  const category=payload!==null&&typeof payload==="object"&&!Array.isArray(payload)&&typeof payload.category==="string"&&Object.hasOwn(known,payload.category)?payload.category:"";
   const body=known[category]||"Máš nové upozornenie. Otvor ZAZIMO.";
   await self.registration.showNotification("ZAZIMO",{body,tag:"zazimo-"+(category||"update"),data:{url:DEFAULT_URL}});
  })());
@@ -23,7 +23,7 @@ self.addEventListener("notificationclick",event=>{
 });
 
 // Cache only public application shell assets. Never cache authenticated API responses.
-const SHELL_CACHE="zazimo-shell-v2";
+const SHELL_CACHE="zazimo-shell-v3";
 const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg"];
 self.addEventListener("install",event=>{
  event.waitUntil((async()=>{const cache=await caches.open(SHELL_CACHE);await Promise.all(SHELL_ASSETS.map(async path=>{try{const request=new Request(new URL(path,self.registration.scope),{cache:"reload"});const response=await fetch(request);if(response.ok)await cache.put(request,response);}catch(error){console.warn("Offline shell asset unavailable",path,error);}}));await self.skipWaiting();})());
@@ -43,7 +43,7 @@ self.addEventListener("fetch",event=>{
  event.respondWith((async()=>{
   try{
    const response=await fetch(request);
-   if(response.ok&&response.type==="basic"&&isShellAsset){const cache=await caches.open(SHELL_CACHE);await cache.put(request,response.clone());}
+   if(response.ok&&response.type==="basic"&&isShellAsset){try{const cache=await caches.open(SHELL_CACHE);await cache.put(request,response.clone());}catch(error){console.warn("Offline cache write failed",error);}}
    return response;
   }catch(error){
    const cache=await caches.open(SHELL_CACHE);
