@@ -1,0 +1,42 @@
+// Regression checks for asynchronous private-chat responses.
+// Run: node tests/chat-race.test.cjs
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const source = fs.readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8');
+assert.match(source, /let messageLoadGeneration=0/);
+assert.match(source, /const generation=\+\+messageLoadGeneration/);
+assert.match(source, /generation!==messageLoadGeneration/);
+assert.match(source, /session\?\.user\?\.id!==viewer/);
+assert.match(source, /session\?\.access_token!==accessToken/);
+assert.match(source, /document\.getElementById\("messageRecipient"\)\.value!==other/);
+assert.match(source, /document\.getElementById\("messagesPanel"\)\.classList\.contains\("hidden"\)/);
+
+const deferred = () => { let resolve; const promise = new Promise(r => resolve = r); return {promise, resolve}; };
+async function simulate() {
+  let generation = 0, viewer = 'alice', token = 'token-1', recipient = 'bob', visible = true, rendered = '';
+  const load = async request => {
+    const current = ++generation, originalViewer = viewer, originalToken = token, originalRecipient = recipient;
+    const data = await request.promise;
+    if (current !== generation || viewer !== originalViewer || token !== originalToken || recipient !== originalRecipient || !visible) return;
+    rendered = data;
+  };
+  const old = deferred(), fresh = deferred();
+  const first = load(old);
+  recipient = 'carol';
+  const second = load(fresh);
+  fresh.resolve('carol messages'); await second;
+  old.resolve('bob messages'); await first;
+  assert.equal(rendered, 'carol messages', 'late previous contact must not overwrite current contact');
+  const pending = deferred(); const third = load(pending);
+  token = 'token-2'; pending.resolve('old session'); await third;
+  assert.equal(rendered, 'carol messages', 'old session must not render');
+  const hidden = deferred(); const fourth = load(hidden);
+  visible = false; hidden.resolve('hidden panel'); await fourth;
+  assert.equal(rendered, 'carol messages', 'hidden panel must not render');
+  const older = deferred(), newer = deferred();
+  visible = true; const fifth = load(older), sixth = load(newer);
+  newer.resolve('latest poll'); await sixth;
+  older.resolve('stale poll'); await fifth;
+  assert.equal(rendered, 'latest poll', 'slow polling result must not replace newer result');
+}
+simulate().then(() => console.log('Chat race regression checks passed')).catch(error => { console.error(error); process.exitCode = 1; });
