@@ -21,3 +21,35 @@ self.addEventListener("notificationclick",event=>{
   await self.clients.openWindow(DEFAULT_URL);
  })());
 });
+
+// Cache only public application shell assets. Never cache authenticated API responses.
+const SHELL_CACHE="zazimo-shell-v1";
+const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg"];
+self.addEventListener("install",event=>{
+ event.waitUntil(caches.open(SHELL_CACHE).then(cache=>cache.addAll(SHELL_ASSETS)).catch(error=>console.warn("Offline shell unavailable",error)));
+});
+self.addEventListener("activate",event=>{
+ event.waitUntil((async()=>{const keys=await caches.keys();await Promise.all(keys.filter(key=>key.startsWith("zazimo-shell-")&&key!==SHELL_CACHE).map(key=>caches.delete(key)));await self.clients.claim();})());
+});
+self.addEventListener("fetch",event=>{
+ const request=event.request;
+ if(request.method!=="GET"||new URL(request.url).origin!==self.location.origin)return;
+ const url=new URL(request.url);
+ const scope=new URL(self.registration.scope);
+ if(!url.pathname.startsWith(scope.pathname))return;
+ const isNavigation=request.mode==="navigate";
+ const isShellAsset=SHELL_ASSETS.some(path=>new URL(path,scope).pathname===url.pathname);
+ if(!isNavigation&&!isShellAsset)return;
+ event.respondWith((async()=>{
+  try{
+   const response=await fetch(request);
+   if(response.ok&&response.type==="basic"&&isShellAsset){const cache=await caches.open(SHELL_CACHE);await cache.put(request,response.clone());}
+   return response;
+  }catch(error){
+   const cache=await caches.open(SHELL_CACHE);
+   const cached=await cache.match(isNavigation?new URL("./index.html",scope):request,{ignoreSearch:true});
+   if(cached)return cached;
+   throw error;
+  }
+ })());
+});
