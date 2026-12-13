@@ -85,6 +85,11 @@ async function simulate() {
   viewer = null; token = null; logoutPoll.resolve('response after logout'); await logoutLoad;
   assert.equal(rendered, 'recovered after failed request', 'logout must reject pending polling response');
   viewer = 'alice'; token = 'token-3';
+  const accountOld = deferred(); const accountLoad = load(accountOld);
+  viewer = 'different-account'; token = 'different-token';
+  accountOld.resolve('other account private messages'); await accountLoad;
+  assert.equal(rendered, 'recovered after failed request', 'account switch must not leak previous account messages');
+  viewer = 'alice'; token = 'token-3';
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
