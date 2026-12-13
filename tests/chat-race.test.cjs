@@ -61,6 +61,10 @@ async function simulate() {
   sameContactNew.resolve('newer same-contact poll'); await newPoll;
   sameContactOld.resolve('older same-contact poll'); await oldPoll;
   assert.equal(rendered, 'newer same-contact poll', 'out-of-order polling for same contact must be ignored');
+  const sameTokenOld = deferred(); const staleTokenRequest = load(sameTokenOld);
+  token = 'token-3';
+  sameTokenOld.resolve('previous authentication token'); await staleTokenRequest;
+  assert.equal(rendered, 'newer same-contact poll', 'token refresh must invalidate pending response');
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
