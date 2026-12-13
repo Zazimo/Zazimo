@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'index.html'
+      - 'tests/check-html.mjs'
       - '.github/workflows/app-checks.yml'
   pull_request:
     paths:
       - 'index.html'
+      - 'tests/check-html.mjs'
       - '.github/workflows/app-checks.yml'
   workflow_dispatch:
 permissions:
@@ -20,29 +22,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Extract inline JavaScript and check HTML IDs
-        run: |
-          python3 - <<'PY'
-          from html.parser import HTMLParser
-          from pathlib import Path
-          from collections import Counter
-          class Parser(HTMLParser):
-              def __init__(self):
-                  super().__init__(convert_charrefs=False)
-                  self.ids=[]; self.scripts=[]; self.current=None
-              def handle_starttag(self,tag,attrs):
-                  a=dict(attrs)
-                  if a.get('id'): self.ids.append(a['id'])
-                  if tag=='script' and not a.get('src'): self.current=[]
-              def handle_data(self,data):
-                  if self.current is not None: self.current.append(data)
-              def handle_endtag(self,tag):
-                  if tag=='script' and self.current is not None:
-                      self.scripts.append(''.join(self.current)); self.current=None
-          p=Parser(); p.feed(Path('index.html').read_text(encoding='utf-8')); p.close()
-          duplicates=[k for k,v in Counter(p.ids).items() if v>1]
-          assert not duplicates, f'Duplicate IDs: {duplicates}'
-          assert p.scripts and p.current is None, 'Missing or unclosed inline scripts'
-          for i,s in enumerate(p.scripts): Path(f'/tmp/zazimo-script-{i}.js').write_text(s,encoding='utf-8')
-          PY
-          for script in /tmp/zazimo-script-*.js; do node --check "$script" || exit 1; done
+      - name: Check inline JavaScript and HTML element references
+        run: node tests/check-html.mjs
