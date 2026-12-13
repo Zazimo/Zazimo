@@ -124,7 +124,7 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 <input id="place" placeholder="Ort" required maxlength="100"><select id="category" required><option value="">Kategorie auswählen</option><option>Wandern</option><option>Sport</option><option>Lukostreľba</option><option>Radfahren</option><option>Laufen</option><option>Fitness</option><option>Reisen</option><option>Treffen</option><option>Spiele</option><option>Essen &amp; Trinken</option><option>Kultur</option><option>Musik</option><option>Tanzen</option><option>Sprachen</option><option>Sonstiges</option></select>
 <input id="date" type="datetime-local" required><input id="capacity" type="number" min="1" max="500" value="20" required aria-label="Maximale Teilnehmerzahl">
 <textarea id="description" placeholder="Beschreibung" required maxlength="1000"></textarea>
-<p class="small" id="storageNotice">Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.</p>
+<p class="small" id="storageNotice">Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.</p><p id="draftStatus" class="small" role="status"></p><button id="discardActivityDraft" type="button" class="favorite hidden">Entwurf verwerfen</button>
 <p id="saveStatus" role="status" hidden></p>
 <button type="submit">Aktivität speichern</button>
 </form>
@@ -182,7 +182,9 @@ let favorites=[];
 try{const value=JSON.parse(localStorage.getItem(favoriteKey)||"[]");if(Array.isArray(value))favorites=value.filter(x=>typeof x==="string");}catch{}
 function activityId(a){return [a.name,a.place,a.date,a.description].join("|");}
 function toggleFavorite(a){const id=activityId(a);const next=favorites.includes(id)?favorites.filter(x=>x!==id):[...favorites,id];try{localStorage.setItem(favoriteKey,JSON.stringify(next));favorites=next;render();}catch{alert("Merkliste konnte nicht gespeichert werden.");}}
+const activityDraftKey="zazimo.activity.draft.v1";const activityForm=document.getElementById("activityForm");const draftFields=["name","place","date","capacity","description","category"];function saveActivityDraft(){if(document.getElementById("editEventId").value)return;const data=Object.fromEntries(draftFields.map(id=>[id,document.getElementById(id).value]));try{localStorage.setItem(activityDraftKey,JSON.stringify(data));document.getElementById("draftStatus").textContent="Entwurf auf diesem Gerät gespeichert.";document.getElementById("discardActivityDraft").classList.remove("hidden");}catch{document.getElementById("draftStatus").textContent="Entwurf konnte nicht gespeichert werden.";}}function restoreActivityDraft(){if(document.getElementById("editEventId").value||document.getElementById("eventGroupId").value)return;try{const data=JSON.parse(localStorage.getItem(activityDraftKey)||"null");if(!data||typeof data!=="object")return;for(const id of draftFields){if(typeof data[id]==="string"&&id!=="capacity"&&document.getElementById(id).value==="")document.getElementById(id).value=data[id];else if(id==="capacity"&&typeof data[id]==="string"&&document.getElementById(id).value==="20")document.getElementById(id).value=data[id];}document.getElementById("draftStatus").textContent="Gespeicherten Entwurf wiederhergestellt.";document.getElementById("discardActivityDraft").classList.remove("hidden");}catch{}}function clearActivityDraft(){try{localStorage.removeItem(activityDraftKey);}catch{}document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");}activityForm.addEventListener("input",saveActivityDraft);activityForm.addEventListener("change",saveActivityDraft);document.getElementById("discardActivityDraft").addEventListener("click",()=>{clearActivityDraft();if(!document.getElementById("editEventId").value)activityForm.reset();});
 function showForm(){document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
+restoreActivityDraft();
 document.getElementById("form").classList.remove("hidden");
 document.getElementById("form").scrollIntoView({behavior:"smooth"});
 }
@@ -263,6 +265,7 @@ try {
 }
 if(!session?.user)savedActivities=next;
 status.hidden=true;
+clearActivityDraft();
 render();
 e.target.reset();document.getElementById("editEventId").value="";
 document.getElementById("form").classList.add("hidden");
