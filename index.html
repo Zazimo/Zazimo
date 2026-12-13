@@ -333,7 +333,7 @@ recToggle.addEventListener("change",()=>{const enabled=recToggle.checked;try{loc
 document.getElementById("logout")?.addEventListener("click",()=>{++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recToggle.disabled=true;recStatus.textContent="";});
 
 let reconnectRefreshPending=false;window.addEventListener("online",async()=>{if(reconnectRefreshPending)return;reconnectRefreshPending=true;const viewer=session?.user?.id;try{await refreshRemote();if(session?.user?.id!==viewer)return;if(viewer){await refreshUnreadBadge();if(session?.user?.id!==viewer)return;if(!document.getElementById("messagesPanel").classList.contains("hidden")){await loadConversationOverview();if(session?.user?.id===viewer)await loadMessages();}}}catch{if(session?.user?.id===viewer)document.getElementById("activityCount").textContent="Verbindung wiederhergestellt, aber Aktualisierung fehlgeschlagen. Bitte erneut versuchen.";}finally{reconnectRefreshPending=false;}});
-restoreSession().then(refreshRemote).then(refreshMemberRecommendations).then(refreshSocialFeed).then(translateStatic);
+restoreSession().catch(()=>{}).then(async()=>{await Promise.allSettled([refreshRemote(),refreshMemberRecommendations(),refreshSocialFeed()]);}).finally(()=>{try{translateStatic();}catch(error){console.warn("ZAZIMO translation initialization failed",error);}});
 render();
 </script>
 </body>
