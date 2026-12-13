@@ -33,6 +33,14 @@ async function simulate() {
   const hidden = deferred(); const fourth = load(hidden);
   visible = false; hidden.resolve('hidden panel'); await fourth;
   assert.equal(rendered, 'carol messages', 'hidden panel must not render');
+  const switched = deferred(); const switchedLoad = load(switched);
+  viewer = 'another-user'; switched.resolve('wrong account'); await switchedLoad;
+  assert.equal(rendered, 'carol messages', 'response from previous account must not render');
+  viewer = 'alice';
+  const cleared = deferred(); const clearedLoad = load(cleared);
+  recipient = ''; cleared.resolve('cleared recipient'); await clearedLoad;
+  assert.equal(rendered, 'carol messages', 'cleared recipient must not render');
+  recipient = 'carol';
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
