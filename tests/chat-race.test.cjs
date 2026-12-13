@@ -11,7 +11,10 @@ assert.match(source, /session\?\.access_token!==accessToken/);
 assert.match(source, /document\.getElementById\("messageRecipient"\)\.value!==other/);
 assert.match(source, /document\.getElementById\("messagesPanel"\)\.classList\.contains\("hidden"\)/);
 
-const deferred = () => { let resolve; const promise = new Promise(r => resolve = r); return {promise, resolve}; };
+
+// Important: switching A -> B -> A without a new load request can evade
+// recipient-only checks; UI handlers should invalidate the generation on switch.
+const deferred = () { let resolve; const promise = new Promise(r => resolve = r); return {promise, resolve}; };
 async function simulate() {
   let generation = 0, viewer = 'alice', token = 'token-1', recipient = 'bob', visible = true, rendered = '';
   const load = async request => {
