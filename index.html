@@ -241,8 +241,8 @@ if(sort==="recommended"){const profile=publicProfiles.find(p=>p.id===session?.us
 if(sort==="newest")filtered.sort((a,b)=>{const timestamp=a=>{const value=a.created_at||a.createdAt||a.date;const time=value?new Date(value).getTime():NaN;return Number.isFinite(time)?time:0;};return timestamp(b)-timestamp(a);});
 if(sort==="title")filtered.sort((a,b)=>String(a.name||a.title||"").localeCompare(String(b.name||b.title||""),"de",{sensitivity:"base"}));
 if(sort==="date")filtered.sort((a,b)=>{const time=a=>{const parsed=a.date?new Date(a.date).getTime():NaN;return Number.isFinite(parsed)?parsed:Infinity;};return time(a)-time(b);});
-document.getElementById("activityCount").textContent=filtered.length+" Aktivitäten gefunden";
-if(!filtered.length){const empty=document.createElement("div");empty.className="empty";empty.textContent="Keine Aktivitäten gefunden. Versuche andere Filter.";container.append(empty);}
+document.getElementById("activityCount").textContent=currentLanguage==="sk"?(filtered.length===1?"1 aktivita nájdená":filtered.length>=2&&filtered.length<=4?filtered.length+" aktivity nájdené":filtered.length+" aktivít nájdených"):filtered.length+" Aktivitäten gefunden";
+if(!filtered.length){const empty=document.createElement("div");empty.className="empty";empty.textContent=currentLanguage==="sk"?"Nenašli sa žiadne aktivity. Skús zmeniť filtre.":"Keine Aktivitäten gefunden. Versuche andere Filter.";container.append(empty);}
 filtered.forEach(a=>{
 const card=document.createElement("article");
 card.className="card";
