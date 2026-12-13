@@ -1,0 +1,51 @@
+-- Draft: apply to dedicated staging and verify integration tests before production.
+-- A block permanently revokes existing GPS grants in both directions. Unblocking
+-- must not restore old coordinates or allow an old sender watch to resume.
+-- Run at READ COMMITTED (PostgREST default); pair lock serializes start and block.
+begin;
+
+create or replace function private.start_live_location(target uuid, duration_minutes integer)
+returns uuid language plpgsql security definer set search_path = '' as $function$
+declare sender uuid := auth.uid(); share_id uuid; premium boolean;
+begin
+ if sender is null or target is null or sender=target then raise exception 'Invalid participants'; end if;
+ if duration_minutes is null or duration_minutes not in (15,60,240,480,720,1440) then raise exception 'Invalid duration'; end if;
+ -- A shared canonical key for the unordered pair, independent of direction.
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+   'zazimo:gps:' || least(sender,target)::text || ':' || greatest(sender,target)::text,0));
+ if not exists(select 1 from public.profiles where id=target) then raise exception 'Recipient unavailable'; end if;
+ if exists(select 1 from public.user_blocks where (blocker_id=sender and blocked_id=target) or (blocker_id=target and blocked_id=sender)) then raise exception 'Sharing unavailable'; end if;
+ select exists(select 1 from public.premium_entitlements where user_id=sender and valid_until>now()) into premium;
+ if not premium and duration_minutes<>15 then raise exception 'Premium required'; end if;
+ insert into public.live_location_shares(sender_id,recipient_id,expires_at)
+ values(sender,target,now()+make_interval(mins=>duration_minutes)) returning id into share_id;
+ return share_id;
+end $function$;
+
+create or replace function private.revoke_gps_on_block()
+returns trigger language plpgsql security definer set search_path = '' as $function$
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+   'zazimo:gps:' || least(new.blocker_id,new.blocked_id)::text || ':' || greatest(new.blocker_id,new.blocked_id)::text,0));
+ update public.live_location_shares s
+ set stopped_at=now(),latitude=null,longitude=null,accuracy_m=null
+ where s.stopped_at is null and
+ ((s.sender_id=new.blocker_id and s.recipient_id=new.blocked_id) or
+  (s.sender_id=new.blocked_id and s.recipient_id=new.blocker_id));
+ return new;
+end $function$;
+
+revoke all on function private.revoke_gps_on_block() from public, anon, authenticated;
+drop trigger if exists revoke_gps_on_block on public.user_blocks;
+create trigger revoke_gps_on_block after insert or update of blocker_id,blocked_id
+on public.user_blocks for each row execute function private.revoke_gps_on_block();
+
+-- Clear previously blocked grants too. No new grants or membership changes.
+update public.live_location_shares s
+set stopped_at=now(),latitude=null,longitude=null,accuracy_m=null
+where s.stopped_at is null and exists (
+ select 1 from public.user_blocks b where
+ (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or
+ (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id));
+
+commit;
