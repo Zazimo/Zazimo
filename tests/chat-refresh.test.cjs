@@ -16,7 +16,7 @@ function element() {
     get textContent() { return this.text + this.children.map(x => x.textContent).join(''); }
   };
 }
-function chat() {
+function chat(clock = Date) {
   const calls = [];
   const nodes = {
     messageThread: element(), messageLoadStatus: element(),
@@ -24,7 +24,7 @@ function chat() {
   };
   const session = { user: { id: 'me' }, access_token: 'one' };
   const load = vm.runInNewContext(html.slice(start, end) + '\nloadMessages', {
-    session, publicProfiles: [], presenceAvatar: element,
+    Date: clock, session, publicProfiles: [], presenceAvatar: element,
     document: { getElementById: id => nodes[id], createElement: element, createTextNode: textContent => ({textContent}) },
     api(url, options) {
       const request = Promise.withResolvers();
@@ -88,4 +88,45 @@ test('older poll failure cannot hide a newer result', async () => {
   await first;
   assert.match(c.messageThread.textContent, /new/);
   assert.equal(c.messageLoadStatus.textContent, '');
+});
+test('slow periodic requests finish before another poll starts for that contact', async () => {
+  const c = chat();
+  const first = c.load(true);
+  const next = c.load(true);
+  assert.equal(c.calls.length, 1);
+  c.calls[0].resolve([row('A', 'slow')]);
+  await Promise.all([first, next]);
+  assert.match(c.messageThread.textContent, /slow/);
+  const again = c.load(true);
+  assert.equal(c.calls.length, 2);
+  c.calls[1].resolve([]);
+  await again;
+});
+test('pending poll allows another recipient to load immediately', async () => {
+  const c = chat();
+  const first = c.load(true);
+  c.messageRecipient.value = 'B';
+  const next = c.load(true);
+  assert.equal(c.calls.length, 2);
+  c.calls[1].resolve([row('B', 'second')]);
+  await next;
+  c.calls[0].resolve([]);
+  await first;
+  assert.match(c.messageThread.textContent, /second/);
+});
+test('stalled request can be retried after 45 seconds without losing the new request', async () => {
+  let time = 0;
+  const c = chat({now: () => time});
+  const old = c.load(true);
+  time = 45000;
+  const retry = c.load(true);
+  assert.equal(c.calls.length, 2);
+  c.calls[0].reject(Error('timeout'));
+  await old;
+  time += 15000;
+  const tick = c.load(true);
+  assert.equal(c.calls.length, 2);
+  c.calls[1].resolve([row('A', 'recovered')]);
+  await Promise.all([tick, retry]);
+  assert.match(c.messageThread.textContent, /recovered/);
 });
