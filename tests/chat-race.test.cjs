@@ -81,6 +81,10 @@ async function simulate() {
   visible = false; hiddenPoll.resolve('poll while hidden'); await hiddenLoad;
   assert.equal(rendered, 'recovered after failed request', 'hidden chat must ignore poll response');
   visible = true;
+  const logoutPoll = deferred(); const logoutLoad = load(logoutPoll);
+  viewer = null; token = null; logoutPoll.resolve('response after logout'); await logoutLoad;
+  assert.equal(rendered, 'recovered after failed request', 'logout must reject pending polling response');
+  viewer = 'alice'; token = 'token-3';
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
