@@ -68,3 +68,44 @@ pending=open.onclick();replyResolve([{latitude:1,longitude:2,expires_at:new Date
 assert.equal(fakeBody.textContent,'Freigabe abgelaufen oder beendet.');
 assert.equal(open._liveViewing,false);
 console.log('Live GPS viewer asynchronous regression checks passed');
+
+const revokeCode=html.match(/async function revokeOwnedLiveShare\(id,user\)\{[\s\S]*?(?=liveStop\.onclick=endLiveShare;)/)?.[0];
+assert.ok(revokeCode,'GPS sender revoke helpers missing');
+const makeSender=new Function('api','initialSession',revokeCode+`;let session=initialSession,liveShare={id:'share',user:'owner'},liveStopPending=null,liveStop={disabled:false},liveStart={disabled:false},liveStatus={textContent:''},watchStops=0;function stopLiveWatch(){watchStops++;}function liveStopText(i){return String(i);}return {endLiveShare,revokeOwnedLiveShare,setSession(v){session=v;},state(){return {liveShare,watchStops,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled};}};`);
+const checkSender=async()=>{
+ let calls=0;
+ for(const response of [true,false]){
+  const h=makeSender(async()=>{calls++;return response;},{user:{id:'owner'}});
+  assert.equal(await h.endLiveShare(),true);
+  assert.equal(h.state().liveShare,null);
+  assert.equal(h.state().watchStops,1);
+ }
+ for(const response of [null,{},'false']){
+  const h=makeSender(async()=>response,{user:{id:'owner'}});
+  assert.equal(await h.endLiveShare(),false);
+  assert.equal(h.state().liveShare.id,'share');
+  assert.equal(h.state().stopDisabled,false);
+ }
+ const h=makeSender(async()=>{throw Error('offline');},{user:{id:'owner'}});
+ assert.equal(await h.endLiveShare(),false);
+ assert.equal(h.state().watchStops,1);
+ assert.equal(h.state().startDisabled,true);
+ const wrong=makeSender(async()=>{throw Error('must not call');},{user:{id:'other'}});
+ assert.equal(await wrong.endLiveShare(),false);
+ assert.equal(wrong.state().watchStops,0);
+ let resolveStop,n=0;
+ const race=makeSender(()=>{n++;return new Promise(resolve=>{resolveStop=resolve;});},{user:{id:'owner'}});
+ const first=race.endLiveShare(),second=race.endLiveShare();
+ assert.equal(n,1);
+ race.setSession({user:{id:'other'}});
+ resolveStop(true);
+ assert.equal(await first,false);
+ assert.equal(await second,false);
+ assert.equal(race.state().liveShare.id,'share');
+ assert.equal(race.state().status,'0');
+ assert.equal(calls,2);
+};
+await checkSender();
+assert.ok(html.includes('if(!current())return;stop.disabled=true;'),'Recovered-share action must reject stale account or list');
+assert.ok(html.includes('if(!await endLiveShare())throw Error("Stop not confirmed");'),'Recovery must share the active sender stop path');
+console.log('Live GPS sender revocation checks passed');
