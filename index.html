@@ -394,7 +394,7 @@ async function refreshMemberRecommendations(){
   if(request!==recRequest||session?.user?.id!==uid||!recToggle.checked||recRoot.hidden)return;
   const rows=Array.isArray(data)?data:[];
   const seenRecommended=new Set();
-  const visibleRows=rows.filter(member=>{const id=member?.user_id||member?.id;if(typeof id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)||id===uid||blockedIds.includes(id)||seenRecommended.has(id))return false;seenRecommended.add(id);return true;}).slice(0,20);
+  const visibleRows=rows.filter(member=>{if(!member||typeof member!=="object"||Array.isArray(member))return false;const id=member.user_id||member.id;if(typeof id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)||id===uid||blockedIds.includes(id)||seenRecommended.has(id))return false;seenRecommended.add(id);return true;}).slice(0,20);
   recStatus.textContent=visibleRows.length?visibleRows.length+(visibleRows.length===1?" Mitglied empfohlen":" Mitglieder empfohlen"):recText("Noch keine Empfehlungen verfügbar.");
   const fragment=document.createDocumentFragment();
   for(const member of visibleRows){
