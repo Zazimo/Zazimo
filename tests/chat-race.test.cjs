@@ -45,6 +45,13 @@ async function simulate() {
   token = null; revoked.resolve('logged out response'); await revokedLoad;
   assert.equal(rendered, 'carol messages', 'logged-out response must not render');
   token = 'token-2';
+  const reopened = deferred(); const reopenedLoad = load(reopened);
+  visible = false;
+  visible = true;
+  recipient = 'bob';
+  reopened.resolve('previously visible conversation'); await reopenedLoad;
+  assert.equal(rendered, 'carol messages', 'response from closed conversation must not render after reopening another');
+  recipient = 'carol';
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
