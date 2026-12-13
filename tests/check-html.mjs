@@ -67,6 +67,38 @@ assert.equal(fakeBody.textContent,'🛰 Live-Standort','Late response from old t
 pending=open.onclick();replyResolve([{latitude:1,longitude:2,expires_at:new Date(Date.now()-1000).toISOString()}]);await pending;
 assert.equal(fakeBody.textContent,'Freigabe abgelaufen oder beendet.');
 assert.equal(open._liveViewing,false);
+
+ // A canceled old request must not unlock a newer read, including after reopening.
+ {
+ const deadlines=new Map();let sequence=0;
+ const schedule=(fn,ms)=>{deadlines.set(++sequence,{fn,ms});return sequence;};
+ const cancel=id=>deadlines.delete(id);
+ const clear=new Function('clearTimeout',helpers+';return clearLiveViewer;')(cancel);
+ const requests=[],viewSession={user:{id:'viewer'},access_token:'token'};
+ const viewBody={textContent:'private',replaceChildren(){throw Error('Stale coordinates must not render');}};
+ const view={disabled:false,isConnected:true,_liveBody:viewBody};
+ const read=(path,options)=>new Promise(resolve=>requests.push({resolve,signal:options.signal}));
+ new Function('open','session','document','lastRenderedConversation','liveMatch','api','body','clearLiveViewer','removeLiveViewerMap','setTimeout','clearTimeout',viewerHandler)(view,viewSession,document,'viewer:recipient',liveMatch,read,viewBody,clear,()=>{},schedule,cancel);
+ const old=view.onclick();assert.equal(view.disabled,true);
+ clear(view);assert.equal(requests[0].signal.aborted,true);assert.equal(view.disabled,false);
+ const fresh=view.onclick();assert.equal(view.disabled,true);
+ requests[0].resolve([]);await old;
+ assert.equal(view.disabled,true,'Old completion must not unlock the newer request');
+ assert.equal(view._liveReadController.signal,requests[1].signal);
+ viewBody.textContent='private';viewSession.access_token='renewed';
+ requests[1].resolve([{latitude:1,longitude:2}]);await fresh;
+ assert.equal(viewBody.textContent,'🛰 Live-Standort','Token change must clear previously rendered coordinates');
+ assert.equal(view.disabled,false);
+ viewBody.textContent='private';const stalled=view.onclick();
+ const deadline=[...deadlines.values()].find(x=>x.ms===10000);assert.ok(deadline);
+ deadline.fn();await stalled;
+ assert.equal(requests[2].signal.aborted,true);
+ assert.equal(viewBody.textContent,'Standort nicht verfügbar.','A stalled read must clear previously rendered coordinates');
+ assert.equal(view.disabled,false);assert.equal(view._liveViewing,false);
+ assert.equal(deadlines.size,0,'Read timers must be cleared');
+ requests[2].resolve([]);
+ }
+
 console.log('Live GPS viewer asynchronous regression checks passed');
 
 const revokeCode=html.match(/async function revokeOwnedLiveShare\(id,user\)\{[\s\S]*?(?=liveStop\.onclick=endLiveShare;)/)?.[0];
