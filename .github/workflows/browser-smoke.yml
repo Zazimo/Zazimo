@@ -35,6 +35,24 @@ jobs:
                 return url.origin==='http://127.0.0.1:8765'?route.continue():route.abort();
               });
               await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+              const theme=await page.locator('html').getAttribute('data-theme');
+              await page.locator('#themeToggle').click();
+              const changed=await page.locator('html').getAttribute('data-theme');
+              assert.notEqual(changed,theme);
+              await page.locator('#languageSelect').selectOption('sk');
+              assert.equal(await page.locator('html').getAttribute('lang'),'sk');
+              await page.locator('#languageSelect').selectOption('ar');
+              assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
+              await page.locator('#languageSelect').selectOption('de');
+              assert.equal(await page.locator('html').getAttribute('dir'),'ltr');
+              await page.reload({waitUntil:'domcontentloaded'});
+              assert.equal(await page.locator('html').getAttribute('data-theme'),changed);
+              assert.equal(await page.locator('html').getAttribute('lang'),'de');
+              if(viewport.width<500){
+                assert(await page.locator('#mobileNav').isVisible());
+                await page.locator('#mobileNav button[data-destination="discover"]').click();
+                assert(await page.locator('#activitySearch').isVisible());
+              }
               await page.locator('#premiumOpen').click();
               assert(await page.locator('#premiumPanel').isVisible());
               await page.locator('input[name="premiumPlan"][value="yearly"]').check();
