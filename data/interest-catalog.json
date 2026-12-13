@@ -9,7 +9,8 @@
         "sk": "Turistika",
         "cs": "Turistika",
         "en": "Hiking",
-        "pl": "Wędrówki"
+        "pl": "Wędrówki",
+        "hu": "Túrázás"
       },
       {
         "id": "hiking-2",
@@ -17,7 +18,8 @@
         "sk": "Horská turistika",
         "cs": "Horská turistika",
         "en": "Mountain hiking",
-        "pl": "Turystyka górska"
+        "pl": "Turystyka górska",
+        "hu": "Hegyi túrázás"
       },
       {
         "id": "hiking-3",
@@ -25,7 +27,8 @@
         "sk": "Ferraty",
         "cs": "Ferraty",
         "en": "Via ferrata",
-        "pl": "Via ferrata"
+        "pl": "Via ferrata",
+        "hu": "Via ferrata"
       },
       {
         "id": "hiking-4",
@@ -33,7 +36,8 @@
         "sk": "Horolezectvo",
         "cs": "Horolezectví",
         "en": "Mountaineering",
-        "pl": "Alpinizm"
+        "pl": "Alpinizm",
+        "hu": "Hegymászás"
       },
       {
         "id": "hiking-5",
@@ -41,7 +45,8 @@
         "sk": "Diaľková turistika",
         "cs": "Dálková turistika",
         "en": "Long-distance hiking",
-        "pl": "Wędrówki długodystansowe"
+        "pl": "Wędrówki długodystansowe",
+        "hu": "Hosszú távú túrázás"
       },
       {
         "id": "hiking-6",
@@ -49,7 +54,8 @@
         "sk": "Zimná turistika",
         "cs": "Zimní turistika",
         "en": "Winter hiking",
-        "pl": "Wędrówki zimowe"
+        "pl": "Wędrówki zimowe",
+        "hu": "Téli túrázás"
       },
       {
         "id": "hiking-7",
@@ -57,7 +63,8 @@
         "sk": "Treking",
         "cs": "Treking",
         "en": "Trekking",
-        "pl": "Trekking"
+        "pl": "Trekking",
+        "hu": "Trekking"
       },
       {
         "id": "hiking-8",
@@ -65,7 +72,8 @@
         "sk": "Nordic walking",
         "cs": "Nordic walking",
         "en": "Nordic walking",
-        "pl": "Nordic walking"
+        "pl": "Nordic walking",
+        "hu": "Nordic walking"
       },
       {
         "id": "hiking-9",
@@ -73,7 +81,8 @@
         "sk": "Prechádzky",
         "cs": "Procházky",
         "en": "Walking",
-        "pl": "Spacery"
+        "pl": "Spacery",
+        "hu": "Séták"
       },
       {
         "id": "hiking-10",
@@ -81,12 +90,14 @@
         "sk": "Bouldering",
         "cs": "Bouldering",
         "en": "Bouldering",
-        "pl": "Bouldering"
+        "pl": "Bouldering",
+        "hu": "Boulderezés"
       }
     ],
     "cs": "Turistika a hory",
     "en": "Hiking & mountains",
-    "pl": "Turystyka i góry"
+    "pl": "Turystyka i góry",
+    "hu": "Túrázás és hegyek"
   },
   {
     "id": "sport",
@@ -98,7 +109,8 @@
         "sk": "Beh",
         "cs": "Běh",
         "en": "Running",
-        "pl": "Bieganie"
+        "pl": "Bieganie",
+        "hu": "Futás"
       },
       {
         "id": "sport-2",
@@ -106,7 +118,8 @@
         "sk": "Fitnes",
         "cs": "Fitness",
         "en": "Fitness",
-        "pl": "Fitness"
+        "pl": "Fitness",
+        "hu": "Fitnesz"
       },
       {
         "id": "sport-3",
@@ -114,7 +127,8 @@
         "sk": "Futbal",
         "cs": "Fotbal",
         "en": "Football",
-        "pl": "Piłka nożna"
+        "pl": "Piłka nożna",
+        "hu": "Labdarúgás"
       },
       {
         "id": "sport-4",
@@ -122,7 +136,8 @@
         "sk": "Tenis",
         "cs": "Tenis",
         "en": "Tennis",
-        "pl": "Tenis"
+        "pl": "Tenis",
+        "hu": "Tenisz"
       },
       {
         "id": "sport-5",
@@ -130,7 +145,8 @@
         "sk": "Bedminton",
         "cs": "Badminton",
         "en": "Badminton",
-        "pl": "Badminton"
+        "pl": "Badminton",
+        "hu": "Tollaslabda"
       },
       {
         "id": "sport-6",
@@ -138,7 +154,8 @@
         "sk": "Volejbal",
         "cs": "Volejbal",
         "en": "Volleyball",
-        "pl": "Siatkówka"
+        "pl": "Siatkówka",
+        "hu": "Röplabda"
       },
       {
         "id": "sport-7",
@@ -146,7 +163,8 @@
         "sk": "Basketbal",
         "cs": "Basketbal",
         "en": "Basketball",
-        "pl": "Koszykówka"
+        "pl": "Koszykówka",
+        "hu": "Kosárlabda"
       },
       {
         "id": "sport-8",
@@ -154,7 +172,8 @@
         "sk": "Stolný tenis",
         "cs": "Stolní tenis",
         "en": "Table tennis",
-        "pl": "Tenis stołowy"
+        "pl": "Tenis stołowy",
+        "hu": "Asztalitenisz"
       },
       {
         "id": "sport-9",
@@ -162,7 +181,8 @@
         "sk": "Joga",
         "cs": "Jóga",
         "en": "Yoga",
-        "pl": "Joga"
+        "pl": "Joga",
+        "hu": "Jóga"
       },
       {
         "id": "sport-10",
@@ -170,7 +190,8 @@
         "sk": "Pilates",
         "cs": "Pilates",
         "en": "Pilates",
-        "pl": "Pilates"
+        "pl": "Pilates",
+        "hu": "Pilates"
       },
       {
         "id": "sport-11",
@@ -178,7 +199,8 @@
         "sk": "Squash",
         "cs": "Squash",
         "en": "Squash",
-        "pl": "Squash"
+        "pl": "Squash",
+        "hu": "Squash"
       },
       {
         "id": "sport-12",
@@ -186,7 +208,8 @@
         "sk": "Padel",
         "cs": "Padel",
         "en": "Padel",
-        "pl": "Padel"
+        "pl": "Padel",
+        "hu": "Padel"
       },
       {
         "id": "sport-13",
@@ -194,12 +217,14 @@
         "sk": "Bojové športy",
         "cs": "Bojové sporty",
         "en": "Martial arts",
-        "pl": "Sztuki walki"
+        "pl": "Sztuki walki",
+        "hu": "Küzdősportok"
       }
     ],
     "cs": "Sport a fitness",
     "en": "Sports & fitness",
-    "pl": "Sport i fitness"
+    "pl": "Sport i fitness",
+    "hu": "Sport és fitnesz"
   },
   {
     "id": "cycling",
@@ -211,7 +236,8 @@
         "sk": "Horská cyklistika",
         "cs": "Horská cyklistika",
         "en": "Mountain biking",
-        "pl": "Kolarstwo górskie"
+        "pl": "Kolarstwo górskie",
+        "hu": "Hegyi kerékpározás"
       },
       {
         "id": "cycling-2",
@@ -219,7 +245,8 @@
         "sk": "Cestná cyklistika",
         "cs": "Silniční cyklistika",
         "en": "Road cycling",
-        "pl": "Kolarstwo szosowe"
+        "pl": "Kolarstwo szosowe",
+        "hu": "Országúti kerékpározás"
       },
       {
         "id": "cycling-3",
@@ -227,7 +254,8 @@
         "sk": "Gravel",
         "cs": "Gravel",
         "en": "Gravel cycling",
-        "pl": "Gravel"
+        "pl": "Gravel",
+        "hu": "Gravel"
       },
       {
         "id": "cycling-4",
@@ -235,7 +263,8 @@
         "sk": "Elektrobicykle",
         "cs": "Elektrokola",
         "en": "E-biking",
-        "pl": "Rowery elektryczne"
+        "pl": "Rowery elektryczne",
+        "hu": "Elektromos kerékpározás"
       },
       {
         "id": "cycling-5",
@@ -243,7 +272,8 @@
         "sk": "Cykloturistika",
         "cs": "Cykloturistika",
         "en": "Cycle touring",
-        "pl": "Turystyka rowerowa"
+        "pl": "Turystyka rowerowa",
+        "hu": "Kerékpártúrák"
       },
       {
         "id": "cycling-6",
@@ -251,7 +281,8 @@
         "sk": "Zjazd",
         "cs": "Sjezd",
         "en": "Downhill cycling",
-        "pl": "Downhill"
+        "pl": "Downhill",
+        "hu": "Downhill"
       },
       {
         "id": "cycling-7",
@@ -259,12 +290,14 @@
         "sk": "BMX",
         "cs": "BMX",
         "en": "BMX",
-        "pl": "BMX"
+        "pl": "BMX",
+        "hu": "BMX"
       }
     ],
     "cs": "Cyklistika",
     "en": "Cycling",
-    "pl": "Kolarstwo"
+    "pl": "Kolarstwo",
+    "hu": "Kerékpározás"
   },
   {
     "id": "winter",
@@ -276,7 +309,8 @@
         "sk": "Lyžovanie",
         "cs": "Lyžování",
         "en": "Skiing",
-        "pl": "Narciarstwo"
+        "pl": "Narciarstwo",
+        "hu": "Síelés"
       },
       {
         "id": "winter-2",
@@ -284,7 +318,8 @@
         "sk": "Snowboarding",
         "cs": "Snowboarding",
         "en": "Snowboarding",
-        "pl": "Snowboard"
+        "pl": "Snowboard",
+        "hu": "Snowboard"
       },
       {
         "id": "winter-3",
@@ -292,7 +327,8 @@
         "sk": "Bežkovanie",
         "cs": "Běžkování",
         "en": "Cross-country skiing",
-        "pl": "Narciarstwo biegowe"
+        "pl": "Narciarstwo biegowe",
+        "hu": "Sífutás"
       },
       {
         "id": "winter-4",
@@ -300,7 +336,8 @@
         "sk": "Skialpinizmus",
         "cs": "Skialpinismus",
         "en": "Ski touring",
-        "pl": "Skitury"
+        "pl": "Skitury",
+        "hu": "Sítúrázás"
       },
       {
         "id": "winter-5",
@@ -308,7 +345,8 @@
         "sk": "Sánkovanie",
         "cs": "Sáňkování",
         "en": "Sledding",
-        "pl": "Jazda na sankach"
+        "pl": "Jazda na sankach",
+        "hu": "Szánkózás"
       },
       {
         "id": "winter-6",
@@ -316,7 +354,8 @@
         "sk": "Korčuľovanie",
         "cs": "Bruslení",
         "en": "Ice skating",
-        "pl": "Łyżwiarstwo"
+        "pl": "Łyżwiarstwo",
+        "hu": "Korcsolyázás"
       },
       {
         "id": "winter-7",
@@ -324,12 +363,14 @@
         "sk": "Turistika na snežniciach",
         "cs": "Turistika na sněžnicích",
         "en": "Snowshoeing",
-        "pl": "Rakiety śnieżne"
+        "pl": "Rakiety śnieżne",
+        "hu": "Hótalpas túrázás"
       }
     ],
     "cs": "Zimní sporty",
     "en": "Winter sports",
-    "pl": "Sporty zimowe"
+    "pl": "Sporty zimowe",
+    "hu": "Téli sportok"
   },
   {
     "id": "water",
@@ -341,7 +382,8 @@
         "sk": "Plávanie",
         "cs": "Plavání",
         "en": "Swimming",
-        "pl": "Pływanie"
+        "pl": "Pływanie",
+        "hu": "Úszás"
       },
       {
         "id": "water-2",
@@ -349,7 +391,8 @@
         "sk": "Kajak",
         "cs": "Kajak",
         "en": "Kayaking",
-        "pl": "Kajakarstwo"
+        "pl": "Kajakarstwo",
+        "hu": "Kajakozás"
       },
       {
         "id": "water-3",
@@ -357,7 +400,8 @@
         "sk": "Kanoistika",
         "cs": "Kanoistika",
         "en": "Canoeing",
-        "pl": "Kanadyjki"
+        "pl": "Kanadyjki",
+        "hu": "Kenuzás"
       },
       {
         "id": "water-4",
@@ -365,7 +409,8 @@
         "sk": "Paddleboarding",
         "cs": "Paddleboarding",
         "en": "Paddleboarding",
-        "pl": "SUP"
+        "pl": "SUP",
+        "hu": "SUP"
       },
       {
         "id": "water-5",
@@ -373,7 +418,8 @@
         "sk": "Potápanie",
         "cs": "Potápění",
         "en": "Diving",
-        "pl": "Nurkowanie"
+        "pl": "Nurkowanie",
+        "hu": "Búvárkodás"
       },
       {
         "id": "water-6",
@@ -381,7 +427,8 @@
         "sk": "Surfovanie",
         "cs": "Surfování",
         "en": "Surfing",
-        "pl": "Surfing"
+        "pl": "Surfing",
+        "hu": "Szörfözés"
       },
       {
         "id": "water-7",
@@ -389,7 +436,8 @@
         "sk": "Rafting",
         "cs": "Rafting",
         "en": "Rafting",
-        "pl": "Rafting"
+        "pl": "Rafting",
+        "hu": "Rafting"
       },
       {
         "id": "water-8",
@@ -397,12 +445,14 @@
         "sk": "Plachtenie",
         "cs": "Plachtění",
         "en": "Sailing",
-        "pl": "Żeglarstwo"
+        "pl": "Żeglarstwo",
+        "hu": "Vitorlázás"
       }
     ],
     "cs": "Vodní sporty",
     "en": "Water sports",
-    "pl": "Sporty wodne"
+    "pl": "Sporty wodne",
+    "hu": "Vízi sportok"
   },
   {
     "id": "nature",
@@ -414,7 +464,8 @@
         "sk": "Kempovanie",
         "cs": "Kempování",
         "en": "Camping",
-        "pl": "Kemping"
+        "pl": "Kemping",
+        "hu": "Kempingezés"
       },
       {
         "id": "nature-2",
@@ -422,7 +473,8 @@
         "sk": "Bivakovanie",
         "cs": "Bivakování",
         "en": "Bivouacking",
-        "pl": "Biwakowanie"
+        "pl": "Biwakowanie",
+        "hu": "Bivakolás"
       },
       {
         "id": "nature-3",
@@ -430,7 +482,8 @@
         "sk": "Bushcraft",
         "cs": "Bushcraft",
         "en": "Bushcraft",
-        "pl": "Bushcraft"
+        "pl": "Bushcraft",
+        "hu": "Bushcraft"
       },
       {
         "id": "nature-4",
@@ -438,7 +491,8 @@
         "sk": "Geocaching",
         "cs": "Geocaching",
         "en": "Geocaching",
-        "pl": "Geocaching"
+        "pl": "Geocaching",
+        "hu": "Geocaching"
       },
       {
         "id": "nature-5",
@@ -446,7 +500,8 @@
         "sk": "Pozorovanie prírody",
         "cs": "Pozorování přírody",
         "en": "Nature watching",
-        "pl": "Obserwacja przyrody"
+        "pl": "Obserwacja przyrody",
+        "hu": "Természetmegfigyelés"
       },
       {
         "id": "nature-6",
@@ -454,7 +509,8 @@
         "sk": "Záhradkárstvo",
         "cs": "Zahradničení",
         "en": "Gardening",
-        "pl": "Ogrodnictwo"
+        "pl": "Ogrodnictwo",
+        "hu": "Kertészkedés"
       },
       {
         "id": "nature-7",
@@ -462,7 +518,8 @@
         "sk": "Hubárčenie",
         "cs": "Houbaření",
         "en": "Mushroom picking",
-        "pl": "Grzybobranie"
+        "pl": "Grzybobranie",
+        "hu": "Gombászás"
       },
       {
         "id": "nature-8",
@@ -470,12 +527,14 @@
         "sk": "Rybolov",
         "cs": "Rybaření",
         "en": "Fishing",
-        "pl": "Wędkarstwo"
+        "pl": "Wędkarstwo",
+        "hu": "Horgászat"
       }
     ],
     "cs": "Příroda a kempování",
     "en": "Nature & camping",
-    "pl": "Przyroda i kemping"
+    "pl": "Przyroda i kemping",
+    "hu": "Természet és kemping"
   },
   {
     "id": "travel",
@@ -487,7 +546,8 @@
         "sk": "Výlety do miest",
         "cs": "Výlety do měst",
         "en": "City breaks",
-        "pl": "Wycieczki miejskie"
+        "pl": "Wycieczki miejskie",
+        "hu": "Városlátogatások"
       },
       {
         "id": "travel-2",
@@ -495,7 +555,8 @@
         "sk": "Roadtrip",
         "cs": "Roadtrip",
         "en": "Road trips",
-        "pl": "Podróże samochodem"
+        "pl": "Podróże samochodem",
+        "hu": "Autós utazások"
       },
       {
         "id": "travel-3",
@@ -503,7 +564,8 @@
         "sk": "Cestovanie s batohom",
         "cs": "Cestování s batohem",
         "en": "Backpacking",
-        "pl": "Podróże z plecakiem"
+        "pl": "Podróże z plecakiem",
+        "hu": "Hátizsákos utazás"
       },
       {
         "id": "travel-4",
@@ -511,7 +573,8 @@
         "sk": "Víkendové výlety",
         "cs": "Víkendové výlety",
         "en": "Weekend trips",
-        "pl": "Wyjazdy weekendowe"
+        "pl": "Wyjazdy weekendowe",
+        "hu": "Hétvégi kirándulások"
       },
       {
         "id": "travel-5",
@@ -519,7 +582,8 @@
         "sk": "Diaľkové cestovanie",
         "cs": "Dálkové cestování",
         "en": "Long-haul travel",
-        "pl": "Dalekie podróże"
+        "pl": "Dalekie podróże",
+        "hu": "Távoli utazások"
       },
       {
         "id": "travel-6",
@@ -527,7 +591,8 @@
         "sk": "Karavaning",
         "cs": "Karavaning",
         "en": "Motorhome travel",
-        "pl": "Kampery"
+        "pl": "Kampery",
+        "hu": "Lakóautózás"
       },
       {
         "id": "travel-7",
@@ -535,12 +600,14 @@
         "sk": "Skupinové cestovanie",
         "cs": "Skupinové cestování",
         "en": "Group travel",
-        "pl": "Podróże grupowe"
+        "pl": "Podróże grupowe",
+        "hu": "Csoportos utazások"
       }
     ],
     "cs": "Cestování",
     "en": "Travel",
-    "pl": "Podróże"
+    "pl": "Podróże",
+    "hu": "Utazás"
   },
   {
     "id": "social",
@@ -552,7 +619,8 @@
         "sk": "Káva",
         "cs": "Káva",
         "en": "Coffee",
-        "pl": "Kawa"
+        "pl": "Kawa",
+        "hu": "Kávé"
       },
       {
         "id": "social-2",
@@ -560,7 +628,8 @@
         "sk": "Brunch",
         "cs": "Brunch",
         "en": "Brunch",
-        "pl": "Brunch"
+        "pl": "Brunch",
+        "hu": "Brunch"
       },
       {
         "id": "social-3",
@@ -568,7 +637,8 @@
         "sk": "Stretnutia po práci",
         "cs": "Setkání po práci",
         "en": "After-work meetups",
-        "pl": "Spotkania po pracy"
+        "pl": "Spotkania po pracy",
+        "hu": "Munka utáni találkozók"
       },
       {
         "id": "social-4",
@@ -576,7 +646,8 @@
         "sk": "Piknik",
         "cs": "Piknik",
         "en": "Picnics",
-        "pl": "Pikniki"
+        "pl": "Pikniki",
+        "hu": "Piknik"
       },
       {
         "id": "social-5",
@@ -584,7 +655,8 @@
         "sk": "Pravidelné stretnutia",
         "cs": "Pravidelná setkání",
         "en": "Regular meetups",
-        "pl": "Regularne spotkania"
+        "pl": "Regularne spotkania",
+        "hu": "Rendszeres találkozók"
       },
       {
         "id": "social-6",
@@ -592,7 +664,8 @@
         "sk": "Prechádzky mestom",
         "cs": "Procházky městem",
         "en": "City walks",
-        "pl": "Spacery miejskie"
+        "pl": "Spacery miejskie",
+        "hu": "Városi séták"
       },
       {
         "id": "social-7",
@@ -600,12 +673,14 @@
         "sk": "Priateľstvá",
         "cs": "Přátelství",
         "en": "Friendships",
-        "pl": "Przyjaźnie"
+        "pl": "Przyjaźnie",
+        "hu": "Barátságok"
       }
     ],
     "cs": "Káva a setkávání",
     "en": "Coffee & meetups",
-    "pl": "Kawa i spotkania"
+    "pl": "Kawa i spotkania",
+    "hu": "Kávé és találkozók"
   },
   {
     "id": "food",
@@ -617,7 +692,8 @@
         "sk": "Varenie",
         "cs": "Vaření",
         "en": "Cooking",
-        "pl": "Gotowanie"
+        "pl": "Gotowanie",
+        "hu": "Főzés"
       },
       {
         "id": "food-2",
@@ -625,7 +701,8 @@
         "sk": "Grilovanie",
         "cs": "Grilování",
         "en": "Barbecuing",
-        "pl": "Grillowanie"
+        "pl": "Grillowanie",
+        "hu": "Grillezés"
       },
       {
         "id": "food-3",
@@ -633,7 +710,8 @@
         "sk": "Reštaurácie",
         "cs": "Restaurace",
         "en": "Restaurants",
-        "pl": "Restauracje"
+        "pl": "Restauracje",
+        "hu": "Éttermek"
       },
       {
         "id": "food-4",
@@ -641,7 +719,8 @@
         "sk": "Pečenie",
         "cs": "Pečení",
         "en": "Baking",
-        "pl": "Pieczenie"
+        "pl": "Pieczenie",
+        "hu": "Sütés"
       },
       {
         "id": "food-5",
@@ -649,7 +728,8 @@
         "sk": "Street food",
         "cs": "Street food",
         "en": "Street food",
-        "pl": "Street food"
+        "pl": "Street food",
+        "hu": "Street food"
       },
       {
         "id": "food-6",
@@ -657,7 +737,8 @@
         "sk": "Vegetariánstvo",
         "cs": "Vegetariánství",
         "en": "Vegetarian food",
-        "pl": "Wegetarianizm"
+        "pl": "Wegetarianizm",
+        "hu": "Vegetáriánus ételek"
       },
       {
         "id": "food-7",
@@ -665,12 +746,14 @@
         "sk": "Ochutnávky",
         "cs": "Ochutnávky",
         "en": "Tastings",
-        "pl": "Degustacje"
+        "pl": "Degustacje",
+        "hu": "Kóstolók"
       }
     ],
     "cs": "Gastronomie",
     "en": "Food & drink",
-    "pl": "Gastronomia"
+    "pl": "Gastronomia",
+    "hu": "Gasztronómia"
   },
   {
     "id": "music",
@@ -682,7 +765,8 @@
         "sk": "Rock",
         "cs": "Rock",
         "en": "Rock",
-        "pl": "Rock"
+        "pl": "Rock",
+        "hu": "Rock"
       },
       {
         "id": "music-2",
@@ -690,7 +774,8 @@
         "sk": "Metal",
         "cs": "Metal",
         "en": "Metal",
-        "pl": "Metal"
+        "pl": "Metal",
+        "hu": "Metal"
       },
       {
         "id": "music-3",
@@ -698,7 +783,8 @@
         "sk": "Pop",
         "cs": "Pop",
         "en": "Pop",
-        "pl": "Pop"
+        "pl": "Pop",
+        "hu": "Pop"
       },
       {
         "id": "music-4",
@@ -706,7 +792,8 @@
         "sk": "Jazz",
         "cs": "Jazz",
         "en": "Jazz",
-        "pl": "Jazz"
+        "pl": "Jazz",
+        "hu": "Jazz"
       },
       {
         "id": "music-5",
@@ -714,7 +801,8 @@
         "sk": "Klasická hudba",
         "cs": "Klasická hudba",
         "en": "Classical music",
-        "pl": "Muzyka klasyczna"
+        "pl": "Muzyka klasyczna",
+        "hu": "Klasszikus zene"
       },
       {
         "id": "music-6",
@@ -722,7 +810,8 @@
         "sk": "Elektronická hudba",
         "cs": "Elektronická hudba",
         "en": "Electronic music",
-        "pl": "Muzyka elektroniczna"
+        "pl": "Muzyka elektroniczna",
+        "hu": "Elektronikus zene"
       },
       {
         "id": "music-7",
@@ -730,7 +819,8 @@
         "sk": "Festivaly",
         "cs": "Festivaly",
         "en": "Festivals",
-        "pl": "Festiwale"
+        "pl": "Festiwale",
+        "hu": "Fesztiválok"
       },
       {
         "id": "music-8",
@@ -738,7 +828,8 @@
         "sk": "Spev",
         "cs": "Zpěv",
         "en": "Singing",
-        "pl": "Śpiew"
+        "pl": "Śpiew",
+        "hu": "Éneklés"
       },
       {
         "id": "music-9",
@@ -746,12 +837,14 @@
         "sk": "Hudobné nástroje",
         "cs": "Hudební nástroje",
         "en": "Musical instruments",
-        "pl": "Instrumenty muzyczne"
+        "pl": "Instrumenty muzyczne",
+        "hu": "Hangszerek"
       }
     ],
     "cs": "Hudba a koncerty",
     "en": "Music & concerts",
-    "pl": "Muzyka i koncerty"
+    "pl": "Muzyka i koncerty",
+    "hu": "Zene és koncertek"
   },
   {
     "id": "nightlife",
@@ -763,7 +856,8 @@
         "sk": "Diskotéky",
         "cs": "Diskotéky",
         "en": "Discos",
-        "pl": "Dyskoteki"
+        "pl": "Dyskoteki",
+        "hu": "Diszkók"
       },
       {
         "id": "nightlife-2",
@@ -771,7 +865,8 @@
         "sk": "Kluby",
         "cs": "Kluby",
         "en": "Clubs",
-        "pl": "Kluby"
+        "pl": "Kluby",
+        "hu": "Klubok"
       },
       {
         "id": "nightlife-3",
@@ -779,7 +874,8 @@
         "sk": "Tanečné večery",
         "cs": "Taneční večery",
         "en": "Dance nights",
-        "pl": "Wieczory taneczne"
+        "pl": "Wieczory taneczne",
+        "hu": "Táncestek"
       },
       {
         "id": "nightlife-4",
@@ -787,7 +883,8 @@
         "sk": "Karaoke",
         "cs": "Karaoke",
         "en": "Karaoke",
-        "pl": "Karaoke"
+        "pl": "Karaoke",
+        "hu": "Karaoke"
       },
       {
         "id": "nightlife-5",
@@ -795,7 +892,8 @@
         "sk": "Tematické párty",
         "cs": "Tematické večírky",
         "en": "Theme parties",
-        "pl": "Imprezy tematyczne"
+        "pl": "Imprezy tematyczne",
+        "hu": "Tematikus bulik"
       },
       {
         "id": "nightlife-6",
@@ -803,12 +901,14 @@
         "sk": "Kvízy",
         "cs": "Kvízy",
         "en": "Quizzes",
-        "pl": "Quizy"
+        "pl": "Quizy",
+        "hu": "Kvízek"
       }
     ],
     "cs": "Noční život",
     "en": "Nightlife",
-    "pl": "Życie nocne"
+    "pl": "Życie nocne",
+    "hu": "Éjszakai élet"
   },
   {
     "id": "culture",
@@ -820,7 +920,8 @@
         "sk": "Divadlo",
         "cs": "Divadlo",
         "en": "Theatre",
-        "pl": "Teatr"
+        "pl": "Teatr",
+        "hu": "Színház"
       },
       {
         "id": "culture-2",
@@ -828,7 +929,8 @@
         "sk": "Múzeá",
         "cs": "Muzea",
         "en": "Museums",
-        "pl": "Muzea"
+        "pl": "Muzea",
+        "hu": "Múzeumok"
       },
       {
         "id": "culture-3",
@@ -836,7 +938,8 @@
         "sk": "Výstavy",
         "cs": "Výstavy",
         "en": "Exhibitions",
-        "pl": "Wystawy"
+        "pl": "Wystawy",
+        "hu": "Kiállítások"
       },
       {
         "id": "culture-4",
@@ -844,7 +947,8 @@
         "sk": "Opera",
         "cs": "Opera",
         "en": "Opera",
-        "pl": "Opera"
+        "pl": "Opera",
+        "hu": "Opera"
       },
       {
         "id": "culture-5",
@@ -852,7 +956,8 @@
         "sk": "História",
         "cs": "Historie",
         "en": "History",
-        "pl": "Historia"
+        "pl": "Historia",
+        "hu": "Történelem"
       },
       {
         "id": "culture-6",
@@ -860,7 +965,8 @@
         "sk": "Architektúra",
         "cs": "Architektura",
         "en": "Architecture",
-        "pl": "Architektura"
+        "pl": "Architektura",
+        "hu": "Építészet"
       },
       {
         "id": "culture-7",
@@ -868,12 +974,14 @@
         "sk": "Literatúra",
         "cs": "Literatura",
         "en": "Literature",
-        "pl": "Literatura"
+        "pl": "Literatura",
+        "hu": "Irodalom"
       }
     ],
     "cs": "Kultura a divadlo",
     "en": "Culture & theatre",
-    "pl": "Kultura i teatr"
+    "pl": "Kultura i teatr",
+    "hu": "Kultúra és színház"
   },
   {
     "id": "film",
@@ -885,7 +993,8 @@
         "sk": "Kino",
         "cs": "Kino",
         "en": "Cinema",
-        "pl": "Kino"
+        "pl": "Kino",
+        "hu": "Mozi"
       },
       {
         "id": "film-2",
@@ -893,7 +1002,8 @@
         "sk": "Seriály",
         "cs": "Seriály",
         "en": "TV series",
-        "pl": "Seriale"
+        "pl": "Seriale",
+        "hu": "Sorozatok"
       },
       {
         "id": "film-3",
@@ -901,7 +1011,8 @@
         "sk": "Dokumenty",
         "cs": "Dokumenty",
         "en": "Documentaries",
-        "pl": "Filmy dokumentalne"
+        "pl": "Filmy dokumentalne",
+        "hu": "Dokumentumfilmek"
       },
       {
         "id": "film-4",
@@ -909,7 +1020,8 @@
         "sk": "Filmové festivaly",
         "cs": "Filmové festivaly",
         "en": "Film festivals",
-        "pl": "Festiwale filmowe"
+        "pl": "Festiwale filmowe",
+        "hu": "Filmfesztiválok"
       },
       {
         "id": "film-5",
@@ -917,12 +1029,14 @@
         "sk": "Filmové večery",
         "cs": "Filmové večery",
         "en": "Film nights",
-        "pl": "Wieczory filmowe"
+        "pl": "Wieczory filmowe",
+        "hu": "Filmestek"
       }
     ],
     "cs": "Kino a filmy",
     "en": "Cinema & films",
-    "pl": "Kino i filmy"
+    "pl": "Kino i filmy",
+    "hu": "Mozi és filmek"
   },
   {
     "id": "games",
@@ -934,7 +1048,8 @@
         "sk": "Spoločenské hry",
         "cs": "Deskové hry",
         "en": "Board games",
-        "pl": "Gry planszowe"
+        "pl": "Gry planszowe",
+        "hu": "Társasjátékok"
       },
       {
         "id": "games-2",
@@ -942,7 +1057,8 @@
         "sk": "Kartové hry",
         "cs": "Karetní hry",
         "en": "Card games",
-        "pl": "Gry karciane"
+        "pl": "Gry karciane",
+        "hu": "Kártyajátékok"
       },
       {
         "id": "games-3",
@@ -950,7 +1066,8 @@
         "sk": "Šach",
         "cs": "Šachy",
         "en": "Chess",
-        "pl": "Szachy"
+        "pl": "Szachy",
+        "hu": "Sakk"
       },
       {
         "id": "games-4",
@@ -958,7 +1075,8 @@
         "sk": "Videohry",
         "cs": "Videohry",
         "en": "Video games",
-        "pl": "Gry wideo"
+        "pl": "Gry wideo",
+        "hu": "Videójátékok"
       },
       {
         "id": "games-5",
@@ -966,7 +1084,8 @@
         "sk": "E-šport",
         "cs": "E-sport",
         "en": "Esports",
-        "pl": "E-sport"
+        "pl": "E-sport",
+        "hu": "E-sport"
       },
       {
         "id": "games-6",
@@ -974,7 +1093,8 @@
         "sk": "Únikové hry",
         "cs": "Únikové hry",
         "en": "Escape rooms",
-        "pl": "Escape room"
+        "pl": "Escape room",
+        "hu": "Szabadulószobák"
       },
       {
         "id": "games-7",
@@ -982,12 +1102,14 @@
         "sk": "Puzzle",
         "cs": "Puzzle",
         "en": "Puzzles",
-        "pl": "Puzzle"
+        "pl": "Puzzle",
+        "hu": "Kirakók"
       }
     ],
     "cs": "Hry",
     "en": "Games & gaming",
-    "pl": "Gry"
+    "pl": "Gry",
+    "hu": "Játékok"
   },
   {
     "id": "darts",
@@ -999,7 +1121,8 @@
         "sk": "Klasické šípky",
         "cs": "Klasické šipky",
         "en": "Steel-tip darts",
-        "pl": "Dart tradycyjny"
+        "pl": "Dart tradycyjny",
+        "hu": "Steel darts"
       },
       {
         "id": "darts-2",
@@ -1007,7 +1130,8 @@
         "sk": "Elektronické šípky",
         "cs": "Elektronické šipky",
         "en": "Soft-tip darts",
-        "pl": "Dart elektroniczny"
+        "pl": "Dart elektroniczny",
+        "hu": "Soft darts"
       },
       {
         "id": "darts-3",
@@ -1015,7 +1139,8 @@
         "sk": "Biliard",
         "cs": "Kulečník",
         "en": "Billiards",
-        "pl": "Bilard"
+        "pl": "Bilard",
+        "hu": "Biliárd"
       },
       {
         "id": "darts-4",
@@ -1023,7 +1148,8 @@
         "sk": "Snooker",
         "cs": "Snooker",
         "en": "Snooker",
-        "pl": "Snooker"
+        "pl": "Snooker",
+        "hu": "Snooker"
       },
       {
         "id": "darts-5",
@@ -1031,7 +1157,8 @@
         "sk": "Bowling",
         "cs": "Bowling",
         "en": "Bowling",
-        "pl": "Kręgle"
+        "pl": "Kręgle",
+        "hu": "Bowling"
       },
       {
         "id": "darts-6",
@@ -1039,7 +1166,8 @@
         "sk": "Stolný futbal",
         "cs": "Stolní fotbal",
         "en": "Table football",
-        "pl": "Piłkarzyki"
+        "pl": "Piłkarzyki",
+        "hu": "Csocsó"
       },
       {
         "id": "darts-8",
@@ -1047,12 +1175,14 @@
         "sk": "Minigolf",
         "cs": "Minigolf",
         "en": "Mini golf",
-        "pl": "Minigolf"
+        "pl": "Minigolf",
+        "hu": "Minigolf"
       }
     ],
     "cs": "Šipky a kulečník",
     "en": "Darts & billiards",
-    "pl": "Dart i bilard"
+    "pl": "Dart i bilard",
+    "hu": "Darts és biliárd"
   },
   {
     "id": "photo",
@@ -1064,7 +1194,8 @@
         "sk": "Fotografovanie prírody",
         "cs": "Fotografování přírody",
         "en": "Nature photography",
-        "pl": "Fotografia przyrodnicza"
+        "pl": "Fotografia przyrodnicza",
+        "hu": "Természetfotózás"
       },
       {
         "id": "photo-2",
@@ -1072,7 +1203,8 @@
         "sk": "Portréty",
         "cs": "Portréty",
         "en": "Portraits",
-        "pl": "Portrety"
+        "pl": "Portrety",
+        "hu": "Portrék"
       },
       {
         "id": "photo-3",
@@ -1080,7 +1212,8 @@
         "sk": "Pouličná fotografia",
         "cs": "Pouliční fotografie",
         "en": "Street photography",
-        "pl": "Fotografia uliczna"
+        "pl": "Fotografia uliczna",
+        "hu": "Utcai fotózás"
       },
       {
         "id": "photo-4",
@@ -1088,7 +1221,8 @@
         "sk": "Astrofotografia",
         "cs": "Astrofotografie",
         "en": "Astrophotography",
-        "pl": "Astrofotografia"
+        "pl": "Astrofotografia",
+        "hu": "Asztrofotózás"
       },
       {
         "id": "photo-5",
@@ -1096,7 +1230,8 @@
         "sk": "Makrofotografia",
         "cs": "Makrofotografie",
         "en": "Macro photography",
-        "pl": "Makrofotografia"
+        "pl": "Makrofotografia",
+        "hu": "Makrofotózás"
       },
       {
         "id": "photo-6",
@@ -1104,7 +1239,8 @@
         "sk": "Video",
         "cs": "Video",
         "en": "Video",
-        "pl": "Wideo"
+        "pl": "Wideo",
+        "hu": "Videó"
       },
       {
         "id": "photo-7",
@@ -1112,12 +1248,14 @@
         "sk": "Fotografické výlety",
         "cs": "Fotografické výlety",
         "en": "Photography outings",
-        "pl": "Wycieczki fotograficzne"
+        "pl": "Wycieczki fotograficzne",
+        "hu": "Fotós kirándulások"
       }
     ],
     "cs": "Fotografie",
     "en": "Photography",
-    "pl": "Fotografia"
+    "pl": "Fotografia",
+    "hu": "Fotózás"
   },
   {
     "id": "creative",
@@ -1129,7 +1267,8 @@
         "sk": "Maľovanie",
         "cs": "Malování",
         "en": "Painting",
-        "pl": "Malowanie"
+        "pl": "Malowanie",
+        "hu": "Festés"
       },
       {
         "id": "creative-2",
@@ -1137,7 +1276,8 @@
         "sk": "Kreslenie",
         "cs": "Kreslení",
         "en": "Drawing",
-        "pl": "Rysowanie"
+        "pl": "Rysowanie",
+        "hu": "Rajzolás"
       },
       {
         "id": "creative-3",
@@ -1145,7 +1285,8 @@
         "sk": "Keramika",
         "cs": "Keramika",
         "en": "Ceramics",
-        "pl": "Ceramika"
+        "pl": "Ceramika",
+        "hu": "Kerámia"
       },
       {
         "id": "creative-4",
@@ -1153,7 +1294,8 @@
         "sk": "Ručné práce",
         "cs": "Ruční práce",
         "en": "Crafts",
-        "pl": "Rękodzieło"
+        "pl": "Rękodzieło",
+        "hu": "Kézimunka"
       },
       {
         "id": "creative-5",
@@ -1161,7 +1303,8 @@
         "sk": "Domáce tvorenie",
         "cs": "Domácí tvoření",
         "en": "DIY",
-        "pl": "DIY"
+        "pl": "DIY",
+        "hu": "Barkácsolás"
       },
       {
         "id": "creative-6",
@@ -1169,7 +1312,8 @@
         "sk": "Dizajn",
         "cs": "Design",
         "en": "Design",
-        "pl": "Projektowanie"
+        "pl": "Projektowanie",
+        "hu": "Dizájn"
       },
       {
         "id": "creative-7",
@@ -1177,12 +1321,14 @@
         "sk": "Písanie",
         "cs": "Psaní",
         "en": "Writing",
-        "pl": "Pisanie"
+        "pl": "Pisanie",
+        "hu": "Írás"
       }
     ],
     "cs": "Umění a kreativita",
     "en": "Art & creativity",
-    "pl": "Sztuka i kreatywność"
+    "pl": "Sztuka i kreatywność",
+    "hu": "Művészet és kreativitás"
   },
   {
     "id": "animals",
@@ -1194,7 +1340,8 @@
         "sk": "Psy",
         "cs": "Psi",
         "en": "Dogs",
-        "pl": "Psy"
+        "pl": "Psy",
+        "hu": "Kutyák"
       },
       {
         "id": "animals-2",
@@ -1202,7 +1349,8 @@
         "sk": "Mačky",
         "cs": "Kočky",
         "en": "Cats",
-        "pl": "Koty"
+        "pl": "Koty",
+        "hu": "Macskák"
       },
       {
         "id": "animals-3",
@@ -1210,7 +1358,8 @@
         "sk": "Jazda na koni",
         "cs": "Jízda na koni",
         "en": "Horse riding",
-        "pl": "Jazda konna"
+        "pl": "Jazda konna",
+        "hu": "Lovaglás"
       },
       {
         "id": "animals-4",
@@ -1218,7 +1367,8 @@
         "sk": "Venčenie psov",
         "cs": "Venčení psů",
         "en": "Dog walking",
-        "pl": "Spacery z psami"
+        "pl": "Spacery z psami",
+        "hu": "Kutyasétáltatás"
       },
       {
         "id": "animals-5",
@@ -1226,7 +1376,8 @@
         "sk": "Výcvik psov",
         "cs": "Výcvik psů",
         "en": "Dog training",
-        "pl": "Szkolenie psów"
+        "pl": "Szkolenie psów",
+        "hu": "Kutyakiképzés"
       },
       {
         "id": "animals-6",
@@ -1234,12 +1385,14 @@
         "sk": "Chov zvierat",
         "cs": "Chov zvířat",
         "en": "Animal keeping",
-        "pl": "Hodowla zwierząt"
+        "pl": "Hodowla zwierząt",
+        "hu": "Állattartás"
       }
     ],
     "cs": "Zvířata",
     "en": "Animals",
-    "pl": "Zwierzęta"
+    "pl": "Zwierzęta",
+    "hu": "Állatok"
   },
   {
     "id": "wellness",
@@ -1251,7 +1404,8 @@
         "sk": "Sauna",
         "cs": "Sauna",
         "en": "Sauna",
-        "pl": "Sauna"
+        "pl": "Sauna",
+        "hu": "Szauna"
       },
       {
         "id": "wellness-2",
@@ -1259,7 +1413,8 @@
         "sk": "Termálne kúpele",
         "cs": "Termální lázně",
         "en": "Thermal baths",
-        "pl": "Termy"
+        "pl": "Termy",
+        "hu": "Termálfürdők"
       },
       {
         "id": "wellness-3",
@@ -1267,7 +1422,8 @@
         "sk": "Meditácia",
         "cs": "Meditace",
         "en": "Meditation",
-        "pl": "Medytacja"
+        "pl": "Medytacja",
+        "hu": "Meditáció"
       },
       {
         "id": "wellness-4",
@@ -1275,7 +1431,8 @@
         "sk": "Všímavosť",
         "cs": "Všímavost",
         "en": "Mindfulness",
-        "pl": "Uważność"
+        "pl": "Uważność",
+        "hu": "Tudatos jelenlét"
       },
       {
         "id": "wellness-5",
@@ -1283,7 +1440,8 @@
         "sk": "Relaxácia",
         "cs": "Relaxace",
         "en": "Relaxation",
-        "pl": "Relaks"
+        "pl": "Relaks",
+        "hu": "Relaxáció"
       },
       {
         "id": "wellness-6",
@@ -1291,12 +1449,14 @@
         "sk": "Wellness pobyty",
         "cs": "Wellness pobyty",
         "en": "Wellness trips",
-        "pl": "Wyjazdy wellness"
+        "pl": "Wyjazdy wellness",
+        "hu": "Wellness utazások"
       }
     ],
     "cs": "Wellness",
     "en": "Wellness",
-    "pl": "Wellness"
+    "pl": "Wellness",
+    "hu": "Wellness"
   },
   {
     "id": "education",
@@ -1308,7 +1468,8 @@
         "sk": "Kurzy",
         "cs": "Kurzy",
         "en": "Courses",
-        "pl": "Kursy"
+        "pl": "Kursy",
+        "hu": "Tanfolyamok"
       },
       {
         "id": "education-2",
@@ -1316,7 +1477,8 @@
         "sk": "Workshopy",
         "cs": "Workshopy",
         "en": "Workshops",
-        "pl": "Warsztaty"
+        "pl": "Warsztaty",
+        "hu": "Workshopok"
       },
       {
         "id": "education-3",
@@ -1324,7 +1486,8 @@
         "sk": "Veda",
         "cs": "Věda",
         "en": "Science",
-        "pl": "Nauka"
+        "pl": "Nauka",
+        "hu": "Tudomány"
       },
       {
         "id": "education-4",
@@ -1332,7 +1495,8 @@
         "sk": "Psychológia",
         "cs": "Psychologie",
         "en": "Psychology",
-        "pl": "Psychologia"
+        "pl": "Psychologia",
+        "hu": "Pszichológia"
       },
       {
         "id": "education-5",
@@ -1340,7 +1504,8 @@
         "sk": "Osobný rozvoj",
         "cs": "Osobní rozvoj",
         "en": "Personal development",
-        "pl": "Rozwój osobisty"
+        "pl": "Rozwój osobisty",
+        "hu": "Személyiségfejlesztés"
       },
       {
         "id": "education-6",
@@ -1348,12 +1513,14 @@
         "sk": "Prednášky",
         "cs": "Přednášky",
         "en": "Lectures",
-        "pl": "Wykłady"
+        "pl": "Wykłady",
+        "hu": "Előadások"
       }
     ],
     "cs": "Vzdělávání",
     "en": "Education",
-    "pl": "Edukacja"
+    "pl": "Edukacja",
+    "hu": "Oktatás"
   },
   {
     "id": "languages",
@@ -1365,7 +1532,8 @@
         "sk": "Angličtina",
         "cs": "Angličtina",
         "en": "English",
-        "pl": "Angielski"
+        "pl": "Angielski",
+        "hu": "Angol"
       },
       {
         "id": "languages-2",
@@ -1373,7 +1541,8 @@
         "sk": "Nemčina",
         "cs": "Němčina",
         "en": "German",
-        "pl": "Niemiecki"
+        "pl": "Niemiecki",
+        "hu": "Német"
       },
       {
         "id": "languages-3",
@@ -1381,7 +1550,8 @@
         "sk": "Slovenčina",
         "cs": "Slovenština",
         "en": "Slovak",
-        "pl": "Słowacki"
+        "pl": "Słowacki",
+        "hu": "Szlovák"
       },
       {
         "id": "languages-4",
@@ -1389,7 +1559,8 @@
         "sk": "Čeština",
         "cs": "Čeština",
         "en": "Czech",
-        "pl": "Czeski"
+        "pl": "Czeski",
+        "hu": "Cseh"
       },
       {
         "id": "languages-5",
@@ -1397,7 +1568,8 @@
         "sk": "Francúzština",
         "cs": "Francouzština",
         "en": "French",
-        "pl": "Francuski"
+        "pl": "Francuski",
+        "hu": "Francia"
       },
       {
         "id": "languages-6",
@@ -1405,7 +1577,8 @@
         "sk": "Španielčina",
         "cs": "Španělština",
         "en": "Spanish",
-        "pl": "Hiszpański"
+        "pl": "Hiszpański",
+        "hu": "Spanyol"
       },
       {
         "id": "languages-7",
@@ -1413,7 +1586,8 @@
         "sk": "Taliančina",
         "cs": "Italština",
         "en": "Italian",
-        "pl": "Włoski"
+        "pl": "Włoski",
+        "hu": "Olasz"
       },
       {
         "id": "languages-8",
@@ -1421,12 +1595,14 @@
         "sk": "Jazykový tandem",
         "cs": "Jazykový tandem",
         "en": "Language exchange",
-        "pl": "Tandem językowy"
+        "pl": "Tandem językowy",
+        "hu": "Nyelvi tandem"
       }
     ],
     "cs": "Jazyky",
     "en": "Languages",
-    "pl": "Języki"
+    "pl": "Języki",
+    "hu": "Nyelvek"
   },
   {
     "id": "volunteer",
@@ -1438,7 +1614,8 @@
         "sk": "Charita",
         "cs": "Charita",
         "en": "Charity",
-        "pl": "Dobroczynność"
+        "pl": "Dobroczynność",
+        "hu": "Jótékonyság"
       },
       {
         "id": "volunteer-2",
@@ -1446,7 +1623,8 @@
         "sk": "Ochrana prírody",
         "cs": "Ochrana přírody",
         "en": "Nature conservation",
-        "pl": "Ochrona przyrody"
+        "pl": "Ochrona przyrody",
+        "hu": "Természetvédelem"
       },
       {
         "id": "volunteer-3",
@@ -1454,7 +1632,8 @@
         "sk": "Ochrana zvierat",
         "cs": "Ochrana zvířat",
         "en": "Animal welfare",
-        "pl": "Ochrona zwierząt"
+        "pl": "Ochrona zwierząt",
+        "hu": "Állatvédelem"
       },
       {
         "id": "volunteer-4",
@@ -1462,7 +1641,8 @@
         "sk": "Sociálne projekty",
         "cs": "Sociální projekty",
         "en": "Social projects",
-        "pl": "Projekty społeczne"
+        "pl": "Projekty społeczne",
+        "hu": "Szociális projektek"
       },
       {
         "id": "volunteer-5",
@@ -1470,12 +1650,14 @@
         "sk": "Komunitné projekty",
         "cs": "Komunitní projekty",
         "en": "Community projects",
-        "pl": "Projekty wspólnotowe"
+        "pl": "Projekty wspólnotowe",
+        "hu": "Közösségi projektek"
       }
     ],
     "cs": "Dobrovolnictví",
     "en": "Volunteering",
-    "pl": "Wolontariat"
+    "pl": "Wolontariat",
+    "hu": "Önkéntesség"
   },
   {
     "id": "tech",
@@ -1487,7 +1669,8 @@
         "sk": "Programovanie",
         "cs": "Programování",
         "en": "Programming",
-        "pl": "Programowanie"
+        "pl": "Programowanie",
+        "hu": "Programozás"
       },
       {
         "id": "tech-2",
@@ -1495,7 +1678,8 @@
         "sk": "Umelá inteligencia",
         "cs": "Umělá inteligence",
         "en": "AI",
-        "pl": "Sztuczna inteligencja"
+        "pl": "Sztuczna inteligencja",
+        "hu": "Mesterséges intelligencia"
       },
       {
         "id": "tech-3",
@@ -1503,7 +1687,8 @@
         "sk": "Kryptomeny",
         "cs": "Kryptoměny",
         "en": "Cryptocurrencies",
-        "pl": "Kryptowaluty"
+        "pl": "Kryptowaluty",
+        "hu": "Kriptovaluták"
       },
       {
         "id": "tech-4",
@@ -1511,7 +1696,8 @@
         "sk": "Robotika",
         "cs": "Robotika",
         "en": "Robotics",
-        "pl": "Robotyka"
+        "pl": "Robotyka",
+        "hu": "Robotika"
       },
       {
         "id": "tech-5",
@@ -1519,7 +1705,8 @@
         "sk": "Elektronika",
         "cs": "Elektronika",
         "en": "Electronics",
-        "pl": "Elektronika"
+        "pl": "Elektronika",
+        "hu": "Elektronika"
       },
       {
         "id": "tech-6",
@@ -1527,7 +1714,8 @@
         "sk": "3D tlač",
         "cs": "3D tisk",
         "en": "3D printing",
-        "pl": "Druk 3D"
+        "pl": "Druk 3D",
+        "hu": "3D nyomtatás"
       },
       {
         "id": "tech-7",
@@ -1535,12 +1723,14 @@
         "sk": "Počítače",
         "cs": "Počítače",
         "en": "Computers",
-        "pl": "Komputery"
+        "pl": "Komputery",
+        "hu": "Számítógépek"
       }
     ],
     "cs": "Technologie",
     "en": "Technology",
-    "pl": "Technologia"
+    "pl": "Technologia",
+    "hu": "Technológia"
   },
   {
     "id": "other",
@@ -1552,7 +1742,8 @@
         "sk": "Motory",
         "cs": "Motory",
         "en": "Motors",
-        "pl": "Motoryzacja"
+        "pl": "Motoryzacja",
+        "hu": "Motorok"
       },
       {
         "id": "other-2",
@@ -1560,7 +1751,8 @@
         "sk": "Zberateľstvo",
         "cs": "Sběratelství",
         "en": "Collecting",
-        "pl": "Kolekcjonerstwo"
+        "pl": "Kolekcjonerstwo",
+        "hu": "Gyűjtés"
       },
       {
         "id": "other-3",
@@ -1568,7 +1760,8 @@
         "sk": "Móda",
         "cs": "Móda",
         "en": "Fashion",
-        "pl": "Moda"
+        "pl": "Moda",
+        "hu": "Divat"
       },
       {
         "id": "other-4",
@@ -1576,7 +1769,8 @@
         "sk": "Rodinné aktivity",
         "cs": "Rodinné aktivity",
         "en": "Family activities",
-        "pl": "Aktywności rodzinne"
+        "pl": "Aktywności rodzinne",
+        "hu": "Családi programok"
       },
       {
         "id": "other-5",
@@ -1584,12 +1778,14 @@
         "sk": "Ostatné",
         "cs": "Ostatní",
         "en": "Other",
-        "pl": "Inne"
+        "pl": "Inne",
+        "hu": "Egyéb"
       }
     ],
     "cs": "Ostatní",
     "en": "Other",
-    "pl": "Inne"
+    "pl": "Inne",
+    "hu": "Egyéb"
   },
   {
     "id": "archery",
@@ -1601,7 +1797,8 @@
         "sk": "Lukostreľba",
         "cs": "Lukostřelba",
         "en": "Archery",
-        "pl": "Łucznictwo"
+        "pl": "Łucznictwo",
+        "hu": "Íjászat"
       },
       {
         "id": "archery-1",
@@ -1609,7 +1806,8 @@
         "sk": "Reflexný luk",
         "cs": "Reflexní luk",
         "en": "Recurve archery",
-        "pl": "Łuk refleksyjny"
+        "pl": "Łuk refleksyjny",
+        "hu": "Reflexíj"
       },
       {
         "id": "archery-2",
@@ -1617,7 +1815,8 @@
         "sk": "Kladkový luk",
         "cs": "Kladkový luk",
         "en": "Compound archery",
-        "pl": "Łuk bloczkowy"
+        "pl": "Łuk bloczkowy",
+        "hu": "Csigás íj"
       },
       {
         "id": "archery-3",
@@ -1625,7 +1824,8 @@
         "sk": "Tradičná lukostreľba",
         "cs": "Tradiční lukostřelba",
         "en": "Traditional archery",
-        "pl": "Łucznictwo tradycyjne"
+        "pl": "Łucznictwo tradycyjne",
+        "hu": "Hagyományos íjászat"
       },
       {
         "id": "archery-4",
@@ -1633,7 +1833,8 @@
         "sk": "3D lukostreľba",
         "cs": "3D lukostřelba",
         "en": "3D archery",
-        "pl": "Łucznictwo 3D"
+        "pl": "Łucznictwo 3D",
+        "hu": "3D íjászat"
       },
       {
         "id": "archery-5",
@@ -1641,7 +1842,8 @@
         "sk": "Halová lukostreľba",
         "cs": "Halová lukostřelba",
         "en": "Indoor archery",
-        "pl": "Łucznictwo halowe"
+        "pl": "Łucznictwo halowe",
+        "hu": "Teremíjászat"
       },
       {
         "id": "archery-6",
@@ -1649,11 +1851,13 @@
         "sk": "Terénna lukostreľba",
         "cs": "Terénní lukostřelba",
         "en": "Field archery",
-        "pl": "Łucznictwo terenowe"
+        "pl": "Łucznictwo terenowe",
+        "hu": "Terepíjászat"
       }
     ],
     "cs": "Lukostřelba",
     "en": "Archery",
-    "pl": "Łucznictwo"
+    "pl": "Łucznictwo",
+    "hu": "Íjászat"
   }
 ]
