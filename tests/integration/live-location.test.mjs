@@ -105,6 +105,42 @@ test('GPS lifecycle, membership durations and participant authorization in stagi
     assert.equal((await success('my_active_live_locations',sender)).some(x=>x.share_id===id),false);
    }
   }
+
+  // A block revokes both directions permanently; unblocking is not renewed consent.
+  // Never delete a pre-existing fixture block.
+  const blockPath=(a,b)=>'/rest/v1/user_blocks?blocker_id=eq.'+encodeURIComponent(a.user.id)+'&blocked_id=eq.'+encodeURIComponent(b.user.id);
+  for(const [a,b] of [[free,premium],[premium,free]]){
+   const check=await call(blockPath(a,b)+'&select=blocked_id',a.access_token);
+   assert.equal(check.ok,true,'Cannot verify staging block fixture');
+   assert.deepEqual(await check.json(),[],'Staging GPS fixtures must start unblocked');
+  }
+  const oldShares=[];
+  for(const [a,b] of [[free,premium],[premium,free]]){
+   const r=await start(a,b,15);assert.equal(r.ok,true);
+   const id=r.body;
+   assert.equal(await success('update_live_location',a,{share:id,lat:3,lon:4,accuracy:5}),true);
+   oldShares.push({a,b,id});
+  }
+  try{
+   const block=await call('/rest/v1/user_blocks',free.access_token,{method:'POST',body:JSON.stringify({blocker_id:free.user.id,blocked_id:premium.user.id}),headers:{Prefer:'return=minimal'}});
+   assert.equal(block.ok,true,'Staging block failed');
+   for(const {a,b,id} of oldShares){
+    for(const s of [a,b])assert.deepEqual(await success('read_live_location',s,{share:id}),[]);
+    assert.equal(await success('update_live_location',a,{share:id,lat:5,lon:6}),false);
+    assert.equal((await success('my_active_live_locations',a)).some(x=>x.share_id===id),false,'Block must revoke recovery entry');
+    assert.equal((await start(a,b,15)).ok,false,'Cannot start while blocked');
+   }
+  }finally{
+   const unblock=await call(blockPath(free,premium),free.access_token,{method:'DELETE',headers:{Prefer:'return=minimal'}});
+   assert.equal(unblock.ok,true,'Staging block cleanup failed');
+  }
+  for(const {a,b,id} of oldShares){
+   for(const s of [a,b])assert.deepEqual(await success('read_live_location',s,{share:id}),[],'Unblock must not restore old GPS');
+   assert.equal(await success('update_live_location',a,{share:id,lat:5,lon:6}),false,'Unblock must not restore old GPS updates');
+   assert.equal(await success('stop_live_location',a,{share:id}),false,'Block should already have revoked share');
+   const fresh=await start(a,b,15);assert.equal(fresh.ok,true,'Fresh consent after unblock should work');
+   assert.equal(await success('stop_live_location',a,{share:fresh.body}),true);
+  }
  }finally{
   const cleanup=await Promise.allSettled(created.map(({s,id})=>success('stop_live_location',s,{share:id})));
   await Promise.allSettled(sessions.map(s=>call('/auth/v1/logout?scope=local',s.access_token,{method:'POST'})));
