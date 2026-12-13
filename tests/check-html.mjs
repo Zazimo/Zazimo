@@ -9,3 +9,32 @@ const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
 assert.ok(scripts.length,'No scripts found');
 for(const [i,m] of scripts.entries()) new Script(m[1],{filename:'inline-'+i+'.js'});
 console.log('Static checks passed:',ids.length,'IDs,',scripts.length,'scripts');
+
+
+ // Map assets are opt-in, shared across opens and retryable after a failed load.
+assert.doesNotMatch(html,/<(?:script|link)\b[^>]*(?:src|href)="https:\/\/unpkg\.com\/leaflet/);
+assert.match(html,/id="loadLocationMap" type="button"/);
+const loaderStart=html.indexOf('let locationAssetsPromise=null;');
+const loaderEnd=html.indexOf('async function initLocationMap()',loaderStart);
+assert.ok(loaderStart>=0 && loaderEnd>loaderStart,'Map loader not found');
+const assets=[];
+const win={};
+const doc={createElement(tag){return {tag,remove(){this.removed=true;}};},head:{append(el){assets.push(el);}}};
+const loadMap=new Script(html.slice(loaderStart,loaderEnd)+';loadLocationMapAssets').runInNewContext({document:doc,window:win});
+assert.equal(assets.length,0,'Map requests must not start on page load');
+const first=loadMap();
+assert.equal(assets.length,2);
+assert.equal(loadMap(),first,'Concurrent map loads should share one promise');
+assert.ok(assets.find(el=>el.tag==='script').integrity,'Leaflet JS must use SRI');
+assets[0].onerror();
+await assert.rejects(first,/Map asset unavailable/);
+assert.ok(assets.every(el=>el.removed),'Failed assets must be cleaned up');
+const retry=loadMap();
+assert.equal(assets.length,4,'Failed map load must be retryable');
+win.L={};
+assets[2].onload();
+assets[3].onload();
+await retry;
+assert.equal(loadMap(),retry,'Successful map load must be cached');
+assert.equal(assets.length,4);
+console.log('Map loader checks passed');
