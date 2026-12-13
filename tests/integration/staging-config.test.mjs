@@ -87,3 +87,14 @@ test('rejects non-string staging URLs',()=>{
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
  }
 });
+
+test('rejects empty or non-string staging project references',()=>{
+ for(const expected of [undefined,null,0,{},[], ' ', '\tabcdefghijklmnopqrst']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_PROJECT_REF:expected}),/Dedicated staging/);
+ }
+});
+test('rejects protocol-relative and encoded-host staging URLs',()=>{
+ for(const url of ['//'+ref+'.supabase.co/','https://'+ref+'.supabase.co%2eattacker.test/']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),undefined,url);
+ }
+});
