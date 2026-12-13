@@ -1,0 +1,11 @@
+import {readFileSync} from 'node:fs';
+import {Script} from 'node:vm';
+import assert from 'node:assert/strict';
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+assert.equal(new Set(ids).size,ids.length,'Duplicate HTML IDs');
+for(const m of html.matchAll(/getElementById\(["']([^"']+)["']\)/g)) assert.ok(ids.includes(m[1]),'Missing element: '+m[1]);
+const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+assert.ok(scripts.length,'No scripts found');
+for(const [i,m] of scripts.entries()) new Script(m[1],{filename:'inline-'+i+'.js'});
+console.log('Static checks passed:',ids.length,'IDs,',scripts.length,'scripts');
