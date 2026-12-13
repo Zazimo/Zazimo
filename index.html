@@ -59,6 +59,11 @@ button{white-space:normal;overflow-wrap:anywhere}
 /* Avoid content being obscured by notches and bottom gesture bars. */
 @supports(padding:max(0px)){main{padding-left:max(20px,env(safe-area-inset-left));padding-right:max(20px,env(safe-area-inset-right))}.detail-dialog{padding-bottom:max(28px,env(safe-area-inset-bottom))}}
 @media(max-width:400px){@supports(padding:max(0px)){main{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}}}
+/* Prevent long links and preformatted text from expanding mobile layouts. */
+.card a,.detail-dialog a{overflow-wrap:anywhere}
+.card pre,.detail-dialog pre{max-width:100%;overflow-x:auto}
+@media(max-width:650px){.detail-dialog{width:calc(100% - 20px);margin:auto}}
+
 
 
 @media(max-width:650px){.feature-strip,.activity-grid{min-width:0}.card img{max-width:100%;height:auto}}
