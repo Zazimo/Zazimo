@@ -30,7 +30,8 @@ test('staging credentials are supplied through secrets, never hardcoded',()=>{
  }
 });
 test('staging tests cannot run in parallel against shared accounts',()=>{
- assert.match(workflow,/concurrency:\s*\n\s+group:\s*staging-integration-/);
+ assert.match(workflow,/concurrency:\s*\n\s+group:\s*staging-integration-shared-fixtures\s*$/m);
+ assert.doesNotMatch(workflow,/^\s*group:.*github\.ref/m);
  assert.match(workflow,/cancel-in-progress:\s*false/);
 });
 

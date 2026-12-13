@@ -33,6 +33,17 @@ test('GPS lifecycle, membership durations and participant authorization in stagi
   const free=sessions[plans.findIndex(p=>!p.premium)],premium=sessions[plans.findIndex(p=>p.premium)];
   assert.ok(free&&premium,'Staging needs at least one Free and one Premium fixture among A/B/C');
   const third=sessions.find(s=>s!==free&&s!==premium);
+  // Direct table reads must never bypass the participant-checked RPC.
+  for(const s of [null,...sessions]){
+   const r=await call('/rest/v1/live_location_shares?select=id&limit=1',s?.access_token);
+   assert.ok([401,403,404].includes(r.status),'Direct GPS table access must be denied');
+  }
+  assert.equal((await rpc('start_live_location',null,{target:free.user.id,duration_minutes:15})).ok,false,'Anonymous start must be denied');
+  for(const s of [free,premium]){
+   const r=await start(s,s,15);
+   assert.equal(r.ok,false,'Self sharing must be denied');
+   assert.match(r.body?.message||'',/Invalid participants/i);
+  }
   for(const d of durations.slice(1)){
    const r=await start(free,premium,d);assert.equal(r.ok,false,'Free must reject '+d);
    assert.match(r.body?.message||'',/Premium required/i);
@@ -60,6 +71,14 @@ test('GPS lifecycle, membership durations and participant authorization in stagi
      assert.equal(await success('update_live_location',s,{...share,lat:1,lon:2,accuracy:5}),false);
      assert.equal(await success('stop_live_location',s,share),false);
     }
+    for(const invalid of [{lat:91,lon:2},{lat:-91,lon:2},{lat:1,lon:181},{lat:1,lon:-181},{lat:null,lon:2},{lat:1,lon:null},{lat:1,lon:2,accuracy:-1},{lat:1,lon:2,accuracy:100001}]){
+     const result=await rpc('update_live_location',sender,{...share,...invalid});
+     assert.equal(result.ok,false,'Invalid coordinates or accuracy accepted');
+     assert.match(result.body?.message||'',/Invalid location/i);
+    }
+    const unchanged=await success('read_live_location',recipient,share);
+    assert.equal(unchanged[0].latitude,null,'Invalid fix must not mutate share');
+    assert.equal(unchanged[0].longitude,null,'Invalid fix must not mutate share');
     assert.equal(await success('update_live_location',sender,{...share,lat:1,lon:2,accuracy:5}),true);
     for(const s of [sender,recipient]){
      const rows=await success('read_live_location',s,share);
