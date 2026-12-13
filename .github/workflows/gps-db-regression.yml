@@ -4,6 +4,7 @@ on:
     paths:
       - 'db/live-location-block-revocation-draft.sql'
       - 'tests/db/live-location-block-revocation.test.sql'
+      - 'tests/db/live-location-concurrency.test.py'
       - '.github/workflows/gps-db-regression.yml'
   workflow_dispatch:
 permissions:
@@ -34,4 +35,6 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: local-gps-fixture-only
           PGDATABASE: zazimo_gps_test
-        run: psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
+          python3 tests/db/live-location-concurrency.test.py
