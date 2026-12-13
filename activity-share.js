@@ -1,0 +1,32 @@
+/* ZAZIMO activity sharing utility. Safe to load as a classic script. */
+(function (root) {
+  "use strict";
+  function activityUrl(id, origin) {
+    const base = new URL(origin || root.location.href);
+    if (!["http:", "https:"].includes(base.protocol)) throw new TypeError("Invalid URL protocol");
+    base.search = "";
+    base.hash = "";
+    base.searchParams.set("activity", String(id));
+    return base.toString();
+  }
+  async function shareActivity(activity, options) {
+    const opts = options || {};
+    if (!activity || activity.id == null || String(activity.id).trim() === "") {
+      throw new TypeError("Activity ID is required");
+    }
+    const url = activityUrl(activity.id, opts.origin);
+    const title = String(activity.title || "Aktivita na ZAZIMO");
+    const payload = { title, text: String(activity.description || "").slice(0, 280), url };
+    const nav = opts.navigator || root.navigator;
+    if (nav && typeof nav.share === "function") {
+      try { await nav.share(payload); return { method: "native", url }; }
+      catch (error) { if (error && error.name === "AbortError") return { method: "cancelled", url }; }
+    }
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+      await nav.clipboard.writeText(url);
+      return { method: "clipboard", url };
+    }
+    return { method: "manual", url };
+  }
+  root.ZazimoActivityShare = Object.freeze({ activityUrl, shareActivity });
+})(typeof window !== "undefined" ? window : globalThis);
