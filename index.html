@@ -319,7 +319,7 @@ async function refreshMemberRecommendations(){
   for(const member of visibleRows){
    const id=member.user_id||member.id;
    const card=document.createElement("div");card.className="card";
-   const heading=document.createElement("h3");heading.textContent=member.display_name||member.name||"Mitglied";card.append(heading);
+   const heading=document.createElement("h3");heading.textContent=typeof member.display_name==="string"&&member.display_name.trim()?member.display_name.trim():typeof member.name==="string"&&member.name.trim()?member.name.trim():"Mitglied";card.append(heading);
    const interests=member.common_interests||member.shared_interests;
    if(Array.isArray(interests)&&interests.length){const safeInterests=interests.filter(value=>typeof value==="string"&&value.trim()&&!/^(beziehung|relationship|dating|partnerschaft|vzťah|vztah|partnerský vzťah|partnerstvo|romance|romantik|romantika|liebe|láska|laska|zoznamovanie|seznamování|seznamovani|randění|randenie|partner search|partner suche|partnersuche)$/iu.test(value.trim()));if(safeInterests.length){const p=document.createElement("p");p.textContent="Gemeinsam: "+safeInterests.slice(0,4).join(", ");card.append(p);}}
    const distance=member.distance_km==null?NaN:Number(member.distance_km);
