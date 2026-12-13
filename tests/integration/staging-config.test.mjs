@@ -67,3 +67,12 @@ test('rejects staging URL redirects disguised as hostnames',()=>{
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
  }
 });
+
+test('rejects padded staging URLs and whitespace-only API keys',()=>{
+ for(const url of [' '+valid.ZAZIMO_STAGING_URL,valid.ZAZIMO_STAGING_URL+'\n']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
+ }
+ for(const key of [' ','\t\n']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_ANON_KEY:key}),/Missing staging/);
+ }
+});
