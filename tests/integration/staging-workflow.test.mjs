@@ -48,3 +48,7 @@ test('integration job is bounded and pinned to staging environment',()=>{
 test('shared staging fixtures are also serialized within the Node runner',()=>{
  assert.match(workflow,/node --test --test-concurrency=1 tests\/integration\/\*\.test\.mjs/);
 });
+
+test('workflow supplies every explicit staging fixture variable used by integration suites',()=>{
+ for(const name of ["ZAZIMO_STAGING_TEST_EMAIL","ZAZIMO_STAGING_TEST_PASSWORD","ZAZIMO_STAGING_DISCOVERY_EMAIL","ZAZIMO_STAGING_DISCOVERY_PASSWORD","ZAZIMO_STAGING_NEARBY_MEMBER_ID","ZAZIMO_STAGING_QUOTA_EMAIL","ZAZIMO_STAGING_QUOTA_PASSWORD","ZAZIMO_STAGING_QUOTA_TARGETS","ZAZIMO_STAGING_QUOTA_LIKES","ZAZIMO_STAGING_ANTIDATING_EMAIL","ZAZIMO_STAGING_ANTIDATING_PASSWORD"])assert.ok(workflow.includes(name+': ${{ secrets.'+name+' }}'),name+' must use GitHub secrets');
+});
