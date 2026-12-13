@@ -23,7 +23,7 @@ self.addEventListener("notificationclick",event=>{
 });
 
 // Cache only public application shell assets. Never cache authenticated API responses.
-const SHELL_CACHE="zazimo-shell-v5";
+const SHELL_CACHE="zazimo-shell-v6";
 const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg"];
 self.addEventListener("install",event=>{
  event.waitUntil((async()=>{const cache=await caches.open(SHELL_CACHE);await Promise.all(SHELL_ASSETS.map(async path=>{try{const request=new Request(new URL(path,self.registration.scope),{cache:"reload"});const response=await fetch(request);if(response.ok)await cache.put(request,response);}catch(error){console.warn("Offline shell asset unavailable",path,error);}}));await self.skipWaiting();})());
@@ -40,7 +40,7 @@ self.addEventListener("fetch",event=>{
  const isNavigation=request.mode==="navigate";
  const isShellAsset=SHELL_ASSETS.some(path=>new URL(path,scope).pathname===url.pathname);
  const canonicalRequest=new Request(new URL(SHELL_ASSETS.find(path=>new URL(path,scope).pathname===url.pathname)||"./index.html",scope));
- if(!isShellAsset)return;
+ if(!isShellAsset||url.search)return;
  event.respondWith((async()=>{
   try{
    const response=await fetch(request);
