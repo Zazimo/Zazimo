@@ -13,8 +13,8 @@ assert.match(source, /document\.getElementById\("messageRecipient"\)\.value!==ot
 assert.match(source, /document\.getElementById\("messagesPanel"\)\.classList\.contains\("hidden"\)/);
 
 
-// Important: switching A -> B -> A without a new load request can evade
-// recipient-only checks; UI handlers should invalidate the generation on switch.
+// Switching A -> B -> A must invalidate pending requests immediately.
+// The recipient change handler increments messageLoadGeneration before loading.
 const deferred = () => { let resolve; const promise = new Promise(r => resolve = r); return {promise, resolve}; };
 async function simulate() {
   let generation = 0, viewer = 'alice', token = 'token-1', recipient = 'bob', visible = true, rendered = '';
