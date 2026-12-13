@@ -91,7 +91,7 @@ async function avatarUrl(path){
  const data=await api("/storage/v1/object/sign/avatars/"+encoded,{method:"POST",body:JSON.stringify({expiresIn:300})});
  const signed=data.signedURL||data.signedUrl||"";
  if(!signed)throw Error("Profilfoto konnte nicht geladen werden.");
- const url=signed.startsWith("http")?signed:API+(signed.startsWith("/")?signed:"/storage/v1/"+signed);
+ const url=signed.startsWith("http")?signed:API+(signed.startsWith("/storage/v1/")?signed:"/storage/v1/"+signed.replace(/^\\/+/, ""));
  avatarSignedCache.set(path,{owner,url,until:Date.now()+240000});
  return url;
 }
