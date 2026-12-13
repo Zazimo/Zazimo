@@ -1,0 +1,31 @@
+name: Offline chat tests
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/chat-*.cjs'
+      - '.github/workflows/chat-offline.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tests/chat-*.cjs'
+      - '.github/workflows/chat-offline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: chat-offline-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  chat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check application syntax and simulated chat requests
+        run: node --test tests/chat-*.cjs
