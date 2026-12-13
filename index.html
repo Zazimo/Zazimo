@@ -322,7 +322,7 @@ async function refreshMemberRecommendations(){
    const heading=document.createElement("h3");heading.textContent=member.display_name||member.name||"Mitglied";card.append(heading);
    const interests=member.common_interests||member.shared_interests;
    if(Array.isArray(interests)&&interests.length){const p=document.createElement("p");p.textContent="Gemeinsam: "+interests.slice(0,4).join(", ");card.append(p);}
-   const distance=Number(member.distance_km);
+   const distance=member.distance_km==null?NaN:Number(member.distance_km);
    if(Number.isFinite(distance)&&distance>=0){const p=document.createElement("p");p.textContent="Entfernung: ca. "+Math.max(5,Math.round(distance/5)*5)+" km";card.append(p);}
    const button=document.createElement("button");button.type="button";button.textContent="Profil ansehen";button.onclick=async()=>{const viewer=session?.user?.id;if(!viewer||!recToggle.checked)return;button.disabled=true;try{const profiles=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq."+encodeURIComponent(id)+"&limit=1");if(session?.user?.id!==viewer||!recToggle.checked)return;const profile=profiles?.[0];if(profile&&!blockedIds.includes(profile.id))openMemberProfile(profile);else recStatus.textContent="Profil nicht verfügbar.";}catch{if(session?.user?.id===viewer)recStatus.textContent="Profil konnte nicht geöffnet werden.";}finally{button.disabled=false;}};card.append(button);fragment.append(card);
   }
