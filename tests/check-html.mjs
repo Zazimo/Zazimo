@@ -33,3 +33,30 @@ assert.ok(html.includes('(open._liveGeneration||0)!==request'),'Discard response
 assert.ok(html.includes('expiry<=Date.now()'),'Reject expired response before rendering');
 assert.ok(html.includes('setTimeout(()=>clearLiveViewer(open,"Freigabe abgelaufen oder beendet.")'),'Clear coordinates at expiry even without network');
 console.log('Live GPS viewer privacy checks passed');
+
+const revokeHelper=html.match(/async function revokeOwnedLiveShare\(id,user\)\{[\s\S]*?(?=async function endLiveShare\()/)?.[0];
+assert.ok(revokeHelper,'GPS revoke helper missing');
+const mockSession={user:{id:'sender'}};
+let rpcCalls=0,reply=true;
+const revoke=new Function('session','api',revokeHelper+';return revokeOwnedLiveShare;')(mockSession,async(path,options)=>{
+  rpcCalls++;
+  assert.equal(path,'/rest/v1/rpc/stop_live_location');
+  assert.equal(JSON.parse(options.body).share,'share-id');
+  if(reply instanceof Error)throw reply;
+  return reply;
+});
+assert.equal(await revoke('share-id','sender'),true);
+reply=false;
+assert.equal(await revoke('share-id','sender'),true,'Already revoked or purged is a successful local retry');
+reply=null;
+await assert.rejects(revoke('share-id','sender'),/Widerruf/);
+reply=new Error('offline');
+await assert.rejects(revoke('share-id','sender'),/offline/);
+await assert.rejects(revoke('share-id','other'),/Sitzung/);
+assert.equal(rpcCalls,4,'Wrong account must not send a revoke request');
+const delayedRevoke=new Function('session','api',revokeHelper+';return revokeOwnedLiveShare;')(mockSession,async()=>{mockSession.user={id:'other'};return true;});
+await assert.rejects(delayedRevoke('share-id','sender'),/Sitzung/);
+assert.ok(html.includes('await revokeOwnedLiveShare(share.id,share.user);'));
+assert.ok(html.includes('await revokeOwnedLiveShare(item.share_id,user);'));
+assert.ok(html.includes('await revokeOwnedLiveShare(id,user);'));
+console.log('Live GPS revoke retry checks passed');
