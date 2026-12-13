@@ -1,0 +1,26 @@
+name: Billing tests
+on:
+  push:
+    paths:
+      - 'billing/**'
+      - '.github/workflows/billing-tests.yml'
+  pull_request:
+    paths:
+      - 'billing/**'
+      - '.github/workflows/billing-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  billing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.2.12
+      - name: Type check billing modules
+        run: deno check billing/entitlement-test.ts billing/stripe-test-client.ts billing/checkout-draft.ts billing/webhook-draft.ts
+      - name: Run isolated entitlement tests
+        run: deno test billing/entitlement-test_test.ts
