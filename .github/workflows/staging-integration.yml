@@ -1,0 +1,34 @@
+name: Staging integration tests
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: staging-integration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    env:
+      ZAZIMO_ALLOW_STAGING_TESTS: 'true'
+      ZAZIMO_STAGING_URL: ${{ vars.ZAZIMO_STAGING_URL }}
+      ZAZIMO_STAGING_PROJECT_REF: ${{ vars.ZAZIMO_STAGING_PROJECT_REF }}
+      ZAZIMO_STAGING_ANON_KEY: ${{ secrets.ZAZIMO_STAGING_ANON_KEY }}
+      ZAZIMO_STAGING_A_EMAIL: ${{ secrets.ZAZIMO_STAGING_A_EMAIL }}
+      ZAZIMO_STAGING_A_PASSWORD: ${{ secrets.ZAZIMO_STAGING_A_PASSWORD }}
+      ZAZIMO_STAGING_B_EMAIL: ${{ secrets.ZAZIMO_STAGING_B_EMAIL }}
+      ZAZIMO_STAGING_B_PASSWORD: ${{ secrets.ZAZIMO_STAGING_B_PASSWORD }}
+      ZAZIMO_STAGING_C_EMAIL: ${{ secrets.ZAZIMO_STAGING_C_EMAIL }}
+      ZAZIMO_STAGING_C_PASSWORD: ${{ secrets.ZAZIMO_STAGING_C_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify staging isolation before any network test
+        run: |
+          node --input-type=module -e "import {stagingConfig} from './tests/integration/staging-config.mjs'; stagingConfig();"
+      - name: Run integration tests only against dedicated staging
+        run: node --test tests/integration/*.test.mjs
