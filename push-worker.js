@@ -23,10 +23,10 @@ self.addEventListener("notificationclick",event=>{
 });
 
 // Cache only public application shell assets. Never cache authenticated API responses.
-const SHELL_CACHE="zazimo-shell-v1";
+const SHELL_CACHE="zazimo-shell-v2";
 const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg"];
 self.addEventListener("install",event=>{
- event.waitUntil(caches.open(SHELL_CACHE).then(cache=>cache.addAll(SHELL_ASSETS)).catch(error=>console.warn("Offline shell unavailable",error)));
+ event.waitUntil((async()=>{const cache=await caches.open(SHELL_CACHE);await Promise.all(SHELL_ASSETS.map(async path=>{try{const request=new Request(new URL(path,self.registration.scope),{cache:"reload"});const response=await fetch(request);if(response.ok)await cache.put(request,response);}catch(error){console.warn("Offline shell asset unavailable",path,error);}}));await self.skipWaiting();})());
 });
 self.addEventListener("activate",event=>{
  event.waitUntil((async()=>{const keys=await caches.keys();await Promise.all(keys.filter(key=>key.startsWith("zazimo-shell-")&&key!==SHELL_CACHE).map(key=>caches.delete(key)));await self.clients.claim();})());
