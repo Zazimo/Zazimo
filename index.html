@@ -220,7 +220,7 @@ const category=document.getElementById("categoryFilter").value;const subFilter=d
 const onlyFavorites=document.getElementById("favoritesOnly").checked;
 const myEventsOnly=document.getElementById("myEventsOnly").checked;
 const joinedOnly=document.getElementById("joinedOnly").checked;
-const upcomingOnly=document.getElementById("upcomingOnly").checked;const now=Date.now();const weekendOnly=document.getElementById("weekendOnly").checked;const today=new Date();const day=today.getDay();const saturday=new Date(today.getFullYear(),today.getMonth(),today.getDate()+((6-day+7)%7));const monday=new Date(saturday.getFullYear(),saturday.getMonth(),saturday.getDate()+2);
+const upcomingOnly=document.getElementById("upcomingOnly").checked;const now=Date.now();const weekendOnly=document.getElementById("weekendOnly").checked;const today=new Date();const day=today.getDay();const saturday=new Date(today.getFullYear(),today.getMonth(),today.getDate()+(day===0?-1:(6-day+7)%7));const monday=new Date(saturday.getFullYear(),saturday.getMonth(),saturday.getDate()+2);
 const sort=document.getElementById("sortOrder").value;
 const uniqueActivities=[...new Map([...sampleActivities,...savedActivities,...remoteActivities].filter(Boolean).map(a=>[a.id!=null?`id:${a.id}`:`details:${activityId(a)}`,a])).values()];
 document.getElementById("exportJoinedCalendar").classList.toggle("hidden",!session?.user||!participants.some(p=>p.user_id===session.user.id&&remoteActivities.some(a=>String(a.id)===String(p.event_id)&&a.date&&Number.isFinite(new Date(a.date).getTime()))));
