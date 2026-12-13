@@ -32,6 +32,13 @@ html[data-theme="dark"] .favorite,html[data-theme="dark"] .pill,html[data-theme=
 html[data-theme="dark"] .favorite[aria-pressed="true"],html[data-theme="dark"] .chat-thread .mine{background:#145e55;color:white}
 html[data-theme="dark"] .logo,html[data-theme="dark"] .feature strong{color:#68dcca}
 :focus-visible{outline:3px solid #35bfa9;outline-offset:3px}
+/* Respect accessibility preferences and prevent motion-related discomfort. */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}
+}
+/* Improve touch usability for small controls on phones. */
+@media (pointer:coarse){button,select{min-height:44px}}
+
 </style>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("zazimo.theme")==="light"?"light":"dark"}catch{document.documentElement.dataset.theme="dark"}</script>
 <style>
