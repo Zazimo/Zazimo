@@ -156,6 +156,7 @@ async function fetchAllRestRows(path,pageSize=500,maxPages=100){
  const token=session?.access_token;
  if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1000||!Number.isInteger(maxPages)||maxPages<1||!Number.isSafeInteger(pageSize*maxPages))throw Error("Invalid pagination settings");
  const separator=path.includes("?")?"&":"?";
+ const seenPageSignatures=new Set();
  for(let page=0;page<maxPages;page++){
   if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");
   if(navigator.onLine===false)throw Error("Offline during pagination at page "+(page+1));
@@ -164,6 +165,9 @@ async function fetchAllRestRows(path,pageSize=500,maxPages=100){
   if(!Array.isArray(rows))throw Error("Invalid paginated response");
   if(rows.length>pageSize)throw Error("Paginated response exceeded requested page size");
   if(rows.length===0)return result;
+  const signature=JSON.stringify(rows);
+  if(seenPageSignatures.has(signature))throw Error("Repeated pagination page "+(page+1)+"; refusing duplicate data");
+  seenPageSignatures.add(signature);
   result.push(...rows);
   if(rows.length<pageSize)return result;
  }
