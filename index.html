@@ -327,7 +327,7 @@ async function refreshMemberRecommendations(){
    const button=document.createElement("button");button.type="button";button.textContent="Profil ansehen";button.onclick=async()=>{const viewer=session?.user?.id;if(!viewer||!recToggle.checked)return;button.disabled=true;try{const profiles=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq."+encodeURIComponent(id)+"&limit=1");if(session?.user?.id!==viewer||!recToggle.checked)return;const profile=profiles?.[0];if(profile&&!blockedIds.includes(profile.id))openMemberProfile(profile);else recStatus.textContent="Profil nicht verfügbar.";}catch{if(session?.user?.id===viewer)recStatus.textContent="Profil konnte nicht geöffnet werden.";}finally{button.disabled=false;}};card.append(button);fragment.append(card);
   }
   if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recRoot.replaceChildren(fragment);
- }catch(e){if(request===recRequest&&session?.user?.id===uid)recStatus.textContent="Empfehlungen derzeit nicht verfügbar.";}
+ }catch(e){if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recStatus.textContent="Empfehlungen derzeit nicht verfügbar.";}
 }
 recToggle.addEventListener("change",()=>{const enabled=recToggle.checked;try{localStorage.setItem("zazimo.recommendations."+(session?.user?.id||"guest"),String(enabled));}catch{}if(!enabled){++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recStatus.textContent="Empfehlungen deaktiviert.";}else refreshMemberRecommendations();});
 document.getElementById("logout")?.addEventListener("click",()=>{++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recToggle.disabled=true;recStatus.textContent="";});
