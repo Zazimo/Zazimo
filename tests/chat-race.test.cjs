@@ -77,6 +77,10 @@ async function simulate() {
   generation++;
   invalidated.resolve('cancelled on recipient change'); await invalidatedLoad;
   assert.equal(rendered, 'recovered after failed request', 'recipient change invalidation must discard pending response');
+  const hiddenPoll = deferred(); const hiddenLoad = load(hiddenPoll);
+  visible = false; hiddenPoll.resolve('poll while hidden'); await hiddenLoad;
+  assert.equal(rendered, 'recovered after failed request', 'hidden chat must ignore poll response');
+  visible = true;
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
