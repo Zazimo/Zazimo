@@ -114,3 +114,12 @@ test('rejects IPv4, localhost and unrelated Supabase domains',()=>{
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
  }
 });
+
+test('rejects credentials embedded in staging URL',()=>{
+ for(const url of [
+  'https://admin@'+ref+'.supabase.co/',
+  'https://admin:secret@'+ref+'.supabase.co/'
+ ]){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
+ }
+});
