@@ -41,6 +41,10 @@ async function simulate() {
   recipient = ''; cleared.resolve('cleared recipient'); await clearedLoad;
   assert.equal(rendered, 'carol messages', 'cleared recipient must not render');
   recipient = 'carol';
+  const revoked = deferred(); const revokedLoad = load(revoked);
+  token = null; revoked.resolve('logged out response'); await revokedLoad;
+  assert.equal(rendered, 'carol messages', 'logged-out response must not render');
+  token = 'token-2';
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
