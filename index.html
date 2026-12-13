@@ -277,9 +277,9 @@ try {
 } finally {activitySavePending=false;if(submitButton)submitButton.disabled=false;}
 if(!session?.user)savedActivities=next;
 status.hidden=true;
-clearActivityDraft();
+if(!document.getElementById("editEventId").value&&!document.getElementById("eventGroupId").value)clearActivityDraft();
 render();
-e.target.reset();document.getElementById("editEventId").value="";
+e.target.reset();updateActivityPreview();document.getElementById("editEventId").value="";
 document.getElementById("form").classList.add("hidden");
 window.scrollTo({top:0,behavior:"smooth"});
 });
