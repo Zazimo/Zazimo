@@ -34,7 +34,10 @@ html[data-theme="dark"] .logo,html[data-theme="dark"] .feature strong{color:#68d
 :focus-visible{outline:3px solid #35bfa9;outline-offset:3px}
 </style>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("zazimo.theme")==="light"?"light":"dark"}catch{document.documentElement.dataset.theme="dark"}</script>
-</head>
+<style>
+.mobile-nav{display:none}
+@media(max-width:650px){body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}header{position:relative;padding:12px 16px}main{padding:14px}.mobile-nav{position:fixed;bottom:0;left:0;right:0;z-index:20;display:flex;justify-content:space-around;gap:2px;background:#fff;border-top:1px solid #dce5e9;padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -4px 20px #0001}.mobile-nav button{flex:1;min-width:0;background:transparent;color:#087f73;padding:5px 2px;font-size:11px;display:grid;justify-items:center;gap:2px}.mobile-nav button span{font-size:21px;line-height:1.2}.mobile-nav button:active{background:#e4f5f1}html[data-theme="dark"] .mobile-nav{background:#1b2834;border-color:#344655}html[data-theme="dark"] .mobile-nav button{color:#a6eee0}.activity-grid{grid-template-columns:1fr}.card{padding:17px}.activity-grid button{margin:4px 4px 0 0}}
+</style></head>
 <body>
 <header><div class="logo">ZAZIMO</div><nav style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button id="themeToggle" type="button" class="favorite" aria-label="Farbschema wechseln">☀ Hell</button><button id="authOpen" type="button">Anmelden / Registrieren</button><button id="messagesOpen" type="button" class="hidden">Nachrichten</button><button id="logout" type="button" class="hidden">Abmelden</button><span id="userState" class="small" role="status">Gastmodus</span></nav></header>
 <section class="hero">
@@ -60,7 +63,7 @@ html[data-theme="dark"] .logo,html[data-theme="dark"] .feature strong{color:#68d
 </form>
 </section>
 <dialog id="eventDialog" class="detail-dialog" aria-labelledby="detailTitle"><button type="button" id="closeDetail" class="favorite detail-close" aria-label="Schließen">✕</button><span class="pill" id="detailCategory"></span><h2 id="detailTitle"></h2><div id="detailMeta" class="detail-meta"></div><p id="detailDescription" class="detail-description"></p><p id="detailHost" class="small"></p><p id="detailAttendance" class="small"></p><button type="button" id="detailShare">Link teilen</button><section><h3>Kommentare</h3><div id="commentList" aria-live="polite"></div><form id="commentForm"><textarea id="commentBody" placeholder="Deinen Kommentar schreiben..." maxlength="1000" required></textarea><button type="submit">Kommentar senden</button></form><p id="commentStatus" class="small" role="status"></p></section></dialog></main>
-<footer>ZAZIMO © 2026</footer>
+<nav id="mobileNav" class="mobile-nav" aria-label="Mobile Navigation"><button type="button" data-destination="home"><span aria-hidden="true">⌂</span>Start</button><button type="button" data-destination="discover"><span aria-hidden="true">⌕</span>Entdecken</button><button type="button" data-destination="create"><span aria-hidden="true">⊕</span>Erstellen</button><button type="button" data-destination="messages"><span aria-hidden="true">✉</span>Nachrichten</button><button type="button" data-destination="profile"><span aria-hidden="true">◎</span>Profil</button></nav><footer>ZAZIMO © 2026</footer>
 <script>
 const API="https://yurqbwylqbzuvpgdcyvv.supabase.co";
 const KEY="sb_publishable_tRnF5DJnXC-L0T4dRxle-w_d1sIrvyW";
@@ -184,6 +187,7 @@ async function restoreSession(){try{const stored=JSON.parse(localStorage.getItem
 const themeButton=document.getElementById("themeToggle");
 function syncTheme(){const dark=document.documentElement.dataset.theme==="dark";themeButton.textContent=dark?"☀ Hell":"☾ Dunkel";themeButton.setAttribute("aria-pressed",String(dark));}
 themeButton.addEventListener("click",()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("zazimo.theme",next)}catch{}syncTheme();});syncTheme();
+document.getElementById("mobileNav").addEventListener("click",e=>{const target=e.target.closest("button[data-destination]");if(!target)return;switch(target.dataset.destination){case "home":window.scrollTo({top:0,behavior:"smooth"});break;case "discover":document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});break;case "create":showForm();break;case "messages":if(!session?.user){showAuth();break;}if(document.getElementById("messagesPanel").classList.contains("hidden"))document.getElementById("messagesOpen").click();else document.getElementById("messagesPanel").scrollIntoView({behavior:"smooth"});break;case "profile":if(!session?.user){showAuth();break;}document.getElementById("profilePanel").scrollIntoView({behavior:"smooth"});break;}});
 restoreSession().then(refreshRemote);
 render();
 </script>
