@@ -23,7 +23,7 @@ self.addEventListener("notificationclick",event=>{
 });
 
 // Cache only public application shell assets. Never cache authenticated API responses.
-const SHELL_CACHE="zazimo-shell-v9";
+const SHELL_CACHE="zazimo-shell-v10";
 const canCacheShell=response=>response.ok&&!/\b(?:private|no-store)\b/i.test(response.headers.get("Cache-Control")||"")&&!/\b(?:cookie|authorization|\*)\b/i.test(response.headers.get("Vary")||"");
 const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg"];
 self.addEventListener("install",event=>{
@@ -45,7 +45,7 @@ self.addEventListener("fetch",event=>{
  event.respondWith((async()=>{
   try{
    const response=await fetch(request);
-   if(response.ok&&response.type==="basic"&&isShellAsset&&!/\b(?:private|no-store)\b/i.test(response.headers.get("Cache-Control")||"")){try{const cache=await caches.open(SHELL_CACHE);await cache.put(canonicalRequest,response.clone());}catch(error){console.warn("Offline cache write failed",error);}}
+   if(response.type==="basic"&&isShellAsset&&canCacheShell(response)){try{const cache=await caches.open(SHELL_CACHE);await cache.put(canonicalRequest,response.clone());}catch(error){console.warn("Offline cache write failed",error);}}
    return response;
   }catch(error){
    const cache=await caches.open(SHELL_CACHE);
