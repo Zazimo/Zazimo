@@ -33,5 +33,15 @@
     }
     return { method: "manual", url };
   }
-  root.ZazimoActivityShare = Object.freeze({ activityUrl, shareActivity });
+  function whatsappActivityUrl(activity, options) {
+    if (!activity || activity.id == null || String(activity.id).trim() === "") {
+      throw new TypeError("Activity ID is required");
+    }
+    const opts = options || {};
+    const url = activityUrl(activity.id, opts.origin);
+    const title = String(activity.title || "Aktivita na ZAZIMO").trim();
+    const message = [title, url].filter(Boolean).join("\n");
+    return "https://wa.me/?text=" + encodeURIComponent(message);
+  }
+  root.ZazimoActivityShare = Object.freeze({ activityUrl, shareActivity, whatsappActivityUrl });
 })(typeof window !== "undefined" ? window : globalThis);
