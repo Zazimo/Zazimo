@@ -41,6 +41,10 @@ html[data-theme="dark"] .logo,html[data-theme="dark"] .feature strong{color:#68d
 /* Keep keyboard focus visible in dialogs and on interactive cards. */
 .detail-dialog:focus-visible,.activity-grid .card:focus-within{outline:3px solid #35bfa9;outline-offset:3px}
 @media(max-width:650px){.detail-dialog{padding:18px;max-height:90dvh}.detail-meta{gap:6px}.detail-meta span{overflow-wrap:anywhere}}
+/* Prevent long activity titles and user content from breaking narrow screens. */
+.activity-grid .card,.feature,.detail-dialog{min-width:0;overflow-wrap:anywhere}
+@media(max-width:650px){.activity-grid{grid-template-columns:minmax(0,1fr)}.toolbar{min-width:0}.hero h1{overflow-wrap:anywhere}}
+
 
 
 </style>
