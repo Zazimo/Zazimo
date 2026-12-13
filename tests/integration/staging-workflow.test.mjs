@@ -23,3 +23,13 @@ test('staging workflow has least-privilege repository permissions',()=>{
  assert.match(workflow,/permissions:\s*\n\s+contents:\s*read/);
  assert.doesNotMatch(workflow,/contents:\s*write/);
 });
+
+test('staging credentials are supplied through secrets, never hardcoded',()=>{
+ for(const name of ['ZAZIMO_STAGING_ANON_KEY','ZAZIMO_STAGING_A_EMAIL','ZAZIMO_STAGING_A_PASSWORD','ZAZIMO_STAGING_B_EMAIL','ZAZIMO_STAGING_B_PASSWORD','ZAZIMO_STAGING_C_EMAIL','ZAZIMO_STAGING_C_PASSWORD']){
+  assert.ok(workflow.includes(name+': ${{ secrets.'+name+' }}'),name+' must use GitHub secrets');
+ }
+});
+test('staging tests cannot run in parallel against shared accounts',()=>{
+ assert.match(workflow,/concurrency:\s*\n\s+group:\s*staging-integration-/);
+ assert.match(workflow,/cancel-in-progress:\s*false/);
+});
