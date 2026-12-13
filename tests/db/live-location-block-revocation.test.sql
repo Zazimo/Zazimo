@@ -30,7 +30,99 @@ insert into public.live_location_shares(id,sender_id,recipient_id,latitude,longi
  ('00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',1,2,3,now()+interval '1 hour'),
  ('00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001',1,2,3,now()+interval '1 hour'),
  ('00000000-0000-4000-8000-000000000013','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000003',1,2,3,now()+interval '1 hour');
+-- Snapshot of deployed read/update/stop/purge RPC bodies, 2026-12-14.
+-- These are fixture definitions, not a production migration.
+CREATE OR REPLACE FUNCTION private.purge_expired_live_locations()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare removed integer;
+begin
+ delete from public.live_location_shares
+ where expires_at <= now() or stopped_at is not null;
+ get diagnostics removed = row_count;
+ return removed;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.read_live_location(share uuid)
+ RETURNS TABLE(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamp with time zone, expires_at timestamp with time zone)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+select s.latitude,s.longitude,s.accuracy_m,s.updated_at,s.expires_at
+from public.live_location_shares s where s.id=share and auth.uid() is not null
+and auth.uid() in (s.sender_id,s.recipient_id) and s.stopped_at is null and s.expires_at>now()
+and not exists(select 1 from public.user_blocks b where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
+$function$;
+
+CREATE OR REPLACE FUNCTION private.stop_live_location(share uuid)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+ update public.live_location_shares set stopped_at=now(),latitude=null,longitude=null,accuracy_m=null
+ where id=share and sender_id=auth.uid() and stopped_at is null;
+ return found;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.update_live_location(share uuid, lat double precision, lon double precision, accuracy double precision DEFAULT NULL::double precision)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+ if auth.uid() is null or lat is null or lon is null or lat not between -90 and 90 or lon not between -180 and 180 or (accuracy is not null and (accuracy<0 or accuracy>100000)) then raise exception 'Invalid location'; end if;
+ update public.live_location_shares s set latitude=lat,longitude=lon,accuracy_m=accuracy,updated_at=now()
+ where s.id=share and s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>now()
+ and not exists(select 1 from public.user_blocks b where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id));
+ return found;
+end $function$;
+
 \ir ../../db/live-location-block-revocation-draft.sql
+CREATE OR REPLACE FUNCTION public.my_active_live_locations()
+ RETURNS TABLE(share_id uuid, recipient_id uuid, expires_at timestamp with time zone, updated_at timestamp with time zone)
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$
+ select * from private.my_active_live_locations()
+$function$;
+
+CREATE OR REPLACE FUNCTION public.read_live_location(share uuid)
+ RETURNS TABLE(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamp with time zone, expires_at timestamp with time zone)
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select * from private.read_live_location(share)$function$;
+
+CREATE OR REPLACE FUNCTION public.start_live_location(target uuid, duration_minutes integer)
+ RETURNS uuid
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select private.start_live_location(target,duration_minutes)$function$;
+
+CREATE OR REPLACE FUNCTION public.stop_live_location(share uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select private.stop_live_location(share)$function$;
+
+CREATE OR REPLACE FUNCTION public.update_live_location(share uuid, lat double precision, lon double precision, accuracy double precision DEFAULT NULL::double precision)
+ RETURNS boolean
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select private.update_live_location(share,lat,lon,accuracy)$function$;
+
+alter table public.live_location_shares enable row level security;
+revoke all on public.live_location_shares from public,anon,authenticated;
+grant usage on schema private,auth to authenticated;
+revoke execute on all functions in schema private from public,anon,authenticated;
+grant execute on function private.start_live_location(uuid,integer),private.my_active_live_locations(),private.read_live_location(uuid),private.update_live_location(uuid,double precision,double precision,double precision),private.stop_live_location(uuid) to authenticated;
+revoke execute on function public.start_live_location(uuid,integer),public.my_active_live_locations(),public.read_live_location(uuid),public.update_live_location(uuid,double precision,double precision,double precision),public.stop_live_location(uuid) from public,anon;
+grant execute on function public.start_live_location(uuid,integer),public.my_active_live_locations(),public.read_live_location(uuid),public.update_live_location(uuid,double precision,double precision,double precision),public.stop_live_location(uuid) to authenticated;
 begin;
 set local plpgsql.check_asserts=on;
 do $$
@@ -102,5 +194,59 @@ begin
   raise exception 'Anonymous start accepted' using errcode='XX000';
  exception when raise_exception then assert sqlerrm='Invalid participants'; end;
  end $$;
+-- Exercise the public wrappers under the actual low-privilege fixture role.
+set local role authenticated;
+do $
+declare
+ a constant uuid := '00000000-0000-4000-8000-000000000001';
+ b constant uuid := '00000000-0000-4000-8000-000000000002';
+ c constant uuid := '00000000-0000-4000-8000-000000000003';
+ x uuid;
+begin
+ assert not has_table_privilege(current_user,'public.live_location_shares','SELECT');
+ assert not has_table_privilege(current_user,'public.live_location_shares','INSERT');
+ assert not has_table_privilege(current_user,'public.live_location_shares','UPDATE');
+ assert not has_table_privilege(current_user,'public.live_location_shares','DELETE');
+ assert not has_function_privilege(current_user,'private.purge_expired_live_locations()','EXECUTE');
+ assert not has_function_privilege('anon','public.read_live_location(uuid)','EXECUTE');
+ assert not has_function_privilege('anon','public.start_live_location(uuid,integer)','EXECUTE');
+ assert not has_function_privilege('anon','public.update_live_location(uuid,double precision,double precision,double precision)','EXECUTE');
+ assert not has_function_privilege('anon','public.stop_live_location(uuid)','EXECUTE');
+ assert not has_function_privilege('anon','public.my_active_live_locations()','EXECUTE');
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ x:=public.start_live_location(b,15);
+ assert public.update_live_location(x,48.1,17.1,10);
+ assert exists(select 1 from public.read_live_location(x) where latitude=48.1 and longitude=17.1);
+ assert exists(select 1 from public.my_active_live_locations() where share_id=x);
+ perform set_config('request.jwt.claim.sub',b::text,true);
+ assert exists(select 1 from public.read_live_location(x) where latitude=48.1);
+ assert not public.update_live_location(x,0,0,10);
+ assert not public.stop_live_location(x);
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x);
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ assert not exists(select 1 from public.read_live_location(x));
+ assert not public.update_live_location(x,0,0,10);
+ assert not public.stop_live_location(x);
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ assert public.stop_live_location(x);
+ assert not public.stop_live_location(x);
+ assert not public.update_live_location(x,0,0,10);
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x);
+ perform set_config('request.jwt.claim.sub',b::text,true);
+ assert not exists(select 1 from public.read_live_location(x));
+ perform set_config('test.stopped_share',x::text,true);
+end $;
+reset role;
+do $
+declare x uuid := current_setting('test.stopped_share')::uuid; removed integer; expected integer;
+begin
+ assert exists(select 1 from public.live_location_shares where id=x and stopped_at is not null and latitude is null and longitude is null and accuracy_m is null);
+ select count(*) into expected from public.live_location_shares where stopped_at is not null or expires_at<=now();
+ removed:=private.purge_expired_live_locations();
+ assert removed=expected and removed>0;
+ assert not exists(select 1 from public.live_location_shares where stopped_at is not null or expires_at<=now());
+ assert exists(select 1 from public.live_location_shares where stopped_at is null and expires_at>now());
+ assert private.purge_expired_live_locations()=0;
+end $;
 rollback;
 \echo GPS draft PostgreSQL fixture assertions passed
