@@ -90,6 +90,11 @@ async function simulate() {
   accountOld.resolve('other account private messages'); await accountLoad;
   assert.equal(rendered, 'recovered after failed request', 'account switch must not leak previous account messages');
   viewer = 'alice'; token = 'token-3';
+  const contactOld = deferred(); const contactLoad = load(contactOld);
+  recipient = 'bob'; generation++;
+  contactOld.resolve('stale contact data'); await contactLoad;
+  assert.equal(rendered, 'recovered after failed request', 'contact change must invalidate in-flight response');
+  recipient = 'carol';
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
