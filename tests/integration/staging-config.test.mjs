@@ -36,3 +36,19 @@ test('rejects URL tricks, query strings and alternate hosts',()=>{
   'https://user@'+ref+'.supabase.co/'
  ]) assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/,url);
 });
+
+test('rejects malformed or missing staging URL without network access',()=>{
+ for(const url of ['', 'not-a-url', 'https://', 'ftp://'+ref+'.supabase.co/']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),undefined,url);
+ }
+});
+test('rejects staging URL with explicit port or password',()=>{
+ for(const url of ['https://'+ref+'.supabase.co:8443/','https://user:password@'+ref+'.supabase.co/']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/,url);
+ }
+});
+test('rejects malformed project references',()=>{
+ for(const bad of ['',ref.toUpperCase(),ref+'x','abc-defghijklmnopqrst']){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_PROJECT_REF:bad}),/Dedicated staging/,bad);
+ }
+});
