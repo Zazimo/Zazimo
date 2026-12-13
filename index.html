@@ -25,6 +25,7 @@ main{max-width:1100px;margin:auto;padding:20px}.toolbar{display:grid;grid-templa
 :where(button,a,input,select,textarea,summary):focus-visible{outline:3px solid #269dbe;outline-offset:3px}
 button{background:#087f73;color:white;border:0;border-radius:9px;padding:13px 18px;font-weight:bold;cursor:pointer}
 input,textarea{width:100%;padding:13px;margin:7px 0;border:1px solid #ccc;border-radius:8px;font:inherit}
+@media(max-width:650px){input:not([type="checkbox"]):not([type="radio"]),textarea,select{font-size:16px;min-width:0}dialog{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow:auto}}
 .card{background:white;border:1px solid #e6edf0;border-radius:18px;padding:22px;margin:15px 0;box-shadow:0 5px 20px #19344b0b}.activity-grid .card{transition:transform .2s,box-shadow .2s}.activity-grid .card:hover{transform:translateY(-3px);box-shadow:0 12px 30px #19344b16}
 .card h3{margin-top:0}
 .small{color:#667085;font-size:14px}
