@@ -204,7 +204,7 @@ const myEventsOnly=document.getElementById("myEventsOnly").checked;
 const joinedOnly=document.getElementById("joinedOnly").checked;
 const upcomingOnly=document.getElementById("upcomingOnly").checked;const now=Date.now();
 const sort=document.getElementById("sortOrder").value;
-const filtered=[...remoteActivities,...savedActivities,...sampleActivities].filter(a=>normalizeActivitySearch(a.name+" "+a.place+" "+a.description).includes(query)&&(!category||(a.category||"Sonstiges")===category)&&(!onlyFavorites||favorites.includes(activityId(a)))&&(!myEventsOnly||(session?.user&&a.organizer_id===session.user.id))&&(!joinedOnly||(session?.user&&participants.some(p=>p.event_id===a.id&&p.user_id===session.user.id)))&&(!upcomingOnly||(a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date).getTime()>=now)));
+const filtered=[...remoteActivities,...savedActivities,...sampleActivities].filter(a=>query.split(" ").filter(Boolean).every(term=>normalizeActivitySearch(a.name+" "+a.place+" "+a.description).includes(term))&&(!category||(a.category||"Sonstiges")===category)&&(!onlyFavorites||favorites.includes(activityId(a)))&&(!myEventsOnly||(session?.user&&a.organizer_id===session.user.id))&&(!joinedOnly||(session?.user&&participants.some(p=>p.event_id===a.id&&p.user_id===session.user.id)))&&(!upcomingOnly||(a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date).getTime()>=now)));
 if(sort==="newest")filtered.sort((a,b)=>(b.id?1:0)-(a.id?1:0));
 if(sort==="title")filtered.sort((a,b)=>a.name.localeCompare(b.name,"de"));
 if(sort==="date")filtered.sort((a,b)=>(a.date?new Date(a.date).getTime():Infinity)-(b.date?new Date(b.date).getTime():Infinity));
