@@ -1,0 +1,37 @@
+name: GPS database regression
+on:
+  pull_request:
+    paths:
+      - 'db/live-location-block-revocation-draft.sql'
+      - 'tests/db/live-location-block-revocation.test.sql'
+      - '.github/workflows/gps-db-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: zazimo_gps_test
+          POSTGRES_PASSWORD: local-gps-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd 'pg_isready -U postgres -d zazimo_gps_test'
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run actual draft migration in disposable database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-gps-fixture-only
+          PGDATABASE: zazimo_gps_test
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
