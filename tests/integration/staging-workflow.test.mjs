@@ -33,3 +33,13 @@ test('staging tests cannot run in parallel against shared accounts',()=>{
  assert.match(workflow,/concurrency:\s*\n\s+group:\s*staging-integration-/);
  assert.match(workflow,/cancel-in-progress:\s*false/);
 });
+
+test('workflow does not enable write-capable tokens or privileged triggers',()=>{
+ assert.doesNotMatch(workflow,/^\s*(?:pull_request_target|workflow_run|repository_dispatch):/m);
+ assert.doesNotMatch(workflow,/^\s*(?:id-token|actions|packages|issues|pull-requests):\s*write\s*$/m);
+});
+test('integration job is bounded and pinned to staging environment',()=>{
+ assert.match(workflow,/runs-on:\s*ubuntu-latest/);
+ assert.match(workflow,/timeout-minutes:\s*10/);
+ assert.match(workflow,/environment:\s*staging/);
+});
