@@ -51,3 +51,33 @@ test('rejects truncated maximum-page results rather than claiming success', asyn
   const ctx = harness(async () => [{id:1},{id:2}]);
   await assert.rejects(ctx.fetchRows('/rest/v1/events',2,1), /Pagination safety limit reached/);
 });
+
+test('loads 1203 simulated records in 500-row batches without duplicates', async () => {
+  const records = Array.from({length: 1203}, (_, id) => ({id}));
+  const calls = [];
+  const ctx = harness(async path => {
+    const params = new URL(path, 'https://example.test').searchParams;
+    const offset = Number(params.get('offset'));
+    const limit = Number(params.get('limit'));
+    calls.push({offset, limit});
+    return records.slice(offset, offset + limit);
+  });
+  const rows = await ctx.fetchRows('/rest/v1/events?select=id&order=id.asc', 500, 10);
+  assert.equal(rows.length, records.length);
+  assert.deepEqual(Array.from(rows, x => x.id), records.map(x => x.id));
+  assert.deepEqual(calls, [
+    {offset:0, limit:500},
+    {offset:500, limit:500},
+    {offset:1000, limit:500}
+  ]);
+});
+test('loads exactly 1000 simulated records with an empty terminal page', async () => {
+  const records = Array.from({length:1000}, (_, id) => ({id}));
+  const ctx = harness(async path => {
+    const params = new URL(path, 'https://example.test').searchParams;
+    return records.slice(Number(params.get('offset')), Number(params.get('offset')) + Number(params.get('limit')));
+  });
+  const rows = await ctx.fetchRows('/rest/v1/event_participants?select=event_id,user_id',500,10);
+  assert.equal(rows.length,1000);
+  assert.equal(new Set(Array.from(rows, x => x.id)).size,1000);
+});
