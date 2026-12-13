@@ -15,7 +15,7 @@ self.addEventListener("notificationclick",event=>{
   const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
   for(const client of windows){
    if(new URL(client.url).origin===self.location.origin&&new URL(client.url).pathname.startsWith(new URL(self.registration.scope).pathname)){
-    await client.focus();return;
+    try{await client.focus();return;}catch(error){console.warn("Could not focus ZAZIMO window",error);}
    }
   }
   await self.clients.openWindow(DEFAULT_URL);
@@ -23,7 +23,7 @@ self.addEventListener("notificationclick",event=>{
 });
 
 // Cache only public application shell assets. Never cache authenticated API responses.
-const SHELL_CACHE="zazimo-shell-v3";
+const SHELL_CACHE="zazimo-shell-v4";
 const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg"];
 self.addEventListener("install",event=>{
  event.waitUntil((async()=>{const cache=await caches.open(SHELL_CACHE);await Promise.all(SHELL_ASSETS.map(async path=>{try{const request=new Request(new URL(path,self.registration.scope),{cache:"reload"});const response=await fetch(request);if(response.ok)await cache.put(request,response);}catch(error){console.warn("Offline shell asset unavailable",path,error);}}));await self.skipWaiting();})());
@@ -39,7 +39,7 @@ self.addEventListener("fetch",event=>{
  if(!url.pathname.startsWith(scope.pathname))return;
  const isNavigation=request.mode==="navigate";
  const isShellAsset=SHELL_ASSETS.some(path=>new URL(path,scope).pathname===url.pathname);
- if(!isNavigation&&!isShellAsset)return;
+ if(!isShellAsset)return;
  event.respondWith((async()=>{
   try{
    const response=await fetch(request);
