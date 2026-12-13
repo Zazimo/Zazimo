@@ -58,6 +58,15 @@ test('GPS lifecycle, membership durations and participant authorization in stagi
     assert.equal(r.ok,true,'Allowed duration rejected: '+duration);
     const id=r.body;assert.match(id,/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
     const share={share:id};
+    // Every identity, including the owner, must use RPCs for writes.
+    // These requests target only the share created by this staging test.
+    const directPath='/rest/v1/live_location_shares?id=eq.'+encodeURIComponent(id);
+    for(const s of [null,sender,recipient,third]){
+     for(const [method,body] of [['PATCH',JSON.stringify({latitude:33,longitude:44})],['DELETE',undefined]]){
+      const denied=await call(directPath,s?.access_token,{method,body,headers:{Prefer:'return=minimal'}});
+      assert.ok([401,403,404].includes(denied.status),'Direct GPS '+method+' must be denied');
+     }
+    }
     const owned=(await success('my_active_live_locations',sender)).find(x=>x.share_id===id);
     assert.ok(owned,'Sender recovery must include share');
     assert.equal(owned.recipient_id,recipient.user.id);
