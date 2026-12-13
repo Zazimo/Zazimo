@@ -31,4 +31,4 @@ jobs:
         run: |
           node --input-type=module -e "import {stagingConfig} from './tests/integration/staging-config.mjs'; stagingConfig();"
       - name: Run integration tests only against dedicated staging
-        run: node --test tests/integration/*.test.mjs
+        run: node --test --test-concurrency=1 tests/integration/*.test.mjs

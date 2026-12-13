@@ -10,7 +10,7 @@ test('staging integration runs only by manual dispatch',()=>{
 });
 test('staging checks run before any integration test',()=>{
  const guard=workflow.indexOf('stagingConfig();');
- const integration=workflow.indexOf('node --test tests/integration/*.test.mjs');
+ const integration=workflow.indexOf('node --test --test-concurrency=1 tests/integration/*.test.mjs');
  assert.ok(guard>=0&&integration>guard,'staging guard must precede integration tests');
 });
 test('staging uses dedicated environment and variables',()=>{
@@ -42,4 +42,8 @@ test('integration job is bounded and pinned to staging environment',()=>{
  assert.match(workflow,/runs-on:\s*ubuntu-latest/);
  assert.match(workflow,/timeout-minutes:\s*10/);
  assert.match(workflow,/environment:\s*staging/);
+});
+
+test('shared staging fixtures are also serialized within the Node runner',()=>{
+ assert.match(workflow,/node --test --test-concurrency=1 tests\/integration\/\*\.test\.mjs/);
 });
