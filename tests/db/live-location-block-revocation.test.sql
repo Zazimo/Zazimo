@@ -196,7 +196,7 @@ begin
  end $$;
 -- Exercise the public wrappers under the actual low-privilege fixture role.
 set local role authenticated;
-do $
+do $$
 declare
  a constant uuid := '00000000-0000-4000-8000-000000000001';
  b constant uuid := '00000000-0000-4000-8000-000000000002';
@@ -235,9 +235,9 @@ begin
  perform set_config('request.jwt.claim.sub',b::text,true);
  assert not exists(select 1 from public.read_live_location(x));
  perform set_config('test.stopped_share',x::text,true);
-end $;
+end $$;
 reset role;
-do $
+do $$
 declare x uuid := current_setting('test.stopped_share')::uuid; removed integer; expected integer;
 begin
  assert exists(select 1 from public.live_location_shares where id=x and stopped_at is not null and latitude is null and longitude is null and accuracy_m is null);
@@ -247,6 +247,6 @@ begin
  assert not exists(select 1 from public.live_location_shares where stopped_at is not null or expires_at<=now());
  assert exists(select 1 from public.live_location_shares where stopped_at is null and expires_at>now());
  assert private.purge_expired_live_locations()=0;
-end $;
+end $$;
 rollback;
 \echo GPS draft PostgreSQL fixture assertions passed
