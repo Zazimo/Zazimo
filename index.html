@@ -204,7 +204,7 @@ const myEventsOnly=document.getElementById("myEventsOnly").checked;
 const joinedOnly=document.getElementById("joinedOnly").checked;
 const upcomingOnly=document.getElementById("upcomingOnly").checked;const now=Date.now();
 const sort=document.getElementById("sortOrder").value;
-const uniqueActivities=[...new Map([...sampleActivities,...savedActivities,...remoteActivities].filter(a=>a&&a.id!=null).map(a=>[String(a.id),a])).values(),...([...remoteActivities,...savedActivities,...sampleActivities].filter(a=>a&&a.id==null))];
+const uniqueActivities=[...new Map([...sampleActivities,...savedActivities,...remoteActivities].filter(Boolean).map(a=>[a.id!=null?`id:${a.id}`:`details:${activityId(a)}`,a])).values()];
 const filtered=uniqueActivities.filter(a=>query.split(" ").filter(Boolean).every(term=>normalizeActivitySearch([a.name,a.place,a.description,a.category,a.city].filter(Boolean).join(" ")).includes(term))&&(!category||(a.category||"Sonstiges")===category)&&(!onlyFavorites||favorites.includes(activityId(a)))&&(!myEventsOnly||(session?.user&&a.organizer_id===session.user.id))&&(!joinedOnly||(session?.user&&participants.some(p=>p.event_id===a.id&&p.user_id===session.user.id)))&&(!upcomingOnly||(a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date).getTime()>=now)));
 if(sort==="newest")filtered.sort((a,b)=>(b.id?1:0)-(a.id?1:0));
 if(sort==="title")filtered.sort((a,b)=>a.name.localeCompare(b.name,"de"));
