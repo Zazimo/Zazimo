@@ -811,6 +811,48 @@
         "en": "Tastings",
         "pl": "Degustacje",
         "hu": "Kóstolók"
+      },
+      {
+        "id": "food-leisure-1",
+        "de": "Brunch",
+        "sk": "Brunch",
+        "cs": "Brunch",
+        "en": "Brunch"
+      },
+      {
+        "id": "food-leisure-2",
+        "de": "Frühstück",
+        "sk": "Raňajky",
+        "cs": "Snídaně",
+        "en": "Breakfast"
+      },
+      {
+        "id": "food-leisure-3",
+        "de": "Fine Dining",
+        "sk": "Zážitková gastronómia",
+        "cs": "Zážitková gastronomie",
+        "en": "Fine dining"
+      },
+      {
+        "id": "food-leisure-4",
+        "de": "Buffet",
+        "sk": "Bufet",
+        "cs": "Bufet",
+        "en": "Buffet"
+      },
+      {
+        "id": "food-leisure-5",
+        "de": "Internationale Küche",
+        "sk": "Medzinárodná kuchyňa",
+        "cs": "Mezinárodní kuchyně",
+        "en": "International cuisine"
+      },
+      {
+        "id": "food-leisure-6",
+        "de": "Picknick",
+        "sk": "Piknik",
+        "cs": "Piknik",
+        "en": "Picnic"
       }
     ],
     "cs": "Gastronomie",
@@ -966,6 +1008,34 @@
         "en": "Quizzes",
         "pl": "Quizy",
         "hu": "Kvízek"
+      },
+      {
+        "id": "nightlife-leisure-1",
+        "de": "Bar",
+        "sk": "Bar",
+        "cs": "Bar",
+        "en": "Bar"
+      },
+      {
+        "id": "nightlife-leisure-2",
+        "de": "Cocktailabend",
+        "sk": "Koktailový večer",
+        "cs": "Koktejlový večer",
+        "en": "Cocktail evening"
+      },
+      {
+        "id": "nightlife-leisure-3",
+        "de": "Live-DJ",
+        "sk": "Živý DJ",
+        "cs": "Živý DJ",
+        "en": "Live DJ"
+      },
+      {
+        "id": "nightlife-leisure-4",
+        "de": "Party",
+        "sk": "Párty",
+        "cs": "Párty",
+        "en": "Party"
       }
     ],
     "cs": "Noční život",
