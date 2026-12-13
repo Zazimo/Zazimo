@@ -1,0 +1,35 @@
+name: Staging safety unit tests
+on:
+  push:
+    paths:
+      - 'tests/integration/staging-config.mjs'
+      - 'tests/integration/staging-config.test.mjs'
+      - 'tests/integration/staging-workflow.test.mjs'
+      - '.github/workflows/staging-integration.yml'
+      - '.github/workflows/staging-safety-unit.yml'
+  pull_request:
+    paths:
+      - 'tests/integration/staging-config.mjs'
+      - 'tests/integration/staging-config.test.mjs'
+      - 'tests/integration/staging-workflow.test.mjs'
+      - '.github/workflows/staging-integration.yml'
+      - '.github/workflows/staging-safety-unit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: staging-safety-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run offline staging configuration and workflow safety tests
+        env:
+          ZAZIMO_ALLOW_STAGING_TESTS: 'false'
+        run: node --test tests/integration/staging-config.test.mjs tests/integration/staging-workflow.test.mjs
