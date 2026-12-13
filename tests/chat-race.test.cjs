@@ -56,6 +56,11 @@ async function simulate() {
   reopened.resolve('previously visible conversation'); await reopenedLoad;
   assert.equal(rendered, 'carol messages', 'response from closed conversation must not render after reopening another');
   recipient = 'carol';
+  const sameContactOld = deferred(), sameContactNew = deferred();
+  const oldPoll = load(sameContactOld), newPoll = load(sameContactNew);
+  sameContactNew.resolve('newer same-contact poll'); await newPoll;
+  sameContactOld.resolve('older same-contact poll'); await oldPoll;
+  assert.equal(rendered, 'newer same-contact poll', 'out-of-order polling for same contact must be ignored');
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
