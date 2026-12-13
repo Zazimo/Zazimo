@@ -98,3 +98,13 @@ test('rejects protocol-relative and encoded-host staging URLs',()=>{
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),undefined,url);
  }
 });
+
+test('rejects production project even with alternate casing or URL formatting',()=>{
+ const production='yurqbwylqbzuvpgdcyvv';
+ for(const url of [
+  'https://'+production+'.supabase.co',
+  'https://'+production+'.supabase.co/'
+ ]){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url,ZAZIMO_STAGING_PROJECT_REF:production}),/Dedicated staging/);
+ }
+});
