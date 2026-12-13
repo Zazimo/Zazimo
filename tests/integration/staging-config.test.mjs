@@ -7,11 +7,11 @@ const valid={
  ZAZIMO_STAGING_URL:'https://'+ref+'.supabase.co/',
  ZAZIMO_STAGING_PROJECT_REF:ref,
  ZAZIMO_ALLOW_STAGING_TESTS:'true',
- ZAZIMO_STAGING_ANON_KEY:'synthetic-public-key'
+ ZAZIMO_STAGING_ANON_KEY:'sb_publishable_synthetic-public-key'
 };
 
 test('accepts explicitly enabled dedicated staging configuration',()=>{
- assert.deepEqual(stagingConfig(valid),{url:'https://'+ref+'.supabase.co',key:'synthetic-public-key'});
+ assert.deepEqual(stagingConfig(valid),{url:'https://'+ref+'.supabase.co',key:'sb_publishable_synthetic-public-key'});
 });
 test('rejects production project even if explicitly enabled',()=>{
  const production='yurqbwylqbzuvpgdcyvv';
@@ -132,4 +132,18 @@ test('rejects URL fragments and query parameters containing sensitive values',()
  ]){
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
  }
+});
+
+const legacyKey=(claims)=>['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify(claims)).toString('base64url'),'synthetic-signature'].join('.');
+test('accepts a legacy anon JWT for the dedicated staging project',()=>{
+ const key=legacyKey({role:'anon',ref});
+ assert.equal(stagingConfig({...valid,ZAZIMO_STAGING_ANON_KEY:key}).key,key);
+});
+test('rejects privileged, malformed and cross-project keys before network access',()=>{
+ for(const key of [
+  'sb_secret_synthetic', 'random-key', ' '+valid.ZAZIMO_STAGING_ANON_KEY,valid.ZAZIMO_STAGING_ANON_KEY+'\n',
+  'a.b.c', 'a.'+Buffer.from('null').toString('base64url')+'.c',
+  legacyKey({role:'service_role',ref}),legacyKey({role:'authenticated',ref}),
+  legacyKey({role:'anon',ref:'yurqbwylqbzuvpgdcyvv'}),legacyKey({role:'anon'}),legacyKey({ref})
+ ])assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_ANON_KEY:key}),/Staging public API key required/);
 });
