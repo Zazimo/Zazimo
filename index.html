@@ -62,6 +62,11 @@ button{white-space:normal;overflow-wrap:anywhere}
 /* Prevent long links and preformatted text from expanding mobile layouts. */
 .card a,.detail-dialog a{overflow-wrap:anywhere}
 .card pre,.detail-dialog pre{max-width:100%;overflow-x:auto}
+/* Keep embedded media responsive in activity descriptions. */
+.detail-dialog iframe,.detail-dialog video,.card video{display:block;max-width:100%}
+.detail-dialog iframe{width:100%;aspect-ratio:16/9;height:auto;border:0}
+.detail-description{overflow-wrap:anywhere;word-break:normal}
+
 @media(max-width:650px){.detail-dialog{width:calc(100% - 20px);margin:auto}}
 
 
