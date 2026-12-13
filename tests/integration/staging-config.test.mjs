@@ -123,3 +123,13 @@ test('rejects credentials embedded in staging URL',()=>{
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
  }
 });
+
+test('rejects URL fragments and query parameters containing sensitive values',()=>{
+ for(const url of [
+  'https://'+ref+'.supabase.co/?apikey=secret',
+  'https://'+ref+'.supabase.co/#access_token=secret',
+  'https://'+ref+'.supabase.co/?redirect=https://example.org'
+ ]){
+  assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
+ }
+});
