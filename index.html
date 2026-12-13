@@ -304,6 +304,8 @@ async function refreshMemberRecommendations(){
  const key="zazimo.recommendations."+(uid||"guest");
  let enabled=true;try{enabled=localStorage.getItem(key)!=="false";}catch{}
  recToggle.checked=enabled;
+ recToggle.disabled=!uid;
+ recRoot.hidden=!uid||!enabled;
  if(!uid||!enabled){recStatus.textContent=uid?"Empfehlungen deaktiviert.":"Bitte anmelden, um Empfehlungen zu sehen.";return;}
  recStatus.textContent="Empfehlungen werden geladen…";
  try{
@@ -323,8 +325,8 @@ async function refreshMemberRecommendations(){
   }
  }catch(e){if(request===recRequest&&session?.user?.id===uid)recStatus.textContent="Empfehlungen derzeit nicht verfügbar.";}
 }
-recToggle.addEventListener("change",()=>{const enabled=recToggle.checked;try{localStorage.setItem("zazimo.recommendations."+(session?.user?.id||"guest"),String(enabled));}catch{}if(!enabled){++recRequest;recRoot.replaceChildren();recStatus.textContent="Empfehlungen deaktiviert.";}else refreshMemberRecommendations();});
-document.getElementById("logout")?.addEventListener("click",()=>{++recRequest;recRoot.replaceChildren();recStatus.textContent="";});
+recToggle.addEventListener("change",()=>{const enabled=recToggle.checked;try{localStorage.setItem("zazimo.recommendations."+(session?.user?.id||"guest"),String(enabled));}catch{}if(!enabled){++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recStatus.textContent="Empfehlungen deaktiviert.";}else refreshMemberRecommendations();});
+document.getElementById("logout")?.addEventListener("click",()=>{++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recToggle.disabled=true;recStatus.textContent="";});
 
 restoreSession().then(refreshRemote).then(refreshMemberRecommendations).then(refreshSocialFeed).then(translateStatic);
 render();
