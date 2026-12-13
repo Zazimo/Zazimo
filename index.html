@@ -304,6 +304,7 @@ async function refreshMemberRecommendations(){
  recRoot.replaceChildren();recStatus.textContent="";
  const key="zazimo.recommendations."+(uid||"guest");
  let enabled=true;try{enabled=localStorage.getItem(key)!=="false";}catch{}
+ if(uid){recToggle.disabled=true;recRoot.hidden=true;try{const prefs=await api("/rest/v1/recommendation_preferences?select=enabled&user_id=eq."+encodeURIComponent(uid));if(request!==recRequest||session?.user?.id!==uid)return;if(typeof prefs?.[0]?.enabled==="boolean"){enabled=prefs[0].enabled;try{localStorage.setItem(key,String(enabled));}catch{}}}catch{if(request!==recRequest||session?.user?.id!==uid)return;recStatus.textContent="Empfehlungseinstellung nicht verfügbar.";recToggle.checked=false;recToggle.disabled=false;return;}}
  recToggle.checked=enabled;
  recToggle.disabled=!uid;
  recRoot.hidden=!uid||!enabled;
@@ -330,7 +331,7 @@ async function refreshMemberRecommendations(){
   if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recRoot.replaceChildren(fragment);
  }catch(e){if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recStatus.textContent="Empfehlungen derzeit nicht verfügbar.";}
 }
-recToggle.addEventListener("change",()=>{const enabled=recToggle.checked;try{localStorage.setItem("zazimo.recommendations."+(session?.user?.id||"guest"),String(enabled));}catch{}if(!enabled){++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recStatus.textContent="Empfehlungen deaktiviert.";}else refreshMemberRecommendations();});
+recToggle.addEventListener("change",async()=>{const uid=session?.user?.id;if(!uid)return;const enabled=recToggle.checked,request=++recRequest;recToggle.disabled=true;recRoot.replaceChildren();recRoot.hidden=true;recStatus.textContent="Einstellung wird gespeichert…";try{await api("/rest/v1/recommendation_preferences",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:uid,enabled})});if(session?.user?.id!==uid||request!==recRequest)return;try{localStorage.setItem("zazimo.recommendations."+uid,String(enabled));}catch{}await refreshMemberRecommendations();}catch{if(session?.user?.id!==uid||request!==recRequest)return;recToggle.checked=!enabled;recToggle.disabled=false;recStatus.textContent="Speichern fehlgeschlagen. Bitte erneut versuchen.";}});
 window.addEventListener("storage",event=>{const uid=session?.user?.id;if(!uid||event.key!=="zazimo.recommendations."+uid)return;refreshMemberRecommendations();});
 document.getElementById("logout")?.addEventListener("click",()=>{++recRequest;recRoot.replaceChildren();recRoot.hidden=true;recToggle.disabled=true;recStatus.textContent="";});
 
