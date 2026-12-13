@@ -4,9 +4,11 @@
   function activityUrl(id, origin) {
     const base = new URL(origin || root.location.href);
     if (!["http:", "https:"].includes(base.protocol)) throw new TypeError("Invalid URL protocol");
+    const eventId = String(id).trim();
+    if (!eventId) throw new TypeError("Activity ID is required");
     base.search = "";
     base.hash = "";
-    base.searchParams.set("event", String(id));
+    base.searchParams.set("event", eventId);
     return base.toString();
   }
   async function shareActivity(activity, options) {
