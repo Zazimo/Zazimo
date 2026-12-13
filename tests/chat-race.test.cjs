@@ -73,6 +73,10 @@ async function simulate() {
   generation++; recipient = 'bob'; generation++; recipient = 'carol';
   switchedBackOld.resolve('stale ABA response'); await switchedBackLoad;
   assert.equal(rendered, 'recovered after failed request', 'A-B-A switch must invalidate old request');
+  const invalidated = deferred(); const invalidatedLoad = load(invalidated);
+  generation++;
+  invalidated.resolve('cancelled on recipient change'); await invalidatedLoad;
+  assert.equal(rendered, 'recovered after failed request', 'recipient change invalidation must discard pending response');
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
