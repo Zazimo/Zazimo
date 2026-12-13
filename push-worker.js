@@ -1,0 +1,2 @@
+self.addEventListener("push",event=>{event.waitUntil(self.registration.showNotification("ZAZIMO",{body:"Máš nové upozornenie. Otvor ZAZIMO.",tag:"zazimo-update",data:{path:"./"}}));});
+self.addEventListener("notificationclick",event=>{event.notification.close();event.waitUntil((async()=>{const url=new URL("./",self.registration.scope).href;const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});for(const client of windows){if(client.url.startsWith(self.registration.scope)){await client.focus();return;}}await self.clients.openWindow(url);})());});
