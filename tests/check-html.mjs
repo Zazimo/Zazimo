@@ -187,3 +187,26 @@ assert.equal(offlineStart.state().startDisabled,true);
 assert.ok(html.includes('stopLiveViewer();if(previousUserId!==s?.user?.id)resetLiveSession();'));
 assert.ok(html.includes('if(liveStartPending){liveStatus.textContent=liveActiveText(2);return;}logoutInProgress=true;'));
 console.log('GPS sender startup, account isolation and duration regression checks passed');
+
+const apiCode=html.match(/async function api\(path,options=\{\}\)\{[\s\S]*?(?=\nlet profileRefreshFlight)/)?.[0];
+assert.ok(apiCode,'API helper missing');
+const makeApiRace=new Function(apiCode+ `
+let session={user:{id:"owner"},access_token:"old",refresh_token:"refresh",expires_at:1};
+let resolveRefresh,sessionRefreshPromise=new Promise(r=>resolveRefresh=r),logoutInProgress=false;
+const API="",headers=token=>({Authorization:token}),calls=[];
+const fetch=async (path,options)=>{calls.push([path,options.headers.Authorization]);return {ok:true,json:async()=>true};};
+return {api,calls,change(id){session=id?{user:{id},access_token:"new",refresh_token:"refresh",expires_at:9999999999}:null;},release(){resolveRefresh();}};
+`);
+for(const id of ["other",null]){
+ const h=makeApiRace();
+ const request=h.api("/rest/v1/rpc/update_live_location",{method:"POST",body:"{}"}).then(()=>false,()=>true);
+ h.change(id);h.release();
+ assert.equal(await request,true,'A waiting GPS request must reject after identity changes');
+ assert.equal(h.calls.length,0,'Never transmit the previous account request with new credentials');
+}
+const same=makeApiRace();
+const sameRequest=same.api("/rest/v1/rpc/update_live_location",{method:"POST",body:"{}"});
+same.change("owner");same.release();
+assert.equal(await sameRequest,true,'Ordinary refresh for same user may proceed');
+assert.deepEqual(same.calls,[["/rest/v1/rpc/update_live_location","new"]]);
+console.log("API token refresh identity isolation checks passed");
