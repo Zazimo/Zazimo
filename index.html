@@ -47,6 +47,10 @@ html[data-theme="dark"] .logo,html[data-theme="dark"] .feature strong{color:#68d
 /* Ensure touch controls remain usable and readable at high browser zoom. */
 @media(max-width:400px){main{padding:12px}.card{padding:16px}.toolbar{gap:8px}.hero{padding:28px 14px}.section-heading h2{font-size:21px}}
 @media(forced-colors:active){.favorite[aria-pressed="true"]{outline:2px solid Highlight}.pill{border:1px solid CanvasText}}
+/* Make controls clearly distinguishable for keyboard and high-contrast users. */
+button:disabled{cursor:not-allowed;opacity:.65}
+@media(forced-colors:active){button{border:1px solid ButtonText}button:disabled{border-color:GrayText}.detail-dialog{border:1px solid CanvasText}}
+
 
 
 
