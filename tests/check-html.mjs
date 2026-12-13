@@ -172,6 +172,19 @@ for(const duration of [15,60,240,480,720,1440]){
  assert.equal(h.state().liveShare,null);
  h.setUser('other');expiry();assert.equal(calls.length,3,'Old expiry callback must not revoke a new session');
 }
+let resolveMessage, messageCalls=0;
+const pendingMessage=makeStart(async path=>{if(path.includes('start_live_location'))return gpsId;if(path.includes('direct_messages')){messageCalls++;return new Promise(resolve=>{resolveMessage=resolve;});}if(path.includes('stop_live_location'))return true;throw Error('GPS must not transmit after stop');},15);
+const sending=pendingMessage.start();
+await Promise.resolve();
+assert.equal(messageCalls,1);
+assert.equal(pendingMessage.state().stopDisabled,false,'Sender must be able to stop while delivery is pending');
+assert.equal(await pendingMessage.stop(),true);
+assert.equal(pendingMessage.state().cleared,1);
+await pendingMessage.watch();
+resolveMessage(true);await sending;
+assert.equal(pendingMessage.state().liveShare,null);
+assert.equal(pendingMessage.state().stopDisabled,true);
+assert.equal(pendingMessage.state().startDisabled,false);
 let failedCalls=[];
 const failedStart=makeStart(async path=>{failedCalls.push(path);if(path.includes('start_live_location'))return gpsId;if(path.includes('direct_messages'))throw Error('Message failed');return false;},15);
 await failedStart.start();
