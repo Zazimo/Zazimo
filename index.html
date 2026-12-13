@@ -56,6 +56,10 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px soli
 button,select,input,textarea{font:inherit}
 button{white-space:normal;overflow-wrap:anywhere}
 .section-heading,.toolbar,.detail-meta{min-width:0}
+/* Avoid content being obscured by notches and bottom gesture bars. */
+@supports(padding:max(0px)){main{padding-left:max(20px,env(safe-area-inset-left));padding-right:max(20px,env(safe-area-inset-right))}.detail-dialog{padding-bottom:max(28px,env(safe-area-inset-bottom))}}
+@media(max-width:400px){@supports(padding:max(0px)){main{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}}}
+
 
 @media(max-width:650px){.feature-strip,.activity-grid{min-width:0}.card img{max-width:100%;height:auto}}
 
