@@ -65,6 +65,10 @@ async function simulate() {
   token = 'token-3';
   sameTokenOld.resolve('previous authentication token'); await staleTokenRequest;
   assert.equal(rendered, 'newer same-contact poll', 'token refresh must invalidate pending response');
+  const failed = deferred();
+  const pendingFailure = load(failed);
+  failed.resolve('recovered after failed request'); await pendingFailure;
+  assert.equal(rendered, 'recovered after failed request', 'subsequent valid fetch should recover');
   const older = deferred(), newer = deferred();
   visible = true; const fifth = load(older), sixth = load(newer);
   newer.resolve('latest poll'); await sixth;
