@@ -47,7 +47,7 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <button id="create">Vytvoriť aktivitu</button>
 <button id="cancelEdit" class="secondary" hidden>Zrušiť úpravy</button>
 </div>
-<button id="logout" class="secondary">Odhlásiť sa</button>
+<div class="card"><h2>Bezpečné zdieľanie polohy</h2><p>Polohu odošleš iba vybranému používateľovi na 15 minút. Poloha sa neaktualizuje automaticky.</p><input id="locationRecipient" placeholder="ID príjemcu (UUID)" autocomplete="off"><button id="startLocation">Zdieľať aktuálnu polohu</button><button id="refreshLocation" class="secondary">Aktualizovať moju polohu</button><button id="stopLocation" class="secondary">Zastaviť zdieľanie</button><button id="viewLocations" class="secondary">Zobraziť prijaté polohy</button><div id="receivedLocations" aria-live="polite"></div></div><button id="logout" class="secondary">Odhlásiť sa</button>
 </section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -62,6 +62,8 @@ function showSession(session){
  el("app").hidden=!signedIn;
  if(!signedIn){
   clearEditor();
+  activeLocationId=null;
+  el("receivedLocations").replaceChildren();
   ++loadVersion;
   el("events").replaceChildren();
  }
@@ -220,6 +222,68 @@ el("create").onclick=async()=>{
   el("create").disabled=false;
   el("cancelEdit").disabled=false;
  }
+};
+
+let activeLocationId=null;
+let locationBusy=false;
+async function currentPosition(){
+ if(!navigator.geolocation)throw new Error("GPS nie je dostupné.");
+ return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:15000,maximumAge:0}));
+}
+async function locationUser(){
+ const {data,error}=await db.auth.getUser();
+ if(error||!data?.user||el("app").hidden)throw new Error("Prihlás sa znova.");
+ return data.user;
+}
+async function locationAction(action){
+ if(locationBusy)return;
+ locationBusy=true;
+ for(const id of ["startLocation","refreshLocation","stopLocation"])el(id).disabled=true;
+ try{
+  const user=await locationUser();
+  if(action==="start"||action==="refresh"){
+   if(action==="start"&&activeLocationId)throw new Error("Najprv zastav existujúce zdieľanie.");
+   if(action==="refresh"&&!activeLocationId)throw new Error("Najprv spusti zdieľanie.");
+   const position=await currentPosition();
+   const values={latitude:position.coords.latitude,longitude:position.coords.longitude,accuracy_m:position.coords.accuracy,updated_at:new Date().toISOString()};
+   let result;
+   if(action==="start"){
+    const recipient=el("locationRecipient").value.trim();
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(recipient)||recipient===user.id)throw new Error("Zadaj platné ID iného používateľa.");
+    result=await db.from("live_location_shares").insert({...values,sender_id:user.id,recipient_id:recipient,expires_at:new Date(Date.now()+15*60000).toISOString()}).select("id").single();
+    if(!result.error)activeLocationId=result.data.id;
+   }else{
+    result=await db.from("live_location_shares").update(values).eq("id",activeLocationId).eq("sender_id",user.id).select("id").maybeSingle();
+    if(!result.error&&!result.data){activeLocationId=null;throw new Error("Zdieľanie už nie je aktívne.");}
+   }
+   if(result.error)throw result.error;
+   say(action==="start"?"Poloha sa zdieľa 15 minút.":"Poloha aktualizovaná.");
+  }else if(action==="stop"){
+   if(!activeLocationId)throw new Error("Nie je aktívne zdieľanie.");
+   const {error}=await db.from("live_location_shares").update({stopped_at:new Date().toISOString()}).eq("id",activeLocationId).eq("sender_id",user.id);
+   if(error)throw error;
+   activeLocationId=null;
+   say("Zdieľanie zastavené.");
+  }
+ }catch(error){say(error.message||"Operácia sa nepodarila.");}
+ finally{locationBusy=false;for(const id of ["startLocation","refreshLocation","stopLocation"])el(id).disabled=false;}
+}
+el("startLocation").onclick=()=>locationAction("start");
+el("refreshLocation").onclick=()=>locationAction("refresh");
+el("stopLocation").onclick=()=>locationAction("stop");
+el("viewLocations").onclick=async()=>{
+ try{
+  await locationUser();
+  const {data,error}=await db.from("live_location_shares").select("sender_id,latitude,longitude,accuracy_m,expires_at").gt("expires_at",new Date().toISOString()).is("stopped_at",null);
+  if(error)throw error;
+  const target=el("receivedLocations");target.replaceChildren();
+  if(!data?.length){target.textContent="Žiadne aktívne zdieľané polohy.";return;}
+  for(const item of data){
+   const p=document.createElement("p");
+   p.textContent="Používateľ "+item.sender_id+": "+(item.latitude===null?"Poloha zatiaľ neodoslaná":item.latitude.toFixed(5)+", "+item.longitude.toFixed(5))+" (presnosť "+(item.accuracy_m??"?")+" m)";
+   target.append(p);
+  }
+ }catch(error){say(error.message||"Polohy sa nepodarilo načítať.");}
 };
 refresh();
 </script>
