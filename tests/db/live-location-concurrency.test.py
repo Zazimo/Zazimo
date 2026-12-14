@@ -41,8 +41,8 @@ def block(blocker, blocked):
     return f"insert into public.user_blocks(blocker_id,blocked_id) values('{blocker}','{blocked}');\n"
 
 
-def race(first_sql, second_sql, expect_second_denial=False):
-    """Hold transaction 1 until transaction 2 is confirmed waiting for its advisory lock."""
+def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, second_result=None):
+    """Hold transaction 1 until transaction 2 is confirmed waiting for the expected lock."""
     first = second = None
     with tempfile.TemporaryFile(mode="w+t") as log:
         try:
@@ -70,11 +70,12 @@ def race(first_sql, second_sql, expect_second_denial=False):
 
             def waiting():
                 require(second.poll() is None, "Second transaction finished before pair lock")
+                lock_events = "('transactionid','tuple')" if row_lock else "('advisory')"
                 return sql("select exists(select 1 from pg_stat_activity "
                            "where application_name='gps-fixture-second' "
-                           "and wait_event_type='Lock' and wait_event='advisory')") == "t"
+                           "and wait_event_type='Lock' and wait_event in " + lock_events + ")") == "t"
 
-            wait_for(waiting, "second transaction waiting for advisory lock")
+            wait_for(waiting, "second transaction waiting for expected lock")
             first.stdin.write("commit;\n\\q\n")
             first.stdin.flush()
             first.stdin.close()
@@ -85,7 +86,10 @@ def race(first_sql, second_sql, expect_second_denial=False):
                 require(second.returncode != 0 and "Sharing unavailable" in err,
                         "Blocked start should fail: " + out + err)
             else:
-                require(second.returncode == 0, "Concurrent block failed: " + out + err)
+                require(second.returncode == 0, "Concurrent GPS operation failed: " + out + err)
+                if second_result is not None:
+                    require(out.splitlines()[-1:] == [second_result],
+                            "Unexpected concurrent RPC result: " + out + err)
         finally:
             for process in (second, first):
                 if process is not None and process.poll() is None:
@@ -105,6 +109,29 @@ def verify_revoked():
                 + pair + " and stopped_at is null)") == "t", "Unblock revived a grant")
 
 
+def new_share():
+    share = sql("begin; set local role authenticated; "
+                f"set local request.jwt.claim.sub='{A}'; "
+                f"select public.start_live_location('{B}',15); commit;")
+    require(len(share) == 36 and all(c in "0123456789abcdef-" for c in share),
+            "Expected fresh fixture share ID")
+    return share
+
+
+def mutate(share, operation):
+    expression = (f"public.stop_live_location('{share}')" if operation == "stop"
+                  else f"public.update_live_location('{share}',7,8,9)")
+    return ("set local role authenticated;\n"
+            f"select set_config('request.jwt.claim.sub','{A}',true);\n"
+            f"select {expression};\n")
+
+
+def verify_share_cleared(share):
+    require(sql("select stopped_at is not null and latitude is null and longitude is null "
+                f"and accuracy_m is null from public.live_location_shares where id='{share}'") == "t",
+            "Late GPS update must not resurrect stopped coordinates")
+
+
 def main():
     require(os.environ.get("PGHOST") == "127.0.0.1"
             and os.environ.get("PGDATABASE") == "zazimo_gps_test"
@@ -122,7 +149,20 @@ def main():
     # Block holds pair lock, then a new start must wait and fail after the block commits.
     race(block(A, B), start(B, A), expect_second_denial=True)
     verify_revoked()
-    print("GPS concurrent start/block and block/start passed (real PostgreSQL sessions)")
+    # A late GPS sample waiting on a stop must recheck the stopped row after commit.
+    share = new_share()
+    race(mutate(share, "stop"), mutate(share, "update"), row_lock=True, second_result="f")
+    verify_share_cleared(share)
+    # A stop waiting on a GPS sample must erase the coordinates just written.
+    share = new_share()
+    race(mutate(share, "update"), mutate(share, "stop"), row_lock=True, second_result="t")
+    verify_share_cleared(share)
+    # A late GPS sample must also fail after a concurrent permanent block.
+    share = new_share()
+    race(block(B, A), mutate(share, "update"), row_lock=True, second_result="f")
+    verify_share_cleared(share)
+    verify_revoked()
+    print("GPS concurrent start/block, block/start, stop/update, update/stop and block/update passed (real PostgreSQL sessions)")
 
 
 if __name__ == "__main__":
