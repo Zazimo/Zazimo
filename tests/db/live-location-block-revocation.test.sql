@@ -123,6 +123,19 @@ revoke execute on all functions in schema private from public,anon,authenticated
 grant execute on function private.start_live_location(uuid,integer),private.my_active_live_locations(),private.read_live_location(uuid),private.update_live_location(uuid,double precision,double precision,double precision),private.stop_live_location(uuid) to authenticated;
 revoke execute on function public.start_live_location(uuid,integer),public.my_active_live_locations(),public.read_live_location(uuid),public.update_live_location(uuid,double precision,double precision,double precision),public.stop_live_location(uuid) from public,anon;
 grant execute on function public.start_live_location(uuid,integer),public.my_active_live_locations(),public.read_live_location(uuid),public.update_live_location(uuid,double precision,double precision,double precision),public.stop_live_location(uuid) to authenticated;
+-- Reproduce the 2026-12-14 direct table ACL drift, including per-column grants.
+-- Test the actual repair twice, then exercise the existing RPC lifecycle.
+grant select,insert,delete on public.live_location_shares to authenticated;
+grant update(latitude,longitude,accuracy_m,updated_at,stopped_at) on public.live_location_shares to authenticated;
+do $
+begin
+ if not has_table_privilege('authenticated','public.live_location_shares','INSERT')
+ or not has_any_column_privilege('authenticated','public.live_location_shares','UPDATE') then
+  raise exception 'GPS drift fixture was not reproduced';
+ end if;
+end $;
+\ir ../../db/live-location-restore-rpc-only-access.sql
+\ir ../../db/live-location-restore-rpc-only-access.sql
 begin;
 set local plpgsql.check_asserts=on;
 do $$
