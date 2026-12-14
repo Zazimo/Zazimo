@@ -174,7 +174,7 @@ await assert.rejects(recoveryPager(async()=>({}),()=>true),/Invalid recovery res
 await assert.rejects(recoveryPager(async()=>[recoveryFixture[1],recoveryFixture[0]],()=>true),/Invalid recovery cursor/);
 await assert.rejects(recoveryPager(async()=>recoveryFixture.slice(0,30),()=>true),/Invalid recovery cursor/);
 // A token refresh is not an identity change; a logout/account switch still invalidates recovery.
-assert.ok(html.includes('if(identityChanged){stopLiveViewer();resetLiveSession();}'));
+assert.ok(html.includes('if(identityChanged){++sessionIdentityGeneration;stopLiveViewer();resetLiveSession();}'));
 assert.ok(html.includes('if(identityChanged||!user)document.getElementById("messagesPanel").classList.add("hidden");'));
 assert.ok(html.includes('fetchAllLiveRecovery(api,()=>session?.user?.id===user&&request===liveRecoveryRequest)'));
 let recoverySession={user:{id:'owner'},access_token:'old'},recoveryGeneration=1;
@@ -260,7 +260,7 @@ await offlineStart.start();
 assert.equal(offlineStart.state().liveShare.id,gpsId,'Failed revoke must preserve a retryable share');
 assert.equal(offlineStart.state().stopDisabled,false);
 assert.equal(offlineStart.state().startDisabled,true);
-assert.ok(html.includes('stopLiveViewer();if(previousUserId!==s?.user?.id)resetLiveSession();'));
+assert.ok(html.includes('const identityChanged=previousUserId!==s?.user?.id;'),'Account identity, not token refresh, determines GPS reset');
 assert.ok(html.includes('if(liveStartPending){liveStatus.textContent=liveActiveText(2);return;}logoutInProgress=true;'));
 console.log('GPS sender startup, account isolation and duration regression checks passed');
 
@@ -268,10 +268,10 @@ const apiCode=html.match(/async function api\(path,options=\{\}\)\{[\s\S]*?(?=\n
 assert.ok(apiCode,'API helper missing');
 const makeApiRace=new Function(apiCode+ `
 let session={user:{id:"owner"},access_token:"old",refresh_token:"refresh",expires_at:1};
-let resolveRefresh,sessionRefreshPromise=new Promise(r=>resolveRefresh=r),logoutInProgress=false;
+let resolveRefresh,sessionRefreshPromise=new Promise(r=>resolveRefresh=r),logoutInProgress=false,sessionIdentityGeneration=0;
 const API="",headers=token=>({Authorization:token}),calls=[];
 const fetch=async (path,options)=>{calls.push([path,options.headers.Authorization]);return {ok:true,json:async()=>true};};
-return {api,calls,change(id){session=id?{user:{id},access_token:"new",refresh_token:"refresh",expires_at:9999999999}:null;},release(){resolveRefresh();}};
+return {api,calls,change(id){if(session?.user?.id!==(id||undefined))++sessionIdentityGeneration;session=id?{user:{id},access_token:"new",refresh_token:"refresh",expires_at:9999999999}:null;},release(){resolveRefresh();}};
 `);
 for(const id of ["other",null]){
  const h=makeApiRace();
@@ -279,6 +279,13 @@ for(const id of ["other",null]){
  h.change(id);h.release();
  assert.equal(await request,true,'A waiting GPS request must reject after identity changes');
  assert.equal(h.calls.length,0,'Never transmit the previous account request with new credentials');
+}
+for(const intermediate of ["other",null]){
+ const h=makeApiRace();
+ const request=h.api("/rest/v1/rpc/update_live_location",{method:"POST",body:"{}"}).then(()=>false,()=>true);
+ h.change(intermediate);h.change("owner");h.release();
+ assert.equal(await request,true,'A waiting request must reject even after switching back to the same account');
+ assert.equal(h.calls.length,0,'Never transmit stale GPS after an account round trip');
 }
 const same=makeApiRace();
 const sameRequest=same.api("/rest/v1/rpc/update_live_location",{method:"POST",body:"{}"});
