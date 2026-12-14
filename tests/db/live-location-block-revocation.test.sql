@@ -127,13 +127,13 @@ grant execute on function public.start_live_location(uuid,integer),public.my_act
 -- Test the actual repair twice, then exercise the existing RPC lifecycle.
 grant select,insert,delete on public.live_location_shares to authenticated;
 grant update(latitude,longitude,accuracy_m,updated_at,stopped_at) on public.live_location_shares to authenticated;
-do $
+do $acl_drift$
 begin
  if not has_table_privilege('authenticated','public.live_location_shares','INSERT')
  or not has_any_column_privilege('authenticated','public.live_location_shares','UPDATE') then
   raise exception 'GPS drift fixture was not reproduced';
  end if;
-end $;
+end $acl_drift$;
 \ir ../../db/live-location-restore-rpc-only-access.sql
 \ir ../../db/live-location-restore-rpc-only-access.sql
 begin;
