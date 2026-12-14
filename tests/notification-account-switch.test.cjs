@@ -32,3 +32,33 @@ require("node:test")("discard old notifications even after switching A to B and 
  assert.equal(requests,0);
  assert.equal(list.textContent,"fresh");
 });
+
+require("node:test")("new account starts immediately and owns its queued refresh",async()=>{
+ const schedule=html.slice(html.indexOf("let notificationRefreshGeneration="),html.indexOf("const noticeMessages="));
+ const calls=[],finish=[];
+ const session={user:{id:"A"}};
+ const scheduler=require("node:vm").runInNewContext(`
+ ${schedule}
+ ${reset}
+ ({refreshNotifications,resetNotificationView})`,{
+  document:context.document,session,
+  performNotificationRefresh(){
+   calls.push(session.user.id);
+   return new Promise(resolve=>finish.push(resolve));
+  }
+ });
+ const old=scheduler.refreshNotifications();
+ scheduler.resetNotificationView();
+ session.user.id="B";
+ const current=scheduler.refreshNotifications();
+ assert.deepEqual(calls,["A","B"]);
+ await scheduler.refreshNotifications();
+ finish[0]();
+ await old;
+ await scheduler.refreshNotifications();
+ assert.deepEqual(calls,["A","B"]);
+ finish[1]();
+ await current;
+ assert.deepEqual(calls,["A","B","B"]);
+ finish[2]();
+});
