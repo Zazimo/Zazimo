@@ -560,6 +560,30 @@ function addPrivatePhoto(card,m,viewer,other){
   finally{btn.disabled=false;}
  };
  card.append(btn,img);
+ if(m.sender_id!==viewer||m.recipient_id!==other)return;
+ const remove=document.createElement("button");
+ remove.type="button";remove.className="favorite";remove.textContent="Für beide löschen";
+ card.append(remove);
+ remove.onclick=async()=>{
+  const valid=()=>remove.isConnected&&session?.user?.id===viewer&&document.getElementById("messageRecipient").value===other&&!document.getElementById("messagesPanel").classList.contains("hidden");
+  if(remove.disabled||!valid()||!confirm("Foto und Nachricht für beide endgültig löschen? Bereits gespeicherte Kopien bleiben erhalten."))return;
+  remove.disabled=true;
+  try{
+   const rows=await api("/rest/v1/direct_messages?id=eq."+encodeURIComponent(m.id)+"&sender_id=eq."+encodeURIComponent(viewer)+"&recipient_id=eq."+encodeURIComponent(other)+"&select=id",{method:"DELETE",headers:{Prefer:"return=representation"}},valid);
+   if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==m.id)throw Error();
+  }catch{
+   if(valid()){remove.disabled=false;remove.textContent="Löschen erneut versuchen";}
+   return;
+  }
+  img.removeAttribute("src");card.remove();
+  if(session?.user?.id!==viewer)return;
+  messageCache=messageCache.filter(row=>row.id!==m.id);
+  if(document.getElementById("messageRecipient").value===other){
+   lastRenderedMessagesSignature="";
+   loadMessages();
+  }
+  loadConversationOverview();
+ };
 }
 let messageSendPending=null;
 function resetMessageSend(){
