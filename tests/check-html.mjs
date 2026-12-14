@@ -406,6 +406,31 @@ assert.ok(html.includes('if(liveStartPending){liveStatus.textContent=liveActiveT
  await h.start();assert.equal(h.state().loadCalls,1);assert.equal(h.state().liveStartPending,null);
  assert.equal(await h.stop(),true);assert.equal(h.state().startDisabled,false);
 }
+// A malformed successful response is an unconfirmed start, never a usable grant.
+for(const bad of [null,undefined,false,true,0,42,{},[],["00000000-0000-4000-8000-000000000001"],"", "not-a-uuid",gpsId+"\n",gpsId+"x"]){
+ const calls=[];
+ const h=makeStart(async path=>{calls.push(path);return bad;},15);
+ await h.start();
+ assert.equal(h.state().status,"unconfirmed");
+ assert.equal(h.state().watched,0);
+ assert.equal(h.state().liveShare,null);
+ assert.equal(h.state().liveStartPending,null);
+ assert.equal(h.state().startDisabled,false);
+ assert.equal(h.state().stopDisabled,true);
+ assert.equal(calls.length,1,"Malformed create response must never transmit GPS or an invitation");
+}
+// A non-boolean update response cannot be interpreted as acknowledged GPS delivery.
+for(const bad of [null,undefined,false,0,1,"true",{},[]]){
+ const calls=[];
+ const h=makeStart(async path=>{calls.push(path);if(path.includes('start_live_location'))return gpsId;if(path.includes('update_live_location'))return bad;return true;},15);
+ await h.start();await h.watch();
+ assert.equal(h.state().liveShare,null);
+ assert.equal(h.state().cleared,1);
+ assert.equal(h.state().startDisabled,false);
+ assert.equal(calls.filter(p=>p.includes('stop_live_location')).length,1);
+ await h.watch();
+ assert.equal(calls.filter(p=>p.includes('update_live_location')).length,1);
+}
 console.log('GPS sender startup, account isolation and duration regression checks passed');
 
 const apiCode=html.match(/async function api\(path,options=\{\}\)\{[\s\S]*?(?=\nlet profileRefreshFlight)/)?.[0];
