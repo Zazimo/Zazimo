@@ -451,3 +451,16 @@ for(const result of [true,false]){
  assert.equal(h.root.textContent,'2');
 }
 console.log('GPS stop retries independent of recovery reads passed');
+
+
+const recoveryVisibilityCode=html.match(/function shouldRecoverLiveList\(\)\{[^}]+\}/)?.[0];
+assert.ok(recoveryVisibilityCode);
+const shouldRecover=new Function('user','hidden','closed',`
+const session=user?{user:{id:user}}:null,document={hidden,getElementById:()=>({classList:{contains:()=>closed}})};
+`+recoveryVisibilityCode+';return shouldRecoverLiveList();');
+for(const user of [null,'u'])for(const hidden of [false,true])for(const closed of [false,true]){
+ assert.equal(shouldRecover(user,hidden,closed),Boolean(user&&!hidden&&!closed));
+}
+assert.ok(html.includes('if(!liveShare){if(shouldRecoverLiveList())recoverLiveShares();return;}'));
+assert.ok(html.includes('else if(shouldRecoverLiveList())recoverLiveShares();'));
+console.log('GPS recovery visibility and reconnect checks passed');
