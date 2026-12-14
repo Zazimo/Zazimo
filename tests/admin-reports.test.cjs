@@ -6,7 +6,7 @@ const vm = require('node:vm')
 
 test('report filters ignore late results and retry the same query', async () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
-  const start = html.indexOf('document.getElementById("adminOpen").onclick=async')
+  const start = html.indexOf('const pendingRestrictions=new Set();')
   const end = html.indexOf(';document.getElementById("memberWarnings")', start)
   assert.ok(start >= 0 && end > start)
   const requests = []
@@ -36,11 +36,12 @@ test('report filters ignore late results and retry the same query', async () => 
   async function api(url, options) {
     if (url.endsWith('is_platform_admin')) return true
     if (url.endsWith('admin_report_content')) return [{body:'test', author_id:'member'}]
+    if (url.endsWith("issue_suspension")) return new Promise(resolve => requests.push({url, resolve}))
     assert.ok(url.startsWith('/rest/v1/event_chat_reports?'))
     return new Promise((resolve, reject) => requests.push({url, options, resolve, reject}))
   }
   vm.runInNewContext(html.slice(start, end), {
-    document, api, URLSearchParams, session: {user: {id: 'test'}}
+    document, api, confirm: () => true, setTimeout: () => {}, URLSearchParams, session: {user: {id: 'test'}}
   })
   const settle = () => new Promise(resolve => setImmediate(resolve))
   await admin.onclick()
@@ -108,4 +109,19 @@ test('report filters ignore late results and retry the same query', async () => 
   await respond(9)
   await save
   assert.match(list.children[0].children[0].textContent, /sample-9/)
+  await list.children[0].children.find(el => el.textContent === 'Gemeldete Nachricht anzeigen').onclick()
+  const restrict = elements.filter(el => el.tag === 'button' && el.textContent === 'Kommunikation beschränken').at(-1)
+  restrict.onclick()
+  const form = elements.filter(el => el.tag === 'dialog').at(-1)
+  form.children.find(el => el.tag === 'textarea').value = 'Test'
+  const pending = form.children.find(el => el.textContent === 'Beschränkung bestätigen').onclick()
+  form.close()
+  restrict.onclick()
+  assert.equal(elements.filter(el => el.tag === 'dialog').at(-1), form)
+  assert.equal(requests.length, 11)
+  requests[10].resolve()
+  await pending
+  assert.equal(restrict.textContent, 'Beschränkung gespeichert')
+  restrict.onclick()
+  assert.notEqual(elements.filter(el => el.tag === 'dialog').at(-1), form)
 })
