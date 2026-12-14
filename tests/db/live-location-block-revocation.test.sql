@@ -157,6 +157,35 @@ begin
   assert (select expires_at-started_at=make_interval(mins=>d) from public.live_location_shares where id=y), 'Premium duration';
  end loop;
  assert not exists(select 1 from private.my_active_live_locations() where share_id=x), 'Recipient cannot recover sender grant';
+ -- A present but expired entitlement is Free, including at the exact boundary.
+ update public.premium_entitlements set valid_until=now() where user_id=b;
+ foreach d in array array[60,240,480,720,1440] loop
+  begin
+   perform private.start_live_location(a,d);
+   raise exception 'Expired entitlement accepted' using errcode='XX000';
+  exception when raise_exception then assert sqlerrm='Premium required'; end;
+ end loop;
+ fresh:=private.start_live_location(c,15);
+ assert (select expires_at-started_at=interval '15 minutes' from public.live_location_shares where id=fresh);
+ assert private.stop_live_location(fresh);
+ update public.premium_entitlements set valid_until=now()+interval '2 days' where user_id=b;
+ -- Reject missing/self/unknown targets without creating any grants.
+ begin
+  perform private.start_live_location(null,15);
+  raise exception 'Null target accepted' using errcode='XX000';
+ exception when raise_exception then assert sqlerrm='Invalid participants'; end;
+ begin
+  perform private.start_live_location(b,15);
+  raise exception 'Self target accepted' using errcode='XX000';
+ exception when raise_exception then assert sqlerrm='Invalid participants'; end;
+ begin
+  perform private.start_live_location('00000000-0000-4000-8000-000000000099',15);
+  raise exception 'Unknown target accepted' using errcode='XX000';
+ exception when raise_exception then assert sqlerrm='Recipient unavailable'; end;
+ begin
+  perform private.start_live_location(a,null);
+  raise exception 'Null duration accepted' using errcode='XX000';
+ exception when raise_exception then assert sqlerrm='Invalid duration'; end;
  foreach d in array array[0,16,1441] loop
   begin
    perform private.start_live_location(a,d);
