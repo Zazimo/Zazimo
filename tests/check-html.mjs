@@ -682,3 +682,28 @@ for(const confirmedRead of [false,true]){
  x.calls[3].resolve(null);await retry;assert.equal(x.state().draft,"");
 }
 console.log("Direct message cross-conversation delivery regressions passed");
+
+
+// Member search shortcuts must use the same draft/GPS invalidation as manual recipient selection.
+assert.ok(html.includes('msg.onclick=()=>openMessageContact(p.id);'));
+const contactCode=html.match(/let messageContactOpenGeneration=0;async function openMessageContact\(peer\)\{[\s\S]*?(?=let messageLocationGeneration=0;)/)?.[0];
+assert.ok(contactCode,"Contact and draft handlers missing");
+const makeContact=new Function('let session={user:{id:"a"}},sessionIdentityGeneration=0,messageLoadGeneration=0,lastRenderedConversation="",lastRenderedMessagesSignature="",hidden=false,scrolls=0,loads=0;const waits=[],field={value:""},status={textContent:""},thread={querySelectorAll:()=>[],textContent:""},handlers={};const select={value:"b",options:[{value:"b"},{value:"c"},{value:"d"}],addEventListener:(name,fn)=>handlers[name]=fn,dispatchEvent:event=>handlers.change(event)};const panel={classList:{remove:()=>hidden=false,contains:()=>hidden},scrollIntoView:()=>scrolls++};const document={getElementById:id=>({messageRecipient:select,messageBody:{get value(){return field.value},set value(v){field.value=v},addEventListener:(name,fn)=>handlers[name]=fn},messageStatus:status,messageThread:thread,messagesPanel:panel})[id]};const Event=function(){this.isTrusted=false};const refreshProfiles=()=>new Promise(resolve=>waits.push(resolve)),loadBlocks=async()=>{},loadConversationOverview=async()=>{},loadMessages=async()=>{loads++},showAuth=()=>{},clearLiveViewer=()=>{},updateBlockButton=()=>{};'+contactCode+';return {open:openMessageContact,waits,input(v){field.value=v;handlers.input()},location(v){field.value=v},manual(id){select.value=id;handlers.change({isTrusted:true})},switchAccount(){sessionIdentityGeneration++;session={user:{id:"a"}};field.value="";messageDrafts.clear();messageDraftRecipient=""},hide(){hidden=true},state:()=>({recipient:select.value,draft:field.value,scrolls,loads,stored:[...messageDrafts]})};');
+{
+ const x=makeContact();x.input("private to b");const pending=x.open("c");x.waits[0]();await pending;
+ assert.equal(x.state().recipient,"c");assert.equal(x.state().draft,"");x.input("private to c");x.manual("b");assert.equal(x.state().draft,"private to b");
+}
+{
+ const x=makeContact();x.location("📍 Standort: 1.00000, 2.00000");const pending=x.open("c");x.waits[0]();await pending;
+ assert.equal(x.state().draft,"");assert.deepEqual(x.state().stored,[]);x.manual("b");assert.equal(x.state().draft,"");
+}
+{
+ const x=makeContact();x.input("prior text");x.location("📍 Standort: 1.00000, 2.00000");x.manual("c");x.manual("b");assert.equal(x.state().draft,"");assert.deepEqual(x.state().stored,[]);
+}
+for(const cancel of ["account","manual","hidden","newer"]){
+ const x=makeContact(),old=x.open("c");let newer;
+ if(cancel==="account")x.switchAccount();if(cancel==="manual")x.manual("d");if(cancel==="hidden")x.hide();if(cancel==="newer")newer=x.open("d");
+ if(newer){x.waits[1]();await newer;}
+ const before=x.state();x.waits[0]();await old;assert.deepEqual(x.state(),before,"Stale shortcut must not change conversation: "+cancel);
+}
+console.log("Contact shortcut and location draft isolation regressions passed");
