@@ -224,6 +224,8 @@ el("create").onclick=async()=>{
  const title=el("title").value.trim();
  const startsAt=new Date(el("date").value);
  if(!title||!Number.isFinite(startsAt.getTime())){say("Vyplň názov a platný dátum.");return;}
+ if(title.length>120){say("Názov aktivity môže mať najviac 120 znakov.");return;}
+ if(startsAt.getTime()<=Date.now()){say("Vyber dátum a čas v budúcnosti.");return;}
  const eventId=editingId;
  const values={title,description:el("description").value.trim(),location:el("location").value.trim(),starts_at:startsAt.toISOString()};
  saving=true;
