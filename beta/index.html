@@ -279,8 +279,9 @@ async function locationAction(action){
    say(action==="start"?"Poloha sa zdieľa 15 minút.":"Poloha aktualizovaná.");
   }else if(action==="stop"){
    if(!activeLocationId)throw new Error("Nie je aktívne zdieľanie.");
-   const {error}=await db.from("live_location_shares").update({stopped_at:new Date().toISOString()}).eq("id",activeLocationId).eq("sender_id",user.id);
+   const {data:stopped,error}=await db.from("live_location_shares").update({stopped_at:new Date().toISOString()}).eq("id",activeLocationId).eq("sender_id",user.id).select("id").maybeSingle();
    if(error)throw error;
+   if(!stopped){activeLocationId=null;throw new Error("Zdieľanie už vypršalo alebo bolo zastavené.");}
    if(el("app").hidden || (await locationUser()).id!==user.id)return;
    activeLocationId=null;
    say("Zdieľanie zastavené.");
