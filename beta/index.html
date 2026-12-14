@@ -47,7 +47,7 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <button id="create">Vytvoriť aktivitu</button>
 <button id="cancelEdit" class="secondary" hidden>Zrušiť úpravy</button>
 </div>
-<div class="card"><h2>Bezpečné zdieľanie polohy</h2><p>Polohu odošleš iba vybranému používateľovi na 15 minút. Poloha sa neaktualizuje automaticky.</p><input id="locationRecipient" placeholder="ID príjemcu (UUID)" autocomplete="off"><button id="startLocation">Zdieľať aktuálnu polohu</button><button id="refreshLocation" class="secondary">Aktualizovať moju polohu</button><button id="stopLocation" class="secondary">Zastaviť zdieľanie</button><button id="viewLocations" class="secondary">Zobraziť prijaté polohy</button><div id="receivedLocations" aria-live="polite"></div></div><button id="logout" class="secondary">Odhlásiť sa</button>
+<div class="card"><h2>Bezpečné zdieľanie polohy</h2><p>Polohu odošleš iba vybranému používateľovi na 15 minút. Poloha sa neaktualizuje automaticky.</p><p>Moje testovacie ID: <code id="myLocationId">Načítavam…</code></p><button id="copyLocationId" class="secondary" type="button">Kopírovať moje ID</button><input id="locationRecipient" placeholder="ID príjemcu (UUID)" autocomplete="off"><button id="startLocation">Zdieľať aktuálnu polohu</button><button id="refreshLocation" class="secondary">Aktualizovať moju polohu</button><button id="stopLocation" class="secondary">Zastaviť zdieľanie</button><button id="viewLocations" class="secondary">Zobraziť prijaté polohy</button><div id="receivedLocations" aria-live="polite"></div></div><button id="logout" class="secondary">Odhlásiť sa</button>
 </section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -157,6 +157,7 @@ el("signin").onclick=async()=>{
  showSession(data?.session);
  if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
  say("Prihlásenie úspešné.");
+ el("myLocationId").textContent=data.session.user.id;
  await load();
  await restoreLocationShare();
 };
@@ -226,6 +227,13 @@ el("create").onclick=async()=>{
  }
 };
 
+el("copyLocationId").onclick=async()=>{
+ try{
+  const user=await locationUser();
+  await navigator.clipboard.writeText(user.id);
+  say("ID skopírované. Pošli ho iba osobe, s ktorou chceš testovať zdieľanie.");
+ }catch{say("Kopírovanie sa nepodarilo. ID môžeš označiť a skopírovať ručne.");}
+};
 let activeLocationId=null;
 let locationBusy=false;
 let locationEpoch=0;
