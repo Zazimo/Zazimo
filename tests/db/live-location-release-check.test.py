@@ -43,11 +43,11 @@ execute function private.revoke_gps_on_block();
     ("old_recovery_rpc", """
 create or replace function private.my_active_live_locations()
 returns table(share_id uuid, recipient_id uuid, expires_at timestamptz, updated_at timestamptz)
-language sql stable security definer set search_path = '' as $
+language sql stable security definer set search_path = '' as $old_recovery$
  select s.id,s.recipient_id,s.expires_at,s.updated_at from public.live_location_shares s
  where s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>now()
  order by s.started_at desc limit 30
-$;
+$old_recovery$;
 """, {"reviewed_rpc_revision"}),
     ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
     ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
@@ -57,8 +57,10 @@ for name, mutation, expected in cases:
     result = subprocess.run(
         ["psql", "-X", "-qAt", "-F", "|", "-v", "ON_ERROR_STOP=1"],
         input=setup + mutation + "\n" + gate + "\nrollback;\n",
-        text=True, capture_output=True, check=True,
+        text=True, capture_output=True,
     )
+    if result.returncode:
+        raise AssertionError(f"{name}: psql failed: {result.stderr}")
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
     if len(rows) != 11 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
