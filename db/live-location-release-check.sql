@@ -22,12 +22,21 @@ with expected_rpc(signature,security_definer) as (
   and not has_function_privilege('anon',p.oid,'EXECUTE'),false) as ok
  from expected_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
 ), reviewed_rpc(signature,body_md5) as (
- -- Exact migration bodies: release drift check, not a cryptographic signature.
+ -- Exact reviewed migration and deployed fixture bodies: drift check, not a cryptographic signature.
  -- Update with the reviewed migration and rerun disposable PostgreSQL CI.
  values
  ('private.start_live_location(uuid,integer)','051c58cf33a36db4c7299db347c185bb'),
  ('private.my_active_live_locations()','72e0e5aaba46f5c32d7c82c54ff69189'),
- ('private.revoke_gps_on_block()','51b9631ddbfe9ff76eb7e531eb5fd046')
+ ('private.revoke_gps_on_block()','51b9631ddbfe9ff76eb7e531eb5fd046'),
+ ('private.purge_expired_live_locations()','1d79d7dff4b2d7cbe8f1ee1c2b0cd808'),
+ ('private.read_live_location(uuid)','da02ddc2debb75e20ed0681c8f414c97'),
+ ('private.stop_live_location(uuid)','dfd4487023ab6e8e035ca734d436b3a3'),
+ ('private.update_live_location(uuid,double precision,double precision,double precision)','0b56ed96ee6fa78de28cc04bb50b646c'),
+ ('public.my_active_live_locations()','127828d8b6f6576a17fef5df4d331885'),
+ ('public.read_live_location(uuid)','85883e2201be7e5531bb8f688cfb952f'),
+ ('public.start_live_location(uuid,integer)','9c1f1953cc1f11b99787984560412c9b'),
+ ('public.stop_live_location(uuid)','ba7a6e7549da971c49eb12b7b345457d'),
+ ('public.update_live_location(uuid,double precision,double precision,double precision)','a4385ed1f0732d8bfe6e3eb722be27e5')
 ), revision as (
  select e.signature,coalesce(md5(p.prosrc)=e.body_md5,false) as ok
  from reviewed_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
@@ -38,6 +47,9 @@ with expected_rpc(signature,security_definer) as (
  select status,start_time from cron.job_run_details
  where jobid in (select jobid from gps_job)
  order by start_time desc limit 8
+), run_gaps as (
+ select status,start_time,start_time-lag(start_time) over(order by start_time) as gap
+ from latest_runs
 ), checks as (
  select 'table_rls' as check_name,
   coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.live_location_shares')),false) as passed,
@@ -52,7 +64,7 @@ with expected_rpc(signature,security_definer) as (
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present, role ACL and search_path correct')
   from rpc
  union all select 'reviewed_rpc_revision',coalesce(bool_and(ok),false),
-  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All three reviewed migration bodies installed')
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All twelve reviewed GPS RPC bodies installed')
   from revision
  union all select 'purge_rpc_acl', coalesce((
   select not p.prosecdef and p.proconfig @> array['search_path=""']
@@ -79,9 +91,12 @@ with expected_rpc(signature,security_definer) as (
   active and schedule='*/5 * * * *' and trim(command)='select private.purge_expired_live_locations();'),false),
   'Exactly one active expected five-minute purge job' from gps_job
  union all select 'cron_recent_runs',count(*)=8 and coalesce(bool_and(status='succeeded'),false)
-  and coalesce(max(start_time)>now()-interval '10 minutes',false),
+  and coalesce(max(start_time)>now()-interval '10 minutes',false)
+  and coalesce(max(start_time)<=now()+interval '1 minute',false)
+  and coalesce(min(start_time)>now()-interval '45 minutes',false)
+  and coalesce(max(gap)<interval '10 minutes',false),
   'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; latest: '||coalesce(max(start_time)::text,'none')
-  from latest_runs
+  from run_gaps
  union all select 'cleanup_backlog',count(*)=0,
   'Expired or stopped more than ten minutes ago: '||count(*) from public.live_location_shares
   where expires_at<=now()-interval '10 minutes' or stopped_at<=now()-interval '10 minutes'
