@@ -31,10 +31,10 @@ test('report filters ignore late results and retry the same query', async () => 
     createElement: tag => new Element(tag),
     getElementById: () => admin
   }
-  async function api(url) {
+  async function api(url, options) {
     if (url.endsWith('is_platform_admin')) return true
     assert.ok(url.startsWith('/rest/v1/event_chat_reports?'))
-    return new Promise((resolve, reject) => requests.push({url, resolve, reject}))
+    return new Promise((resolve, reject) => requests.push({url, options, resolve, reject}))
   }
   vm.runInNewContext(html.slice(start, end), {
     document, api, URLSearchParams, session: {user: {id: 'test'}}
@@ -46,7 +46,7 @@ test('report filters ignore late results and retry the same query', async () => 
   const list = elements.find(e => e.tag === 'div')
   const retry = elements.find(e => e.textContent === 'Erneut versuchen')
   async function respond(i) {
-    requests[i].resolve([{id: i, message_id: 'sample-' + i}])
+    requests[i].resolve([{id: i, review_status: 'pending', message_id: 'sample-' + i}])
     await settle()
   }
   async function select(value) {
@@ -73,4 +73,16 @@ test('report filters ignore late results and retry the same query', async () => 
   await respond(4)
   assert.equal(retry.hidden, true)
   assert.match(list.children[0].children[0].textContent, /sample-4/)
+  const review = list.children[0].children.find(el => el.textContent === 'Geprüft')
+  const saving = review.onclick()
+  await review.onclick()
+  assert.equal(requests.length, 6)
+  assert.match(requests[5].url, /id=eq\.4&review_status=eq\.pending&select=id/)
+  assert.equal(requests[5].options.headers.Prefer, 'return=representation')
+  requests[5].resolve([])
+  await settle()
+  assert.ok(elements.some(el => el.textContent?.includes('sample-4 wurde bereits geändert')))
+  await respond(6)
+  await saving
+  assert.match(list.children[0].children[0].textContent, /sample-6/)
 })
