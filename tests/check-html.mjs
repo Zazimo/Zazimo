@@ -174,7 +174,7 @@ await assert.rejects(recoveryPager(async()=>({}),()=>true),/Invalid recovery res
 await assert.rejects(recoveryPager(async()=>[recoveryFixture[1],recoveryFixture[0]],()=>true),/Invalid recovery cursor/);
 await assert.rejects(recoveryPager(async()=>recoveryFixture.slice(0,30),()=>true),/Invalid recovery cursor/);
 // A token refresh is not an identity change; a logout/account switch still invalidates recovery.
-assert.ok(html.includes('if(identityChanged){++sessionIdentityGeneration;stopLiveViewer();resetLiveSession();}'));
+assert.ok(html.includes('if(identityChanged){++sessionIdentityGeneration;stopLiveViewer();resetLiveSession();resetOtherLocationDrafts();}'));
 assert.ok(html.includes('if(identityChanged||!user)document.getElementById("messagesPanel").classList.add("hidden");'));
 assert.ok(html.includes('fetchAllLiveRecovery(api,()=>session?.user?.id===user&&request===liveRecoveryRequest)'));
 let recoverySession={user:{id:'owner'},access_token:'old'},recoveryGeneration=1;
