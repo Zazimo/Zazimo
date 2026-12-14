@@ -441,7 +441,8 @@ watchChatReads(thread,conversation,viewer,other,accessToken,()=>!blockedIds.incl
  thread.textContent="Nachrichten konnten nicht geladen werden.";
 }}}
 document.addEventListener("visibilitychange",()=>{
- if(!document.hidden&&session?.user&&!document.getElementById("messagesPanel").classList.contains("hidden"))loadMessages();
+ if(document.hidden){stopChatReads();return;}
+ if(session?.user&&!document.getElementById("messagesPanel").classList.contains("hidden"))loadMessages();
 });
 window.addEventListener("online",()=>{
  if(!document.hidden&&session?.user&&!document.getElementById("messagesPanel").classList.contains("hidden"))loadMessages();
