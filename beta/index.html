@@ -240,9 +240,10 @@ let locationEpoch=0;
 async function restoreLocationShare(){
  try{
   const user=await locationUser();
+  const epoch=locationEpoch;
   const {data,error}=await db.from("live_location_shares").select("id,recipient_id,expires_at").eq("sender_id",user.id).is("stopped_at",null).gt("expires_at",new Date().toISOString()).order("started_at",{ascending:false}).limit(1).maybeSingle();
   if(error)throw error;
-  if(el("app").hidden || (await locationUser()).id!==user.id)return;
+  if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
   activeLocationId=data?.id||null;
   if(data){el("locationRecipient").value=data.recipient_id;say("Aktívne zdieľanie obnovené. Platí do "+new Date(data.expires_at).toLocaleTimeString("sk-SK")+".");}
  }catch(error){say("Stav zdieľania sa nepodarilo načítať: "+(error.message||"chyba"));}
@@ -306,9 +307,10 @@ el("stopLocation").onclick=()=>locationAction("stop");
 el("viewLocations").onclick=async()=>{
  try{
   const user=await locationUser();
+  const epoch=locationEpoch;
   const {data,error}=await db.from("live_location_shares").select("sender_id,latitude,longitude,accuracy_m,expires_at").eq("recipient_id",user.id).gt("expires_at",new Date().toISOString()).is("stopped_at",null);
   if(error)throw error;
-  if(el("app").hidden || (await locationUser()).id!==user.id)return;
+  if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
   const target=el("receivedLocations");target.replaceChildren();
   if(!data?.length){target.textContent="Žiadne aktívne zdieľané polohy.";return;}
   for(const item of data){
