@@ -1,9 +1,17 @@
 name: GPS database regression
 on:
+  push:
+    branches:
+      - 'fix/gps-release-integration-20261213'
+    paths:
+      - 'db/live-location-*.sql'
+      - 'tests/db/live-location-*'
+      - '.github/workflows/gps-db-regression.yml'
   pull_request:
     paths:
       - 'db/live-location-block-revocation-draft.sql'
       - 'db/live-location-release-check.sql'
+      - 'db/live-location-restore-rpc-only-access.sql'
       - 'tests/db/live-location-release-check.test.py'
       - 'tests/db/live-location-block-revocation.test.sql'
       - 'tests/db/live-location-concurrency.test.py'
