@@ -22,11 +22,16 @@ permissions:
   contents: read
 jobs:
   isolated-postgres:
+    name: PostgreSQL ${{ matrix.pg }} GPS regression
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17']
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg }}
         env:
           POSTGRES_DB: zazimo_gps_test
           POSTGRES_PASSWORD: local-gps-fixture-only
@@ -46,7 +51,11 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: local-gps-fixture-only
           PGDATABASE: zazimo_gps_test
+          EXPECTED_PG_MAJOR: ${{ matrix.pg }}
         run: |
+          actual_major=$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")
+          test "$actual_major" = "$EXPECTED_PG_MAJOR"
+          echo "Testing PostgreSQL $actual_major"
           psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
           python3 tests/db/live-location-release-check.test.py
           python3 tests/db/live-location-concurrency.test.py
