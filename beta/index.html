@@ -267,7 +267,7 @@ async function locationAction(action){
     if(existing){activeLocationId=existing.id;throw new Error("Už máš aktívne zdieľanie. Najprv ho zastav.");}
    }
    const position=await currentPosition();
-   if((await locationUser()).id!==user.id)throw new Error("Účet sa zmenil. Skús to znova.");
+   if(epoch!==locationEpoch || (await locationUser()).id!==user.id)throw new Error("Účet sa zmenil. Skús to znova.");
    const values={latitude:position.coords.latitude,longitude:position.coords.longitude,accuracy_m:position.coords.accuracy,updated_at:new Date().toISOString()};
    let result;
    if(action==="start"){
