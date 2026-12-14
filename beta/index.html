@@ -209,7 +209,11 @@ async function loadNotifications(){
   const {data:check}=await db.auth.getUser();
   if(check?.user?.id!==auth.user.id)return;
   target.replaceChildren();
-  if(!data?.length){target.textContent="Nemáš nové upozornenia na zmeny aktivít.";return;}
+  if(!data?.length){target.textContent="Nemáš upozornenia na zmeny aktivít.";return;}
+  const unread=data.filter(n=>!n.read_at).length;
+  const summary=document.createElement("p");
+  summary.textContent="Neprečítané upozornenia: "+unread;
+  target.append(summary);
   for(const notice of data){
    const item=document.createElement("p");
    const changes=[notice.time_changed?"čas":null,notice.location_changed?"miesto":null].filter(Boolean).join(" a ");
