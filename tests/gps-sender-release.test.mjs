@@ -32,7 +32,7 @@ async function runGpsSenderTests(html){
   responses.set("update_live_location",async()=>true);
   responses.set("recover",async()=>[]);
   responses.set("premium",async()=>[]);
-  return {api,calls,responses,document,handlers,watch:()=>watch,cleared:()=>cleared,timers,advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({coords:{latitude:48,longitude:11,accuracy:4}})};
+  return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({coords:{latitude:48,longitude:11,accuracy:4}})};
  }
  {
   const h=harness();await h.api.refreshPlan();
@@ -101,6 +101,28 @@ async function runGpsSenderTests(html){
  {
   const h=harness();await h.api.start();h.advance(15*60000);await h.watch().success(h.pos());await flush();
   check(!h.calls.some(x=>x.key==="update_live_location"),"Expired share cannot send coordinates");check(!h.watch(),"Expiry stops watcher");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);const start=h.api.start();await flush();
+  h.advance(15*60000);d.resolve(uuid);await start;
+  check(!h.watch()&&!h.api.state().share,"Start response after expiry never starts GPS");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Expired start sends no invitation or coordinates");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Expired start revokes confirmed grant");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!call.canSend(),"Offline invalidates queued coordinate transmission");
+  h.navigator.onLine=true;
+  check(!call.canSend(),"Reconnect cannot reauthorize pre-outage coordinates");
+  d.resolve(true);await pending;
+  check(h.api.state().share&&h.watch(),"Outage alone does not revoke active grant");
+  check(!h.api.state().status.includes("aktiv bis"),"Late coordinate response cannot report success");
+  h.responses.set("update_live_location",async()=>true);await h.watch().success(h.pos());
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after reconnect can transmit immediately");
+  h.navigator.onLine=false;h.advance(10000);await h.watch().success(h.pos());
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Offline fixes never call API");
  }
  {
   const h=harness();const d=deferred();h.responses.set("direct_messages",()=>d.promise);const start=h.api.start();await flush();
