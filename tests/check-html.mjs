@@ -312,6 +312,7 @@ assert.equal(failedStart.state().startDisabled,false);
 const offlineStart=makeStart(async path=>{if(path.includes('start_live_location'))return gpsId;throw Error('Offline');},15);
 await offlineStart.start();
 assert.equal(offlineStart.state().liveShare.id,gpsId,'Failed revoke must preserve a retryable share');
+assert.equal(offlineStart.state().liveShare.stopRequested,true,'Failed startup cleanup must also retry revocation on reconnect');
 assert.equal(offlineStart.state().stopDisabled,false);
 assert.equal(offlineStart.state().startDisabled,true);
 assert.ok(html.includes('const identityChanged=previousUserId!==s?.user?.id;'),'Account identity, not token refresh, determines GPS reset');
