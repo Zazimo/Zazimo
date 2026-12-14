@@ -512,8 +512,13 @@ hideLocation.className="favorite";
 hideLocation.textContent="Standort ausblenden";
 hideLocation.hidden=true;
 let locationRequest=0,locationController=null,locationExpiryTimer=null;
+let locationFreshnessTimer=null;
 function clearLocationPresentation(){
  if(locationExpiryTimer!==null){clearTimeout(locationExpiryTimer);locationExpiryTimer=null;}
+ clearLocationCoordinates();
+}
+function clearLocationCoordinates(){
+ if(locationFreshnessTimer!==null){clearTimeout(locationFreshnessTimer);locationFreshnessTimer=null;}
  open._liveMap?.remove();
  open._liveMap=open._liveMapDiv=open._liveMarker=null;
  body.replaceChildren();
@@ -550,11 +555,20 @@ open.onclick=async()=>{
   if(loc.latitude==null||loc.longitude==null){clearLocationPresentation();body.textContent="Warte auf GPS-Signal.";}
   else{
    if(!Number.isFinite(loc.latitude)||!Number.isFinite(loc.longitude)||Math.abs(loc.latitude)>90||Math.abs(loc.longitude)>180)throw Error("Invalid coordinates");
+   const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
+   const age=Date.now()-updated;
+   if(!Number.isFinite(updated)||age>=120000||age< -60000){
+    clearLocationCoordinates();body.textContent="Standort veraltet. Warte auf GPS-Signal.";
+   }else{
    const link=document.createElement("a");link.target="_blank";link.rel="noopener noreferrer";link.href="https://www.openstreetmap.org/?mlat="+encodeURIComponent(loc.latitude)+"&mlon="+encodeURIComponent(loc.longitude)+"#map=16/"+loc.latitude+"/"+loc.longitude;link.textContent="Aktuellen Standort auf Karte öffnen";
-   const updated=loc.updated_at?new Date(loc.updated_at).getTime():0;const stale=!updated||Date.now()-updated>120000;
-   const info=document.createElement("span");info.textContent=" · "+(stale?"Standort veraltet · ":"Aktualisiert: ")+(updated?new Date(updated).toLocaleTimeString("de-DE"):"unbekannt");
+   const info=document.createElement("span");info.textContent=" · Aktualisiert: "+new Date(updated).toLocaleTimeString("de-DE");
    if(window.L){let mapDiv=open._liveMapDiv;if(!mapDiv){mapDiv=document.createElement("div");mapDiv.style.cssText="height:220px;width:100%;margin:8px 0;border-radius:12px";open._liveMapDiv=mapDiv;}body.replaceChildren(mapDiv,link,info);if(!open._liveMap){open._liveMap=L.map(mapDiv,{zoomControl:true}).setView([loc.latitude,loc.longitude],15);L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"}).addTo(open._liveMap);open._liveMarker=L.marker([loc.latitude,loc.longitude]).addTo(open._liveMap);}else{open._liveMarker.setLatLng([loc.latitude,loc.longitude]);open._liveMap.panTo([loc.latitude,loc.longitude]);}requestAnimationFrame(()=>open._liveMap?.invalidateSize());}
    else body.replaceChildren(link,info);
+   // Remove stale coordinates even while an automatic refresh is pending.
+   // Keep the grant-expiry timer and the opt-in refresh active.
+   if(locationFreshnessTimer!==null)clearTimeout(locationFreshnessTimer);
+   locationFreshnessTimer=setTimeout(()=>{clearLocationCoordinates();body.textContent="Standort veraltet. Warte auf GPS-Signal.";},Math.max(0,120000-Math.max(0,age)));
+   }
   }
   if(locationExpiryTimer!==null)clearTimeout(locationExpiryTimer);
   locationExpiryTimer=setTimeout(expire,Math.max(0,Math.min(1440*60000,expires-Date.now())));
