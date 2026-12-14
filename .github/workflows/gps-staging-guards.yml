@@ -1,0 +1,37 @@
+name: GPS staging fixture guards
+on:
+  push:
+    paths:
+      - 'tests/integration/gps-fixture-guard.mjs'
+      - 'tests/integration/gps-fixture-guard.test.mjs'
+      - 'tests/integration/live-location.test.mjs'
+      - 'tests/integration/staging-config.mjs'
+      - 'tests/integration/staging-config.test.mjs'
+      - 'tests/integration/staging-workflow.test.mjs'
+      - '.github/workflows/staging-integration.yml'
+      - '.github/workflows/gps-staging-guards.yml'
+  pull_request:
+    paths:
+      - 'tests/integration/gps-fixture-guard.mjs'
+      - 'tests/integration/gps-fixture-guard.test.mjs'
+      - 'tests/integration/live-location.test.mjs'
+      - 'tests/integration/staging-config.mjs'
+      - 'tests/integration/staging-config.test.mjs'
+      - 'tests/integration/staging-workflow.test.mjs'
+      - '.github/workflows/staging-integration.yml'
+      - '.github/workflows/gps-staging-guards.yml'
+permissions:
+  contents: read
+jobs:
+  offline-guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax check staging GPS integration
+        run: node --check tests/integration/live-location.test.mjs
+      - name: Run offline guards only (no staging credentials or network calls)
+        run: node --test tests/integration/gps-fixture-guard.test.mjs tests/integration/staging-config.test.mjs tests/integration/staging-workflow.test.mjs
