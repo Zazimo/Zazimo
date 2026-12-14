@@ -21,6 +21,16 @@ with expected_rpc(signature,security_definer) as (
   and has_function_privilege('authenticated',p.oid,'EXECUTE')
   and not has_function_privilege('anon',p.oid,'EXECUTE'),false) as ok
  from expected_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
+), reviewed_rpc(signature,body_md5) as (
+ -- Exact migration bodies: release drift check, not a cryptographic signature.
+ -- Update with the reviewed migration and rerun disposable PostgreSQL CI.
+ values
+ ('private.start_live_location(uuid,integer)','051c58cf33a36db4c7299db347c185bb'),
+ ('private.my_active_live_locations()','72e0e5aaba46f5c32d7c82c54ff69189'),
+ ('private.revoke_gps_on_block()','51b9631ddbfe9ff76eb7e531eb5fd046')
+), revision as (
+ select e.signature,coalesce(md5(p.prosrc)=e.body_md5,false) as ok
+ from reviewed_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
 ), gps_job as (
  select jobid,active,schedule,command from cron.job
  where jobname='zazimo-purge-live-location'
@@ -41,6 +51,9 @@ with expected_rpc(signature,security_definer) as (
  union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present, role ACL and search_path correct')
   from rpc
+ union all select 'reviewed_rpc_revision',coalesce(bool_and(ok),false),
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All three reviewed migration bodies installed')
+  from revision
  union all select 'purge_rpc_acl', coalesce((
   select not p.prosecdef and p.proconfig @> array['search_path=""']
    and not has_function_privilege('authenticated',p.oid,'EXECUTE')
