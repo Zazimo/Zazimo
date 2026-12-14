@@ -898,12 +898,14 @@ const groupGeocodeCache=new Map();let lastGroupGeocodeAt=0;async function geocod
 document.getElementById("groupForm").onsubmit=async e=>{e.preventDefault();if(!session?.user)return;const owner=session.user.id;const status=document.getElementById("groupStatus");const name=document.getElementById("groupName").value.trim();if(!name)return;const button=e.currentTarget.querySelector("button");button.disabled=true;try{const city=document.getElementById("groupCity").value.trim();let coordinates=null;if(city){try{coordinates=await geocodeGroupCity(city);}catch{status.textContent="Ort konnte nicht geocodiert werden. Gruppe wird ohne Kartenposition erstellt.";}}if(session?.user?.id!==owner){status.textContent="Konto wurde gewechselt. Bitte erneut versuchen.";return;}await api("/rest/v1/community_groups",{method:"POST",body:JSON.stringify({owner_id:owner,name,city,description:document.getElementById("groupDescription").value.trim(),latitude:coordinates?.latitude??null,longitude:coordinates?.longitude??null})});if(session?.user?.id!==owner)return;document.getElementById("groupForm").reset();status.textContent="Gruppe erstellt.";await loadGroups();}catch(err){status.textContent=err.message;}finally{button.disabled=false;}};
 document.getElementById("logout").addEventListener("click",()=>{groups=[];memberships=[];document.getElementById("groupsPanel").classList.add("hidden");document.getElementById("groupResults").replaceChildren();});
 let discussionGroup=null;
+let pendingGroupUpload=null;
 let discussionRevision=0,groupDraftRevision=0,groupGpsRevision=0;
 function cancelGroupGps(){
  ++groupGpsRevision;
  document.getElementById("groupLocation").disabled=false;
 }
 function resetGroupComposer(){
+ pendingGroupUpload=null;
  ++discussionRevision;
  cancelGroupGps();
  document.querySelector('#groupPostForm button[type="submit"]').disabled=false;
@@ -918,8 +920,8 @@ async function openDiscussion(g){const user=session?.user?.id;if(!user)return;re
 function closeDiscussion(){resetGroupComposer();++groupPostsGeneration;discussionGroup=null;document.getElementById("groupDiscussion").classList.add("hidden");document.getElementById("groupPosts").replaceChildren();document.getElementById("groupPostBody").value="";}
 document.getElementById("discussionClose").onclick=closeDiscussion;document.getElementById("logout").addEventListener("click",closeDiscussion);document.getElementById("groupsClose").addEventListener("click",closeDiscussion);
 document.getElementById("groupLocation").onclick=()=>{const user=session?.user?.id,g=discussionGroup,field=document.getElementById("groupPostBody"),status=document.getElementById("groupPostStatus"),button=document.getElementById("groupLocation");if(!user||!g)return;if(!navigator.geolocation){status.textContent="Standort nicht verfügbar.";return;}if(!confirm("Standort für einen Gruppenbeitrag hinzufügen? Alle Personen mit Zugriff auf den Beitrag können nach Veröffentlichung deine Koordinaten sehen."))return;if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;const draft=field.value,request=++groupGpsRevision;button.disabled=true;navigator.geolocation.getCurrentPosition(pos=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id!==user||discussionGroup!==g||field.value!==draft)return;field.value="📍 Standort: "+pos.coords.latitude.toFixed(5)+", "+pos.coords.longitude.toFixed(5);++groupDraftRevision;status.textContent="Standort hinzugefügt. Erst beim Veröffentlichen wird er geteilt.";},()=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id===user&&discussionGroup===g)status.textContent="Standort konnte nicht ermittelt werden.";},{enableHighAccuracy:false,timeout:15000,maximumAge:0});};
-const pendingGroupPhotos=new WeakMap();
-document.getElementById("groupPostForm").onsubmit=async e=>{e.preventDefault();const g=discussionGroup,user=session?.user?.id;const revision=discussionRevision,edit=groupDraftRevision;const active=()=>revision===discussionRevision&&session?.user?.id===user&&discussionGroup===g;const body=document.getElementById("groupPostBody").value.trim();if(!g||!user||!body)return;const b=e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;cancelGroupGps();b.disabled=true;let photo_path=null;let dispatched=false,uploaded=false;try{const file=document.getElementById("groupPostPhoto").files[0];const pending=file&&pendingGroupPhotos.get(file);
+
+document.getElementById("groupPostForm").onsubmit=async e=>{e.preventDefault();const g=discussionGroup,user=session?.user?.id;const revision=discussionRevision,edit=groupDraftRevision;const active=()=>revision===discussionRevision&&session?.user?.id===user&&discussionGroup===g;const body=document.getElementById("groupPostBody").value.trim();if(!g||!user||!body)return;const b=e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;cancelGroupGps();b.disabled=true;let photo_path=null;let dispatched=false,uploaded=false;try{const file=document.getElementById("groupPostPhoto").files[0];const pending=pendingGroupUpload;
 const matches=pending&&pending.user===user&&pending.group===g.id;
 async function exists(path){
  const query="/rest/v1/community_posts?select=id&group_id=eq."+encodeURIComponent(g.id)+"&author_id=eq."+encodeURIComponent(user)+"&photo_path=eq."+encodeURIComponent(path)+"&limit=1";
@@ -932,22 +934,28 @@ let recovered=false;
 if(matches){
  try{recovered=await exists(pending.path);}catch{unconfirmed();}
  if(!active())return;
+ if(recovered&&pending.file!==file){
+  pendingGroupUpload=null;
+  await loadGroupPosts();
+  if(active())document.getElementById("groupPostStatus").textContent=currentLanguage==="sk"?"Pôvodná fotka už bola zverejnená. Nový koncept zostal neodoslaný.":currentLanguage==="de"?"Das ursprüngliche Foto wurde bereits veröffentlicht. Der neue Entwurf wurde nicht gesendet.":"Original photo already posted. The new draft was not sent.";
+  return;
+ }
  if(recovered&&pending.body!==body){
-  pendingGroupPhotos.delete(file);
+  if(active())pendingGroupUpload=null;
   const photo=document.getElementById("groupPostPhoto");
   if(photo.files[0]===file)photo.value="";
   await loadGroupPosts();
   if(active())document.getElementById("groupPostStatus").textContent=currentLanguage==="sk"?"Fotka už bola zverejnená s pôvodným popisom. Upravený text zostal v koncepte.":currentLanguage==="de"?"Das Foto wurde bereits mit dem ursprünglichen Text veröffentlicht. Der geänderte Text bleibt als Entwurf erhalten.":"Photo already published with the original caption. Your edits remain in the draft.";
   return;
  }
- photo_path=pending.path;
+ if(pending.file===file)photo_path=pending.path;
 }
 if(!recovered){
-if(file&&!matches){const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file.type];if(!ext||file.size>5242880)throw Error("Nur JPG, PNG oder WebP bis 5 MB.");const path=g.id+"/"+user+"/"+crypto.randomUUID()+"."+ext;const response=await fetch(API+"/storage/v1/object/community-photos/"+path,{method:"POST",headers:{"apikey":KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":file.type},body:file});if(!response.ok)throw Error("Foto-Upload fehlgeschlagen.");photo_path=path;uploaded=true;}if(!active())throw Error("Konversation oder Konto geändert.");try{
+if(file&&!photo_path){const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file.type];if(!ext||file.size>5242880)throw Error("Nur JPG, PNG oder WebP bis 5 MB.");const path=g.id+"/"+user+"/"+crypto.randomUUID()+"."+ext;const response=await fetch(API+"/storage/v1/object/community-photos/"+path,{method:"POST",headers:{"apikey":KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":file.type},body:file});if(!response.ok)throw Error("Foto-Upload fehlgeschlagen.");photo_path=path;uploaded=true;}if(!active())throw Error("Konversation oder Konto geändert.");try{
  await api("/rest/v1/community_posts",{method:"POST",body:JSON.stringify({group_id:g.id,author_id:user,body,photo_path})},()=>{
   if(!active())return false;
   dispatched=true;
-  if(file)pendingGroupPhotos.set(file,{user,group:g.id,body,path:photo_path});
+  pendingGroupUpload=file?{file,user,group:g.id,body,path:photo_path}:null;
   return true;
  });
 }catch(error){
@@ -957,7 +965,7 @@ if(file&&!matches){const ext={"image/jpeg":"jpg","image/png":"png","image/webp":
  if(!confirmed)unconfirmed();
 }
 }
-if(file)pendingGroupPhotos.delete(file);
+if(active())pendingGroupUpload=null;
 if(active()){const photo=document.getElementById("groupPostPhoto");if(photo.files[0]===file)photo.value="";const field=document.getElementById("groupPostBody");if(edit===groupDraftRevision&&field.value.trim()===body)field.value="";await loadGroupPosts();}}catch(err){if(uploaded&&photo_path&&!dispatched&&session?.user?.id===user){try{await api("/storage/v1/object/community-photos",{method:"DELETE",body:JSON.stringify({prefixes:[photo_path]})},()=>session?.user?.id===user);}catch{}}if(active())document.getElementById("groupPostStatus").textContent=err.message;}finally{if(revision===discussionRevision)b.disabled=false;}};
 let notificationTimer=null;
 const notificationKeys={messages:"messages",friends:"friends",chats:"chats",transfers:"transfers",friendEvents:"friend_events",friendPosts:"friend_posts",reminders:"reminders",eventChanges:"event_changes"};async function syncNotificationPrefs(user){const rows=await api("/rest/v1/notification_preferences?user_id=eq."+encodeURIComponent(user));if(session?.user?.id!==user)return;if(rows.length){const p={};for(const [k,v] of Object.entries(notificationKeys))p[k]=rows[0][v];localStorage.setItem("zazimo.notifications."+user,JSON.stringify(p));localStorage.setItem("zazimo.reminders."+user,JSON.stringify(p.reminders));localStorage.setItem("zazimo.eventChanges."+user,JSON.stringify(p.eventChanges));localStorage.setItem("zazimo.quietHours."+user,JSON.stringify({enabled:rows[0].quiet_enabled,start:rows[0].quiet_start.slice(0,5),end:rows[0].quiet_end.slice(0,5)}));}else{const p=notificationPrefs(user),row={user_id:user};for(const [k,v] of Object.entries(notificationKeys))if(typeof p[k]==="boolean")row[v]=p[k];row.reminders=localStorage.getItem("zazimo.reminders."+user)==="true";row.event_changes=localStorage.getItem("zazimo.eventChanges."+user)!=="false";const q=notificationQuietHours(user);Object.assign(row,{quiet_enabled:q.enabled,quiet_start:q.start,quiet_end:q.end,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC"});await api("/rest/v1/notification_preferences",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify(row)});}}async function syncFriendReads(user){const rows=await api("/rest/v1/friend_notification_reads?select=kind,item_id,read_at&user_id=eq."+encodeURIComponent(user)+"&read_at=gte."+encodeURIComponent(new Date(Date.now()-172800000).toISOString()));if(session?.user?.id!==user)return;const seen=friendNotificationSeen(user);for(const r of rows)seen[r.kind+":"+r.item_id]=Date.parse(r.read_at);localStorage.setItem("zazimo.friendNotificationSeen."+user,JSON.stringify(seen));}
