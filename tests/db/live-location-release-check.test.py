@@ -90,6 +90,10 @@ update cron.job_run_details set username='gps_fixture_purge';
 update cron.job_run_details set command='select 1;' where start_time=(select max(start_time) from cron.job_run_details);
 """, {"cron_recent_runs"}),
     ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
+    ("direct_table_drift", """
+grant select,insert,delete on public.live_location_shares to authenticated;
+grant update(latitude,longitude,accuracy_m,updated_at,stopped_at) on public.live_location_shares to authenticated;
+""", {"table_acl"}),
     ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
     ("failed_cron", "update cron.job_run_details set status='failed' where start_time=(select max(start_time) from cron.job_run_details);", {"cron_recent_runs"}),
 ]
