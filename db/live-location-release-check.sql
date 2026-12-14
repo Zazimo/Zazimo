@@ -116,6 +116,19 @@ with expected_rpc(signature,security_definer) as (
  union all select 'stopped_coordinates',count(*)=0,
   'Stopped shares retaining coordinates: '||count(*) from public.live_location_shares
   where stopped_at is not null and (latitude is not null or longitude is not null or accuracy_m is not null)
+ union all select 'active_grant_shape',count(*)=0,
+  'Active grants with invalid participant, duration or coordinates: '||count(*)
+  from public.live_location_shares s
+  where s.stopped_at is null and s.expires_at>now() and (
+   s.sender_id=s.recipient_id
+   or case when not isfinite(s.started_at) or not isfinite(s.expires_at) then true
+      else s.started_at>now() or s.expires_at-s.started_at not in
+       (interval '15 minutes',interval '60 minutes',interval '240 minutes',interval '480 minutes',interval '720 minutes',interval '1440 minutes') end
+   or (s.latitude is null)<>(s.longitude is null)
+   or (s.latitude is not null and s.latitude not between -90 and 90)
+   or (s.longitude is not null and s.longitude not between -180 and 180)
+   or (s.accuracy_m is not null and (s.latitude is null or s.accuracy_m not between 0 and 100000))
+  )
  union all select 'blocked_active_grants',count(*)=0,
   'Unrevoked active shares across blocked pairs: '||count(*) from public.live_location_shares s
   where s.stopped_at is null and s.expires_at>now() and exists (
