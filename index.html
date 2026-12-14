@@ -693,7 +693,8 @@ if(preparingChatPhoto){
  return;
 }
 if(photo&&(photo.user!==user||photo.target!==recipient_id||body.length>2000)){status.textContent="Foto oder Bildunterschrift prüfen.";return;}const attempt={recipient:recipient_id,edited:false};const active=()=>messageSendPending===attempt&&session?.user?.id===user&&document.getElementById("messageRecipient").value===recipient_id;if(messageSendPending||!user||!recipient_id||recipient_id===user||!body)return;if(blockedIds.includes(recipient_id)){status.textContent=sendText(0);return;}if(!navigator.onLine){status.textContent=sendText(1);return;}// Retry the same wire payload with the original ID after a lost response.
-const draftKey=JSON.stringify([user,recipient_id,body,photo?.version]);const messageId=pendingMessageIds.get(draftKey)??crypto.randomUUID();
+const draftKey=JSON.stringify([user,recipient_id,body,photo?.version]);const previousMessageId=pendingMessageIds.get(draftKey);
+const messageId=previousMessageId??crypto.randomUUID();
 pendingMessageIds.set(draftKey,messageId);const finishSentDraft=()=>{
  if(session?.user?.id!==user||pendingMessageIds.get(draftKey)!==messageId)return false;
  pendingMessageIds.delete(draftKey);if(photo&&chatPhoto===photo)clearChatPhoto();
@@ -710,10 +711,18 @@ invalidateMessageLocation();messageSendPending=attempt;const button=e.currentTar
    attempt.dispatched=true;
    photoRemove.disabled=photoInput.disabled=true;
    return true;
-  });else await api("/rest/v1/direct_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({id:messageId,sender_id:user,recipient_id,body})});
+  });else await api("/rest/v1/direct_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({id:messageId,sender_id:user,recipient_id,body})},()=>{
+   if(!active()||blockedIds.includes(recipient_id))return false;
+   attempt.dispatched=true;
+   return true;
+  });
  }catch(err){
   if(messageSendPending!==attempt)return;
-  if(photo&&!attempt.dispatched){pendingMessageIds.delete(draftKey);if(active()&&chatPhoto===photo)status.textContent=err.message;return;}
+  if(!attempt.dispatched){
+   if(!previousMessageId)pendingMessageIds.delete(draftKey);
+   if(active()&&(!photo||chatPhoto===photo))status.textContent=blockedIds.includes(recipient_id)?sendText(0):err.message;
+   return;
+  }
   if(session?.user?.id===user&&navigator.onLine){
    try{
     const rows=await api("/rest/v1/direct_messages?id=eq."+encodeURIComponent(messageId)+"&sender_id=eq."+encodeURIComponent(user)+"&recipient_id=eq."+encodeURIComponent(recipient_id)+"&select=id,body&limit=1");recovered=rows.length===1&&rows[0].body===body;
