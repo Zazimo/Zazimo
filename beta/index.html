@@ -178,7 +178,7 @@ el("saveNotificationPreferences").onclick=async()=>{
   const {error}=await db.from("notification_preferences").upsert({user_id:auth.user.id,event_changes:value},{onConflict:"user_id"});
   if(error)throw error;
   const {data:check}=await db.auth.getUser();
-  if(!el("app").hidden&&check?.user?.id===auth.user.id)say("Nastavenie upozornení uložené.");
+  if(!el("app").hidden&&check?.user?.id===auth.user.id){say("Nastavenie upozornení uložené.");await loadNotifications();}
  }catch(error){if(!el("app").hidden)say("Uloženie nastavenia zlyhalo: "+(error.message||"chyba"));}
  finally{button.disabled=false;}
 };
@@ -191,6 +191,16 @@ async function loadNotifications(){
  try{
   const {data:auth,error:authError}=await db.auth.getUser();
   if(authError||!auth?.user)throw new Error("Prihlás sa znova.");
+  const {data:preferences,error:prefError}=await db.from("notification_preferences")
+   .select("event_changes").eq("user_id",auth.user.id).maybeSingle();
+  if(prefError)throw prefError;
+  if(preferences?.event_changes===false){
+   if(version===notificationVersion&&!el("app").hidden){
+    const {data:current}=await db.auth.getUser();
+    if(current?.user?.id===auth.user.id)target.textContent="Upozornenia na zmeny aktivít máš vypnuté v nastaveniach.";
+   }
+   return;
+  }
   const {data,error}=await db.from("event_change_notifications")
    .select("id,title,kind,time_changed,location_changed,created_at,read_at")
    .eq("user_id",auth.user.id).order("created_at",{ascending:false}).limit(30);
