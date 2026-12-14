@@ -41,14 +41,15 @@ with expected_rpc(signature,security_definer) as (
  select e.signature,coalesce(md5(p.prosrc)=e.body_md5,false) as ok
  from reviewed_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
 ), gps_job as (
- select jobid,active,schedule,command from cron.job
+ select jobid,active,schedule,command,database,username from cron.job
  where jobname='zazimo-purge-live-location'
 ), latest_runs as (
- select status,start_time from cron.job_run_details
- where jobid in (select jobid from gps_job)
- order by start_time desc limit 8
+ select d.status,d.start_time,
+  coalesce(d.database=j.database and d.username=j.username and trim(d.command)=trim(j.command),false) as identity_matches
+ from cron.job_run_details d join gps_job j on j.jobid=d.jobid
+ order by d.start_time desc limit 8
 ), run_gaps as (
- select status,start_time,start_time-lag(start_time) over(order by start_time) as gap
+ select status,start_time,identity_matches,start_time-lag(start_time) over(order by start_time) as gap
  from latest_runs
 ), checks as (
  select 'table_rls' as check_name,
@@ -88,14 +89,23 @@ with expected_rpc(signature,security_definer) as (
    and not has_function_privilege('anon',p.oid,'EXECUTE')
  ),'Enabled permanent block revocation trigger and restricted trigger RPC'
  union all select 'cron_configuration',count(*)=1 and coalesce(bool_and(
-  active and schedule='*/5 * * * *' and trim(command)='select private.purge_expired_live_locations();'),false),
-  'Exactly one active expected five-minute purge job' from gps_job
- union all select 'cron_recent_runs',count(*)=8 and coalesce(bool_and(status='succeeded'),false)
+  active and schedule='*/5 * * * *' and trim(command)='select private.purge_expired_live_locations();'
+  and database=current_database()
+  -- Purge is invoker-only: successful SQL can otherwise delete zero rows under RLS.
+  and exists(select 1 from pg_roles r cross join pg_class c
+   where r.rolname=gps_job.username and c.oid=to_regclass('public.live_location_shares')
+   and has_schema_privilege(r.oid,'private','USAGE')
+   and has_function_privilege(r.oid,to_regprocedure('private.purge_expired_live_locations()'),'EXECUTE')
+   and has_table_privilege(r.oid,c.oid,'SELECT') and has_table_privilege(r.oid,c.oid,'DELETE')
+   and (r.rolsuper or r.rolbypassrls or (not c.relforcerowsecurity and pg_has_role(r.oid,c.relowner,'USAGE')))
+  )),false),
+  'Exactly one expected five-minute purge job in this database with an RLS-capable maintenance role' from gps_job
+ union all select 'cron_recent_runs',count(*)=8 and coalesce(bool_and(status='succeeded' and identity_matches),false)
   and coalesce(max(start_time)>now()-interval '10 minutes',false)
   and coalesce(max(start_time)<=now()+interval '1 minute',false)
   and coalesce(min(start_time)>now()-interval '45 minutes',false)
   and coalesce(max(gap)<interval '10 minutes',false),
-  'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; latest: '||coalesce(max(start_time)::text,'none')
+  'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; matching job identity: '||count(*) filter(where identity_matches)||'; latest: '||coalesce(max(start_time)::text,'none')
   from run_gaps
  union all select 'cleanup_backlog',count(*)=0,
   'Expired or stopped more than ten minutes ago: '||count(*) from public.live_location_shares
