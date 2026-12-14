@@ -121,6 +121,7 @@ const checkSender=async()=>{
  const h=makeSender(async()=>{throw Error('offline');},{user:{id:'owner'}});
  assert.equal(await h.endLiveShare(),false);
  assert.equal(h.state().watchStops,1);
+ assert.equal(h.state().liveShare.stopRequested,true,'Remember explicit revocation after network failure');
  assert.equal(h.state().startDisabled,true);
  const wrong=makeSender(async()=>{throw Error('must not call');},{user:{id:'other'}});
  assert.equal(await wrong.endLiveShare(),false);
@@ -204,6 +205,15 @@ for(const [current,user,start,stop,rows,expected,want] of [
  await reconcile(rows,expected);
  assert.equal(revokes,want,'Only the original, absent, idle local share may be revoked');
 }
+const stoppedGrant={...localGrant,stopRequested:true};
+for(const [current,user,start,stop,want] of [[stoppedGrant,'owner',null,null,1],[stoppedGrant,'owner',{},null,1],[stoppedGrant,'owner',null,{},0],[stoppedGrant,'other',null,null,0],[{...stoppedGrant},'owner',null,null,0]]){
+ let retries=0;
+ const reconcile=makeRecoveryReconcile(current,user,start,stop,async()=>{retries++;return true;});
+ assert.equal(await reconcile([{share_id:'s'}],stoppedGrant),Boolean(want));
+ assert.equal(retries,want,'Retry only a current, explicitly stopped grant');
+}
+assert.equal(await makeRecoveryReconcile(stoppedGrant,'owner',null,null,async()=>false)([{share_id:'s'}],stoppedGrant),false,'Failed retry must not hide an active server grant');
+assert.ok(html.includes('if(revoked)rows=rows.filter(item=>item.share_id!==expected.id);'),'Successful retry removes stale recovered card');
 let finishRecoveryStop;
 const recoveryStop=makeRecoveryReconcile(localGrant,'owner',null,null,()=>new Promise(resolve=>{finishRecoveryStop=resolve;}));
 let recoveryStopDone=false;
