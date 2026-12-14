@@ -40,6 +40,15 @@ on public.user_blocks for each row when (new.blocker_id=new.blocked_id)
 execute function private.revoke_gps_on_block();
 """, {"block_trigger"}),
     ("disabled_trigger", "alter table public.user_blocks disable trigger revoke_gps_on_block;", {"block_trigger"}),
+    ("old_recovery_rpc", """
+create or replace function private.my_active_live_locations()
+returns table(share_id uuid, recipient_id uuid, expires_at timestamptz, updated_at timestamptz)
+language sql stable security definer set search_path = '' as $
+ select s.id,s.recipient_id,s.expires_at,s.updated_at from public.live_location_shares s
+ where s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>now()
+ order by s.started_at desc limit 30
+$;
+""", {"reviewed_rpc_revision"}),
     ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
     ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
     ("failed_cron", "update cron.job_run_details set status='failed' where start_time=(select max(start_time) from cron.job_run_details);", {"cron_recent_runs"}),
@@ -51,7 +60,7 @@ for name, mutation, expected in cases:
         text=True, capture_output=True, check=True,
     )
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
-    if len(rows) != 10 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+    if len(rows) != 11 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
     failed = {row[0] for row in rows if row[1] == "f"}
     if failed != expected:
