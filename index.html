@@ -1154,26 +1154,37 @@ async function loadMemberWarnings(){
  const status=document.createElement("p");
  status.setAttribute("role","status");
  status.textContent="Hinweise werden geladen …";
- root.append(status);
+ const list=document.createElement("div"),more=document.createElement("button");
+ more.type="button";
+ root.append(list,status,more);
+ let cursor=null,busy=false,done=false;
+ async function nextPage(){
+ if(busy||done||!active())return;
+ busy=true;more.disabled=true;more.hidden=!cursor;
+ status.textContent="Hinweise werden geladen …";
  try{
-  const rows=await api("/rest/v1/member_warnings?user_id=eq."+encodeURIComponent(user)+"&select=reason,created_at&order=created_at.desc&limit=100",{},active);
+  const after=cursor?"&or="+encodeURIComponent("(created_at.lt."+cursor.created_at+",and(created_at.eq."+cursor.created_at+",id.lt."+cursor.id+"))"):"";
+  const rows=await api("/rest/v1/member_warnings?user_id=eq."+encodeURIComponent(user)+"&select=id,reason,created_at&order=created_at.desc,id.desc&limit=101"+after,{},active);
   if(!active())return;
-  if(!rows.length){status.textContent="Keine offiziellen Hinweise.";return;}
-  status.remove();
-  for(const w of rows){
+  done=rows.length<=100;
+  for(const w of rows.slice(0,100)){
    const p=document.createElement("p");
    p.textContent=new Date(w.created_at).toLocaleString()+" · "+w.reason;
-   root.append(p);
+   list.append(p);cursor=w;
   }
+  status.textContent=!cursor?"Keine offiziellen Hinweise.":done?"Alle Hinweise geladen.":"";
+  more.textContent="Ältere Hinweise laden";
  }catch{
   if(!active())return;
   status.textContent="Hinweise nicht verfügbar.";
-  const retry=document.createElement("button");
-  retry.type="button";
-  retry.textContent="Erneut versuchen";
-  retry.onclick=()=>{if(active())return loadMemberWarnings();};
-  root.append(retry);
+  more.textContent="Erneut versuchen";
+ }finally{
+  busy=false;
+  if(active()){more.disabled=false;more.hidden=done;}
  }
+ }
+ more.onclick=nextPage;
+ await nextPage();
 }
 document.getElementById("sanctionsOpen").onclick=async()=>{const user=session?.user?.id;if(!user)return;const d=document.createElement("dialog");d.setAttribute("data-sanctions-dialog","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Kommunikationsbeschränkungen";const list=document.createElement("div");const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();d.append(h,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();const active=()=>d.open&&session?.user?.id===user;const pendingDecisions=new Set(),decisionGroups=new Map();
 function setDecisionBusy(id,busy){
