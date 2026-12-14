@@ -241,6 +241,64 @@ begin
   raise exception 'Anonymous start accepted' using errcode='XX000';
  exception when raise_exception then assert sqlerrm='Invalid participants'; end;
  end $$;
+-- Exercise actual SQL permission failures, not only catalog ACL predicates.
+-- All statements are no-ops or use a nonexistent fixture ID if ACLs drift.
+set local role anon;
+do $anon_denials$
+declare statement text;
+begin
+ perform set_config('request.jwt.claim.sub','',true);
+ foreach statement in array array[
+  'select id from public.live_location_shares where false',
+  'select public.my_active_live_locations()',
+  'select public.read_live_location(''00000000-0000-4000-8000-000000000099'')',
+  'select public.stop_live_location(''00000000-0000-4000-8000-000000000099'')',
+  'select public.update_live_location(''00000000-0000-4000-8000-000000000099'',1,2,3)',
+  'select public.start_live_location(''00000000-0000-4000-8000-000000000099'',15)',
+  'select private.my_active_live_locations()',
+  'select private.purge_expired_live_locations()'
+ ] loop
+  begin
+   execute statement;
+   raise exception 'Anonymous SQL unexpectedly executed: %', statement using errcode='XX000';
+  exception when insufficient_privilege then null;
+  end;
+ end loop;
+end $anon_denials$;
+reset role;
+set local role authenticated;
+do $app_denials$
+declare statement text;
+begin
+ foreach statement in array array[
+  'select latitude from public.live_location_shares where false',
+  'insert into public.live_location_shares(sender_id,recipient_id,expires_at) select null::uuid,null::uuid,now() where false',
+  'update public.live_location_shares set latitude=0 where false',
+  'delete from public.live_location_shares where false',
+  'select private.purge_expired_live_locations()',
+  'select private.revoke_gps_on_block()'
+ ] loop
+  begin
+   execute statement;
+   raise exception 'Authenticated SQL unexpectedly executed: %', statement using errcode='XX000';
+  exception when insufficient_privilege then null;
+  end;
+ end loop;
+ -- The API role alone must not create authority without a valid user claim.
+ perform set_config('request.jwt.claim.sub','',true);
+ assert not exists(select 1 from public.my_active_live_locations());
+ assert not exists(select 1 from public.read_live_location('00000000-0000-4000-8000-000000000013'));
+ assert not public.stop_live_location('00000000-0000-4000-8000-000000000013');
+ begin
+  perform public.start_live_location('00000000-0000-4000-8000-000000000003',15);
+  raise exception 'Missing claim accepted for start' using errcode='XX000';
+ exception when raise_exception then assert sqlerrm='Invalid participants'; end;
+ begin
+  perform public.update_live_location('00000000-0000-4000-8000-000000000013',1,2,3);
+  raise exception 'Missing claim accepted for update' using errcode='XX000';
+ exception when raise_exception then assert sqlerrm='Invalid location'; end;
+end $app_denials$;
+reset role;
 -- Exercise the public wrappers under the actual low-privilege fixture role.
 set local role authenticated;
 do $$
