@@ -52,6 +52,11 @@ with expected_rpc(signature,security_definer) as (
   where t.tgrelid=to_regclass('public.user_blocks')
    and t.tgname='revoke_gps_on_block' and not t.tgisinternal
    and t.tgenabled in ('O','A')
+   -- tgtype: ROW (1) + INSERT (4) + UPDATE (16), AFTER (no BEFORE/INSTEAD).
+   and t.tgtype=21 and t.tgqual is null and t.tgnargs=0
+   and (select array_agg(a.attname::text order by a.attname)
+        from pg_attribute a where a.attrelid=t.tgrelid and a.attnum=any(t.tgattr))
+       =array['blocked_id','blocker_id']::text[]
    and p.oid=to_regprocedure('private.revoke_gps_on_block()')
    and p.prosecdef and p.proconfig @> array['search_path=""']
    and not has_function_privilege('authenticated',p.oid,'EXECUTE')
