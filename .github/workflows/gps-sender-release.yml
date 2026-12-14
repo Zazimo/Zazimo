@@ -4,6 +4,8 @@ on:
     paths:
       - index.html
       - tests/gps-sender-release.test.mjs
+      - tests/check-html.mjs
+      - tests/chat-race.test.cjs
       - .github/workflows/gps-sender-release.yml
   workflow_dispatch:
 permissions:

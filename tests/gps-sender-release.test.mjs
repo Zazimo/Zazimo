@@ -198,3 +198,64 @@ async function runGpsReceiverTests(html){
 }
 
 console.log('GPS receiver regression checks passed:',await runGpsReceiverTests(html));
+
+
+// Exercise the real transport guard, not only the GPS module's mock API.
+async function runGpsTransportTests(html){
+ const source=html.split("\n").find(line=>line.startsWith("let logoutInProgress=false;let sessionRefreshPromise=null;async function api("));
+ if(!source)throw Error("Transport module missing");
+ let checks=0;
+ const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
+ const old={user:{id:"alice"},access_token:"old",refresh_token:"refresh",expires_at:1};
+ const renewed={user:{id:"alice"},access_token:"new",refresh_token:"refresh2",expires_at:4102444800};
+ function harness(){
+  const gate=deferred(),calls=[];
+  const fetch=async(url,options)=>{
+   calls.push({url,options});
+   if(url.includes("/auth/v1/token"))return {ok:true,json:()=>gate.promise};
+   return {ok:true,json:async()=>true};
+  };
+  const make=new Function("fetch","initial","const API='https://invalid.test';const navigator={onLine:true};const headers=token=>({Authorization:'Bearer '+token});let session=initial;async function setSession(s){session=s;}\n"+source+"\nreturn {api,switchAccount(s){session=s;},setLogout(){logoutInProgress=true;},session:()=>session};");
+  return {app:make(fetch,old),gate,calls};
+ }
+ const path="/rest/v1/rpc/update_live_location";
+ {
+  const h=harness();let current=true;
+  const pending=h.app.api(path,{method:"POST"},()=>current).then(()=>false,()=>true);
+  current=false;h.gate.resolve(renewed);
+  check(await pending,"Invalidated GPS request rejects after token refresh");
+  check(h.calls.length===1,"No coordinate request after invalidation");
+ }
+ {
+  const h=harness();let current=true;
+  const stale=h.app.api(path,{method:"POST"},()=>current).then(()=>false,()=>true);
+  const valid=h.app.api("/rest/v1/rpc/stop_live_location",{method:"POST"},()=>true);
+  current=false;h.gate.resolve(renewed);
+  check(await stale&&await valid===true,"Concurrent refresh distinguishes stale and valid requests");
+  check(h.calls.length===2&&h.calls[1].url.endsWith("/stop_live_location"),"One refresh and one valid RPC only");
+  check(h.calls[1].options.headers.Authorization==="Bearer new","Valid request uses refreshed token");
+ }
+ {
+  const h=harness();const pending=h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true);
+  const other={user:{id:"bob"},access_token:"other",expires_at:4102444800};
+  h.app.switchAccount(other);h.gate.resolve(renewed);
+  check(await pending,"Refresh belonging to previous account rejected");
+  check(h.calls.length===1&&h.app.session()===other,"Old refresh cannot overwrite the new session or transmit coordinates");
+ }
+ {
+  const h=harness();const pending=h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true);
+  h.app.setLogout();h.gate.resolve(renewed);
+  check(await pending&&h.calls.length===1,"Logout during refresh prevents the GPS request");
+ }
+ const sessionStart=html.indexOf("async function setSession(s)"),sessionAssignment=html.indexOf("session=s;",sessionStart);
+ const resetBranch=html.slice(sessionStart,sessionAssignment);
+ check(resetBranch.includes("if(previousUserId!==s?.user?.id){resetLiveSession();"),"Account changes invalidate GPS session before replacement");
+ for(const hook of ["invalidateMessageLocation()","resetEventComment()","closeDiscussion()","resetAccountMap()"]){
+  check(resetBranch.includes(hook),"GPS merge preserves account privacy hook: "+hook);
+ }
+ const panelStart=html.indexOf("async function openMessagePanel(");
+ check(panelStart>=0&&html.slice(panelStart,panelStart+800).includes("recoverLiveShares();refreshLiveDurationOptions();"),"Shared chat entry restores GPS recovery");
+ return checks;
+}
+console.log("GPS transport and integration wiring checks passed:",await runGpsTransportTests(html));
