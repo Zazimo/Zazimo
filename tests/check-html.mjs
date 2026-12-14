@@ -186,6 +186,37 @@ assert.deepEqual(await recoveryPager(async path=>{
 assert.equal(await recoveryPager(async()=>{recoveryGeneration++;return recoveryFixture.slice(0,30);},()=>recoverySession?.user?.id==='owner'&&recoveryGeneration===generationAtStart),null);
 console.log('GPS recovery paging checks passed');
 
+const recoveryReconcileCode=html.match(/async function reconcileRecoveredLiveShare\(rows,expected\)\{[\s\S]*?(?=async function recoverLiveShares)/)?.[0];
+assert.ok(recoveryReconcileCode,'GPS recovery reconciliation missing');
+const makeRecoveryReconcile=new Function('share','user','start','stop','revoke', 'let liveShare=share,session={user:{id:user}},liveStartPending=start,liveStopPending=stop;const endLiveShare=revoke;'+recoveryReconcileCode+';return reconcileRecoveredLiveShare;');
+const localGrant={id:'s',user:'owner'};
+for(const [current,user,start,stop,rows,expected,want] of [
+ [localGrant,'owner',null,null,[],localGrant,1],
+ [localGrant,'owner',null,null,[{share_id:'s'}],localGrant,0],
+ [localGrant,'owner',{},null,[],localGrant,0],
+ [localGrant,'owner',null,{},[],localGrant,0],
+ [localGrant,'other',null,null,[],localGrant,0],
+ [{...localGrant},'owner',null,null,[],localGrant,0],
+ [localGrant,'owner',null,null,[],null,0]
+]){
+ let revokes=0;
+ const reconcile=makeRecoveryReconcile(current,user,start,stop,async()=>{revokes++;});
+ await reconcile(rows,expected);
+ assert.equal(revokes,want,'Only the original, absent, idle local share may be revoked');
+}
+let finishRecoveryStop;
+const recoveryStop=makeRecoveryReconcile(localGrant,'owner',null,null,()=>new Promise(resolve=>{finishRecoveryStop=resolve;}));
+let recoveryStopDone=false;
+const pendingRecoveryStop=recoveryStop([],localGrant).then(()=>{recoveryStopDone=true;});
+await Promise.resolve();
+assert.equal(recoveryStopDone,false,'Wait for server revocation path before displaying recovery result');
+finishRecoveryStop();await pendingRecoveryStop;
+assert.equal(recoveryStopDone,true);
+assert.ok(html.includes('await reconcileRecoveredLiveShare(rows,expected);if(session?.user?.id!==user||request!==liveRecoveryRequest)return;'));
+assert.ok(html.includes('Warte auf die nächste GPS-Aktualisierung.";recoverLiveShares();'));
+console.log('GPS recovery reconciliation checks passed');
+
+
 
 assert.ok(html.includes('messageLoadGeneration++;const nextRecipient'),'Preserve main conversation invalidation');
 assert.ok(html.includes('document.title=titles[currentLanguage]||titles.en;'),'Preserve localized document title');
