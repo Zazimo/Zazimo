@@ -276,15 +276,15 @@ const watchStopCode=html.match(/function stopLiveWatch\(\)\{[\s\S]*?(?=let liveS
 assert.ok(startCode&&resetCode&&watchStopCode,'GPS startup/session helpers missing');
 const makeStart=new Function('api','initialDuration',revokeCode+';'+resetCode+';'+watchStopCode+';'+`
 let session={user:{id:"owner"}},liveShare=null,liveWatch=null,liveExpiryTimer=null,liveStartPending=null,liveStopPending=null,liveDurationRequest=0,liveRecoveryRequest=0,logoutInProgress=false,recoveredLiveStops=new Map();
-let watched=0,cleared=0,watchCallback,timeoutCallback,loadCalls=0;
+let watched=0,cleared=0,watchCallback,loadCalls=0,timerSequence=0;const timers=new Map();
 const liveStatus={textContent:""},liveStart={disabled:false},liveStop={disabled:true};
 const select={value:String(initialDuration),options:[{value:"15"},{value:"60"}]},recovery={replaceChildren(){}},recipient={value:"recipient"};
 const document={getElementById(id){return id==="liveLocationDuration"?select:id==="liveLocationRecovery"?recovery:recipient;}};
 const navigator={onLine:true,geolocation:{watchPosition(fn){watchCallback=fn;return ++watched;},clearWatch(){cleared++;}}};
 const confirm=()=>true,currentLanguage="en",blockedIds=[];
-const setTimeout=fn=>{timeoutCallback=fn;return 1;},clearTimeout=()=>{};
+const setTimeout=(fn,ms)=>{timers.set(++timerSequence,{fn,ms});return timerSequence;},clearTimeout=id=>timers.delete(id);
 const liveActiveText=i=>"active"+i,liveStopText=i=>"stop"+i,gpsErrorText=i=>"error"+i,loadMessages=async()=>{loadCalls++;};
-`+startCode+`;return {start:()=>liveStart.onclick(),stop:endLiveShare,watch:()=>watchCallback?.({coords:{latitude:1,longitude:2,accuracy:5}}),getExpiryCallback:()=>timeoutCallback,setUser(id){resetLiveSession();session={user:{id}};},state:()=>({liveShare,liveStartPending,watched,cleared,loadCalls,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled,status:liveStatus.textContent})};`);
+`+startCode+`;return {start:()=>liveStart.onclick(),stop:endLiveShare,watch:()=>watchCallback?.({coords:{latitude:1,longitude:2,accuracy:5}}),getExpiryCallback:()=>[...timers.values()].find(x=>x.ms>15000)?.fn,getDeadline:()=>[...timers.values()].find(x=>x.ms===15000)?.fn,setUser(id){resetLiveSession();session={user:{id}};},state:()=>({liveShare,liveStartPending,watched,cleared,loadCalls,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled,status:liveStatus.textContent})};`);
 const gpsId='00000000-0000-4000-8000-000000000001';
 let startCalls=0,resolveStart;
 const delayedStart=makeStart(async path=>{startCalls++;if(path.includes('start_live_location'))return new Promise(resolve=>{resolveStart=resolve;});throw Error('Stale request must not run');},15);
@@ -341,6 +341,39 @@ assert.equal(offlineStart.state().stopDisabled,false);
 assert.equal(offlineStart.state().startDisabled,true);
 assert.ok(html.includes('const identityChanged=previousUserId!==s?.user?.id;'),'Account identity, not token refresh, determines GPS reset');
 assert.ok(html.includes('if(liveStartPending){liveStatus.textContent=liveActiveText(2);return;}logoutInProgress=true;'));
+// A hung update is ambiguous: stop the share rather than risk out-of-order fixes.
+{
+ let resolveUpdate,updateSignal,calls=[];
+ const h=makeStart(async(path,options)=>{calls.push(path);if(path.includes('start_live_location'))return gpsId;if(path.includes('update_live_location')){updateSignal=options.signal;return new Promise(resolve=>{resolveUpdate=resolve;});}return true;},15);
+ await h.start();const update=h.watch();
+ assert.ok(h.getDeadline());h.getDeadline()();await update;
+ assert.equal(updateSignal.aborted,true);
+ assert.equal(h.state().cleared,1);assert.equal(h.state().liveShare,null);
+ assert.equal(h.state().startDisabled,false);
+ assert.equal(calls.filter(p=>p.includes('stop_live_location')).length,1);
+ resolveUpdate(true);await Promise.resolve();await h.watch();
+ assert.equal(calls.filter(p=>p.includes('update_live_location')).length,1);
+}
+// A hung chat notification must also stop the associated share and unblock the sender.
+{
+ let resolveDelivery,deliverySignal,calls=[];
+ const h=makeStart(async(path,options)=>{calls.push(path);if(path.includes('start_live_location'))return gpsId;if(path.includes('direct_messages')){deliverySignal=options.signal;return new Promise(resolve=>{resolveDelivery=resolve;});}return true;},15);
+ const started=h.start();await Promise.resolve();
+ assert.ok(h.getDeadline());h.getDeadline()();await started;
+ assert.equal(deliverySignal.aborted,true);assert.equal(h.state().liveShare,null);
+ assert.equal(h.state().cleared,1);assert.equal(h.state().startDisabled,false);
+ assert.equal(calls.filter(p=>p.includes('stop_live_location')).length,1);
+ resolveDelivery(true);await Promise.resolve();assert.equal(h.state().loadCalls,0);
+}
+// Failed revocation must remain visible and retryable; no later fix may be transmitted.
+{
+ let calls=[],stopAttempts=0;
+ const h=makeStart(async(path)=>{calls.push(path);if(path.includes('start_live_location'))return gpsId;if(path.includes('update_live_location'))return new Promise(()=>{});if(path.includes('stop_live_location')&&++stopAttempts===1)throw Error('offline');return true;},15);
+ await h.start();const update=h.watch();h.getDeadline()();await update;
+ assert.equal(h.state().liveShare.stopRequested,true);assert.equal(h.state().stopDisabled,false);assert.equal(h.state().startDisabled,true);
+ await h.watch();assert.equal(calls.filter(p=>p.includes('update_live_location')).length,1);
+ assert.equal(await h.stop(),true);assert.equal(h.state().liveShare,null);
+}
 console.log('GPS sender startup, account isolation and duration regression checks passed');
 
 const apiCode=html.match(/async function api\(path,options=\{\}\)\{[\s\S]*?(?=\nlet profileRefreshFlight)/)?.[0];
