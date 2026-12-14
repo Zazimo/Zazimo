@@ -533,11 +533,11 @@ hideLocation.onclick=closeLocation;
 open.onclick=async()=>{
  if(open.disabled)return;
  const viewerId=session?.user?.id,recipientId=document.getElementById("messageRecipient").value,epoch=liveSessionEpoch;
- if(!viewerId||!recipientId||document.hidden||logoutInProgress||blockedIds.includes(recipientId)||!open.isConnected||document.getElementById("messagesPanel").classList.contains("hidden")){closeLocation();return;}
+ if(!viewerId||!recipientId||document.hidden||!navigator.onLine||logoutInProgress||blockedIds.includes(recipientId)||!open.isConnected||document.getElementById("messagesPanel").classList.contains("hidden")){closeLocation();return;}
  const request=++locationRequest,controller=new AbortController();
  locationController=controller;
  hideLocation.hidden=false;open.dataset.liveOpened="yes";open.disabled=true;
- const current=()=>request===locationRequest&&session?.user?.id===viewerId&&liveSessionEpoch===epoch&&document.getElementById("messageRecipient").value===recipientId&&open.isConnected&&!document.hidden&&!logoutInProgress&&!blockedIds.includes(recipientId)&&!document.getElementById("messagesPanel").classList.contains("hidden");
+ const current=()=>request===locationRequest&&session?.user?.id===viewerId&&liveSessionEpoch===epoch&&document.getElementById("messageRecipient").value===recipientId&&open.isConnected&&!document.hidden&&navigator.onLine&&!logoutInProgress&&!blockedIds.includes(recipientId)&&!document.getElementById("messagesPanel").classList.contains("hidden");
  const expire=()=>{closeLocation();body.textContent="Freigabe abgelaufen oder beendet.";};
  try{
   const rows=await boundedLiveRequest("/rest/v1/rpc/read_live_location",{share:liveMatch[1]},current,controller);
@@ -583,6 +583,7 @@ window.addEventListener("online",()=>{
 function closeChatLocations(){
  for(const button of document.querySelectorAll("#messageThread button[data-live-share]"))button._closeLocation?.();
 }
+window.addEventListener("offline",closeChatLocations);
 function stopMessageRefresh(){
  clearChatPhoto();
  closeChatLocations();
@@ -702,7 +703,7 @@ async function retryRecoveredLiveStops(){
 }
 let liveRecoveryRequest=0;async function reconcileRecoveredLiveShare(rows,expected){if(!expected||liveShare!==expected||liveStopPending||session?.user?.id!==expected.user)return false;if(!expected.stopRequested&&(liveStartPending||rows.some(item=>item.share_id===expected.id)))return false;return await endLiveShare();}async function recoverLiveShares(){const request=++liveRecoveryRequest,user=session?.user?.id,expected=liveShare,root=document.getElementById("liveLocationRecovery");root.replaceChildren();if(!user)return;root.textContent=liveRecoveryText(1);try{const retryStop=expected?.stopRequested===true&&liveShare===expected&&expected.user===user;const stoppedBeforeRead=retryStop?await endLiveShare():false;if(session?.user?.id!==user||request!==liveRecoveryRequest)return;await retryRecoveredLiveStops();if(session?.user?.id!==user||request!==liveRecoveryRequest)return;let rows=await fetchAllLiveRecovery(()=>session?.user?.id===user&&request===liveRecoveryRequest);if(rows===null||session?.user?.id!==user||request!==liveRecoveryRequest)return;root.replaceChildren();if(!Array.isArray(rows))throw Error("Invalid recovery response");const revoked=retryStop?stoppedBeforeRead:await reconcileRecoveredLiveShare(rows,expected);if(session?.user?.id!==user||request!==liveRecoveryRequest)return;if(revoked)rows=rows.filter(item=>item.share_id!==expected.id);if(!rows.length){root.textContent=liveRecoveryText(2);return;}const note=document.createElement("p");note.className="small";note.textContent=liveRecoveryText(3);root.append(note);for(const item of rows){const row=document.createElement("div");row.className="card";const name=publicProfiles.find(p=>p.id===item.recipient_id)?.display_name||liveRecoveryText(4);const label=document.createElement("span");const labelText=name+" · "+liveRecoveryText(5)+": "+new Date(item.expires_at).toLocaleString(currentLanguage);label.textContent=labelText;const stop=document.createElement("button");stop.type="button";stop.className="favorite";stop.textContent=liveRecoveryText(6);stop.onclick=async()=>{const current=()=>session?.user?.id===user&&request===liveRecoveryRequest;if(!current())return;stop.disabled=true;try{if(liveShare?.id===item.share_id&&liveShare.user===user){if(!await endLiveShare())throw Error("Stop not confirmed");}else await requestRecoveredLiveStop(item.share_id,user);if(!current())return;row.remove();if(!root.querySelector(".card"))root.textContent=liveRecoveryText(2);}catch{if(current()){stop.disabled=false;label.textContent=labelText+" · "+liveStopText(2);}}};row.append(label,stop);root.append(row);}}catch{if(session?.user?.id===user&&request===liveRecoveryRequest)root.textContent=liveRecoveryText(7);}}document.getElementById("liveLocationRecover").onclick=recoverLiveShares;
 function refreshOpenedLocations(){
- if(document.hidden||!session?.user||document.getElementById("messagesPanel").classList.contains("hidden"))return;
+ if(document.hidden||!navigator.onLine||!session?.user||document.getElementById("messagesPanel").classList.contains("hidden"))return;
  for(const btn of document.querySelectorAll("#messageThread button[data-live-share]")){
   if(btn.dataset.liveOpened==="yes"&&!btn.disabled)btn.click();
  }
