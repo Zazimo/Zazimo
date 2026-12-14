@@ -629,9 +629,9 @@ console.log("Recovered GPS grant stop retry and identity isolation checks passed
 
 // Direct messages: late sends and confirmation reads must not touch a new identity epoch.
 assert.ok(html.includes('messageSendPending=null;const sendButton=document.getElementById("messageForm")'),'Identity reset releases the previous send lock');
-const directSendCode=html.match(/let messageSendPending=null;let pendingMessageIdentity=null;[\s\S]*?(?=\ndocument\.getElementById\("authOpen"\))/)?.[0];
+const directSendCode=html.match(/let messageSendPending=null;const pendingMessageIdentity=new Map\(\);[\s\S]*?(?=\ndocument\.getElementById\("authOpen"\))/)?.[0];
 assert.ok(directSendCode,'Direct message handler missing');
-const makeDirectSend=new Function('let session={user:{id:"a"}},sessionIdentityGeneration=0,handler,calls=[],i=0;const button={disabled:false},field={value:"old"},status={textContent:""},recipient={value:"b"},form={querySelector:()=>button,addEventListener:(name,fn)=>handler=fn};const document={getElementById:id=>({messageForm:form,messageRecipient:recipient,messageBody:field,messageStatus:status})[id]};const blockedIds=[],navigator={onLine:true},crypto={randomUUID:()=>String(++i)},sendText=i=>String(i),messageDrafts=new Map();const api=(path,options)=>new Promise((resolve,reject)=>calls.push({path,resolve,reject}));const refreshDailyQuotas=()=>{},loadConversationOverview=async()=>{},loadMessages=async()=>{};'+directSendCode+';return {submit:()=>handler({preventDefault(){},currentTarget:form}),switchTo(id){sessionIdentityGeneration++;session={user:{id}};pendingMessageIdentity=null;messageSendPending=null;button.disabled=false;field.value="";status.textContent="";},setDraft(v){field.value=v},calls,state:()=>({pending:!!messageSendPending,disabled:button.disabled,draft:field.value,status:status.textContent})};');
+const makeDirectSend=new Function('let session={user:{id:"a"}},sessionIdentityGeneration=0,handler,calls=[],i=0;const button={disabled:false},field={value:"old"},status={textContent:""},recipient={value:"b"},form={querySelector:()=>button,addEventListener:(name,fn)=>handler=fn};const document={getElementById:id=>({messageForm:form,messageRecipient:recipient,messageBody:field,messageStatus:status})[id]};const blockedIds=[],navigator={onLine:true},crypto={randomUUID:()=>String(++i)},sendText=i=>String(i),messageDrafts=new Map();const api=(path,options)=>new Promise((resolve,reject)=>calls.push({path,options,resolve,reject}));const refreshDailyQuotas=()=>{},loadConversationOverview=async()=>{},loadMessages=async()=>{};'+directSendCode+';return {submit:()=>handler({preventDefault(){},currentTarget:form}),switchTo(id){sessionIdentityGeneration++;session={user:{id}};pendingMessageIdentity.clear();messageDrafts.clear();messageSendPending=null;button.disabled=false;field.value="";status.textContent="";},setDraft(v){field.value=v;messageDrafts.set(recipient.value,v)},switchRecipient(id){messageDrafts.set(recipient.value,field.value);recipient.value=id;field.value=messageDrafts.get(id)||"";status.textContent=""},calls,state:()=>({pending:!!messageSendPending,disabled:button.disabled,draft:field.value,status:status.textContent})};');
 for(const fail of [false,true]){
  const x=makeDirectSend(),old=x.submit();
  x.switchTo("c");x.switchTo("a");x.setDraft("new");
@@ -656,3 +656,29 @@ for(const fail of [false,true]){
  assert.equal(x.state().draft,"");
 }
 console.log("Direct message identity-epoch regressions passed");
+
+ 
+// Delivery acknowledgements must reconcile the originating draft even when another thread is open.
+for(const confirmedRead of [false,true]){
+ const x=makeDirectSend(),first=x.submit();
+ x.switchRecipient("c");x.setDraft("different");
+ if(confirmedRead){x.calls[0].reject(Error("network"));await Promise.resolve();x.calls[1].resolve([{body:"old"}]);}
+ else x.calls[0].resolve(null);
+ await first;
+ assert.equal(x.state().draft,"different");assert.equal(x.state().status,"");
+ x.switchRecipient("b");assert.equal(x.state().draft,"","Delivered draft must not reappear");
+}
+{
+ const x=makeDirectSend(),first=x.submit();
+ x.setDraft("edited");x.switchRecipient("c");x.calls[0].resolve(null);await first;
+ x.switchRecipient("b");assert.equal(x.state().draft,"edited","Newer draft must survive acknowledgement");
+}
+{
+ const x=makeDirectSend(),first=x.submit(),id=JSON.parse(x.calls[0].options.body).id;
+ x.calls[0].reject(Error("network"));await Promise.resolve();x.calls[1].resolve([]);await first;
+ x.switchRecipient("c");x.setDraft("another");const second=x.submit();
+ assert.notEqual(JSON.parse(x.calls[2].options.body).id,id);x.calls[2].resolve(null);await second;
+ x.switchRecipient("b");const retry=x.submit();assert.equal(JSON.parse(x.calls[3].options.body).id,id,"Uncertain delivery must retain its id across conversations");
+ x.calls[3].resolve(null);await retry;assert.equal(x.state().draft,"");
+}
+console.log("Direct message cross-conversation delivery regressions passed");
