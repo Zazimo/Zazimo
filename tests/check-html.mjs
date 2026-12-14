@@ -625,3 +625,34 @@ assert.ok(html.includes('await retryRecoveredLiveStops();if(session?.user?.id!==
 assert.ok(html.includes('else if(recoveredLiveStops.size)retryRecoveredLiveStops();'));
 assert.ok(html.includes('if(recoveredLiveStops.size&&!await retryRecoveredLiveStops())'));
 console.log("Recovered GPS grant stop retry and identity isolation checks passed");
+
+
+// Direct messages: late sends and confirmation reads must not touch a new identity epoch.
+assert.ok(html.includes('messageSendPending=null;const sendButton=document.getElementById("messageForm")'),'Identity reset releases the previous send lock');
+const directSendCode=html.match(/let messageSendPending=null;let pendingMessageIdentity=null;[\s\S]*?(?=\ndocument\.getElementById\("authOpen"\))/)?.[0];
+assert.ok(directSendCode,'Direct message handler missing');
+const makeDirectSend=new Function('let session={user:{id:"a"}},sessionIdentityGeneration=0,handler,calls=[],i=0;const button={disabled:false},field={value:"old"},status={textContent:""},recipient={value:"b"},form={querySelector:()=>button,addEventListener:(name,fn)=>handler=fn};const document={getElementById:id=>({messageForm:form,messageRecipient:recipient,messageBody:field,messageStatus:status})[id]};const blockedIds=[],navigator={onLine:true},crypto={randomUUID:()=>String(++i)},sendText=i=>String(i),messageDrafts=new Map();const api=(path,options)=>new Promise((resolve,reject)=>calls.push({path,resolve,reject}));const refreshDailyQuotas=()=>{},loadConversationOverview=async()=>{},loadMessages=async()=>{};'+directSendCode+';return {submit:()=>handler({preventDefault(){},currentTarget:form}),switchTo(id){sessionIdentityGeneration++;session={user:{id}};pendingMessageIdentity=null;messageSendPending=null;button.disabled=false;field.value="";status.textContent="";},setDraft(v){field.value=v},calls,state:()=>({pending:!!messageSendPending,disabled:button.disabled,draft:field.value,status:status.textContent})};');
+for(const fail of [false,true]){
+ const x=makeDirectSend(),old=x.submit();
+ x.switchTo("c");x.switchTo("a");x.setDraft("new");
+ const next=x.submit();
+ assert.equal(x.calls.length,2);
+ if(fail)x.calls[0].reject(Error("network"));else x.calls[0].resolve(null);
+ await old;
+ assert.equal(x.calls.length,2,'Old failed send must not start a confirmation read in the new session');
+ assert.deepEqual(x.state(),{pending:true,disabled:true,draft:"new",status:""});
+ x.calls[1].resolve(null);await next;
+ assert.equal(x.state().disabled,false);assert.equal(x.state().draft,"");
+}
+{
+ const x=makeDirectSend(),old=x.submit();
+ x.calls[0].reject(Error("network"));await Promise.resolve();
+ assert.equal(x.calls.length,2);
+ x.switchTo("c");x.switchTo("a");x.setDraft("new");
+ const next=x.submit();
+ x.calls[1].resolve([{body:"old"}]);await old;
+ assert.deepEqual(x.state(),{pending:true,disabled:true,draft:"new",status:""});
+ x.calls[2].resolve(null);await next;
+ assert.equal(x.state().draft,"");
+}
+console.log("Direct message identity-epoch regressions passed");
