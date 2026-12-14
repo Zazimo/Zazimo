@@ -33,7 +33,7 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <p>Táto beta je zatiaľ určená pre existujúce účty.</p>
 </section>
 <section id="app" hidden>
-<div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><div id="notifications" aria-live="polite"></div></div>
+<div class="card"><h2>Nastavenia upozornení</h2><label><input id="notifyEventChanges" type="checkbox" style="width:auto"> Upozornenia na zmeny aktivít</label><button id="saveNotificationPreferences" class="secondary">Uložiť nastavenie</button></div><div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><div id="notifications" aria-live="polite"></div></div>
 <div class="card">
 <h2>Aktivity</h2>
 <div id="events"></div>
@@ -71,13 +71,14 @@ function showSession(session){
   ++loadVersion;
   el("events").replaceChildren();
   el("notifications").replaceChildren();
+  el("notifyEventChanges").checked=false;
  }
 }
 async function refresh(){
  const {data,error}=await db.auth.getSession();
  showSession(data?.session);
  if(error){say(error.message);return;}
- if(data?.session){el("myLocationId").textContent=data.session.user.id;await load();await loadNotifications();await restoreLocationShare();}
+ if(data?.session){el("myLocationId").textContent=data.session.user.id;await load();await loadNotificationPreferences();await loadNotifications();await restoreLocationShare();}
 }
 let loadVersion=0;
 async function load(){
@@ -155,6 +156,32 @@ async function load(){
   list.append(card);
  });
 }
+async function loadNotificationPreferences(){
+ try{
+  const {data:auth,error:authError}=await db.auth.getUser();
+  if(authError||!auth?.user||el("app").hidden)return;
+  const {data,error}=await db.from("notification_preferences").select("event_changes").eq("user_id",auth.user.id).maybeSingle();
+  if(error)throw error;
+  const {data:check}=await db.auth.getUser();
+  if(el("app").hidden||check?.user?.id!==auth.user.id)return;
+  el("notifyEventChanges").checked=data?.event_changes??true;
+ }catch{if(!el("app").hidden)say("Nastavenia upozornení sa nepodarilo načítať.");}
+}
+el("saveNotificationPreferences").onclick=async()=>{
+ const button=el("saveNotificationPreferences");
+ if(button.disabled)return;
+ button.disabled=true;
+ try{
+  const {data:auth,error:authError}=await db.auth.getUser();
+  if(authError||!auth?.user||el("app").hidden)throw new Error("Prihlás sa znova.");
+  const value=el("notifyEventChanges").checked;
+  const {error}=await db.from("notification_preferences").upsert({user_id:auth.user.id,event_changes:value},{onConflict:"user_id"});
+  if(error)throw error;
+  const {data:check}=await db.auth.getUser();
+  if(!el("app").hidden&&check?.user?.id===auth.user.id)say("Nastavenie upozornení uložené.");
+ }catch(error){if(!el("app").hidden)say("Uloženie nastavenia zlyhalo: "+(error.message||"chyba"));}
+ finally{button.disabled=false;}
+};
 let notificationVersion=0;
 async function loadNotifications(){
  const version=++notificationVersion;
