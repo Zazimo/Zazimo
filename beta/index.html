@@ -178,6 +178,28 @@ async function loadNotifications(){
    const changes=[notice.time_changed?"čas":null,notice.location_changed?"miesto":null].filter(Boolean).join(" a ");
    item.textContent=(notice.read_at?"":"● ")+(notice.title||"Aktivita")+" – "+(changes?"Zmenené: "+changes:"Zmena aktivity")+" · "+new Date(notice.created_at).toLocaleString("sk-SK");
    target.append(item);
+   if(!notice.read_at){
+    const mark=document.createElement("button");
+    mark.className="secondary";
+    mark.textContent="Označiť ako prečítané";
+    mark.onclick=async()=>{
+     if(mark.disabled)return;
+     mark.disabled=true;
+     try{
+      const {data:current,error:authError}=await db.auth.getUser();
+      if(authError||current?.user?.id!==auth.user.id||el("app").hidden)throw new Error("Prihlásenie sa zmenilo.");
+      const {data:updated,error:updateError}=await db.from("event_change_notifications")
+       .update({read_at:new Date().toISOString()})
+       .eq("id",notice.id).eq("user_id",auth.user.id).is("read_at",null)
+       .select("id").maybeSingle();
+      if(updateError)throw updateError;
+      if(!updated)throw new Error("Upozornenie už bolo zmenené. Obnov zoznam.");
+      if(version===notificationVersion&&!el("app").hidden)await loadNotifications();
+     }catch(error){if(!el("app").hidden)say(error.message||"Označenie sa nepodarilo.");}
+     finally{mark.disabled=false;}
+    };
+    target.append(mark);
+   }
   }
  }catch(error){
   if(version===notificationVersion&&!el("app").hidden)target.textContent="Upozornenia sa nepodarilo načítať. Skús obnoviť zoznam.";
