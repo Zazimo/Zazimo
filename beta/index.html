@@ -72,7 +72,7 @@ async function refresh(){
  const {data,error}=await db.auth.getSession();
  showSession(data?.session);
  if(error){say(error.message);return;}
- if(data?.session)await load();
+ if(data?.session){await load();await restoreLocationShare();}
 }
 let loadVersion=0;
 async function load(){
@@ -157,6 +157,7 @@ el("signin").onclick=async()=>{
  if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
  say("Prihlásenie úspešné.");
  await load();
+ await restoreLocationShare();
 };
 el("logout").onclick=async()=>{
  const {error}=await db.auth.signOut();
@@ -226,6 +227,15 @@ el("create").onclick=async()=>{
 
 let activeLocationId=null;
 let locationBusy=false;
+async function restoreLocationShare(){
+ try{
+  const user=await locationUser();
+  const {data,error}=await db.from("live_location_shares").select("id,recipient_id,expires_at").eq("sender_id",user.id).is("stopped_at",null).gt("expires_at",new Date().toISOString()).order("started_at",{ascending:false}).limit(1).maybeSingle();
+  if(error)throw error;
+  activeLocationId=data?.id||null;
+  if(data){el("locationRecipient").value=data.recipient_id;say("Aktívne zdieľanie obnovené. Platí do "+new Date(data.expires_at).toLocaleTimeString("sk-SK")+".");}
+ }catch(error){say("Stav zdieľania sa nepodarilo načítať: "+(error.message||"chyba"));}
+}
 async function currentPosition(){
  if(!navigator.geolocation)throw new Error("GPS nie je dostupné.");
  return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:15000,maximumAge:0}));
@@ -273,8 +283,8 @@ el("refreshLocation").onclick=()=>locationAction("refresh");
 el("stopLocation").onclick=()=>locationAction("stop");
 el("viewLocations").onclick=async()=>{
  try{
-  await locationUser();
-  const {data,error}=await db.from("live_location_shares").select("sender_id,latitude,longitude,accuracy_m,expires_at").gt("expires_at",new Date().toISOString()).is("stopped_at",null);
+  const user=await locationUser();
+  const {data,error}=await db.from("live_location_shares").select("sender_id,latitude,longitude,accuracy_m,expires_at").eq("recipient_id",user.id).gt("expires_at",new Date().toISOString()).is("stopped_at",null);
   if(error)throw error;
   const target=el("receivedLocations");target.replaceChildren();
   if(!data?.length){target.textContent="Žiadne aktívne zdieľané polohy.";return;}
