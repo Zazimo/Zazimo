@@ -345,6 +345,7 @@ let blocksLoadGeneration=0;async function loadBlocks(){const generation=++blocks
 function updateBlockButton(){const id=document.getElementById("messageRecipient").value;document.getElementById("blockContact").textContent=blockedIds.includes(id)?"Kontakt freigeben":"Kontakt blockieren";}
 document.getElementById("blockContact").addEventListener("click",async()=>{const id=document.getElementById("messageRecipient").value;const viewer=session?.user?.id;if(!id||!viewer||id===viewer)return;const button=document.getElementById("blockContact");if(button.disabled)return;const blocked=blockedIds.includes(id);button.disabled=true;try{if(blocked)await api("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&blocked_id=eq."+encodeURIComponent(id),{method:"DELETE"});else await api("/rest/v1/user_blocks",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({blocker_id:viewer,blocked_id:id})});if(session?.user?.id!==viewer)return;await loadBlocks();if(session?.user?.id!==viewer)return;renderPeople();scheduleNearbySearch();if(document.getElementById("messageRecipient").value===id)document.getElementById("blockStatus").textContent=blocked?chatText(1):chatText(2);}catch(e){if(session?.user?.id===viewer&&document.getElementById("messageRecipient").value===id)document.getElementById("blockStatus").textContent=chatText(3);}finally{button.disabled=false;}});
 let chatReadObserver=null;
+const pendingChatReads=new Set();
 function stopChatReads(){
  chatReadObserver?.disconnect();
  chatReadObserver=null;
@@ -358,9 +359,12 @@ function watchChatReads(thread,conversation,viewer,other,token,allowed=()=>true)
  const observer=new IntersectionObserver(async entries=>{
   if(!active())return;
   const ids=[];
+  const receiptKey=id=>JSON.stringify([viewer,other,String(id)]);
   for(const entry of entries){
    const card=entry.target,key=card.dataset.chatId;
    if(!unread.has(key)||!thread.contains(card)||!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<Math.min(24,entry.boundingClientRect.height/2))continue;
+   if(pendingChatReads.has(receiptKey(key)))continue;
+   pendingChatReads.add(receiptKey(key));
    ids.push(unread.get(key));
    unread.delete(key);
    observer.unobserve(card);
@@ -368,11 +372,12 @@ function watchChatReads(thread,conversation,viewer,other,token,allowed=()=>true)
   if(!ids.length)return;
   const readAt=new Date().toISOString();
   try{
-   await api("/rest/v1/direct_messages?recipient_id=eq."+encodeURIComponent(viewer)+"&id=in.("+ids.map(encodeURIComponent).join(",")+")",{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({read_at:readAt})},active);
+   await api("/rest/v1/direct_messages?read_at=is.null&recipient_id=eq."+encodeURIComponent(viewer)+"&id=in.("+ids.map(encodeURIComponent).join(",")+")",{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({read_at:readAt})},active);
    if(!active())return;
    for(const m of messageCache)if(ids.includes(m.id))m.read_at=readAt;
    await refreshUnreadBadge();
   }catch{/* The next chat refresh retries unread messages. */}
+  finally{for(const id of ids)pendingChatReads.delete(receiptKey(id));}
  },{threshold:[0,.01,.05,.1,.25,.5,.75,1]});
  chatReadObserver=observer;
  for(const card of thread.children)if(unread.has(card.dataset.chatId))observer.observe(card);
@@ -436,6 +441,9 @@ watchChatReads(thread,conversation,viewer,other,accessToken,()=>!blockedIds.incl
  thread.textContent="Nachrichten konnten nicht geladen werden.";
 }}}
 document.addEventListener("visibilitychange",()=>{
+ if(!document.hidden&&session?.user&&!document.getElementById("messagesPanel").classList.contains("hidden"))loadMessages();
+});
+window.addEventListener("online",()=>{
  if(!document.hidden&&session?.user&&!document.getElementById("messagesPanel").classList.contains("hidden"))loadMessages();
 });
 function closeChatLocations(){
