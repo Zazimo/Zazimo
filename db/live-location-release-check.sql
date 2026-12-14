@@ -1,0 +1,78 @@
+-- GPS release preflight/post-deploy check (read-only; run as project DB administrator).
+-- All rows must pass before publishing the frontend. A failed block_trigger
+-- before migration is expected and is a release blocker, not a reason to bypass it.
+-- This does not replace dedicated Supabase Free/Premium and physical-device tests.
+with expected_rpc(signature,security_definer) as (
+ values
+ ('public.start_live_location(uuid,integer)',false),
+ ('public.my_active_live_locations()',false),
+ ('public.update_live_location(uuid,double precision,double precision,double precision)',false),
+ ('public.read_live_location(uuid)',false),
+ ('public.stop_live_location(uuid)',false),
+ ('private.start_live_location(uuid,integer)',true),
+ ('private.my_active_live_locations()',true),
+ ('private.update_live_location(uuid,double precision,double precision,double precision)',true),
+ ('private.read_live_location(uuid)',true),
+ ('private.stop_live_location(uuid)',true)
+), rpc as (
+ select e.signature, coalesce(
+  p.prosecdef=e.security_definer
+  and p.proconfig @> array['search_path=""']
+  and has_function_privilege('authenticated',p.oid,'EXECUTE')
+  and not has_function_privilege('anon',p.oid,'EXECUTE'),false) as ok
+ from expected_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
+), gps_job as (
+ select jobid,active,schedule,command from cron.job
+ where jobname='zazimo-purge-live-location'
+), latest_runs as (
+ select status,start_time from cron.job_run_details
+ where jobid in (select jobid from gps_job)
+ order by start_time desc limit 8
+), checks as (
+ select 'table_rls' as check_name,
+  coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.live_location_shares')),false) as passed,
+  'RLS enabled' as detail
+ union all select 'table_acl',
+  not has_table_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+  and not has_table_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+  'No direct app role access'
+ union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present, role ACL and search_path correct')
+  from rpc
+ union all select 'purge_rpc_acl', coalesce((
+  select p.prosecdef and p.proconfig @> array['search_path=""']
+   and not has_function_privilege('authenticated',p.oid,'EXECUTE')
+   and not has_function_privilege('anon',p.oid,'EXECUTE')
+  from pg_proc p where p.oid=to_regprocedure('private.purge_expired_live_locations()')
+ ),false),'Purge restricted to privileged maintenance'
+ union all select 'block_trigger',exists(
+  select 1 from pg_trigger t join pg_proc p on p.oid=t.tgfoid
+  where t.tgrelid=to_regclass('public.user_blocks')
+   and t.tgname='revoke_gps_on_block' and not t.tgisinternal
+   and t.tgenabled in ('O','A')
+   and p.oid=to_regprocedure('private.revoke_gps_on_block()')
+   and p.prosecdef and p.proconfig @> array['search_path=""']
+   and not has_function_privilege('authenticated',p.oid,'EXECUTE')
+   and not has_function_privilege('anon',p.oid,'EXECUTE')
+ ),'Enabled permanent block revocation trigger and restricted trigger RPC'
+ union all select 'cron_configuration',count(*)=1 and coalesce(bool_and(
+  active and schedule='*/5 * * * *' and trim(command)='select private.purge_expired_live_locations();'),false),
+  'Exactly one active expected five-minute purge job' from gps_job
+ union all select 'cron_recent_runs',count(*)=8 and coalesce(bool_and(status='succeeded'),false)
+  and coalesce(max(start_time)>now()-interval '10 minutes',false),
+  'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; latest: '||coalesce(max(start_time)::text,'none')
+  from latest_runs
+ union all select 'cleanup_backlog',count(*)=0,
+  'Expired more than ten minutes ago: '||count(*) from public.live_location_shares
+  where expires_at<=now()-interval '10 minutes'
+ union all select 'stopped_coordinates',count(*)=0,
+  'Stopped shares retaining coordinates: '||count(*) from public.live_location_shares
+  where stopped_at is not null and (latitude is not null or longitude is not null or accuracy_m is not null)
+ union all select 'blocked_active_grants',count(*)=0,
+  'Unrevoked active shares across blocked pairs: '||count(*) from public.live_location_shares s
+  where s.stopped_at is null and s.expires_at>now() and exists (
+   select 1 from public.user_blocks b where
+    (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or
+    (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
+)
+select check_name,passed,detail from checks order by check_name;
