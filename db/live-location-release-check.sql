@@ -34,17 +34,19 @@ with expected_rpc(signature,security_definer) as (
   'RLS enabled' as detail
  union all select 'table_acl',
   not has_table_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-  and not has_table_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+  and not has_table_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+  and not has_any_column_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES')
+  and not has_any_column_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES'),
   'No direct app role access'
  union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present, role ACL and search_path correct')
   from rpc
  union all select 'purge_rpc_acl', coalesce((
-  select p.prosecdef and p.proconfig @> array['search_path=""']
+  select not p.prosecdef and p.proconfig @> array['search_path=""']
    and not has_function_privilege('authenticated',p.oid,'EXECUTE')
    and not has_function_privilege('anon',p.oid,'EXECUTE')
   from pg_proc p where p.oid=to_regprocedure('private.purge_expired_live_locations()')
- ),false),'Purge restricted to privileged maintenance'
+ ),false),'Invoker-only purge restricted to privileged maintenance'
  union all select 'block_trigger',exists(
   select 1 from pg_trigger t join pg_proc p on p.oid=t.tgfoid
   where t.tgrelid=to_regclass('public.user_blocks')
@@ -63,8 +65,8 @@ with expected_rpc(signature,security_definer) as (
   'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; latest: '||coalesce(max(start_time)::text,'none')
   from latest_runs
  union all select 'cleanup_backlog',count(*)=0,
-  'Expired more than ten minutes ago: '||count(*) from public.live_location_shares
-  where expires_at<=now()-interval '10 minutes'
+  'Expired or stopped more than ten minutes ago: '||count(*) from public.live_location_shares
+  where expires_at<=now()-interval '10 minutes' or stopped_at<=now()-interval '10 minutes'
  union all select 'stopped_coordinates',count(*)=0,
   'Stopped shares retaining coordinates: '||count(*) from public.live_location_shares
   where stopped_at is not null and (latitude is not null or longitude is not null or accuracy_m is not null)
