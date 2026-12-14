@@ -1,0 +1,59 @@
+"""Exercise the actual release gate against the disposable GPS SQL fixture.
+No Supabase accounts, production connection, or pg_cron extension required.
+"""
+import os
+from pathlib import Path
+import subprocess
+
+if os.environ.get("PGHOST") != "127.0.0.1" or os.environ.get("PGDATABASE") != "zazimo_gps_test":
+    raise SystemExit("Refusing to run outside the isolated GPS CI database")
+
+gate = (Path(__file__).resolve().parents[2] / "db/live-location-release-check.sql").read_text()
+setup = """
+begin;
+do $$
+begin
+ if current_database() <> 'zazimo_gps_test'
+ or to_regclass('public.live_location_shares') is null
+ or to_regnamespace('cron') is not null then
+  raise exception 'Unexpected GPS fixture';
+ end if;
+end $$;
+create schema cron;
+create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text);
+create table cron.job_run_details(jobid bigint,status text,start_time timestamptz);
+insert into cron.job values(1,'zazimo-purge-live-location','*/5 * * * *',true,'select private.purge_expired_live_locations();');
+insert into cron.job_run_details
+ select 1,'succeeded',now()-make_interval(mins=>5*n) from generate_series(0,7) n;
+"""
+cases = [
+    ("baseline", "", set()),
+    ("wrong_event", """
+drop trigger revoke_gps_on_block on public.user_blocks;
+create trigger revoke_gps_on_block after insert on public.user_blocks
+for each row execute function private.revoke_gps_on_block();
+""", {"block_trigger"}),
+    ("conditional_trigger", """
+drop trigger revoke_gps_on_block on public.user_blocks;
+create trigger revoke_gps_on_block after insert or update of blocker_id,blocked_id
+on public.user_blocks for each row when (new.blocker_id=new.blocked_id)
+execute function private.revoke_gps_on_block();
+""", {"block_trigger"}),
+    ("disabled_trigger", "alter table public.user_blocks disable trigger revoke_gps_on_block;", {"block_trigger"}),
+    ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
+    ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
+    ("failed_cron", "update cron.job_run_details set status='failed' where start_time=(select max(start_time) from cron.job_run_details);", {"cron_recent_runs"}),
+]
+for name, mutation, expected in cases:
+    result = subprocess.run(
+        ["psql", "-X", "-qAt", "-F", "|", "-v", "ON_ERROR_STOP=1"],
+        input=setup + mutation + "\n" + gate + "\nrollback;\n",
+        text=True, capture_output=True, check=True,
+    )
+    rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
+    if len(rows) != 10 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+        raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
+    failed = {row[0] for row in rows if row[1] == "f"}
+    if failed != expected:
+        raise AssertionError(f"{name}: expected {expected}, got {failed}: {result.stdout}")
+    print(f"PASS: {name}")
