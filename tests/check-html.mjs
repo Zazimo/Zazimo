@@ -103,7 +103,7 @@ console.log('Live GPS viewer asynchronous regression checks passed');
 
 const revokeCode=html.match(/async function revokeOwnedLiveShare\(id,user\)\{[\s\S]*?(?=liveStop\.onclick=endLiveShare;)/)?.[0];
 assert.ok(revokeCode,'GPS sender revoke helpers missing');
-const makeSender=new Function('api','initialSession',revokeCode+`;let session=initialSession,liveShare={id:'share',user:'owner'},liveStopPending=null,liveStop={disabled:false},liveStart={disabled:false},liveStatus={textContent:''},watchStops=0;function stopLiveWatch(){watchStops++;}function liveStopText(i){return String(i);}return {endLiveShare,revokeOwnedLiveShare,setSession(v){session=v;},state(){return {liveShare,watchStops,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled};}};`);
+const makeSender=new Function('api','initialSession','setTimeout=globalThis.setTimeout','clearTimeout=globalThis.clearTimeout',revokeCode+`;let session=initialSession,liveShare={id:'share',user:'owner'},liveStopPending=null,liveStop={disabled:false},liveStart={disabled:false},liveStatus={textContent:''},watchStops=0;function stopLiveWatch(){watchStops++;}function liveStopText(i){return String(i);}return {endLiveShare,revokeOwnedLiveShare,setSession(v){session=v;},state(){return {liveShare,watchStops,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled};}};`);
 const checkSender=async()=>{
  let calls=0;
  for(const response of [true,false]){
@@ -139,6 +139,30 @@ const checkSender=async()=>{
  assert.equal(calls,2);
 };
 await checkSender();
+{
+ let calls=0,timeout,firstSignal,lateResolve,clearedTimers=0;
+ const h=makeSender((path,options)=>{
+  assert.ok(path.endsWith('/stop_live_location'));
+  if(++calls===1){firstSignal=options.signal;return new Promise(resolve=>lateResolve=resolve);}
+  return Promise.resolve(false); // The earlier timed-out stop may already have committed.
+ },{user:{id:'owner'}},(fn,ms)=>{assert.equal(ms,15000);timeout=fn;return calls;},()=>{clearedTimers++;});
+ const pending=h.endLiveShare();
+ assert.equal(h.state().stopDisabled,true);
+ timeout();
+ assert.equal(await pending,false,'Unresponsive stop must release the pending state');
+ assert.equal(firstSignal.aborted,true);
+ assert.equal(h.state().liveShare.stopRequested,true);
+ assert.equal(h.state().stopDisabled,false);
+ assert.equal(h.state().startDisabled,true);
+ assert.equal(await h.endLiveShare(),true,'Retry must accept an already-revoked grant');
+ lateResolve(true);
+ await Promise.resolve();
+ assert.equal(h.state().liveShare,null);
+ assert.equal(h.state().startDisabled,false);
+ assert.equal(calls,2);
+ assert.equal(clearedTimers,2);
+}
+console.log('GPS stop timeout and idempotent retry checks passed');
 assert.ok(html.includes('if(!current())return;stop.disabled=true;'),'Recovered-share action must reject stale account or list');
 assert.ok(html.includes('if(!await endLiveShare())throw Error("Stop not confirmed");'),'Recovery must share the active sender stop path');
 console.log('Live GPS sender revocation checks passed');
