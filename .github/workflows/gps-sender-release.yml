@@ -1,0 +1,22 @@
+name: GPS sender release regression
+on:
+  pull_request:
+    paths:
+      - index.html
+      - tests/gps-sender-release.test.mjs
+      - .github/workflows/gps-sender-release.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gps-sender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/check-html.mjs
+      - run: node tests/gps-sender-release.test.mjs
+      - run: node tests/chat-race.test.cjs
