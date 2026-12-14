@@ -49,6 +49,27 @@ language sql stable security definer set search_path = '' as $old_recovery$
  order by s.started_at desc limit 30
 $old_recovery$;
 """, {"reviewed_rpc_revision"}),
+    ("changed_public_read_wrapper", """
+create or replace function public.read_live_location(share uuid)
+returns table(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamptz, expires_at timestamptz)
+language sql set search_path = '' as $changed$
+ select * from private.read_live_location(share) where false
+$changed$;
+""", {"reviewed_rpc_revision"}),
+    ("changed_purge_body", """
+create or replace function private.purge_expired_live_locations()
+returns integer language plpgsql set search_path = '' as $changed$
+begin return 0; end
+$changed$;
+""", {"reviewed_rpc_revision"}),
+    ("missing_cron_interval", """
+update cron.job_run_details set start_time=start_time-interval '5 minutes'
+where start_time<=now()-interval '15 minutes';
+""", {"cron_recent_runs"}),
+    ("future_cron", """
+update cron.job_run_details set start_time=now()+interval '2 minutes'
+where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
     ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
     ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
     ("failed_cron", "update cron.job_run_details set status='failed' where start_time=(select max(start_time) from cron.job_run_details);", {"cron_recent_runs"}),
