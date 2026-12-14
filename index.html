@@ -1104,7 +1104,23 @@ sanction.onclick=()=>{
  cancel.textContent="Schließen";
  note.setAttribute("role","status");
  note.textContent="Wird gespeichert …";
- try{await api("/rest/v1/rpc/issue_suspension",{method:"POST",body:JSON.stringify({member:data[0].author_id,days:Number(days.value),reason_text:reason.value.trim()})},active);sd.close();if(active())sanction.textContent="Beschränkung gespeichert";}catch{note.textContent="Beschränkung fehlgeschlagen.";if(latest())sanction.textContent="Beschränkung fehlgeschlagen – erneut versuchen";cancel.textContent="Abbrechen";save.disabled=days.disabled=reason.disabled=false;}finally{pendingRestrictions.delete(restrictionKey);}};sd.append(title,days,reason,save,cancel,note);document.body.append(sd);sd.addEventListener("close",()=>{sd.remove();
+ try{
+ const submitRestriction=()=>api("/rest/v1/rpc/issue_suspension",{method:"POST",body:JSON.stringify({member:data[0].author_id,days:Number(days.value),reason_text:reason.value.trim()})},active);
+ const locks=globalThis.navigator?.locks;
+ if(locks){
+  const submitted=await locks.request("zazimo:restriction:"+restrictionKey,{ifAvailable:true},async lock=>{
+   if(!lock)return false;
+   await submitRestriction();
+   return true;
+  });
+  if(!submitted){
+   note.textContent="Diese Beschränkung wird bereits in einem anderen Tab gespeichert. Bitte zuerst den Status prüfen.";
+   cancel.textContent="Abbrechen";
+   save.disabled=days.disabled=reason.disabled=false;
+   return;
+  }
+ }else await submitRestriction();
+ sd.close();if(active())sanction.textContent="Beschränkung gespeichert";}catch{note.textContent="Beschränkung fehlgeschlagen.";if(latest())sanction.textContent="Beschränkung fehlgeschlagen – erneut versuchen";cancel.textContent="Abbrechen";save.disabled=days.disabled=reason.disabled=false;}finally{pendingRestrictions.delete(restrictionKey);}};sd.append(title,days,reason,save,cancel,note);document.body.append(sd);sd.addEventListener("close",()=>{sd.remove();
  if(restrictionDialog!==sd)return;
  restrictionDialog=null;
  if(refreshAfterClose&&active())load();});sd.showModal();};warn.after(sanction);}}catch{if(active()){view.disabled=false;content.textContent="Zugriff fehlgeschlagen.";}}};card.append(view,content);const controls=[];reviewButtons.set(r.id,controls);for(const [v,label] of [["reviewed","Geprüft"],["dismissed","Abweisen"],["pending","Erneut öffnen"]]){const b=document.createElement("button");b.textContent=label;controls.push(b);b.disabled=pendingReviews.has(r.id);b.onclick=async()=>{if(!latest()||pendingReviews.has(r.id)||reviewButtons.get(r.id)!==controls)return;lockReview(r.id,true);
