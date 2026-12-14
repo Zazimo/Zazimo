@@ -1,0 +1,76 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+
+test('report filters ignore late results and retry the same query', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
+  const start = html.indexOf('document.getElementById("adminOpen").onclick=async')
+  const end = html.indexOf(';document.getElementById("memberWarnings")', start)
+  assert.ok(start >= 0 && end > start)
+  const requests = []
+  const elements = []
+  class Element {
+    constructor(tag) {
+      this.tag = tag
+      this.children = []
+      this.style = {}
+      elements.push(this)
+    }
+    append(...items) { this.children.push(...items) }
+    replaceChildren() { this.children = [] }
+    setAttribute() {}
+    addEventListener() {}
+    showModal() { this.open = true }
+    close() { this.open = false }
+  }
+  const admin = {}
+  const document = {
+    body: new Element('body'),
+    createElement: tag => new Element(tag),
+    getElementById: () => admin
+  }
+  async function api(url) {
+    if (url.endsWith('is_platform_admin')) return true
+    assert.ok(url.startsWith('/rest/v1/event_chat_reports?'))
+    return new Promise((resolve, reject) => requests.push({url, resolve, reject}))
+  }
+  vm.runInNewContext(html.slice(start, end), {
+    document, api, URLSearchParams, session: {user: {id: 'test'}}
+  })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  await admin.onclick()
+  await settle()
+  const filter = elements.find(e => e.tag === 'select')
+  const list = elements.find(e => e.tag === 'div')
+  const retry = elements.find(e => e.textContent === 'Erneut versuchen')
+  async function respond(i) {
+    requests[i].resolve([{id: i, message_id: 'sample-' + i}])
+    await settle()
+  }
+  async function select(value) {
+    filter.value = value
+    filter.onchange()
+    await settle()
+  }
+  await respond(0)
+  assert.equal(list.children.length, 1)
+  await select('pending')
+  assert.equal(list.children.length, 0)
+  await select('reviewed')
+  await respond(2)
+  await respond(1)
+  assert.match(list.children[0].children[0].textContent, /sample-2/)
+  await select('dismissed')
+  requests[3].reject(new Error('offline'))
+  await settle()
+  assert.equal(retry.hidden, false)
+  retry.onclick()
+  await settle()
+  assert.match(requests[4].url, /review_status=eq\.dismissed/)
+  assert.equal(requests[4].url, requests[3].url)
+  await respond(4)
+  assert.equal(retry.hidden, true)
+  assert.match(list.children[0].children[0].textContent, /sample-4/)
+})
