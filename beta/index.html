@@ -282,12 +282,12 @@ async function locationAction(action){
    say(action==="start"?"Poloha sa zdieľa 15 minút.":"Poloha aktualizovaná.");
   }else if(action==="stop"){
    if(!activeLocationId)throw new Error("Nie je aktívne zdieľanie.");
-   const {data:stopped,error}=await db.from("live_location_shares").update({stopped_at:new Date().toISOString()}).eq("id",activeLocationId).eq("sender_id",user.id).select("id").maybeSingle();
+   const {data:stopped,error}=await db.from("live_location_shares").delete().eq("id",activeLocationId).eq("sender_id",user.id).select("id").maybeSingle();
    if(error)throw error;
    if(!stopped){activeLocationId=null;throw new Error("Zdieľanie už vypršalo alebo bolo zastavené.");}
    if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
    activeLocationId=null;
-   say("Zdieľanie zastavené.");
+   say("Zdieľanie zastavené a poloha vymazaná.");
   }
  }catch(error){say(error.message||"Operácia sa nepodarila.");}
  finally{locationBusy=false;for(const id of ["startLocation","refreshLocation","stopLocation"])el(id).disabled=false;}
