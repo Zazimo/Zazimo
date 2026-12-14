@@ -132,7 +132,9 @@ async function runGpsReceiverTests(html){
  const start=html.indexOf("let locationRequest=0,locationController=null,locationExpiryTimer=null;"),end=html.indexOf(";p.append(open,hideLocation);",start);
  const hs=html.indexOf("async function boundedLiveRequest("),he=html.indexOf("async function revokeOwnedLiveShare(",hs);
  if(start<0||end<=start||hs<0||he<=hs)throw Error("GPS viewer or bounded request missing");
- const source=html.slice(hs,he)+html.slice(start,end);
+ const eventStart=html.indexOf("function closeChatLocations(){"),eventEnd=html.indexOf("function stopMessageRefresh(){",eventStart);
+ if(eventStart<0||eventEnd<=eventStart)throw Error("GPS viewer lifecycle missing");
+ const source=html.slice(hs,he)+html.slice(start,end)+";\n"+html.slice(eventStart,eventEnd);
  let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
@@ -143,14 +145,15 @@ async function runGpsReceiverTests(html){
   const timers=new Map(),calls=[];
   function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";}};}
   const open=el(),body=el(),hideLocation=el(),recipient={value:"bob"},panel={classList:{contains:()=>false}};
-  const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el};
+  const handlers={},navigator={onLine:true};
+  const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el,querySelectorAll(){return [open];}};
   const L={map(){return {setView(){return this;},remove(){removed++;},panTo(){},invalidateSize(){}};},tileLayer(){return {addTo(){}};},marker(){return {addTo(){return this;},setLatLng(){}};}};
   let respond=async()=>[{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()}];
-  const env={document,open,body,hideLocation,L,window:{L},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,
+  const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
-  const hooks=new Function("env","const {document,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];\n"+source+"\nreturn {read:()=>open.onclick(),close:closeLocation,reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
-  return {hooks,document,recipient,calls,timers,removed:()=>removed,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
+  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];\n"+source+"\nreturn {read:()=>open.onclick(),close:closeLocation,reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  return {hooks,document,navigator,handlers,recipient,calls,timers,removed:()=>removed,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
   const h=harness();await h.hooks.read();check(h.hooks.state().map&&h.hooks.state().children.length===3,"Authorized GPS response renders map and link");
@@ -192,6 +195,20 @@ async function runGpsReceiverTests(html){
  {
   const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.advance(60000);h.fire(60000);
   check(!h.hooks.state().map&&!h.calls.at(-1).canSend(),"Expiry invalidates pending receiver refresh");d.resolve(h.row());await request;check(!h.hooks.state().map,"Expired read result cannot restore coordinates");
+ }
+ {
+  const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!h.hooks.state().map&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Offline event immediately clears coordinates and links");
+  check(!h.calls.at(-1).canSend(),"Offline event invalidates queued read");
+  d.resolve(h.row());await request;check(!h.hooks.state().map,"Late offline response cannot restore map");
+  const calls=h.calls.length;await h.hooks.read();check(h.calls.length===calls,"Offline manual read never reaches API");
+  h.navigator.onLine=true;h.respond(async()=>h.row());await h.hooks.read();check(!!h.hooks.state().map,"Explicit reopen after reconnect succeeds");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.navigator.onLine=false;
+  check(!h.calls.at(-1).canSend(),"Offline state alone invalidates read before event dispatch");d.resolve(h.row());await request;
+  check(!h.hooks.state().map&&!h.hooks.state().opened,"Offline result rejected even without event");
  }
  check(html.includes('if(document.hidden){stopChatReads();closeChatLocations();return;}'),"Tab hide event closes all viewers");
  return checks;
