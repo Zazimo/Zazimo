@@ -258,12 +258,12 @@ begin
  x:=public.start_live_location(b,15);
  assert public.update_live_location(x,48.1,17.1,10);
  perform set_config('test.expired_share',x::text,true);
-end $;
+end $$;
 reset role;
 -- Force the exact expiry boundary in the disposable fixture, not production.
 update public.live_location_shares set expires_at=now() where id=current_setting('test.expired_share')::uuid;
 set local role authenticated;
-do $
+do $$
 declare x uuid := current_setting('test.expired_share')::uuid;
 begin
  assert not exists(select 1 from public.read_live_location(x)), 'Sender cannot read at expiry';
@@ -272,9 +272,9 @@ begin
  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
  assert not exists(select 1 from public.read_live_location(x)), 'Recipient cannot read at expiry even before cron';
  assert not public.stop_live_location(x), 'Recipient cannot stop expired sender grant';
-end $;
+end $$;
 reset role;
-do $
+do $$
 declare x uuid := current_setting('test.stopped_share')::uuid; removed integer; expected integer;
 begin
  assert exists(select 1 from public.live_location_shares where id=x and stopped_at is not null and latitude is null and longitude is null and accuracy_m is null);
