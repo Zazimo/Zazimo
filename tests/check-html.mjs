@@ -419,3 +419,35 @@ const resetLocationLookup=()=>{lookupResets++;};
 assert.deepEqual(mapReset(),{removed:1,resets:1,lookupResets:1,cache:0,map:null,marker:null,context:null,open:false});
 assert.ok(html.includes('if(seq!==locationLookupSequence||manualContext!==context||!manualDialog.open)return;if(locationLookupCache.size>=50)'));
 console.log("Nearby revocation and manual map account privacy checks passed");
+
+
+ // A recovery-list failure must not prevent a previously requested stop.
+const recoveryRunCode=html.match(/async function recoverLiveShares\(\)\{[\s\S]*?(?=document\.getElementById\("liveLocationRecover"\)\.onclick)/)?.[0];
+assert.ok(recoveryRunCode);
+const makeRecoveryRun=new Function('fetchAllLiveRecovery','endLiveShare',`
+let liveShare={id:'id',user:'owner',stopRequested:true},liveRecoveryRequest=0,session={user:{id:'owner'}},api=()=>{};
+const root={textContent:'',replaceChildren(){this.textContent='';}};
+const document={getElementById:()=>root},liveRecoveryText=String;
+const reconcileRecoveredLiveShare=()=>{throw Error('duplicate retry');};
+`+recoveryRunCode+`;return {run:recoverLiveShares,root,change(){session={user:{id:'other'}};}};`);
+for(const result of [true,false]){
+ const order=[];
+ const h=makeRecoveryRun(async()=>{order.push('read');throw Error('Offline');},async()=>{order.push('stop');return result;});
+ await h.run();
+ assert.deepEqual(order,['stop','read']);
+ assert.equal(h.root.textContent,'7');
+}
+{
+ let resolveStop,reads=0;
+ const h=makeRecoveryRun(async()=>{reads++;return [];},()=>new Promise(r=>resolveStop=r));
+ const p=h.run();h.change();resolveStop(true);await p;
+ assert.equal(reads,0,'Do not fetch recovery after changing account during stop');
+}
+{
+ let stops=0;
+ const h=makeRecoveryRun(async()=>[],async()=>{stops++;return true;});
+ await h.run();
+ assert.equal(stops,1);
+ assert.equal(h.root.textContent,'2');
+}
+console.log('GPS stop retries independent of recovery reads passed');
