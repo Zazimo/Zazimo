@@ -17,6 +17,8 @@ with expected_rpc(signature,security_definer) as (
 ), rpc as (
  select e.signature, coalesce(
   p.prosecdef=e.security_definer
+  and (not e.security_definer or p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares')))
+  and has_schema_privilege('authenticated',p.pronamespace,'USAGE')
   and p.proconfig @> array['search_path=""']
   and has_function_privilege('authenticated',p.oid,'EXECUTE')
   and not has_function_privilege('anon',p.oid,'EXECUTE'),false) as ok
@@ -62,7 +64,7 @@ with expected_rpc(signature,security_definer) as (
   and not has_any_column_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES'),
   'No direct app role access'
  union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
-  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present, role ACL and search_path correct')
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present, role ACL, schema USAGE, definer owner and search_path correct')
   from rpc
  union all select 'reviewed_rpc_revision',coalesce(bool_and(ok),false),
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All twelve reviewed GPS RPC bodies installed')
@@ -84,7 +86,8 @@ with expected_rpc(signature,security_definer) as (
         from pg_attribute a where a.attrelid=t.tgrelid and a.attnum=any(t.tgattr))
        =array['blocked_id','blocker_id']::text[]
    and p.oid=to_regprocedure('private.revoke_gps_on_block()')
-   and p.prosecdef and p.proconfig @> array['search_path=""']
+   and p.prosecdef and p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares'))
+   and p.proconfig @> array['search_path=""']
    and not has_function_privilege('authenticated',p.oid,'EXECUTE')
    and not has_function_privilege('anon',p.oid,'EXECUTE')
  ),'Enabled permanent block revocation trigger and restricted trigger RPC'
