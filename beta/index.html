@@ -295,10 +295,10 @@ async function locationAction(action){
    let result;
    if(action==="start"){
     result=await db.from("live_location_shares").insert({...values,sender_id:user.id,recipient_id:recipient,expires_at:new Date(Date.now()+15*60000).toISOString()}).select("id").single();
-    if(!result.error)activeLocationId=result.data.id;
+    if(!result.error && epoch===locationEpoch && !el("app").hidden && (await locationUser()).id===user.id)activeLocationId=result.data.id;
    }else{
     result=await db.from("live_location_shares").update(values).eq("id",activeLocationId).eq("sender_id",user.id).select("id").maybeSingle();
-    if(!result.error&&!result.data){activeLocationId=null;throw new Error("Zdieľanie už nie je aktívne.");}
+    if(!result.error&&!result.data){if(epoch===locationEpoch)activeLocationId=null;throw new Error("Zdieľanie už nie je aktívne.");}
    }
    if(result.error)throw result.error;
    if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
@@ -307,7 +307,7 @@ async function locationAction(action){
    if(!activeLocationId)throw new Error("Nie je aktívne zdieľanie.");
    const {data:stopped,error}=await db.from("live_location_shares").delete().eq("id",activeLocationId).eq("sender_id",user.id).select("id").maybeSingle();
    if(error)throw error;
-   if(!stopped){activeLocationId=null;throw new Error("Zdieľanie už vypršalo alebo bolo zastavené.");}
+   if(!stopped){if(epoch===locationEpoch)activeLocationId=null;throw new Error("Zdieľanie už vypršalo alebo bolo zastavené.");}
    if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
    activeLocationId=null;
    say("Zdieľanie zastavené a poloha vymazaná.");
