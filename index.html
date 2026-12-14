@@ -579,6 +579,12 @@ function addPrivatePhoto(card,m,viewer,other){
   if(session?.user?.id!==viewer)return;
   messageCache=messageCache.filter(row=>row.id!==m.id);
   if(document.getElementById("messageRecipient").value===other){
+   for(const currentCard of document.getElementById("messageThread").children){
+    if(currentCard.dataset.chatId!==String(m.id))continue;
+    currentCard.querySelector("img[data-private-photo]")?.removeAttribute("src");
+    currentCard.remove();
+    break;
+   }
    lastRenderedMessagesSignature="";
    loadMessages();
   }
