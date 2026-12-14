@@ -1,0 +1,169 @@
+"""Two real PostgreSQL sessions; run only after the disposable GPS SQL fixture."""
+import os
+import subprocess
+import tempfile
+import time
+
+A = "00000000-0000-4000-8000-000000000002"
+B = "00000000-0000-4000-8000-000000000003"
+FIXTURE_IDS = "'00000000-0000-4000-8000-000000000001','" + A + "','" + B + "'"
+PSQL = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"]
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def sql(query):
+    return subprocess.check_output(PSQL + ["-c", query], text=True, timeout=15).strip()
+
+
+def wait_for(predicate, label):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError("Timed out: " + label)
+
+
+def start(sender, recipient):
+    return (
+        "set local role authenticated;\n"
+        f"select set_config('request.jwt.claim.sub','{sender}',true);\n"
+        f"select public.start_live_location('{recipient}',15) as share_id \\gset\n"
+        "select public.update_live_location(:'share_id',1,2,3);\n"
+    )
+
+
+def block(blocker, blocked):
+    return f"insert into public.user_blocks(blocker_id,blocked_id) values('{blocker}','{blocked}');\n"
+
+
+def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, second_result=None):
+    """Hold transaction 1 until transaction 2 is confirmed waiting for the expected lock."""
+    first = second = None
+    with tempfile.TemporaryFile(mode="w+t") as log:
+        try:
+            first = subprocess.Popen(
+                ["stdbuf", "-oL"] + PSQL,
+                stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+                text=True, env={**os.environ, "PGAPPNAME": "gps-fixture-first"},
+            )
+            first.stdin.write("begin;\nset local statement_timeout='20s';\n" + first_sql + "\\echo GPS_READY\n")
+            first.stdin.flush()
+
+            def ready():
+                log.seek(0)
+                data = log.read()
+                require(first.poll() is None, "First transaction failed: " + data)
+                return "GPS_READY" in data.splitlines()
+
+            wait_for(ready, "first transaction ready")
+            second = subprocess.Popen(
+                PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, env={**os.environ, "PGAPPNAME": "gps-fixture-second"},
+            )
+            second.stdin.write("begin;\nset local statement_timeout='20s';\n" + second_sql + "commit;\n")
+            second.stdin.flush()
+
+            def waiting():
+                require(second.poll() is None, "Second transaction finished before pair lock")
+                lock_events = "('transactionid','tuple')" if row_lock else "('advisory')"
+                return sql("select exists(select 1 from pg_stat_activity "
+                           "where application_name='gps-fixture-second' "
+                           "and wait_event_type='Lock' and wait_event in " + lock_events + ")") == "t"
+
+            wait_for(waiting, "second transaction waiting for expected lock")
+            first.stdin.write("commit;\n\\q\n")
+            first.stdin.flush()
+            first.stdin.close()
+            require(first.wait(timeout=10) == 0, "First transaction failed to commit")
+            # Closing the input through communicate also lets psql exit after COMMIT.
+            out, err = second.communicate(timeout=10)
+            if expect_second_denial:
+                require(second.returncode != 0 and "Sharing unavailable" in err,
+                        "Blocked start should fail: " + out + err)
+            else:
+                require(second.returncode == 0, "Concurrent GPS operation failed: " + out + err)
+                if second_result is not None:
+                    require(out.splitlines()[-1:] == [second_result],
+                            "Unexpected concurrent RPC result: " + out + err)
+        finally:
+            for process in (second, first):
+                if process is not None and process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+
+
+def verify_revoked():
+    pair = f"((sender_id='{A}' and recipient_id='{B}') or (sender_id='{B}' and recipient_id='{A}'))"
+    require(sql("select count(*)>0 and bool_and(stopped_at is not null and "
+                "latitude is null and longitude is null and accuracy_m is null) "
+                "from public.live_location_shares where " + pair) == "t",
+            "Every existing pair grant must remain revoked")
+    sql(f"delete from public.user_blocks where (blocker_id='{A}' and blocked_id='{B}') "
+        f"or (blocker_id='{B}' and blocked_id='{A}')")
+    require(sql("select not exists(select 1 from public.live_location_shares where "
+                + pair + " and stopped_at is null)") == "t", "Unblock revived a grant")
+
+
+def new_share():
+    share = sql("begin; set local role authenticated; "
+                f"set local request.jwt.claim.sub='{A}'; "
+                f"select public.start_live_location('{B}',15); commit;")
+    require(len(share) == 36 and all(c in "0123456789abcdef-" for c in share),
+            "Expected fresh fixture share ID")
+    return share
+
+
+def mutate(share, operation):
+    expression = (f"public.stop_live_location('{share}')" if operation == "stop"
+                  else f"public.update_live_location('{share}',7,8,9)")
+    return ("set local role authenticated;\n"
+            f"select set_config('request.jwt.claim.sub','{A}',true);\n"
+            f"select {expression};\n")
+
+
+def verify_share_cleared(share):
+    require(sql("select stopped_at is not null and latitude is null and longitude is null "
+                f"and accuracy_m is null from public.live_location_shares where id='{share}'") == "t",
+            "Late GPS update must not resurrect stopped coordinates")
+
+
+def main():
+    require(os.environ.get("PGHOST") == "127.0.0.1"
+            and os.environ.get("PGDATABASE") == "zazimo_gps_test"
+            and os.environ.get("PGUSER") == "postgres",
+            "Refusing to run outside the isolated CI database")
+    require(sql("select current_database()='zazimo_gps_test' and current_user='postgres'") == "t",
+            "Unexpected database identity")
+    require(sql("select count(*)=3 and count(*) filter(where id in (" + FIXTURE_IDS
+                + "))=3 from public.profiles") == "t", "Expected only synthetic fixture profiles")
+    require(sql(f"select not exists(select 1 from public.user_blocks where blocker_id in ('{A}','{B}') "
+                f"and blocked_id in ('{A}','{B}'))") == "t", "Unexpected fixture block")
+    # Start holds pair lock, then block must wait, revoke and clear the new grant.
+    race(start(A, B), block(B, A))
+    verify_revoked()
+    # Block holds pair lock, then a new start must wait and fail after the block commits.
+    race(block(A, B), start(B, A), expect_second_denial=True)
+    verify_revoked()
+    # A late GPS sample waiting on a stop must recheck the stopped row after commit.
+    share = new_share()
+    race(mutate(share, "stop"), mutate(share, "update"), row_lock=True, second_result="f")
+    verify_share_cleared(share)
+    # A stop waiting on a GPS sample must erase the coordinates just written.
+    share = new_share()
+    race(mutate(share, "update"), mutate(share, "stop"), row_lock=True, second_result="t")
+    verify_share_cleared(share)
+    # A late GPS sample must also fail after a concurrent permanent block.
+    share = new_share()
+    race(block(B, A), mutate(share, "update"), row_lock=True, second_result="f")
+    verify_share_cleared(share)
+    verify_revoked()
+    print("GPS concurrent start/block, block/start, stop/update, update/stop and block/update passed (real PostgreSQL sessions)")
+
+
+if __name__ == "__main__":
+    main()

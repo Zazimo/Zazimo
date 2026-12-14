@@ -10,7 +10,7 @@ test('staging integration runs only by manual dispatch',()=>{
 });
 test('staging checks run before any integration test',()=>{
  const guard=workflow.indexOf('stagingConfig();');
- const integration=workflow.indexOf('node --test tests/integration/*.test.mjs');
+ const integration=workflow.indexOf('node --test --test-concurrency=1 tests/integration/*.test.mjs');
  assert.ok(guard>=0&&integration>guard,'staging guard must precede integration tests');
 });
 test('staging uses dedicated environment and variables',()=>{
@@ -30,7 +30,8 @@ test('staging credentials are supplied through secrets, never hardcoded',()=>{
  }
 });
 test('staging tests cannot run in parallel against shared accounts',()=>{
- assert.match(workflow,/concurrency:\s*\n\s+group:\s*staging-integration-/);
+ assert.match(workflow,/concurrency:\s*\n\s+group:\s*staging-integration-shared-fixtures\s*$/m);
+ assert.doesNotMatch(workflow,/^\s*group:.*github\.ref/m);
  assert.match(workflow,/cancel-in-progress:\s*false/);
 });
 
@@ -42,4 +43,12 @@ test('integration job is bounded and pinned to staging environment',()=>{
  assert.match(workflow,/runs-on:\s*ubuntu-latest/);
  assert.match(workflow,/timeout-minutes:\s*10/);
  assert.match(workflow,/environment:\s*staging/);
+});
+
+test('shared staging fixtures are also serialized within the Node runner',()=>{
+ assert.match(workflow,/node --test --test-concurrency=1 tests\/integration\/\*\.test\.mjs/);
+});
+
+test('workflow supplies every explicit staging fixture variable used by integration suites',()=>{
+ for(const name of ["ZAZIMO_STAGING_TEST_EMAIL","ZAZIMO_STAGING_TEST_PASSWORD","ZAZIMO_STAGING_DISCOVERY_EMAIL","ZAZIMO_STAGING_DISCOVERY_PASSWORD","ZAZIMO_STAGING_NEARBY_MEMBER_ID","ZAZIMO_STAGING_QUOTA_EMAIL","ZAZIMO_STAGING_QUOTA_PASSWORD","ZAZIMO_STAGING_QUOTA_TARGETS","ZAZIMO_STAGING_QUOTA_LIKES","ZAZIMO_STAGING_ANTIDATING_EMAIL","ZAZIMO_STAGING_ANTIDATING_PASSWORD"])assert.ok(workflow.includes(name+': ${{ secrets.'+name+' }}'),name+' must use GitHub secrets');
 });

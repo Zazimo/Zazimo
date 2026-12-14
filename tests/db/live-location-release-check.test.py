@@ -1,0 +1,110 @@
+"""Exercise the actual release gate against the disposable GPS SQL fixture.
+No Supabase accounts, production connection, or pg_cron extension required.
+"""
+import os
+from pathlib import Path
+import subprocess
+
+if os.environ.get("PGHOST") != "127.0.0.1" or os.environ.get("PGDATABASE") != "zazimo_gps_test":
+    raise SystemExit("Refusing to run outside the isolated GPS CI database")
+
+gate = (Path(__file__).resolve().parents[2] / "db/live-location-release-check.sql").read_text()
+setup = """
+begin;
+do $$
+begin
+ if current_database() <> 'zazimo_gps_test'
+ or to_regclass('public.live_location_shares') is null
+ or to_regnamespace('cron') is not null then
+  raise exception 'Unexpected GPS fixture';
+ end if;
+end $$;
+create schema cron;
+create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text,database text,username text);
+create table cron.job_run_details(jobid bigint,status text,start_time timestamptz,database text,username text,command text);
+insert into cron.job values(1,'zazimo-purge-live-location','*/5 * * * *',true,'select private.purge_expired_live_locations();',current_database(),current_user);
+insert into cron.job_run_details
+ select jobid,'succeeded',now()-make_interval(mins=>5*n),database,username,command from cron.job cross join generate_series(0,7) n;
+"""
+cases = [
+    ("baseline", "", set()),
+    ("wrong_event", """
+drop trigger revoke_gps_on_block on public.user_blocks;
+create trigger revoke_gps_on_block after insert on public.user_blocks
+for each row execute function private.revoke_gps_on_block();
+""", {"block_trigger"}),
+    ("conditional_trigger", """
+drop trigger revoke_gps_on_block on public.user_blocks;
+create trigger revoke_gps_on_block after insert or update of blocker_id,blocked_id
+on public.user_blocks for each row when (new.blocker_id=new.blocked_id)
+execute function private.revoke_gps_on_block();
+""", {"block_trigger"}),
+    ("disabled_trigger", "alter table public.user_blocks disable trigger revoke_gps_on_block;", {"block_trigger"}),
+    ("old_recovery_rpc", """
+create or replace function private.my_active_live_locations()
+returns table(share_id uuid, recipient_id uuid, expires_at timestamptz, updated_at timestamptz)
+language sql stable security definer set search_path = '' as $old_recovery$
+ select s.id,s.recipient_id,s.expires_at,s.updated_at from public.live_location_shares s
+ where s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>now()
+ order by s.started_at desc limit 30
+$old_recovery$;
+""", {"reviewed_rpc_revision"}),
+    ("changed_public_read_wrapper", """
+create or replace function public.read_live_location(share uuid)
+returns table(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamptz, expires_at timestamptz)
+language sql set search_path = '' as $changed$
+ select * from private.read_live_location(share) where false
+$changed$;
+""", {"reviewed_rpc_revision"}),
+    ("changed_purge_body", """
+create or replace function private.purge_expired_live_locations()
+returns integer language plpgsql set search_path = '' as $changed$
+begin return 0; end
+$changed$;
+""", {"reviewed_rpc_revision"}),
+    ("missing_cron_interval", """
+update cron.job_run_details set start_time=start_time-interval '5 minutes'
+where start_time<=now()-interval '15 minutes';
+""", {"cron_recent_runs"}),
+    ("future_cron", """
+update cron.job_run_details set start_time=now()+interval '2 minutes'
+where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("wrong_cron_database", """
+update cron.job set database='different_database';
+update cron.job_run_details set database='different_database';
+""", {"cron_configuration"}),
+    ("cron_role_without_permissions", """
+update cron.job set username='authenticated';
+update cron.job_run_details set username='authenticated';
+""", {"cron_configuration"}),
+    ("cron_role_filtered_by_rls", """
+create role gps_fixture_purge nologin;
+grant usage on schema private to gps_fixture_purge;
+grant execute on function private.purge_expired_live_locations() to gps_fixture_purge;
+grant select,delete on public.live_location_shares to gps_fixture_purge;
+update cron.job set username='gps_fixture_purge';
+update cron.job_run_details set username='gps_fixture_purge';
+""", {"cron_configuration"}),
+    ("stale_cron_identity", """
+update cron.job_run_details set command='select 1;' where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
+    ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
+    ("failed_cron", "update cron.job_run_details set status='failed' where start_time=(select max(start_time) from cron.job_run_details);", {"cron_recent_runs"}),
+]
+for name, mutation, expected in cases:
+    result = subprocess.run(
+        ["psql", "-X", "-qAt", "-F", "|", "-v", "ON_ERROR_STOP=1"],
+        input=setup + mutation + "\n" + gate + "\nrollback;\n",
+        text=True, capture_output=True,
+    )
+    if result.returncode:
+        raise AssertionError(f"{name}: psql failed: {result.stderr}")
+    rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
+    if len(rows) != 11 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+        raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
+    failed = {row[0] for row in rows if row[1] == "f"}
+    if failed != expected:
+        raise AssertionError(f"{name}: expected {expected}, got {failed}: {result.stdout}")
+    print(f"PASS: {name}")
