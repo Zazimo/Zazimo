@@ -20,11 +20,11 @@ begin
  end if;
 end $$;
 create schema cron;
-create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text);
-create table cron.job_run_details(jobid bigint,status text,start_time timestamptz);
-insert into cron.job values(1,'zazimo-purge-live-location','*/5 * * * *',true,'select private.purge_expired_live_locations();');
+create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text,database text,username text);
+create table cron.job_run_details(jobid bigint,status text,start_time timestamptz,database text,username text,command text);
+insert into cron.job values(1,'zazimo-purge-live-location','*/5 * * * *',true,'select private.purge_expired_live_locations();',current_database(),current_user);
 insert into cron.job_run_details
- select 1,'succeeded',now()-make_interval(mins=>5*n) from generate_series(0,7) n;
+ select jobid,'succeeded',now()-make_interval(mins=>5*n),database,username,command from cron.job cross join generate_series(0,7) n;
 """
 cases = [
     ("baseline", "", set()),
@@ -69,6 +69,25 @@ where start_time<=now()-interval '15 minutes';
     ("future_cron", """
 update cron.job_run_details set start_time=now()+interval '2 minutes'
 where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("wrong_cron_database", """
+update cron.job set database='different_database';
+update cron.job_run_details set database='different_database';
+""", {"cron_configuration"}),
+    ("cron_role_without_permissions", """
+update cron.job set username='authenticated';
+update cron.job_run_details set username='authenticated';
+""", {"cron_configuration"}),
+    ("cron_role_filtered_by_rls", """
+create role gps_fixture_purge nologin;
+grant usage on schema private to gps_fixture_purge;
+grant execute on function private.purge_expired_live_locations() to gps_fixture_purge;
+grant select,delete on public.live_location_shares to gps_fixture_purge;
+update cron.job set username='gps_fixture_purge';
+update cron.job_run_details set username='gps_fixture_purge';
+""", {"cron_configuration"}),
+    ("stale_cron_identity", """
+update cron.job_run_details set command='select 1;' where start_time=(select max(start_time) from cron.job_run_details);
 """, {"cron_recent_runs"}),
     ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
     ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
