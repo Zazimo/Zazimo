@@ -943,6 +943,13 @@ function setDecisionBusy(id,busy){
  if(busy)pendingDecisions.add(id);else pendingDecisions.delete(id);
  for(const button of decisionGroups.get(id)?.buttons||[])button.disabled=busy;
 }
+const revoking=new Set(),revokeButtons=new Map();
+function paintRevoke(id){
+ const button=revokeButtons.get(id);
+ if(!button)return;
+ button.disabled=revoking.has(id);
+ button.textContent=button.disabled?"Wird aufgehoben …":"Aufheben";
+}
 const submissions=new Map(),appealButtons=new Map();
 let refreshAppeals=()=>{};
 function paintAppeal(id){
@@ -952,8 +959,12 @@ function paintAppeal(id){
  button.disabled=state==="sending"||state==="saved";
  button.textContent=state==="sending"?"Wird gesendet …":state==="saved"?"Einspruch gespeichert":state==="failed"?"Einspruch fehlgeschlagen oder bereits vorhanden":"Einspruch einlegen";
 }
-let pendingOnly=false;let generation=0;async function load(){if(!active())return;const request=++generation;const latest=()=>active()&&request===generation;try{const [admin,rows]=await Promise.all([api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}),api("/rest/v1/rpc/list_communication_sanctions",{method:"POST",body:"{}"})]);if(!latest())return;decisionGroups.clear();appealButtons.clear();list.replaceChildren();for(const r of rows){const p=document.createElement("p");const current=!r.revoked_at&&Date.parse(r.expires_at)>Date.now();p.textContent=(admin?r.user_id+" · ":"")+r.reason+" · "+new Date(r.expires_at).toLocaleString()+" · "+(current?"Aktiv":"Beendet");list.append(p);if(r.user_id===user&&current){const appeal=document.createElement("button");appealButtons.set(r.id,appeal);paintAppeal(r.id);
- appeal.onclick=async()=>{if(!active()||appeal.disabled||appealButtons.get(r.id)!==appeal)return;const reason=prompt("Begründung des Einspruchs (max. 2000 Zeichen)");if(!reason?.trim()||reason.length>2000)return;submissions.set(r.id,"sending");paintAppeal(r.id);try{await api("/rest/v1/rpc/submit_sanction_appeal",{method:"POST",body:JSON.stringify({sanction:r.id,reason_text:reason.trim()})});}catch{if(active()){submissions.set(r.id,"failed");paintAppeal(r.id);}return;}if(active()){submissions.set(r.id,"saved");paintAppeal(r.id);refreshAppeals();}};list.append(appeal);}if(admin&&current){const b=document.createElement("button");b.textContent="Aufheben";b.onclick=async()=>{if(!active())return;const reason=prompt("Begründung");if(!reason?.trim()||!confirm("Beschränkung aufheben?"))return;try{await api("/rest/v1/rpc/revoke_suspension",{method:"POST",body:JSON.stringify({sanction:r.id,reason_text:reason})});await load();}catch{if(active())alert("Aufheben fehlgeschlagen.");}};list.append(b);}}if(!rows.length)list.textContent="Keine Beschränkungen.";const heading=document.createElement("h3");heading.textContent="Einsprüche";
+let pendingOnly=false;let generation=0;async function load(){if(!active())return;const request=++generation;const latest=()=>active()&&request===generation;try{const [admin,rows]=await Promise.all([api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}),api("/rest/v1/rpc/list_communication_sanctions",{method:"POST",body:"{}"})]);if(!latest())return;decisionGroups.clear();appealButtons.clear();revokeButtons.clear();list.replaceChildren();for(const r of rows){const p=document.createElement("p");const current=!r.revoked_at&&Date.parse(r.expires_at)>Date.now();p.textContent=(admin?r.user_id+" · ":"")+r.reason+" · "+new Date(r.expires_at).toLocaleString()+" · "+(current?"Aktiv":"Beendet");list.append(p);if(r.user_id===user&&current){const appeal=document.createElement("button");appealButtons.set(r.id,appeal);paintAppeal(r.id);
+ appeal.onclick=async()=>{if(!active()||appeal.disabled||appealButtons.get(r.id)!==appeal)return;const reason=prompt("Begründung des Einspruchs (max. 2000 Zeichen)");if(!reason?.trim()||reason.length>2000)return;submissions.set(r.id,"sending");paintAppeal(r.id);try{await api("/rest/v1/rpc/submit_sanction_appeal",{method:"POST",body:JSON.stringify({sanction:r.id,reason_text:reason.trim()})});}catch{if(active()){submissions.set(r.id,"failed");paintAppeal(r.id);}return;}if(active()){submissions.set(r.id,"saved");paintAppeal(r.id);refreshAppeals();}};list.append(appeal);}if(admin&&current){const b=document.createElement("button");revokeButtons.set(r.id,b);paintRevoke(r.id);
+ b.onclick=async()=>{if(!active()||revoking.has(r.id)||revokeButtons.get(r.id)!==b)return;const reason=prompt("Begründung");if(!reason?.trim()||!confirm("Beschränkung aufheben?"))return;
+ revoking.add(r.id);paintRevoke(r.id);
+ try{await api("/rest/v1/rpc/revoke_suspension",{method:"POST",body:JSON.stringify({sanction:r.id,reason_text:reason.trim()})});await load();}catch{if(active())alert("Aufheben fehlgeschlagen.");}
+ finally{revoking.delete(r.id);if(active())paintRevoke(r.id);}};list.append(b);}}if(!rows.length)list.textContent="Keine Beschränkungen.";const heading=document.createElement("h3");heading.textContent="Einsprüche";
 const entries=document.createElement("div"),more=document.createElement("button"),notice=document.createElement("p");
 notice.setAttribute("role","status");more.type="button";
 list.append(heading);
