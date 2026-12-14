@@ -33,6 +33,7 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <p>Táto beta je zatiaľ určená pre existujúce účty.</p>
 </section>
 <section id="app" hidden>
+<div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><div id="notifications" aria-live="polite"></div></div>
 <div class="card">
 <h2>Aktivity</h2>
 <div id="events"></div>
@@ -69,13 +70,14 @@ function showSession(session){
   el("receivedLocations").replaceChildren();
   ++loadVersion;
   el("events").replaceChildren();
+  el("notifications").replaceChildren();
  }
 }
 async function refresh(){
  const {data,error}=await db.auth.getSession();
  showSession(data?.session);
  if(error){say(error.message);return;}
- if(data?.session){el("myLocationId").textContent=data.session.user.id;await load();await restoreLocationShare();}
+ if(data?.session){el("myLocationId").textContent=data.session.user.id;await load();await loadNotifications();await restoreLocationShare();}
 }
 let loadVersion=0;
 async function load(){
@@ -153,6 +155,35 @@ async function load(){
   list.append(card);
  });
 }
+let notificationVersion=0;
+async function loadNotifications(){
+ const version=++notificationVersion;
+ const target=el("notifications");
+ if(el("app").hidden)return;
+ target.textContent="Načítavam upozornenia…";
+ try{
+  const {data:auth,error:authError}=await db.auth.getUser();
+  if(authError||!auth?.user)throw new Error("Prihlás sa znova.");
+  const {data,error}=await db.from("event_change_notifications")
+   .select("id,title,kind,time_changed,location_changed,created_at,read_at")
+   .eq("user_id",auth.user.id).order("created_at",{ascending:false}).limit(30);
+  if(error)throw error;
+  if(version!==notificationVersion||el("app").hidden)return;
+  const {data:check}=await db.auth.getUser();
+  if(check?.user?.id!==auth.user.id)return;
+  target.replaceChildren();
+  if(!data?.length){target.textContent="Nemáš nové upozornenia na zmeny aktivít.";return;}
+  for(const notice of data){
+   const item=document.createElement("p");
+   const changes=[notice.time_changed?"čas":null,notice.location_changed?"miesto":null].filter(Boolean).join(" a ");
+   item.textContent=(notice.read_at?"":"● ")+(notice.title||"Aktivita")+" – "+(changes?"Zmenené: "+changes:"Zmena aktivity")+" · "+new Date(notice.created_at).toLocaleString("sk-SK");
+   target.append(item);
+  }
+ }catch(error){
+  if(version===notificationVersion&&!el("app").hidden)target.textContent="Upozornenia sa nepodarilo načítať. Skús obnoviť zoznam.";
+ }
+}
+el("reloadNotifications").onclick=loadNotifications;
 let signingIn=false;
 el("signin").onclick=async()=>{
  if(signingIn)return;
