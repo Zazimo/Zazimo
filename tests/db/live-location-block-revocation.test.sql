@@ -187,6 +187,11 @@ begin
  assert not exists(select 1 from private.my_active_live_locations() where share_id=expired), 'Expired share hidden at exact boundary';
  fresh:=private.start_live_location(c,15);
  assert exists(select 1 from private.my_active_live_locations() where share_id=fresh), 'Active share recoverable';
+ -- More than one client page must remain discoverable for revocation.
+ insert into public.live_location_shares(sender_id,recipient_id,expires_at)
+ select b,c,now()+interval '15 minutes' from generate_series(1,35);
+ assert (select count(*)=36 from private.my_active_live_locations() where recipient_id=c), 'Recovery must not truncate at 30';
+ assert (select count(*)=36 from public.my_active_live_locations() where recipient_id=c), 'Public recovery wrapper must not truncate';
  perform set_config('request.jwt.claim.sub','',true);
  assert not exists(select 1 from private.my_active_live_locations()), 'Anonymous recovery empty';
  begin

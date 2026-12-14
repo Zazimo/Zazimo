@@ -32,7 +32,8 @@ language sql stable security definer set search_path = '' as $function$
  and not exists(select 1 from public.user_blocks b where
  (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or
  (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
- order by s.started_at desc limit 30
+ -- Do not hide older active grants; callers page by share_id.
+ order by s.id
 $function$;
 
 create or replace function private.revoke_gps_on_block()

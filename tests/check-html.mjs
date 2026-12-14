@@ -156,6 +156,26 @@ assert.ok(html.includes('label.textContent=labelText+" · "+liveStopText(2)'));
 assert.ok(html.includes('document.getElementById("liveLocationRecover").textContent=liveRecoveryText(0)'));
 console.log('GPS recovery localization checks passed');
 
+const recoveryPagerCode=html.match(/async function fetchAllLiveRecovery\(api,current\)\{[\s\S]*?(?=\nlet liveRecoveryRequest=0;)/)?.[0];
+assert.ok(recoveryPagerCode,'GPS recovery pager missing');
+const recoveryPager=new Function(recoveryPagerCode+';return fetchAllLiveRecovery;')();
+const recoveryFixture=Array.from({length:65},(_,i)=>({share_id:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0')}));
+let recoveryCalls=0;
+const recoveryApi=async path=>{
+ recoveryCalls++;
+ const cursor=path.match(/share_id=gt\.([^&]+)/)?.[1]||'';
+ return recoveryFixture.filter(x=>x.share_id>cursor).slice(0,30);
+};
+assert.deepEqual(await recoveryPager(recoveryApi,()=>true),recoveryFixture);
+assert.equal(recoveryCalls,3);
+assert.deepEqual(await recoveryPager(async()=>[],()=>true),[]);
+assert.equal(await recoveryPager(async()=>{recoveryCalls=0;return recoveryFixture.slice(0,30);},()=>recoveryCalls!==0),null);
+await assert.rejects(recoveryPager(async()=>({}),()=>true),/Invalid recovery response/);
+await assert.rejects(recoveryPager(async()=>[recoveryFixture[1],recoveryFixture[0]],()=>true),/Invalid recovery cursor/);
+await assert.rejects(recoveryPager(async()=>recoveryFixture.slice(0,30),()=>true),/Invalid recovery cursor/);
+console.log('GPS recovery paging checks passed');
+
+
 assert.ok(html.includes('messageLoadGeneration++;const nextRecipient'),'Preserve main conversation invalidation');
 assert.ok(html.includes('document.title=titles[currentLanguage]||titles.en;'),'Preserve localized document title');
 assert.ok(html.includes('Object.hasOwn(translations,key)'),'Preserve safe translation lookup');
