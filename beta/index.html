@@ -124,17 +124,20 @@ async function load(){
    if(button.disabled || el("app").hidden)return;
    button.disabled=true;
    try{
+    const {data:authData,error:authError}=await db.auth.getUser();
+    if(authError || authData?.user?.id!==user.id || el("app").hidden)throw new Error("Prihlásenie sa zmenilo. Obnov zoznam.");
     const participants=db.from("event_participants");
     const result=joined
-     ?await participants.delete().eq("event_id",event.id).eq("user_id",user.id)
-     :await participants.insert({event_id:event.id,user_id:user.id});
+     ?await participants.delete().eq("event_id",event.id).eq("user_id",user.id).select("event_id")
+     :await participants.insert({event_id:event.id,user_id:user.id}).select("event_id");
     if(el("app").hidden)return;
-    if(result.error){say(result.error.message);return;}
+    if(result.error)throw result.error;
+    if(!result.data?.length)throw new Error("Zmena účasti sa nepotvrdila. Obnov zoznam.");
     joined=!joined;
     renderParticipation();
     say(joined?"Účasť zaznamenaná.":"Účasť zrušená.");
-   }catch{
-    if(!el("app").hidden)say("Zmenu účasti sa nepodarilo uložiť. Obnov zoznam a skús to znova.");
+   }catch(error){
+    if(!el("app").hidden)say(error.message||"Zmenu účasti sa nepodarilo uložiť. Obnov zoznam a skús to znova.");
    }finally{
     button.disabled=Boolean(joinResult.error);
    }
