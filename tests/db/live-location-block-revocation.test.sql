@@ -206,7 +206,7 @@ declare
  a constant uuid := '00000000-0000-4000-8000-000000000001';
  b constant uuid := '00000000-0000-4000-8000-000000000002';
  c constant uuid := '00000000-0000-4000-8000-000000000003';
- x uuid;
+ x uuid; bad record;
 begin
  assert not has_table_privilege(current_user,'public.live_location_shares','SELECT');
  assert not has_table_privilege(current_user,'public.live_location_shares','INSERT');
@@ -221,6 +221,20 @@ begin
  perform set_config('request.jwt.claim.sub',a::text,true);
  x:=public.start_live_location(b,15);
  assert public.update_live_location(x,48.1,17.1,10);
+ -- Invalid samples must raise and must never overwrite the last valid coordinates.
+ for bad in select * from (values
+ (null::double precision,17.1::double precision,10::double precision),
+ (48.1,null,10), (91,17.1,10), (-91,17.1,10), (48.1,181,10),
+ (48.1,-181,10), (48.1,17.1,-1), (48.1,17.1,100001),
+ ('NaN'::double precision,17.1,10), (48.1,'Infinity'::double precision,10),
+ (48.1,17.1,'NaN'::double precision)) as v(lat,lon,accuracy)
+ loop
+  begin
+   perform public.update_live_location(x,bad.lat,bad.lon,bad.accuracy);
+   raise exception 'Invalid GPS accepted' using errcode='XX000';
+  exception when raise_exception then assert sqlerrm='Invalid location'; end;
+ end loop;
+ assert exists(select 1 from public.read_live_location(x) where latitude=48.1 and longitude=17.1 and accuracy_m=10), 'Invalid updates must preserve last valid sample';
  assert exists(select 1 from public.read_live_location(x) where latitude=48.1 and longitude=17.1);
  assert exists(select 1 from public.my_active_live_locations() where share_id=x);
  perform set_config('request.jwt.claim.sub',b::text,true);
@@ -240,9 +254,27 @@ begin
  perform set_config('request.jwt.claim.sub',b::text,true);
  assert not exists(select 1 from public.read_live_location(x));
  perform set_config('test.stopped_share',x::text,true);
-end $$;
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ x:=public.start_live_location(b,15);
+ assert public.update_live_location(x,48.1,17.1,10);
+ perform set_config('test.expired_share',x::text,true);
+end $;
 reset role;
-do $$
+-- Force the exact expiry boundary in the disposable fixture, not production.
+update public.live_location_shares set expires_at=now() where id=current_setting('test.expired_share')::uuid;
+set local role authenticated;
+do $
+declare x uuid := current_setting('test.expired_share')::uuid;
+begin
+ assert not exists(select 1 from public.read_live_location(x)), 'Sender cannot read at expiry';
+ assert not public.update_live_location(x,0,0,10), 'Sender cannot update at expiry';
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x), 'Sender cannot recover at expiry';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+ assert not exists(select 1 from public.read_live_location(x)), 'Recipient cannot read at expiry even before cron';
+ assert not public.stop_live_location(x), 'Recipient cannot stop expired sender grant';
+end $;
+reset role;
+do $
 declare x uuid := current_setting('test.stopped_share')::uuid; removed integer; expected integer;
 begin
  assert exists(select 1 from public.live_location_shares where id=x and stopped_at is not null and latitude is null and longitude is null and accuracy_m is null);
