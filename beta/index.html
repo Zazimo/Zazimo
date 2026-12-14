@@ -63,6 +63,7 @@ function showSession(session){
  if(!signedIn){
   clearEditor();
   activeLocationId=null;
+  ++locationEpoch;
   el("receivedLocations").replaceChildren();
   ++loadVersion;
   el("events").replaceChildren();
@@ -227,6 +228,7 @@ el("create").onclick=async()=>{
 
 let activeLocationId=null;
 let locationBusy=false;
+let locationEpoch=0;
 async function restoreLocationShare(){
  try{
   const user=await locationUser();
@@ -249,6 +251,7 @@ async function locationUser(){
 async function locationAction(action){
  if(locationBusy)return;
  locationBusy=true;
+ const epoch=locationEpoch;
  for(const id of ["startLocation","refreshLocation","stopLocation"])el(id).disabled=true;
  try{
   const user=await locationUser();
@@ -275,14 +278,14 @@ async function locationAction(action){
     if(!result.error&&!result.data){activeLocationId=null;throw new Error("Zdieľanie už nie je aktívne.");}
    }
    if(result.error)throw result.error;
-   if(el("app").hidden || (await locationUser()).id!==user.id)return;
+   if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
    say(action==="start"?"Poloha sa zdieľa 15 minút.":"Poloha aktualizovaná.");
   }else if(action==="stop"){
    if(!activeLocationId)throw new Error("Nie je aktívne zdieľanie.");
    const {data:stopped,error}=await db.from("live_location_shares").update({stopped_at:new Date().toISOString()}).eq("id",activeLocationId).eq("sender_id",user.id).select("id").maybeSingle();
    if(error)throw error;
    if(!stopped){activeLocationId=null;throw new Error("Zdieľanie už vypršalo alebo bolo zastavené.");}
-   if(el("app").hidden || (await locationUser()).id!==user.id)return;
+   if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
    activeLocationId=null;
    say("Zdieľanie zastavené.");
   }
