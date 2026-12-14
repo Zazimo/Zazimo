@@ -173,6 +173,17 @@ assert.equal(await recoveryPager(async()=>{recoveryCalls=0;return recoveryFixtur
 await assert.rejects(recoveryPager(async()=>({}),()=>true),/Invalid recovery response/);
 await assert.rejects(recoveryPager(async()=>[recoveryFixture[1],recoveryFixture[0]],()=>true),/Invalid recovery cursor/);
 await assert.rejects(recoveryPager(async()=>recoveryFixture.slice(0,30),()=>true),/Invalid recovery cursor/);
+// A token refresh is not an identity change; a logout/account switch still invalidates recovery.
+assert.ok(html.includes('if(identityChanged){stopLiveViewer();resetLiveSession();}'));
+assert.ok(html.includes('if(identityChanged||!user)document.getElementById("messagesPanel").classList.add("hidden");'));
+assert.ok(html.includes('fetchAllLiveRecovery(api,()=>session?.user?.id===user&&request===liveRecoveryRequest)'));
+let recoverySession={user:{id:'owner'},access_token:'old'},recoveryGeneration=1;
+const generationAtStart=recoveryGeneration;
+assert.deepEqual(await recoveryPager(async path=>{
+ recoverySession={user:{id:'owner'},access_token:'refreshed'};
+ return recoveryApi(path);
+},()=>recoverySession?.user?.id==='owner'&&recoveryGeneration===generationAtStart),recoveryFixture);
+assert.equal(await recoveryPager(async()=>{recoveryGeneration++;return recoveryFixture.slice(0,30);},()=>recoverySession?.user?.id==='owner'&&recoveryGeneration===generationAtStart),null);
 console.log('GPS recovery paging checks passed');
 
 
