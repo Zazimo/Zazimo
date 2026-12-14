@@ -21,9 +21,11 @@ test('report filters ignore late results and retry the same query', async () => 
     append(...items) { this.children.push(...items) }
     replaceChildren() { this.children = [] }
     setAttribute() {}
-    addEventListener() {}
+    after() {}
+    remove() {}
+    addEventListener(event, callback) { this[event+'Handler'] = callback }
     showModal() { this.open = true }
-    close() { this.open = false }
+    close() { this.open = false; this.closeHandler?.() }
   }
   const admin = {}
   const document = {
@@ -33,6 +35,7 @@ test('report filters ignore late results and retry the same query', async () => 
   }
   async function api(url, options) {
     if (url.endsWith('is_platform_admin')) return true
+    if (url.endsWith('admin_report_content')) return [{body:'test', author_id:'member'}]
     assert.ok(url.startsWith('/rest/v1/event_chat_reports?'))
     return new Promise((resolve, reject) => requests.push({url, options, resolve, reject}))
   }
@@ -85,4 +88,24 @@ test('report filters ignore late results and retry the same query', async () => 
   await respond(6)
   await saving
   assert.match(list.children[0].children[0].textContent, /sample-6/)
+  const card = list.children[0]
+  const save = card.children.find(el => el.textContent === 'Geprüft').onclick()
+  await select('pending')
+  await respond(8)
+  await list.children[0].children.find(el => el.textContent === 'Gemeldete Nachricht anzeigen').onclick()
+  elements.find(el => el.textContent === 'Kommunikation beschränken').onclick()
+  const dialog = elements.filter(el => el.tag === 'dialog').at(-1)
+  const draft = dialog.children.find(el => el.tag === 'textarea')
+  draft.value = 'Entwurf'
+  requests[7].resolve([{id:6}])
+  await settle()
+  assert.equal(dialog.open, true)
+  assert.equal(draft.value, 'Entwurf')
+  assert.equal(requests.length, 9)
+  dialog.close()
+  await settle()
+  assert.equal(requests.length, 10)
+  await respond(9)
+  await save
+  assert.match(list.children[0].children[0].textContent, /sample-9/)
 })
