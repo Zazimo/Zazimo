@@ -150,18 +150,30 @@ async function load(){
   list.append(card);
  });
 }
+let signingIn=false;
 el("signin").onclick=async()=>{
- const {data,error}=await db.auth.signInWithPassword({
-  email:el("email").value.trim(),
-  password:el("password").value
- });
- if(error){say(error.message);return;}
- showSession(data?.session);
- if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
- say("Prihlásenie úspešné.");
- el("myLocationId").textContent=data.session.user.id;
- await load();
- await restoreLocationShare();
+ if(signingIn)return;
+ const email=el("email").value.trim();
+ const password=el("password").value;
+ if(!email||!password){say("Vyplň e-mail a heslo.");return;}
+ signingIn=true;
+ el("signin").disabled=true;
+ try{
+  const {data,error}=await db.auth.signInWithPassword({email,password});
+  if(error)throw error;
+  if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
+  showSession(data.session);
+  el("password").value="";
+  el("myLocationId").textContent=data.session.user.id;
+  say("Prihlásenie úspešné.");
+  await load();
+  await restoreLocationShare();
+ }catch(error){
+  say("Prihlásenie sa nepodarilo. Skontroluj údaje a pripojenie.");
+ }finally{
+  signingIn=false;
+  el("signin").disabled=false;
+ }
 };
 el("logout").onclick=async()=>{
  el("logout").disabled=true;
