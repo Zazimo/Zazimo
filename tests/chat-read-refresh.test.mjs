@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const source=html.slice(html.indexOf('async function api(path'),html.indexOf('let profileRefreshFlight'))+'\n'+html.slice(html.indexOf('let chatReadObserver='),html.indexOf('let messageLoadGeneration='));
-for(const scenario of ['switch','unchanged','hidden']){
+for(const scenario of ['switch','unchanged','hidden','blocked']){
  test('read receipt waiting for refresh: '+scenario,async()=>{
   let release,notify;
   const sent=[],card={dataset:{chatId:'42'}};
@@ -17,10 +17,12 @@ for(const scenario of ['switch','unchanged','hidden']){
    fetch:async(path,options)=>{sent.push(options.headers.token);return {ok:true,json:async()=>null}}
   };
   runInNewContext(source,context);
-  context.watchChatReads({children:[card],contains:()=>true},[{id:42,recipient_id:'A'}],'A','friend','first');
+  const blockedIds=[];
+  context.watchChatReads({children:[card],contains:()=>true},[{id:42,recipient_id:'A'}],'A','friend','first',()=>!blockedIds.includes('friend'));
   const pending=notify([{target:card,isIntersecting:true,intersectionRect:{width:100,height:40},boundingClientRect:{height:40}}]);
   if(scenario==='switch'){context.stopChatReads();context.session={user:{id:'B'},access_token:'second'}}
   if(scenario==='hidden')context.document.hidden=true;
+  if(scenario==='blocked')blockedIds.push('friend');
   release();
   await pending;
   assert.deepEqual(sent,scenario==='unchanged'?['first']:[]);
