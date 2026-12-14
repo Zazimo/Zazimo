@@ -1144,11 +1144,38 @@ try{
   error.textContent="Speichern fehlgeschlagen: "+r.message_id;
   d.append(error);
  }
-}finally{lockReview(r.id,false);}};card.append(b);}list.append(card);}if(!rows.length)list.textContent="Keine Meldungen.";}catch{if(latest()){pageInfo.textContent="";prev.disabled=page===0;list.textContent="Administration nicht verfügbar.";retry.hidden=false;;}}}load();};document.getElementById("memberWarnings").addEventListener("toggle",async()=>{
+}finally{lockReview(r.id,false);}};card.append(b);}list.append(card);}if(!rows.length)list.textContent="Keine Meldungen.";}catch{if(latest()){pageInfo.textContent="";prev.disabled=page===0;list.textContent="Administration nicht verfügbar.";retry.hidden=false;;}}}load();};document.getElementById("memberWarnings").addEventListener("toggle",loadMemberWarnings);
+async function loadMemberWarnings(){
  const request=++memberWarningsRequest;
- const panel=document.getElementById("memberWarnings"),root=document.getElementById("memberWarningsList"),user=session?.user?.id;root.replaceChildren();if(!panel.open||!user)return;
+ const panel=document.getElementById("memberWarnings"),root=document.getElementById("memberWarningsList"),user=session?.user?.id;
+ root.replaceChildren();
+ if(!panel.open||!user)return;
  const active=()=>request===memberWarningsRequest&&session?.user?.id===user&&panel.open;
- try{const rows=await api("/rest/v1/member_warnings?user_id=eq."+encodeURIComponent(user)+"&select=reason,created_at&order=created_at.desc&limit=100");if(!active())return;for(const w of rows){const p=document.createElement("p");p.textContent=new Date(w.created_at).toLocaleString()+" · "+w.reason;root.append(p);}if(!rows.length)root.textContent="Keine offiziellen Hinweise.";}catch{if(active())root.textContent="Hinweise nicht verfügbar.";}});document.getElementById("sanctionsOpen").onclick=async()=>{const user=session?.user?.id;if(!user)return;const d=document.createElement("dialog");d.setAttribute("data-sanctions-dialog","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Kommunikationsbeschränkungen";const list=document.createElement("div");const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();d.append(h,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();const active=()=>d.open&&session?.user?.id===user;const pendingDecisions=new Set(),decisionGroups=new Map();
+ const status=document.createElement("p");
+ status.setAttribute("role","status");
+ status.textContent="Hinweise werden geladen …";
+ root.append(status);
+ try{
+  const rows=await api("/rest/v1/member_warnings?user_id=eq."+encodeURIComponent(user)+"&select=reason,created_at&order=created_at.desc&limit=100",{},active);
+  if(!active())return;
+  if(!rows.length){status.textContent="Keine offiziellen Hinweise.";return;}
+  status.remove();
+  for(const w of rows){
+   const p=document.createElement("p");
+   p.textContent=new Date(w.created_at).toLocaleString()+" · "+w.reason;
+   root.append(p);
+  }
+ }catch{
+  if(!active())return;
+  status.textContent="Hinweise nicht verfügbar.";
+  const retry=document.createElement("button");
+  retry.type="button";
+  retry.textContent="Erneut versuchen";
+  retry.onclick=()=>{if(active())return loadMemberWarnings();};
+  root.append(retry);
+ }
+}
+document.getElementById("sanctionsOpen").onclick=async()=>{const user=session?.user?.id;if(!user)return;const d=document.createElement("dialog");d.setAttribute("data-sanctions-dialog","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Kommunikationsbeschränkungen";const list=document.createElement("div");const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();d.append(h,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();const active=()=>d.open&&session?.user?.id===user;const pendingDecisions=new Set(),decisionGroups=new Map();
 function setDecisionBusy(id,busy){
  if(busy)pendingDecisions.add(id);else pendingDecisions.delete(id);
  for(const button of decisionGroups.get(id)?.buttons||[])button.disabled=busy;
