@@ -1201,6 +1201,12 @@ function paintRevoke(id){
 const submissions=new Map(),appealButtons=new Map(),appealDrafts=new Map();
 d.addEventListener("close",()=>appealDrafts.clear(),{once:true});
 let refreshAppeals=()=>{};
+function markExistingAppeal(id){
+ if(!appealButtons.has(id))return;
+ submissions.set(id,"saved");
+ appealDrafts.delete(id);
+ paintAppeal(id);
+}
 function paintAppeal(id){
  const button=appealButtons.get(id);
  if(!button)return;
@@ -1223,7 +1229,7 @@ let pendingOnly=false;let generation=0;async function load(){if(!active())return
   try{
    await api("/rest/v1/rpc/submit_sanction_appeal",{method:"POST",body:JSON.stringify({sanction:r.id,reason_text:reason.trim()})},active);
   }catch{
-   if(active()){submissions.set(r.id,"failed");paintAppeal(r.id);}
+   if(active()&&submissions.get(r.id)!=="saved"){submissions.set(r.id,"failed");paintAppeal(r.id);refreshAppeals();}
    return;
   }
   appealDrafts.delete(r.id);
@@ -1259,6 +1265,7 @@ async function loadAppeals(){
  const appeals=await api("/rest/v1/sanction_appeals?"+query);
  if(!current())return;
  for(const x of appeals.slice(0,50)){
+ markExistingAppeal(x.sanction_id);
  if(seen.has(x.id))continue;
  seen.add(x.id);
  const card=document.createElement("article");card.className="card";const p=document.createElement("p");p.textContent=x.reason+" · "+x.status+(x.decision_reason?" · "+x.decision_reason:"");card.append(p);if(admin&&x.status==="pending"){const group={buttons:[],error:document.createElement("p")};
