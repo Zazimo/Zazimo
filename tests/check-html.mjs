@@ -369,3 +369,42 @@ assert.ok(html.includes('resetLiveSession();resetOtherLocationDrafts();'));
 assert.ok(html.includes('discussionGroup=g;++groupLocationGeneration;'));
 assert.ok(html.includes('function closeDiscussion(){++groupLocationGeneration;'));
 console.log("Group, event and manual location draft isolation checks passed");
+
+const nearbyEnableCode=html.match(/document\.getElementById\("nearbyEnable"\)\.onclick=\(\)=>\{[^\n]+/)?.[0];
+const nearbyDisableCode=html.match(/document\.getElementById\("nearbyDisable"\)\.onclick=async\(\)=>\{[^\n]+/)?.[0];
+assert.ok(nearbyEnableCode&&nearbyDisableCode);
+const makeNearbyGps=new Function(`
+let session={user:{id:"a"}},nearbyLocationRequest=0,nearbyLocationDisabling=false,nearbySearchGeneration=0,nearbySearchTimer=null;
+const status={textContent:""},enable={disabled:false},disable={disabled:false},results={replaceChildren(){}};
+const document={getElementById:id=>({nearbyEnable:enable,nearbyDisable:disable,nearbyStatus:status,nearbyResults:results})[id]};
+const callbacks=[],writes=[];const navigator={geolocation:{getCurrentPosition(ok,fail){callbacks.push({ok,fail});}}};
+const clearTimeout=()=>{},searchNearby=async()=>{};
+const queueNearbyLocationWrite=(body)=>new Promise(resolve=>writes.push({body,resolve}));
+`+nearbyEnableCode+";"+nearbyDisableCode+`;return {enable:()=>enable.onclick(),disable:()=>disable.onclick(),ok:i=>callbacks[i].ok({coords:{latitude:1,longitude:2}}),fail:i=>callbacks[i].fail(),reset(){nearbyLocationRequest++;nearbyLocationDisabling=false;enable.disabled=false;disable.disabled=false;status.textContent="";},writes,state:()=>({enable:enable.disabled,disable:disable.disabled,disabling:nearbyLocationDisabling,status:status.textContent})};`);
+{
+ const h=makeNearbyGps();h.enable();const revoke=h.disable();await h.ok(0);h.fail(0);
+ assert.equal(h.state().enable,true,'Stale GPS callback must not unlock enable during revocation');
+ assert.equal(h.writes.length,1);assert.deepEqual(h.writes[0].body,{a:null,b:null});h.writes[0].resolve();await revoke;
+ assert.equal(h.state().enable,false);assert.equal(h.state().disabling,false);
+}
+{
+ const h=makeNearbyGps();h.enable();const write=h.ok(0);h.reset();h.enable();h.writes[0].resolve();await write;
+ assert.equal(h.state().enable,true,'Old completed write must not unlock new GPS request');
+ h.fail(1);assert.equal(h.state().enable,false);
+}
+{
+ const h=makeNearbyGps();const first=h.disable();h.reset();const second=h.disable();h.writes[0].resolve();await first;
+ assert.equal(h.state().disabling,true);assert.equal(h.state().enable,true);assert.equal(h.state().disable,true);
+ h.writes[1].resolve();await second;assert.equal(h.state().disabling,false);
+}
+const resetMapCode=html.match(/function resetOtherLocationDrafts\(\)\{[\s\S]*?(?=function initLocationMap)/)?.[0];
+assert.ok(resetMapCode);
+const mapReset=new Function(`
+let groupLocationGeneration=0,eventLocationGeneration=0,manualContext={},locationMarker={},removed=0,resets=0,lookupResets=0;
+let locationMap={remove(){removed++;}};const manualDialog={open:true,close(){this.open=false;}};
+const locationLookupCache=new Map([["private address",[]]]),fields={};const document={getElementById(id){return fields[id]??=(id==="manualLocationForm"?{reset(){resets++;}}:{value:"private",textContent:"private",disabled:true});}};
+const resetLocationLookup=()=>{lookupResets++;};
+`+resetMapCode+`;resetOtherLocationDrafts();return {removed,resets,lookupResets,cache:locationLookupCache.size,map:locationMap,marker:locationMarker,context:manualContext,open:manualDialog.open};`);
+assert.deepEqual(mapReset(),{removed:1,resets:1,lookupResets:1,cache:0,map:null,marker:null,context:null,open:false});
+assert.ok(html.includes('if(seq!==locationLookupSequence||manualContext!==context||!manualDialog.open)return;if(locationLookupCache.size>=50)'));
+console.log("Nearby revocation and manual map account privacy checks passed");
