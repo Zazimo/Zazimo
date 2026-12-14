@@ -254,12 +254,19 @@ async function locationAction(action){
   if(action==="start"||action==="refresh"){
    if(action==="start"&&activeLocationId)throw new Error("Najprv zastav existujúce zdieľanie.");
    if(action==="refresh"&&!activeLocationId)throw new Error("Najprv spusti zdieľanie.");
+   let recipient=null;
+   if(action==="start"){
+    recipient=el("locationRecipient").value.trim();
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(recipient)||recipient.toLowerCase()===user.id.toLowerCase())throw new Error("Zadaj platné ID iného používateľa.");
+    const {data:existing,error:existingError}=await db.from("live_location_shares").select("id").eq("sender_id",user.id).is("stopped_at",null).gt("expires_at",new Date().toISOString()).limit(1).maybeSingle();
+    if(existingError)throw existingError;
+    if(existing){activeLocationId=existing.id;throw new Error("Už máš aktívne zdieľanie. Najprv ho zastav.");}
+   }
    const position=await currentPosition();
+   if((await locationUser()).id!==user.id)throw new Error("Účet sa zmenil. Skús to znova.");
    const values={latitude:position.coords.latitude,longitude:position.coords.longitude,accuracy_m:position.coords.accuracy,updated_at:new Date().toISOString()};
    let result;
    if(action==="start"){
-    const recipient=el("locationRecipient").value.trim();
-    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(recipient)||recipient===user.id)throw new Error("Zadaj platné ID iného používateľa.");
     result=await db.from("live_location_shares").insert({...values,sender_id:user.id,recipient_id:recipient,expires_at:new Date(Date.now()+15*60000).toISOString()}).select("id").single();
     if(!result.error)activeLocationId=result.data.id;
    }else{
