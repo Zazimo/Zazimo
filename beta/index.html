@@ -232,6 +232,7 @@ async function restoreLocationShare(){
   const user=await locationUser();
   const {data,error}=await db.from("live_location_shares").select("id,recipient_id,expires_at").eq("sender_id",user.id).is("stopped_at",null).gt("expires_at",new Date().toISOString()).order("started_at",{ascending:false}).limit(1).maybeSingle();
   if(error)throw error;
+  if(el("app").hidden || (await locationUser()).id!==user.id)return;
   activeLocationId=data?.id||null;
   if(data){el("locationRecipient").value=data.recipient_id;say("Aktívne zdieľanie obnovené. Platí do "+new Date(data.expires_at).toLocaleTimeString("sk-SK")+".");}
  }catch(error){say("Stav zdieľania sa nepodarilo načítať: "+(error.message||"chyba"));}
@@ -274,11 +275,13 @@ async function locationAction(action){
     if(!result.error&&!result.data){activeLocationId=null;throw new Error("Zdieľanie už nie je aktívne.");}
    }
    if(result.error)throw result.error;
+   if(el("app").hidden || (await locationUser()).id!==user.id)return;
    say(action==="start"?"Poloha sa zdieľa 15 minút.":"Poloha aktualizovaná.");
   }else if(action==="stop"){
    if(!activeLocationId)throw new Error("Nie je aktívne zdieľanie.");
    const {error}=await db.from("live_location_shares").update({stopped_at:new Date().toISOString()}).eq("id",activeLocationId).eq("sender_id",user.id);
    if(error)throw error;
+   if(el("app").hidden || (await locationUser()).id!==user.id)return;
    activeLocationId=null;
    say("Zdieľanie zastavené.");
   }
@@ -293,6 +296,7 @@ el("viewLocations").onclick=async()=>{
   const user=await locationUser();
   const {data,error}=await db.from("live_location_shares").select("sender_id,latitude,longitude,accuracy_m,expires_at").eq("recipient_id",user.id).gt("expires_at",new Date().toISOString()).is("stopped_at",null);
   if(error)throw error;
+  if(el("app").hidden || (await locationUser()).id!==user.id)return;
   const target=el("receivedLocations");target.replaceChildren();
   if(!data?.length){target.textContent="Žiadne aktívne zdieľané polohy.";return;}
   for(const item of data){
