@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'db/live-location-block-revocation-draft.sql'
+      - 'db/live-location-release-check.sql'
+      - 'tests/db/live-location-release-check.test.py'
       - 'tests/db/live-location-block-revocation.test.sql'
       - 'tests/db/live-location-concurrency.test.py'
       - '.github/workflows/gps-db-regression.yml'
@@ -37,4 +39,5 @@ jobs:
           PGDATABASE: zazimo_gps_test
         run: |
           psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
+          python3 tests/db/live-location-release-check.test.py
           python3 tests/db/live-location-concurrency.test.py
