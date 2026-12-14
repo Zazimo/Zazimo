@@ -251,7 +251,7 @@ const resetCode=html.match(/function resetLiveSession\(\)\{[\s\S]*?(?=async func
 const watchStopCode=html.match(/function stopLiveWatch\(\)\{[\s\S]*?(?=let liveStopPending=null;)/)?.[0];
 assert.ok(startCode&&resetCode&&watchStopCode,'GPS startup/session helpers missing');
 const makeStart=new Function('api','initialDuration',revokeCode+';'+resetCode+';'+watchStopCode+';'+`
-let session={user:{id:"owner"}},liveShare=null,liveWatch=null,liveExpiryTimer=null,liveStartPending=null,liveStopPending=null,liveDurationRequest=0,liveRecoveryRequest=0,logoutInProgress=false;
+let session={user:{id:"owner"}},liveShare=null,liveWatch=null,liveExpiryTimer=null,liveStartPending=null,liveStopPending=null,liveDurationRequest=0,liveRecoveryRequest=0,logoutInProgress=false,recoveredLiveStops=new Map();
 let watched=0,cleared=0,watchCallback,timeoutCallback,loadCalls=0;
 const liveStatus={textContent:""},liveStart={disabled:false},liveStop={disabled:true};
 const select={value:String(initialDuration),options:[{value:"15"},{value:"60"}]},recovery={replaceChildren(){}},recipient={value:"recipient"};
@@ -428,7 +428,7 @@ const makeRecoveryRun=new Function('fetchAllLiveRecovery','endLiveShare',`
 let liveShare={id:'id',user:'owner',stopRequested:true},liveRecoveryRequest=0,session={user:{id:'owner'}},api=()=>{};
 const root={textContent:'',replaceChildren(){this.textContent='';}};
 const document={getElementById:()=>root},liveRecoveryText=String;
-const reconcileRecoveredLiveShare=()=>{throw Error('duplicate retry');};
+const reconcileRecoveredLiveShare=()=>{throw Error('duplicate retry');};const retryRecoveredLiveStops=async()=>true;
 `+recoveryRunCode+`;return {run:recoverLiveShares,root,change(){session={user:{id:'other'}};}};`);
 for(const result of [true,false]){
  const order=[];
@@ -461,6 +461,69 @@ const session=user?{user:{id:user}}:null,document={hidden,getElementById:()=>({c
 for(const user of [null,'u'])for(const hidden of [false,true])for(const closed of [false,true]){
  assert.equal(shouldRecover(user,hidden,closed),Boolean(user&&!hidden&&!closed));
 }
-assert.ok(html.includes('if(!liveShare){if(shouldRecoverLiveList())recoverLiveShares();return;}'));
+assert.ok(html.includes('if(!liveShare){if(shouldRecoverLiveList())recoverLiveShares();else if(!document.hidden&&recoveredLiveStops.size)retryRecoveredLiveStops();return;}'));
 assert.ok(html.includes('else if(shouldRecoverLiveList())recoverLiveShares();'));
 console.log('GPS recovery visibility and reconnect checks passed');
+
+
+// An explicit stop of a recovered (not locally watched) grant must survive
+// a transient network failure, but never cross account/session boundaries.
+const recoveredStopCode=html.match(/let recoveredLiveStops=new Map\(\);\nfunction requestRecoveredLiveStop[\s\S]*?(?=let liveRecoveryRequest=0;)/)?.[0];
+assert.ok(recoveredStopCode);
+const makeRecoveredStop=new Function("revokeOwnedLiveShare", 'let session={user:{id:"owner"}};'+recoveredStopCode+';return {stop:(id,user="owner")=>requestRecoveredLiveStop(id,user),retry:retryRecoveredLiveStops,size:()=>recoveredLiveStops.size,reset(id="owner"){recoveredLiveStops=new Map();session=id?{user:{id}}:null;}};');
+{
+ let calls=0,offline=true;
+ const h=makeRecoveredStop(async()=>{calls++;if(offline)throw Error("offline");});
+ await assert.rejects(h.stop("grant"),/offline/);
+ assert.equal(h.size(),1);
+ assert.equal(await h.retry(),false);
+ assert.equal(calls,2);
+ offline=false;
+ assert.equal(await h.retry(),true);
+ assert.equal(h.size(),0);
+ assert.equal(calls,3);
+ assert.equal(await h.retry(),true);
+ assert.equal(calls,3,"No extra request for a confirmed stop");
+ await assert.rejects(h.stop("other","stranger"),/Session changed/);
+ assert.equal(calls,3);
+}
+{
+ let calls=0,release;
+ const h=makeRecoveredStop(()=>{calls++;return new Promise(r=>release=r);});
+ const a=h.stop("grant"),b=h.stop("grant");
+ assert.equal(a,b);
+ const retry=h.retry();
+ assert.equal(calls,1,"Manual and reconnect stops share one request");
+ release();await a;await b;
+ assert.equal(await retry,true);
+ assert.equal(h.size(),0);
+}
+{
+ const requests=[];
+ const h=makeRecoveredStop(id=>new Promise(resolve=>requests.push({id,resolve})));
+ const old=h.stop("grant").then(()=>true,()=>false);
+ h.reset("other");h.reset();
+ const fresh=h.stop("grant");
+ requests[0].resolve();
+ assert.equal(await old,false);
+ assert.equal(h.size(),1,"An old completion cannot clear a new session's queue");
+ requests[1].resolve();await fresh;
+ assert.equal(h.size(),0);
+}
+{
+ let calls=[],offline=true,release;
+ const h=makeRecoveredStop(async id=>{calls.push(id);if(offline)throw Error("offline");await new Promise(r=>release=r);});
+ await assert.rejects(h.stop("a"));
+ await assert.rejects(h.stop("b"));
+ offline=false;const retry=h.retry();
+ h.reset(null);release();
+ assert.equal(await retry,false);
+ assert.deepEqual(calls,["a","b","a"],"Do not retry subsequent old-account grants after logout");
+ assert.equal(h.size(),0);
+}
+assert.ok(html.includes('function resetLiveSession(){recoveredLiveStops=new Map();'));
+assert.ok(html.includes('else await requestRecoveredLiveStop(item.share_id,user);'));
+assert.ok(html.includes('await retryRecoveredLiveStops();if(session?.user?.id!==user||request!==liveRecoveryRequest)return;let rows='));
+assert.ok(html.includes('else if(recoveredLiveStops.size)retryRecoveredLiveStops();'));
+assert.ok(html.includes('if(recoveredLiveStops.size&&!await retryRecoveredLiveStops())'));
+console.log("Recovered GPS grant stop retry and identity isolation checks passed");
