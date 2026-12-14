@@ -140,8 +140,13 @@ def migration_lock_timeout():
                    " || pg_get_functiondef('private.revoke_gps_on_block()'::regprocedure)"
                    " || (select pg_get_triggerdef(oid) from pg_trigger where tgname='revoke_gps_on_block'"
                    " and tgrelid='public.user_blocks'::regclass))")
+    reviewed = sql(fingerprint)
+    require(len(reviewed) == 32, "Missing migration fingerprint")
+    # Deliberately drift an early DDL statement, only in the disposable fixture.
+    # A failed migration must roll it back to this distinct pre-attempt state.
+    sql("alter function private.start_live_location(uuid,integer) set search_path to pg_catalog")
     before = sql(fingerprint)
-    require(len(before) == 32, "Missing migration fingerprint")
+    require(before != reviewed, "Rollback sentinel did not change the function definition")
     holder = None
     with tempfile.TemporaryFile(mode="w+t") as log:
         try:
@@ -168,7 +173,7 @@ def migration_lock_timeout():
                 holder.wait(timeout=5)
     require(sql(fingerprint) == before, "Failed migration changed installed definitions")
     subprocess.run(PSQL + ["-f", migration], check=True, timeout=20)
-    require(sql(fingerprint) == before, "Reapplying migration changed reviewed definitions")
+    require(sql(fingerprint) == reviewed, "Reapplying migration did not restore reviewed definitions")
     print("GPS migration lock timeout and safe reapply passed")
 
 
