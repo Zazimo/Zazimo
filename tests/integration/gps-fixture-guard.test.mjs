@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assertOwnedActiveShares,withOwnedTestBlock} from './gps-fixture-guard.mjs';
+import {assertOwnedActiveShares,withOwnedTestBlock,stopAndVerifyOwnedShare} from './gps-fixture-guard.mjs';
 
 const row={blocker_id:'a',blocked_id:'b',created_at:'2026-12-14T12:00:00.123456+00:00'};
 const response=(rows,ok=true)=>({ok,json:async()=>rows});
@@ -34,4 +34,23 @@ test('zero-row or mismatched cleanup cannot be reported as success',async()=>{
  for(const cleanup of [response([]),response([{...row,created_at:'different'}]),response([row],false)])
   await assert.rejects(withOwnedTestBlock({create:async()=>response([row]),blockerId:'a',blockedId:'b',
    remove:async()=>cleanup,exercise:async()=>{}}),/cleanup/);
+});
+
+test('GPS cleanup confirms idempotent stop and an unreadable share',async()=>{
+ for(const value of [true,false]){
+  let reads=0;
+  await stopAndVerifyOwnedShare({stop:async()=>value,read:async()=>{reads++;return []}});
+  assert.equal(reads,1);
+ }
+});
+test('GPS cleanup rejects malformed acknowledgements and still-readable shares',async()=>{
+ for(const value of [null,undefined,0,1,'true',{},[]]){
+  let reads=0;
+  await assert.rejects(stopAndVerifyOwnedShare({stop:async()=>value,read:async()=>{reads++;return []}}),/acknowledgement/);
+  assert.equal(reads,0);
+ }
+ for(const rows of [null,undefined,{},[{latitude:null,longitude:null}],[{latitude:1,longitude:2}]]){
+  await assert.rejects(stopAndVerifyOwnedShare({stop:async()=>true,read:async()=>rows}),/cleanup unconfirmed|still readable/);
+ }
+ await assert.rejects(stopAndVerifyOwnedShare({stop:async()=>false,read:async()=>{throw Error('offline')}}),/offline/);
 });
