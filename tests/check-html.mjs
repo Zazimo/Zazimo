@@ -209,6 +209,20 @@ assert.deepEqual(await recoveryPager(async path=>{
  return recoveryApi(path);
 },()=>recoverySession?.user?.id==='owner'&&recoveryGeneration===generationAtStart),recoveryFixture);
 assert.equal(await recoveryPager(async()=>{recoveryGeneration++;return recoveryFixture.slice(0,30);},()=>recoverySession?.user?.id==='owner'&&recoveryGeneration===generationAtStart),null);
+// A failed later page is not an authoritative empty or partial recovery list.
+{
+ const timers=new Map();let sequence=0,resolveLate,signal,calls=0;
+ const schedule=(fn,ms)=>{assert.equal(ms,15000);timers.set(++sequence,fn);return sequence;};
+ const cancel=id=>timers.delete(id);
+ const pager=new Function('setTimeout','clearTimeout',recoveryPagerCode+';return fetchAllLiveRecovery;')(schedule,cancel);
+ const pending=pager(async(path,options)=>{calls++;if(calls===1)return recoveryFixture.slice(0,30);signal=options.signal;return new Promise(resolve=>{resolveLate=resolve;});},()=>true);
+ for(let i=0;i<10&&calls<2;i++)await Promise.resolve();
+ assert.equal(calls,2);assert.equal(timers.size,1);
+ const rejected=assert.rejects(pending,/GPS recovery timeout/);
+ [...timers.values()][0]();await rejected;
+ assert.equal(signal.aborted,true);assert.equal(timers.size,0);
+ resolveLate(recoveryFixture.slice(30,60));await Promise.resolve();assert.equal(calls,2);
+}
 console.log('GPS recovery paging checks passed');
 
 const recoveryReconcileCode=html.match(/async function reconcileRecoveredLiveShare\(rows,expected\)\{[\s\S]*?(?=async function recoverLiveShares)/)?.[0];
