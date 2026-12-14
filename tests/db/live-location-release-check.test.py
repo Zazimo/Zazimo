@@ -28,6 +28,15 @@ insert into cron.job_run_details
 """
 cases = [
     ("baseline", "", set()),
+    ("missing_rpc_schema_usage", "revoke usage on schema private from authenticated;", {"gps_rpc_acl"}),
+    ("wrong_rpc_owner", """
+create role gps_fixture_owner nologin;
+alter function private.start_live_location(uuid,integer) owner to gps_fixture_owner;
+""", {"gps_rpc_acl"}),
+    ("wrong_trigger_owner", """
+create role gps_fixture_owner nologin;
+alter function private.revoke_gps_on_block() owner to gps_fixture_owner;
+""", {"block_trigger"}),
     ("wrong_event", """
 drop trigger revoke_gps_on_block on public.user_blocks;
 create trigger revoke_gps_on_block after insert on public.user_blocks
