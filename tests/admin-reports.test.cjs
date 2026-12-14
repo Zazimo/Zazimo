@@ -40,8 +40,9 @@ test('report filters ignore late results and retry the same query', async () => 
     assert.ok(url.startsWith('/rest/v1/event_chat_reports?'))
     return new Promise((resolve, reject) => requests.push({url, options, resolve, reject}))
   }
+  const navigator = {}
   vm.runInNewContext(html.slice(start, end), {
-    document, api, confirm: () => true, setTimeout: () => {}, URLSearchParams, session: {user: {id: 'test'}}
+    document, api, navigator, confirm: () => true, setTimeout: () => {}, URLSearchParams, session: {user: {id: 'test'}}
   })
   const settle = () => new Promise(resolve => setImmediate(resolve))
   await admin.onclick()
@@ -124,4 +125,23 @@ test('report filters ignore late results and retry the same query', async () => 
   assert.equal(restrict.textContent, 'Beschränkung gespeichert')
   restrict.onclick()
   assert.notEqual(elements.filter(el => el.tag === 'dialog').at(-1), form)
+  const second = elements.filter(el => el.tag === 'dialog').at(-1)
+  second.children.find(el => el.tag === 'textarea').value = 'Test'
+  const submit = second.children.find(el => el.textContent === 'Beschränkung bestätigen')
+  let busy = true
+  navigator.locks = { request(key, options, callback) {
+    assert.equal(key, 'zazimo:restriction:["test","member"]')
+    assert.equal(options.ifAvailable, true)
+    return callback(busy ? null : {})
+  }}
+  await submit.onclick()
+  assert.equal(requests.length, 11)
+  assert.equal(submit.disabled, false)
+  assert.ok(second.children.some(el => el.textContent?.includes('anderen Tab')))
+  busy = false
+  const retrySubmit = submit.onclick()
+  assert.equal(requests.length, 12)
+  requests[11].resolve()
+  await retrySubmit
+  assert.equal(second.open, false)
 })
