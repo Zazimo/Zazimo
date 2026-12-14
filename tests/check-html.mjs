@@ -337,3 +337,35 @@ same.change("owner");same.release();
 assert.equal(await sameRequest,true,'Ordinary refresh for same user may proceed');
 assert.deepEqual(same.calls,[["/rest/v1/rpc/update_live_location","new"]]);
 console.log("API token refresh identity isolation checks passed");
+
+/* Location drafts must not survive an account or destination round trip. */
+const groupGps=html.match(/document\.getElementById\("groupLocation"\)\.onclick=\(\)=>\{[^\n]+/)?.[0];
+const eventGps=html.match(/eventLocationButton\.onclick=\(\)=>\{[\s\S]*?(?=;document\.getElementById\("logout"\)\.addEventListener)/)?.[0];
+const manualGps=html.match(/document\.getElementById\("manualLocationForm"\)\.onsubmit=e=>\{[^\n]+/)?.[0];
+assert.ok(groupGps&&eventGps&&manualGps);
+const makeOtherGps=(kind,code)=>new Function(`
+let session={user:{id:"a"}},sessionIdentityGeneration=0,groupLocationGeneration=0,eventLocationGeneration=0,discussionGroup={id:"g"},currentEventId="e";
+const button={disabled:false},eventLocationButton=button,field={value:""},status={textContent:""},dialog={open:true};
+const document={getElementById:id=>({groupLocation:button,groupPostBody:field,groupPostStatus:status,commentBody:field,commentStatus:status,eventDialog:dialog})[id]};
+let callbacks=[];const navigator={geolocation:{getCurrentPosition(ok,fail){callbacks.push({ok,fail});}}};const confirm=()=>true;
+`+code+`;return {click:()=>button.onclick(),identity(){sessionIdentityGeneration++;button.disabled=false;field.value="";status.textContent="";},destination(){groupLocationGeneration++;eventLocationGeneration++;button.disabled=false;field.value="";status.textContent="";},refresh(){session={user:{id:"a"}};},ok(i){callbacks[i].ok({coords:{latitude:1,longitude:2}});},fail(i){callbacks[i].fail();},state:()=>({field:field.value,disabled:button.disabled,status:status.textContent})};`)();
+for(const [kind,code] of [["group",groupGps],["event",eventGps]]){
+ for(const change of ["identity","destination"]){
+  const h=makeOtherGps(kind,code);h.click();h[change]();h.click();h.ok(0);h.fail(0);
+  assert.deepEqual(h.state(),{field:"",disabled:true,status:""},kind+" stale callback must not alter new draft");
+  h.ok(1);assert.equal(h.state().field,"📍 Standort: 1.00000, 2.00000");assert.equal(h.state().disabled,false);
+ }
+ const h=makeOtherGps(kind,code);h.click();h.refresh();h.ok(0);assert.equal(h.state().field,"📍 Standort: 1.00000, 2.00000");
+}
+const makeManualGps=new Function(`
+let session={user:{id:"a"}},sessionIdentityGeneration=0,generation=0,context="b",closed=0;
+const field={value:""},form={},manualDialog={close(){closed++;}},lat={value:"1"},lon={value:"2"},status={textContent:""};
+const document={getElementById:id=>({manualLocationForm:form,manualLat:lat,manualLon:lon,locationMapStatus:status})[id]};
+const manualContext={user:"a",identity:0,context:"b",getContext:()=>context,generation:0,getGeneration:()=>generation,field,draft:""};
+`+manualGps+`;return {submit(){form.onsubmit({preventDefault(){}});},identity(){sessionIdentityGeneration+=2;},destination(){generation+=2;},refresh(){session={user:{id:"a"}};},state:()=>({field:field.value,closed})};`);
+for(const change of ["identity","destination"]){const h=makeManualGps();h[change]();h.submit();assert.deepEqual(h.state(),{field:"",closed:1});}
+const manualSame=makeManualGps();manualSame.refresh();manualSame.submit();assert.deepEqual(manualSame.state(),{field:"📍 Standort: 1.00000, 2.00000",closed:1});
+assert.ok(html.includes('resetLiveSession();resetOtherLocationDrafts();'));
+assert.ok(html.includes('discussionGroup=g;++groupLocationGeneration;'));
+assert.ok(html.includes('function closeDiscussion(){++groupLocationGeneration;'));
+console.log("Group, event and manual location draft isolation checks passed");
