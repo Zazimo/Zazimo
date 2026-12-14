@@ -75,7 +75,7 @@ async function refresh(){
  const {data,error}=await db.auth.getSession();
  showSession(data?.session);
  if(error){say(error.message);return;}
- if(data?.session){await load();await restoreLocationShare();}
+ if(data?.session){el("myLocationId").textContent=data.session.user.id;await load();await restoreLocationShare();}
 }
 let loadVersion=0;
 async function load(){
