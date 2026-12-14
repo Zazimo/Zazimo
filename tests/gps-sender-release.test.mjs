@@ -127,3 +127,74 @@ async function runGpsSenderTests(html){
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 console.log('GPS sender regression checks passed:',await runGpsSenderTests(html));
+
+async function runGpsReceiverTests(html){
+ const start=html.indexOf("let locationRequest=0,locationController=null,locationExpiryTimer=null;"),end=html.indexOf(";p.append(open,hideLocation);",start);
+ const hs=html.indexOf("async function boundedLiveRequest("),he=html.indexOf("async function revokeOwnedLiveShare(",hs);
+ if(start<0||end<=start||hs<0||he<=hs)throw Error("GPS viewer or bounded request missing");
+ const source=html.slice(hs,he)+html.slice(start,end);
+ let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
+ const uuid="12345678-1234-1234-1234-123456789abc";
+ const Controller=globalThis.AbortController||class{signal={aborted:false};abort(){this.signal.aborted=true;}};
+ function harness(){
+  let now=Date.parse("2026-01-01T00:00:00Z"),nextTimer=0,removed=0;
+  const timers=new Map(),calls=[];
+  function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";}};}
+  const open=el(),body=el(),hideLocation=el(),recipient={value:"bob"},panel={classList:{contains:()=>false}};
+  const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el};
+  const L={map(){return {setView(){return this;},remove(){removed++;},panTo(){},invalidateSize(){}};},tileLayer(){return {addTo(){}};},marker(){return {addTo(){return this;},setLatLng(){}};}};
+  let respond=async()=>[{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()}];
+  const env={document,open,body,hideLocation,L,window:{L},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,
+   setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
+   api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
+  const hooks=new Function("env","const {document,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];\n"+source+"\nreturn {read:()=>open.onclick(),close:closeLocation,reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  return {hooks,document,recipient,calls,timers,removed:()=>removed,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
+ }
+ {
+  const h=harness();await h.hooks.read();check(h.hooks.state().map&&h.hooks.state().children.length===3,"Authorized GPS response renders map and link");
+  h.advance(60000);h.fire(60000);check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().opened,"Expiry removes map and link without network");
+  check(h.removed()===1,"Expired map destroyed");
+ }
+ {
+  const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  check(h.hooks.state().disabled,"Pending receiver read disables duplicate fetch");
+  h.fire(15000);await request;check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().disabled,"Receiver timeout clears coordinates and allows retry");
+  check(!h.calls.at(-1).canSend(),"Timed out read cannot send after token refresh");d.resolve(h.row());await flush();check(!h.hooks.state().map,"Late receiver result cannot restore map");
+  h.respond(async()=>h.row());await h.hooks.read();check(!!h.hooks.state().map,"Retry after timeout succeeds");
+ }
+ {
+  const h=harness();await h.hooks.read();h.respond(async()=>[]);await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Server revocation removes displayed location");
+ }
+ for(const patch of [{latitude:91},{longitude:181},{latitude:"48"},{expires_at:"invalid"},{expires_at:"2025-12-31T23:59:59Z"}]){
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().children.length,"Invalid or expired location never remains visible");
+ }
+ {
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row({latitude:null,longitude:null}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.hooks.state().opened,"Missing GPS fix removes old map while preserving retry");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.hooks.close();
+  check(!h.calls[0].canSend(),"Explicit close invalidates queued read");d.resolve(h.row());await request;check(!h.hooks.state().map&&!h.hooks.state().opened,"Closed viewer ignores late data");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.hooks.reset("carol");h.hooks.reset("alice");
+  check(!h.calls[0].canSend(),"Receiver A-B-A invalidates pending API call");d.resolve(h.row());await request;check(!h.hooks.state().map&&!h.hooks.state().opened,"Receiver A-B-A cannot render stale coordinates");
+ }
+ {
+  const h=harness();await h.hooks.read();h.document.hidden=true;await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened,"Hidden viewer clears coordinates");
+  const calls=h.calls.length;await h.hooks.read();check(h.calls.length===calls,"Hidden viewer never reads");
+ }
+ {
+  const h=harness();await h.hooks.read();h.hooks.block();await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened,"Blocked contact clears viewer");
+ }
+ {
+  const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.advance(60000);h.fire(60000);
+  check(!h.hooks.state().map&&!h.calls.at(-1).canSend(),"Expiry invalidates pending receiver refresh");d.resolve(h.row());await request;check(!h.hooks.state().map,"Expired read result cannot restore coordinates");
+ }
+ check(html.includes('if(document.hidden){stopChatReads();closeChatLocations();return;}'),"Tab hide event closes all viewers");
+ return checks;
+}
+
+console.log('GPS receiver regression checks passed:',await runGpsReceiverTests(html));
