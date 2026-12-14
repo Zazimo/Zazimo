@@ -61,6 +61,8 @@ function showSession(session){
  el("login").hidden=signedIn;
  el("app").hidden=!signedIn;
  if(!signedIn){
+  el("myLocationId").textContent="Neprihlásený";
+  el("locationRecipient").value="";
   clearEditor();
   activeLocationId=null;
   ++locationEpoch;
@@ -246,7 +248,7 @@ async function restoreLocationShare(){
   if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
   activeLocationId=data?.id||null;
   if(data){el("locationRecipient").value=data.recipient_id;say("Aktívne zdieľanie obnovené. Platí do "+new Date(data.expires_at).toLocaleTimeString("sk-SK")+".");}
- }catch(error){say("Stav zdieľania sa nepodarilo načítať: "+(error.message||"chyba"));}
+ }catch(error){if(!el("app").hidden)say("Stav zdieľania sa nepodarilo načítať: "+(error.message||"chyba"));}
 }
 async function currentPosition(){
  if(!navigator.geolocation)throw new Error("GPS nie je dostupné.");
