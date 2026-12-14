@@ -232,6 +232,29 @@ async function runGpsReceiverTests(html){
   check(!h.calls.at(-1).canSend(),"Offline state alone invalidates read before event dispatch");d.resolve(h.row());await request;
   check(!h.hooks.state().map&&!h.hooks.state().opened,"Offline result rejected even without event");
  }
+ {
+  const h=harness();const expires_at="2026-01-01T00:05:00Z";
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(!!h.hooks.state().map,"Fresh coordinates remain visible");
+  h.advance(120000);h.fire(120000);
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.hooks.state().opened,"Stale timer removes map and link without closing opt-in refresh");
+  check([...h.timers.values()].some(t=>t.ms===300000),"Stale timer preserves grant expiry");
+  h.respond(async()=>h.row({expires_at,updated_at:"2026-01-01T00:00:00Z"}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Server returning same stale fix cannot restore coordinates");
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(!!h.hooks.state().map,"New fresh fix restores map");
+  h.hooks.close();check(!h.timers.size,"Closing clears freshness and expiry timers");
+ }
+ for(const updated_at of [null,"invalid","2026-01-01T00:02:00Z","2025-12-31T23:57:59Z"]){
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row({updated_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Untrustworthy or stale fix removes prior coordinates");
+ }
+ {
+  const h=harness();const expires_at="2026-01-01T00:05:00Z";h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  h.advance(119000);const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  h.advance(1000);h.fire(120000);check(!h.hooks.state().map&&h.calls.at(-1).canSend(),"Stale timer clears map while pending refresh can finish");
+  d.resolve(h.row({expires_at}));await request;check(!!h.hooks.state().map,"Pending fresh response can restore map");
+ }
  check(html.includes('if(document.hidden){stopChatReads();closeChatLocations();return;}'),"Tab hide event closes all viewers");
  return checks;
 }
