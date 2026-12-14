@@ -288,7 +288,7 @@ const startCode=html.match(/liveStart\.onclick=async\(\)=>\{[\s\S]*?(?=;document
 const resetCode=html.match(/function resetLiveSession\(\)\{[\s\S]*?(?=async function refreshLiveDurationOptions)/)?.[0];
 const watchStopCode=html.match(/function stopLiveWatch\(\)\{[\s\S]*?(?=let liveStopPending=null;)/)?.[0];
 assert.ok(startCode&&resetCode&&watchStopCode,'GPS startup/session helpers missing');
-const makeStart=new Function('api','initialDuration',revokeCode+';'+resetCode+';'+watchStopCode+';'+`
+const makeStart=new Function('api','initialDuration','refreshMessages',revokeCode+';'+resetCode+';'+watchStopCode+';'+`
 let session={user:{id:"owner"}},liveShare=null,liveWatch=null,liveExpiryTimer=null,liveStartPending=null,liveStopPending=null,liveDurationRequest=0,liveRecoveryRequest=0,logoutInProgress=false,recoveredLiveStops=new Map();
 let watched=0,cleared=0,watchCallback,loadCalls=0,timerSequence=0;const timers=new Map();
 const liveStatus={textContent:""},liveStart={disabled:false},liveStop={disabled:true};
@@ -297,9 +297,10 @@ const document={getElementById(id){return id==="liveLocationDuration"?select:id=
 const navigator={onLine:true,geolocation:{watchPosition(fn){watchCallback=fn;return ++watched;},clearWatch(){cleared++;}}};
 const confirm=()=>true,currentLanguage="en",blockedIds=[];
 const setTimeout=(fn,ms)=>{timers.set(++timerSequence,{fn,ms});return timerSequence;},clearTimeout=id=>timers.delete(id);
-const liveActiveText=i=>"active"+i,liveStopText=i=>"stop"+i,gpsErrorText=i=>"error"+i,loadMessages=async()=>{loadCalls++;};
+const liveActiveText=i=>"active"+i,liveStopText=i=>"stop"+i,gpsErrorText=i=>"error"+i,liveStartUnconfirmedText=()=>"unconfirmed",loadMessages=async()=>{loadCalls++;return refreshMessages?.();};
 `+startCode+`;return {start:()=>liveStart.onclick(),stop:endLiveShare,watch:()=>watchCallback?.({coords:{latitude:1,longitude:2,accuracy:5}}),getExpiryCallback:()=>[...timers.values()].find(x=>x.ms>15000)?.fn,getDeadline:()=>[...timers.values()].find(x=>x.ms===15000)?.fn,setUser(id){resetLiveSession();session={user:{id}};},state:()=>({liveShare,liveStartPending,watched,cleared,loadCalls,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled,status:liveStatus.textContent})};`);
 const gpsId='00000000-0000-4000-8000-000000000001';
+const flushStart=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 let startCalls=0,resolveStart;
 const delayedStart=makeStart(async path=>{startCalls++;if(path.includes('start_live_location'))return new Promise(resolve=>{resolveStart=resolve;});throw Error('Stale request must not run');},15);
 const pendingStart=delayedStart.start();
@@ -330,7 +331,7 @@ for(const duration of [15,60,240,480,720,1440]){
 let resolveMessage, messageCalls=0;
 const pendingMessage=makeStart(async path=>{if(path.includes('start_live_location'))return gpsId;if(path.includes('direct_messages')){messageCalls++;return new Promise(resolve=>{resolveMessage=resolve;});}if(path.includes('stop_live_location'))return true;throw Error('GPS must not transmit after stop');},15);
 const sending=pendingMessage.start();
-await Promise.resolve();
+await flushStart();
 assert.equal(messageCalls,1);
 assert.equal(pendingMessage.state().stopDisabled,false,'Sender must be able to stop while delivery is pending');
 assert.equal(await pendingMessage.stop(),true);
@@ -372,7 +373,7 @@ assert.ok(html.includes('if(liveStartPending){liveStatus.textContent=liveActiveT
 {
  let resolveDelivery,deliverySignal,calls=[];
  const h=makeStart(async(path,options)=>{calls.push(path);if(path.includes('start_live_location'))return gpsId;if(path.includes('direct_messages')){deliverySignal=options.signal;return new Promise(resolve=>{resolveDelivery=resolve;});}return true;},15);
- const started=h.start();await Promise.resolve();
+ const started=h.start();await flushStart();
  assert.ok(h.getDeadline());h.getDeadline()();await started;
  assert.equal(deliverySignal.aborted,true);assert.equal(h.state().liveShare,null);
  assert.equal(h.state().cleared,1);assert.equal(h.state().startDisabled,false);
@@ -387,6 +388,23 @@ assert.ok(html.includes('if(liveStartPending){liveStatus.textContent=liveActiveT
  assert.equal(h.state().liveShare.stopRequested,true);assert.equal(h.state().stopDisabled,false);assert.equal(h.state().startDisabled,true);
  await h.watch();assert.equal(calls.filter(p=>p.includes('update_live_location')).length,1);
  assert.equal(await h.stop(),true);assert.equal(h.state().liveShare,null);
+}
+// A lost create response may leave an empty grant, but must never start GPS or send an invitation.
+{
+ let resolveCreate,signal,calls=[];
+ const h=makeStart(async(path,options)=>{calls.push(path);signal=options.signal;return new Promise(resolve=>{resolveCreate=resolve;});},15);
+ const started=h.start();assert.ok(h.getDeadline());h.getDeadline()();await started;
+ assert.equal(signal.aborted,true);assert.equal(h.state().status,'unconfirmed');
+ assert.equal(h.state().watched,0);assert.equal(h.state().liveShare,null);
+ assert.equal(h.state().liveStartPending,null);assert.equal(h.state().startDisabled,false);
+ resolveCreate(gpsId);await flushStart();
+ assert.equal(h.state().watched,0);assert.equal(calls.length,1);
+}
+// Successful invitation is independent of an indefinitely stalled chat refresh.
+{
+ const h=makeStart(async path=>path.includes('start_live_location')?gpsId:true,15,()=>new Promise(()=>{}));
+ await h.start();assert.equal(h.state().loadCalls,1);assert.equal(h.state().liveStartPending,null);
+ assert.equal(await h.stop(),true);assert.equal(h.state().startDisabled,false);
 }
 console.log('GPS sender startup, account isolation and duration regression checks passed');
 
@@ -418,6 +436,15 @@ const sameRequest=same.api("/rest/v1/rpc/update_live_location",{method:"POST",bo
 same.change("owner");same.release();
 assert.equal(await sameRequest,true,'Ordinary refresh for same user may proceed');
 assert.deepEqual(same.calls,[["/rest/v1/rpc/update_live_location","new"]]);
+// A deadline expiring during token refresh must not send a later request.
+for(const abortBeforeCall of [true,false]){
+ const h=makeApiRace(),controller=new AbortController();
+ if(abortBeforeCall)controller.abort();
+ const request=h.api("/rest/v1/rpc/start_live_location",{method:"POST",body:"{}",signal:controller.signal}).then(()=>false,()=>true);
+ if(!abortBeforeCall)controller.abort();
+ h.change("owner");h.release();
+ assert.equal(await request,true);assert.equal(h.calls.length,0);
+}
 console.log("API token refresh identity isolation checks passed");
 
 /* Location drafts must not survive an account or destination round trip. */
