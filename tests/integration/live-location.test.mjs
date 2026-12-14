@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {stagingConfig} from './staging-config.mjs';
-import {assertOwnedActiveShares,withOwnedTestBlock} from './gps-fixture-guard.mjs';
+import {assertOwnedActiveShares,withOwnedTestBlock,stopAndVerifyOwnedShare} from './gps-fixture-guard.mjs';
 
 // Pre-provisioned disposable staging accounts only; never provision or change plans.
 test('GPS lifecycle, membership durations and participant authorization in staging',async()=>{
@@ -17,7 +17,7 @@ test('GPS lifecycle, membership durations and participant authorization in stagi
  };
  const start=async(s,target,duration)=>{
   const r=await rpc('start_live_location',s,{target:target.user.id,duration_minutes:duration});
-  if(r.ok&&typeof r.body==='string')created.push({s,id:r.body});
+  if(r.ok&&typeof r.body==='string'&&r.body.length===36&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(r.body))created.push({s,id:r.body});
   return r;
  };
  const durations=[15,60,240,480,720,1440];
@@ -153,7 +153,10 @@ test('GPS lifecycle, membership durations and participant authorization in stagi
    assert.equal(await success('stop_live_location',a,{share:fresh.body}),true);
   }
  }finally{
-  const cleanup=await Promise.allSettled(created.map(({s,id})=>success('stop_live_location',s,{share:id})));
+  const cleanup=await Promise.allSettled(created.map(({s,id})=>stopAndVerifyOwnedShare({
+   stop:()=>success('stop_live_location',s,{share:id}),
+   read:()=>success('read_live_location',s,{share:id})
+  })));
   await Promise.allSettled(sessions.map(s=>call('/auth/v1/logout?scope=local',s.access_token,{method:'POST'})));
   assert.equal(cleanup.filter(r=>r.status==='rejected').length,0,'Staging GPS cleanup failed');
  }
