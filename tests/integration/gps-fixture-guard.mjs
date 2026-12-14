@@ -26,3 +26,13 @@ export async function withOwnedTestBlock({create,remove,exercise,blockerId,block
    throw new Error('Staging block cleanup unconfirmed; manual fixture inspection required');
  }
 }
+
+// A successful HTTP status alone does not establish that a share is inactive.
+// Stop is idempotent: true or false is valid, but the sender must no longer read it.
+export async function stopAndVerifyOwnedShare({stop,read}){
+ const result=await stop();
+ if(typeof result!=='boolean')throw new Error('Staging GPS stop acknowledgement invalid');
+ const rows=await read();
+ if(!Array.isArray(rows)||rows.length!==0)
+  throw new Error('Staging GPS share still readable or cleanup unconfirmed');
+}
