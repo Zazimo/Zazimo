@@ -358,11 +358,18 @@ function watchChatReads(thread,conversation,viewer,other,token,allowed=()=>true)
  const active=()=>observer===chatReadObserver&&allowed()&&!document.hidden&&session?.user?.id===viewer&&session.access_token===token&&document.getElementById("messageRecipient").value===other&&!document.getElementById("messagesPanel").classList.contains("hidden");
  const observer=new IntersectionObserver(async entries=>{
   if(!active())return;
+  const bounds=thread.getBoundingClientRect?.();
   const ids=[];
   const receiptKey=id=>JSON.stringify([viewer,other,String(id)]);
   for(const entry of entries){
    const card=entry.target,key=card.dataset.chatId;
    if(!unread.has(key)||!thread.contains(card)||!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<Math.min(24,entry.boundingClientRect.height/2))continue;
+   if(bounds){
+    const rect=card.getBoundingClientRect();
+    const height=Math.min(rect.bottom,bounds.bottom,window.innerHeight)-Math.max(rect.top,bounds.top,0);
+    const width=Math.min(rect.right,bounds.right,window.innerWidth)-Math.max(rect.left,bounds.left,0);
+    if(width<=0||height<=0||height<Math.min(24,rect.height/2))continue;
+   }
    if(pendingChatReads.has(receiptKey(key)))continue;
    pendingChatReads.add(receiptKey(key));
    ids.push(unread.get(key));
