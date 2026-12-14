@@ -28,6 +28,13 @@ insert into cron.job_run_details
 """
 cases = [
     ("baseline", "", set()),
+    ("invalid_active_duration", "update public.live_location_shares set expires_at=started_at+interval '16 minutes' where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
+    ("unbounded_active_duration", "update public.live_location_shares set expires_at='infinity' where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
+    ("invalid_active_coordinates", "update public.live_location_shares set latitude='NaN' where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
+    ("partial_active_coordinates", "update public.live_location_shares set longitude=null where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
+    ("invalid_active_accuracy", "update public.live_location_shares set accuracy_m=-1 where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
+    ("self_active_grant", "update public.live_location_shares set recipient_id=sender_id where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
+    ("valid_waiting_for_fix", "update public.live_location_shares set latitude=null,longitude=null,accuracy_m=null where id='00000000-0000-4000-8000-000000000013';", set()),
     ("missing_rpc_schema_usage", "revoke usage on schema private from authenticated;", {"gps_rpc_acl"}),
     ("wrong_rpc_owner", """
 create role gps_fixture_owner nologin;
@@ -115,7 +122,7 @@ for name, mutation, expected in cases:
     if result.returncode:
         raise AssertionError(f"{name}: psql failed: {result.stderr}")
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
-    if len(rows) != 11 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+    if len(rows) != 12 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
     failed = {row[0] for row in rows if row[1] == "f"}
     if failed != expected:
