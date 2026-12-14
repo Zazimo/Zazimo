@@ -851,7 +851,7 @@ function accountReader(){
  }
  return {active,read};
 }
-const privacyBox=document.createElement("details");const privacyHeading=document.createElement("summary");privacyHeading.textContent="Datenschutz und persönliche Daten";const privacyNote=document.createElement("p");privacyNote.textContent="Der Export ist ein Teilauszug. Die Kontolöschung kann beantragt werden und erfolgt nicht automatisch. Der Download enthält Profil, eigene Aktivitäten und Gruppen, Mitgliedschaften, Teilnahmen sowie Benachrichtigungs-, Besuchs- und Beziehungseinstellungen. Nachrichten und Medien sind nicht enthalten.";const privacyExport=document.createElement("button");privacyExport.type="button";privacyExport.textContent="Kontodaten herunterladen (JSON)";const privacyStatus=document.createElement("p");privacyStatus.setAttribute("role","status");const deletionCheck=document.createElement("button");deletionCheck.type="button";deletionCheck.className="favorite";deletionCheck.textContent="Kontolöschung beantragen oder Status prüfen";const deletionResult=document.createElement("div");deletionResult.setAttribute("role","status");privacyBox.id="accountPrivacy";privacyStatus.id="accountExportStatus";deletionResult.id="accountDeletionResult";privacyBox.append(privacyHeading,privacyNote,privacyExport,privacyStatus,deletionCheck,deletionResult);deletionCheck.onclick=async()=>{
+const privacyBox=document.createElement("details");const privacyHeading=document.createElement("summary");privacyHeading.textContent="Datenschutz und persönliche Daten";const privacyNote=document.createElement("p");privacyNote.textContent="Der Export ist ein Teilauszug. Nach dem Antrag ist eine erneute Anmeldung mit Passwort und eine endgültige Bestätigung nötig. Der Download enthält Profil, eigene Aktivitäten und Gruppen, Mitgliedschaften, Teilnahmen sowie Benachrichtigungs-, Besuchs- und Beziehungseinstellungen. Nachrichten und Medien sind nicht enthalten.";const privacyExport=document.createElement("button");privacyExport.type="button";privacyExport.textContent="Kontodaten herunterladen (JSON)";const privacyStatus=document.createElement("p");privacyStatus.setAttribute("role","status");const deletionCheck=document.createElement("button");deletionCheck.type="button";deletionCheck.className="favorite";deletionCheck.textContent="Kontolöschung beantragen oder Status prüfen";const deletionResult=document.createElement("div");deletionResult.setAttribute("role","status");privacyBox.id="accountPrivacy";privacyStatus.id="accountExportStatus";deletionResult.id="accountDeletionResult";privacyBox.append(privacyHeading,privacyNote,privacyExport,privacyStatus,deletionCheck,deletionResult);deletionCheck.onclick=async()=>{
  const {active,read}=accountReader();
  if(!active()||deletionCheck.disabled)return;
  const user=session.user.id;
@@ -874,14 +874,40 @@ const privacyBox=document.createElement("details");const privacyHeading=document
        return;
      }
    }
-   deletionResult.textContent=pending?"Antrag vom "+new Date(pending).toLocaleDateString("de-DE")+" gespeichert. Dein Konto ist weiterhin aktiv.":"Eine spätere Löschung entfernt auch private Nachrichten für beide Seiten. Sichere zuerst deine Daten. Der Antrag wird zur manuellen Prüfung gespeichert.";
+   deletionResult.textContent=pending?"Antrag vom "+new Date(pending).toLocaleDateString("de-DE")+" gespeichert. Dein Konto ist weiterhin aktiv.":"Eine spätere Löschung entfernt auch private Nachrichten für beide Seiten. Sichere zuerst deine Daten. Der Antrag allein löscht noch keine Daten.";
    const button=document.createElement("button");
    button.type="button";
    button.textContent=pending?"Antrag zurückziehen":"Kontolöschung beantragen";
    deletionResult.append(button);
+   if(pending){
+     const erase=document.createElement("button");
+     erase.type="button";
+     erase.textContent="Nach erneuter Passwort-Anmeldung endgültig löschen";
+     deletionResult.append(erase);
+     erase.onclick=async()=>{
+       if(!active()||!erase.isConnected||deletionCheck.disabled||button.disabled)return;
+       const answer=prompt("Konto "+session.user.email+" unwiderruflich löschen? Profil, Beiträge und private Nachrichten für beide Seiten gehen verloren. Gib DELETE ein.");
+       if(answer!=="DELETE"||!active())return;
+       erase.disabled=button.disabled=deletionCheck.disabled=true;
+       let deleted=false;
+       try{
+         const result=await api("/rest/v1/rpc/finalize_own_deletion",{method:"POST",body:JSON.stringify({expected_user:user,requested:pending,confirmation:answer})},active);
+         if(!active())return;
+         if(result==="deleted"){
+           deleted=true;
+           try{localStorage.removeItem(sessionKey);await setSession(null);}
+           finally{if(!session?.user||active())location.replace(location.pathname);}
+           return;
+         }
+         const messages={reauth:"Melde dich nach der Antragstellung erneut mit Passwort an und bestätige innerhalb von fünf Minuten.",ownership:"Übertrage zuerst Gruppen und Aktivitäten.",files:"Gespeicherte Dateien müssen zuerst geprüft werden.",review:"Manuelle Prüfung erforderlich."};
+         deletionResult.textContent=messages[result]||"Bitte Antragsstatus erneut prüfen.";
+       }catch{if(active()&&!deleted)deletionResult.textContent="Ergebnis unklar. Bitte Antragsstatus prüfen.";}
+       finally{deletionCheck.disabled=false;}
+     };
+   }
    button.onclick=async()=>{
      if(!active()||button.disabled||deletionCheck.disabled||!button.isConnected)return;
-     if(!pending&&!confirm("Kontolöschung zur manuellen Prüfung beantragen? Dein Konto bleibt zunächst aktiv."))return;
+     if(!pending&&!confirm("Kontolöschung beantragen? Dein Konto bleibt zunächst aktiv."))return;
      button.disabled=deletionCheck.disabled=true;
      try{
        const stamp=await rpc(pending?"cancel":"request");
