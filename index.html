@@ -1352,23 +1352,51 @@ async function loadReceivedLikes(){
  const active=()=>request===receivedLikesRequest&&session?.user?.id===user&&panel.open;
  const status=document.createElement("p");
  status.setAttribute("role","status");
- status.textContent="Foto-Likes werden geladen …";
- root.append(status);
- try{
-  const rows=await api("/rest/v1/profile_photo_likes?profile_id=eq."+encodeURIComponent(user)+"&select=user_id,created_at&order=created_at.desc&limit=100",{},active);
-  if(!active())return;
-  if(!rows.length){status.textContent="Noch keine Foto-Likes.";return;}
-  status.remove();
-  for(const x of rows){const p=publicProfiles.find(p=>p.id===x.user_id);const row=document.createElement("div");row.className="chat-identity";const b=document.createElement("button");b.type="button";b.textContent=(p?.display_name||"ZAZIMO Mitglied")+" · "+new Date(x.created_at).toLocaleDateString();b.disabled=!p;b.onclick=()=>{if(active()&&p)openMemberProfile(p);};row.append(presenceAvatar(x.user_id),b);root.append(row);}
- }catch{
-  if(!active())return;
-  status.textContent="Likes nicht verfügbar.";
-  const retry=document.createElement("button");
-  retry.type="button";
-  retry.textContent="Erneut versuchen";
-  retryReceivedLikes=retry.onclick=()=>{if(active())return loadReceivedLikes();};
-  root.replaceChildren(status,retry);
+ const list=document.createElement("div"),more=document.createElement("button");
+ more.type="button";
+ root.append(list,status,more);
+ let cursor=null,busy=false,done=false;
+ async function nextPage(){
+  if(!active()||busy||done)return;
+  retryReceivedLikes=null;
+  busy=true;
+  more.disabled=true;
+  more.hidden=!cursor;
+  status.textContent="Foto-Likes werden geladen …";
+  try{
+   const after=cursor?"&or="+encodeURIComponent("(created_at.lt."+cursor.created_at+",and(created_at.eq."+cursor.created_at+",user_id.lt."+cursor.user_id+"))"):"";
+   const rows=await api("/rest/v1/profile_photo_likes?profile_id=eq."+encodeURIComponent(user)+"&select=user_id,created_at&order=created_at.desc,user_id.desc&limit=101"+after,{},active);
+   if(!active())return;
+   const page=rows.slice(0,100);
+   const items=page.map(x=>{
+    const p=publicProfiles.find(p=>p.id===x.user_id);
+    const row=document.createElement("div");
+    row.className="chat-identity";
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=(p?.display_name||"ZAZIMO Mitglied")+" · "+new Date(x.created_at).toLocaleDateString();
+    button.disabled=!p;
+    button.onclick=()=>{if(active()&&p)openMemberProfile(p);};
+    row.append(presenceAvatar(x.user_id),button);
+    return row;
+   });
+   list.append(...items);
+   if(page.length)cursor=page[page.length-1];
+   done=rows.length<=100;
+   status.textContent=!cursor?"Noch keine Foto-Likes.":done?"Alle Foto-Likes geladen.":"";
+   more.textContent="Ältere Foto-Likes laden";
+  }catch{
+   if(!active())return;
+   status.textContent="Likes nicht verfügbar.";
+   more.textContent="Erneut versuchen";
+   retryReceivedLikes=nextPage;
+  }finally{
+   busy=false;
+   if(active()){more.disabled=false;more.hidden=done;}
+  }
  }
+ more.onclick=nextPage;
+ await nextPage();
 }
 let interestCatalogCache=null;document.getElementById("interestPicker").addEventListener("toggle",async()=>{if(!document.getElementById("interestPicker").open)return;const root=document.getElementById("interestCatalog"),field=document.getElementById("interests");try{if(!interestCatalogCache){const res=await fetch("./data/interest-catalog.json");if(!res.ok)throw Error("Catalog");interestCatalogCache=await res.json();}root.replaceChildren();const selected=new Set(field.value.split(",").map(x=>x.trim()).filter(Boolean));const labels={"hiking":"Wandern & Berge","sport":"Sport & Fitness","cycling":"Radfahren","winter":"Wintersport","water":"Wassersport","nature":"Natur & Camping","travel":"Reisen","social":"Kaffee & Treffen","food":"Gastronomie","music":"Musik & Konzerte","nightlife":"Nachtleben","culture":"Kultur & Theater","film":"Kino & Filme","games":"Spiele & Gaming","darts":"Darts & Billard","photo":"Fotografie","creative":"Kunst & Kreativität","animals":"Tiere","wellness":"Wellness","education":"Bildung","languages":"Sprachen","volunteer":"Ehrenamt","tech":"Technologie","other":"Sonstiges","archery":"Bogenschießen"};for(const c of interestCatalogCache){const d=document.createElement("details");const h=document.createElement("summary");h.textContent=(Object.hasOwn(c,currentLanguage)&&typeof c[currentLanguage]==="string"?c[currentLanguage]:null)||(currentLanguage==="de"?labels[c.id]:c.en)||labels[c.id]||c.sk;d.append(h);for(const sub of c.subcategories){const label=document.createElement("label");label.style.cssText="display:inline-flex;align-items:center;gap:6px;margin:6px";const cb=document.createElement("input");cb.type="checkbox";cb.style.width="auto";cb.checked=selected.has(sub.de);cb.onchange=()=>{const current=new Set(field.value.split(",").map(x=>x.trim()).filter(Boolean));if(cb.checked)current.add(sub.de);else current.delete(sub.de);field.value=[...current].join(", ");};label.append(cb,document.createTextNode((Object.hasOwn(sub,currentLanguage)&&typeof sub[currentLanguage]==="string"?sub[currentLanguage]:null)||(currentLanguage==="de"?sub.de:sub.en)||sub.de));d.append(label);}root.append(d);}const search=document.createElement("input");search.type="search";search.placeholder="Interessen suchen";search.setAttribute("aria-label","Interessen suchen");root.prepend(search);search.addEventListener("input",()=>{const q=search.value.trim().toLocaleLowerCase();for(const group of root.querySelectorAll("details")){const categoryMatch=group.querySelector("summary").textContent.toLocaleLowerCase().includes(q);let matches=0;for(const label of group.querySelectorAll("label")){const match=categoryMatch||label.textContent.toLocaleLowerCase().includes(q);label.style.display=match?"inline-flex":"none";if(match)matches++;}group.hidden=matches===0;if(q&&matches)group.open=true;}});}catch{root.textContent="Katalog nicht verfügbar. Interessen können weiterhin manuell eingegeben werden.";}});function activityHistoryButton(userId){const b=document.createElement("button");b.type="button";b.textContent="Aktivitäten · Verlauf";b.onclick=()=>openActivityHistory(userId);return b;}
 async function openActivityHistory(userId){if(!session?.user)return;const viewer=session.user.id;const d=document.createElement("dialog");d.setAttribute("data-activity-history","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Aktivitäten · Verlauf";const body=document.createElement("div");body.textContent="Wird geladen…";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const retry=document.createElement("button");
