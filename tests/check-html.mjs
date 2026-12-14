@@ -792,3 +792,23 @@ const makeViewerLifecycle=new Function('let session={user:{id:"a"}},hidden=false
  h.stop();assert.deepEqual(h.cancelled,[1]);assert.equal(h.state().clears,1);h.start();h.button._liveViewing=true;h.ticks[0]();assert.equal(h.state().clicks,1);h.ticks[1]();assert.equal(h.state().clicks,2);h.stop();
 }
 console.log("GPS viewer shortcut, recovery and timer lifecycle regressions passed");
+
+ // An old unread/overview response must not reappear after logout, account return, or newer read.
+const badgeCode=html.match(/let unreadBadgeGeneration=0;async function refreshUnreadBadge\(\)\{[^\n]+/)?.[0];
+const overviewCode=html.match(/let conversationOverviewGeneration=0;async function loadConversationOverview\(\)\{[^\n]+/)?.[0];
+assert.ok(badgeCode&&overviewCode);
+assert.ok(html.includes('if(identityChanged||!user){const badge=document.getElementById("messagesOpen");badge.textContent="Nachrichten";badge.setAttribute("aria-label","Nachrichten");}'));
+const makeChatSummary=new Function('let session={user:{id:"a"}},sessionIdentityGeneration=0,messageCache=[],renders=0;const requests=[],button={textContent:"Nachrichten",setAttribute(k,v){this[k]=v}},summary={textContent:""};const document={hidden:false,getElementById:id=>id==="messagesOpen"?button:summary};const api=()=>new Promise((resolve,reject)=>requests.push({resolve,reject})),updateMessageSummary=()=>renders++,chatText=()=> "failed";'+badgeCode+overviewCode+';return {badge:refreshUnreadBadge,overview:loadConversationOverview,requests,switchTo(id){sessionIdentityGeneration++;session={user:{id}};button.textContent="Nachrichten";summary.textContent="";messageCache=[]},state:()=>({badge:button.textContent,aria:button["aria-label"],summary:summary.textContent,cache:messageCache,renders})};');
+{
+ const h=makeChatSummary(),old=h.badge(),fresh=h.badge();h.requests[1].resolve([]);await fresh;h.requests[0].resolve([{},{}]);await old;
+ assert.equal(h.state().badge,"Nachrichten");assert.equal(h.state().aria,"Nachrichten");
+ const p=h.badge();h.requests[2].resolve([{}]);await p;assert.equal(h.state().badge,"Nachrichten (1)");
+ const invalid=h.badge();h.requests[3].resolve({length:999});await invalid;assert.equal(h.state().badge,"Nachrichten (1)");
+}
+for(const fail of [true,false]){
+ const h=makeChatSummary(),badge=h.badge(),overview=h.overview();h.switchTo("b");h.switchTo("a");
+ h.requests[0].resolve([{}]);if(fail)h.requests[1].reject(Error("old request"));else h.requests[1].resolve([{id:"old"}]);await Promise.all([badge,overview]);
+ assert.equal(h.state().badge,"Nachrichten");assert.equal(h.state().summary,"");assert.deepEqual(h.state().cache,[]);assert.equal(h.state().renders,0);
+ const fresh=h.overview();h.requests[2].resolve([{id:"new"}]);await fresh;assert.deepEqual(h.state().cache,[{id:"new"}]);assert.equal(h.state().renders,1);
+}
+console.log("Unread and conversation overview account epoch checks passed");
