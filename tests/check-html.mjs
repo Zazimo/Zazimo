@@ -707,3 +707,29 @@ for(const cancel of ["account","manual","hidden","newer"]){
  const before=x.state();x.waits[0]();await old;assert.deepEqual(x.state(),before,"Stale shortcut must not change conversation: "+cancel);
 }
 console.log("Contact shortcut and location draft isolation regressions passed");
+
+ 
+// Block operations must not turn a failed read into an unblock or cross account epochs.
+const blockStateCode=html.match(/let blocksLoadGeneration=0,blockActionPending=null,blockListKnown=false;[\s\S]*?(?=let messageLoadGeneration=0,)/)?.[0];
+assert.ok(blockStateCode);
+assert.ok(html.includes('messageCache=[];resetBlockState();publicProfiles=[];'));
+const makeBlockState=new Function('let session={user:{id:"a"}},sessionIdentityGeneration=0,blockedIds=[],currentLanguage="en",handler,requests=[],renders=0;const button={disabled:false,addEventListener:(name,fn)=>handler=fn},select={value:"b"},status={textContent:""};const document={getElementById:id=>({blockContact:button,messageRecipient:select,blockStatus:status})[id]};const api=(path,options)=>new Promise((resolve,reject)=>requests.push({path,options,resolve,reject}));const renderPeople=()=>renders++,scheduleNearbySearch=()=>{},chatText=String;'+blockStateCode+';return {load:loadBlocks,click:()=>handler(),requests,reset(id){sessionIdentityGeneration++;session={user:{id}};status.textContent="";resetBlockState()},state:()=>({known:blockListKnown,blocked:[...blockedIds],disabled:button.disabled,status:status.textContent,renders})};');
+{
+ const h=makeBlockState(),l=h.load();h.requests[0].resolve([{blocked_id:"b"}]);assert.equal(await l,true);
+ const fail=h.load();h.requests[1].reject(Error("offline"));assert.equal(await fail,false);assert.deepEqual(h.state().blocked,["b"]);
+ const toggle=h.click();assert.equal(h.requests[2].options.method,"DELETE");h.requests[2].resolve();await toggle;assert.deepEqual(h.state().blocked,[]);assert.equal(h.state().status,"1");
+}
+{
+ const h=makeBlockState(),first=h.click();assert.equal(h.requests[0].options,undefined);h.requests[0].resolve([]);await first;assert.equal(h.requests.length,1);
+ const old=h.click();h.reset("c");h.reset("a");const load=h.load();h.requests[2].resolve([]);await load;const fresh=h.click();h.requests[1].resolve();await old;
+ assert.equal(h.state().disabled,true);assert.deepEqual(h.state().blocked,[]);h.requests[3].resolve();await fresh;assert.deepEqual(h.state().blocked,["b"]);assert.equal(h.state().disabled,false);
+}
+{
+ const h=makeBlockState(),old=h.load();h.reset("c");h.reset("a");h.requests[0].resolve([{blocked_id:"b"}]);assert.equal(await old,false);assert.deepEqual(h.state().blocked,[]);
+ const l=h.load();h.requests[1].resolve([]);await l;const stale=h.load();const action=h.click();h.requests[3].resolve();await action;h.requests[2].resolve([]);assert.equal(await stale,false);assert.deepEqual(h.state().blocked,["b"]);
+}
+{
+ const h=makeBlockState(),l=h.load();h.requests[0].resolve([]);await l;const action=h.click();h.requests[1].reject(Error("network"));await action;assert.equal(h.state().known,false);
+ const verify=h.click();assert.equal(h.requests[2].options,undefined);h.requests[2].resolve([{blocked_id:"b"}]);await verify;assert.deepEqual(h.state().blocked,["b"]);assert.equal(h.requests.length,3);
+}
+console.log("Block state verification, failed reads and identity isolation passed");
