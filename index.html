@@ -920,7 +920,7 @@ document.getElementById("discussionClose").onclick=closeDiscussion;document.getE
 document.getElementById("groupLocation").onclick=()=>{const user=session?.user?.id,g=discussionGroup,field=document.getElementById("groupPostBody"),status=document.getElementById("groupPostStatus"),button=document.getElementById("groupLocation");if(!user||!g)return;if(!navigator.geolocation){status.textContent="Standort nicht verfügbar.";return;}if(!confirm("Standort für einen Gruppenbeitrag hinzufügen? Alle Personen mit Zugriff auf den Beitrag können nach Veröffentlichung deine Koordinaten sehen."))return;if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;const draft=field.value,request=++groupGpsRevision;button.disabled=true;navigator.geolocation.getCurrentPosition(pos=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id!==user||discussionGroup!==g||field.value!==draft)return;field.value="📍 Standort: "+pos.coords.latitude.toFixed(5)+", "+pos.coords.longitude.toFixed(5);++groupDraftRevision;status.textContent="Standort hinzugefügt. Erst beim Veröffentlichen wird er geteilt.";},()=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id===user&&discussionGroup===g)status.textContent="Standort konnte nicht ermittelt werden.";},{enableHighAccuracy:false,timeout:15000,maximumAge:0});};
 const pendingGroupPhotos=new WeakMap();
 document.getElementById("groupPostForm").onsubmit=async e=>{e.preventDefault();const g=discussionGroup,user=session?.user?.id;const revision=discussionRevision,edit=groupDraftRevision;const active=()=>revision===discussionRevision&&session?.user?.id===user&&discussionGroup===g;const body=document.getElementById("groupPostBody").value.trim();if(!g||!user||!body)return;const b=e.currentTarget.querySelector('button[type="submit"]');if(b.disabled)return;cancelGroupGps();b.disabled=true;let photo_path=null;let dispatched=false,uploaded=false;try{const file=document.getElementById("groupPostPhoto").files[0];const pending=file&&pendingGroupPhotos.get(file);
-const matches=pending&&pending.user===user&&pending.group===g.id&&pending.body===body;
+const matches=pending&&pending.user===user&&pending.group===g.id;
 async function exists(path){
  const query="/rest/v1/community_posts?select=id&group_id=eq."+encodeURIComponent(g.id)+"&author_id=eq."+encodeURIComponent(user)+"&photo_path=eq."+encodeURIComponent(path)+"&limit=1";
  const rows=await api(query,{},active);
@@ -932,6 +932,14 @@ let recovered=false;
 if(matches){
  try{recovered=await exists(pending.path);}catch{unconfirmed();}
  if(!active())return;
+ if(recovered&&pending.body!==body){
+  pendingGroupPhotos.delete(file);
+  const photo=document.getElementById("groupPostPhoto");
+  if(photo.files[0]===file)photo.value="";
+  await loadGroupPosts();
+  if(active())document.getElementById("groupPostStatus").textContent=currentLanguage==="sk"?"Fotka už bola zverejnená s pôvodným popisom. Upravený text zostal v koncepte.":currentLanguage==="de"?"Das Foto wurde bereits mit dem ursprünglichen Text veröffentlicht. Der geänderte Text bleibt als Entwurf erhalten.":"Photo already published with the original caption. Your edits remain in the draft.";
+  return;
+ }
  photo_path=pending.path;
 }
 if(!recovered){
