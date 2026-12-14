@@ -216,6 +216,19 @@ assert.ok(html.includes('await reconcileRecoveredLiveShare(rows,expected);if(ses
 assert.ok(html.includes('Warte auf die nächste GPS-Aktualisierung.";recoverLiveShares();'));
 console.log('GPS recovery reconciliation checks passed');
 
+const oneShotCode=html.match(/let messageLocationGeneration=0;document\.getElementById\("messageLocation"\)\.onclick=\(\)=>\{[\s\S]*?(?=;document\.getElementById\("messageRecipient"\)\.addEventListener)/)?.[0];
+assert.ok(oneShotCode,'One-shot GPS handler missing');
+assert.ok(html.includes('messageDraftRecipient="";++messageLocationGeneration;document.getElementById("messageLocation").disabled=false;'),'Identity switch must invalidate pending one-shot GPS');
+const makeOneShot=new Function('let session={user:{id:"a"}},sessionIdentityGeneration=0;const button={disabled:false},recipient={value:"b"},field={value:""},status={textContent:""};const document={getElementById:id=>({messageLocation:button,messageRecipient:recipient,messageBody:field,messageStatus:status})[id]};let callbacks=[];const navigator={geolocation:{getCurrentPosition(ok,fail){callbacks.push({ok,fail});}}};const confirm=()=>true,locationText=i=>String(i);'+oneShotCode+';return {click:()=>button.onclick(),change(id){session={user:{id}};sessionIdentityGeneration++;messageLocationGeneration++;button.disabled=false;field.value="";status.textContent="";},refresh(){session={user:{id:"a"}};},ok(i){callbacks[i].ok({coords:{latitude:1,longitude:2}});},fail(i){callbacks[i].fail();},state:()=>({field:field.value,disabled:button.disabled,status:status.textContent})};');
+const oldOneShot=makeOneShot();oldOneShot.click();oldOneShot.change('c');oldOneShot.change('a');oldOneShot.click();
+oldOneShot.ok(0);assert.equal(oldOneShot.state().field,'');assert.equal(oldOneShot.state().disabled,true);
+oldOneShot.fail(0);assert.equal(oldOneShot.state().status,'');assert.equal(oldOneShot.state().disabled,true);
+oldOneShot.ok(1);assert.equal(oldOneShot.state().field,'📍 Standort: 1.00000, 2.00000');assert.equal(oldOneShot.state().disabled,false);
+const sameOneShot=makeOneShot();sameOneShot.click();sameOneShot.refresh();sameOneShot.ok(0);
+assert.equal(sameOneShot.state().field,'📍 Standort: 1.00000, 2.00000');assert.equal(sameOneShot.state().disabled,false);
+console.log('One-shot GPS identity isolation regression checks passed');
+
+
 
 
 assert.ok(html.includes('messageLoadGeneration++;const nextRecipient'),'Preserve main conversation invalidation');
