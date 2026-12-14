@@ -587,19 +587,20 @@ function refreshOpenedLocations(){
  }
 }
 document.getElementById("logout").addEventListener("click",()=>{lastRenderedConversation="";lastRenderedMessagesSignature="";++messageLoadGeneration;const thread=document.getElementById("messageThread");for(const button of thread.querySelectorAll("button[data-live-share]"))button._closeLocation?.();thread.replaceChildren();});document.addEventListener("visibilitychange",refreshOpenedLocations);
-let chatPhoto=null,photoVersion=0;
+let chatPhoto=null,photoVersion=0,preparingChatPhoto=false;
 const photoInput=document.getElementById("chatPhotoInput"),photoPreview=document.getElementById("chatPhotoPreview"),photoRemove=document.getElementById("chatPhotoRemove");
 function clearChatPhoto(){
- ++photoVersion;photoRemove.disabled=photoInput.disabled=false;chatPhoto=null;photoInput.value="";
+ ++photoVersion;preparingChatPhoto=false;photoRemove.disabled=photoInput.disabled=false;chatPhoto=null;photoInput.value="";
  photoPreview.removeAttribute("src");photoPreview.hidden=photoRemove.hidden=true;
  document.getElementById("messageBody").required=true;
 }
 photoRemove.onclick=clearChatPhoto;
 document.getElementById("messageRecipient").addEventListener("change",clearChatPhoto);
 photoInput.onchange=async()=>{
- const file=photoInput.files[0];clearChatPhoto();
+ const file=photoInput.files[0];if(!file)return;clearChatPhoto();
  const version=photoVersion,user=session?.user?.id,target=document.getElementById("messageRecipient").value,status=document.getElementById("messageStatus");
- if(!file||!user||!target)return;
+ if(!user||!target)return;
+ preparingChatPhoto=true;
  let bitmap;
  try{
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>8388608)throw Error();
@@ -614,7 +615,7 @@ photoInput.onchange=async()=>{
   chatPhoto={user,target,jpeg,version};photoPreview.src="data:image/jpeg;base64,"+jpeg;
   photoPreview.hidden=photoRemove.hidden=false;document.getElementById("messageBody").required=false;status.textContent="";
  }catch{if(version===photoVersion)status.textContent="Bitte ein kleineres Foto wählen (JPEG, PNG oder WebP, max. 8 MB).";}
- finally{bitmap?.close();}
+ finally{if(version===photoVersion)preparingChatPhoto=false;bitmap?.close();}
 };
 function addPrivatePhoto(card,m,viewer,other){
  const btn=document.createElement("button"),img=document.createElement("img");
@@ -671,7 +672,11 @@ function resetMessageSend(){
  messageSendPending=null;
  pendingMessageIds.clear();
 }
-const pendingMessageIds=new Map();document.getElementById("messageForm").addEventListener("submit",async e=>{e.preventDefault();const user=session?.user?.id,status=document.getElementById("messageStatus"),field=document.getElementById("messageBody"),recipient_id=document.getElementById("messageRecipient").value,draft=field.value,photo=chatPhoto,body=photo?("📷 Foto "+draft.trim()).trim():draft.trim();if(photo&&(photo.user!==user||photo.target!==recipient_id||body.length>2000)){status.textContent="Foto oder Bildunterschrift prüfen.";return;}const attempt={recipient:recipient_id,edited:false};const active=()=>messageSendPending===attempt&&session?.user?.id===user&&document.getElementById("messageRecipient").value===recipient_id;if(messageSendPending||!user||!recipient_id||recipient_id===user||!body)return;if(blockedIds.includes(recipient_id)){status.textContent=sendText(0);return;}if(!navigator.onLine){status.textContent=sendText(1);return;}const draftKey=JSON.stringify([user,recipient_id,draft,photo?.version]);const messageId=pendingMessageIds.get(draftKey)??crypto.randomUUID();
+const pendingMessageIds=new Map();document.getElementById("messageForm").addEventListener("submit",async e=>{e.preventDefault();const user=session?.user?.id,status=document.getElementById("messageStatus"),field=document.getElementById("messageBody"),recipient_id=document.getElementById("messageRecipient").value,draft=field.value,photo=chatPhoto,body=photo?("📷 Foto "+draft.trim()).trim():draft.trim();if(preparingChatPhoto){
+ status.textContent=currentLanguage==="sk"?"Fotka sa spracúva. Po zobrazení náhľadu správu odošli znova.":currentLanguage==="de"?"Foto wird vorbereitet. Bitte nach der Vorschau erneut senden.":"Photo processing. Send again once the preview appears.";
+ return;
+}
+if(photo&&(photo.user!==user||photo.target!==recipient_id||body.length>2000)){status.textContent="Foto oder Bildunterschrift prüfen.";return;}const attempt={recipient:recipient_id,edited:false};const active=()=>messageSendPending===attempt&&session?.user?.id===user&&document.getElementById("messageRecipient").value===recipient_id;if(messageSendPending||!user||!recipient_id||recipient_id===user||!body)return;if(blockedIds.includes(recipient_id)){status.textContent=sendText(0);return;}if(!navigator.onLine){status.textContent=sendText(1);return;}const draftKey=JSON.stringify([user,recipient_id,draft,photo?.version]);const messageId=pendingMessageIds.get(draftKey)??crypto.randomUUID();
 pendingMessageIds.set(draftKey,messageId);const finishSentDraft=()=>{
  if(session?.user?.id!==user||pendingMessageIds.get(draftKey)!==messageId)return false;
  pendingMessageIds.delete(draftKey);if(photo&&chatPhoto===photo)clearChatPhoto();
