@@ -22,7 +22,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   currentLanguage:"en",session:null,participants:[],participantRefreshGeneration:0,remoteRefreshGeneration:0,
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,memberWarningsRequest:0,receivedLikesRequest:0,
   historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop},sessionKey:"dummy",
-  setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
+  AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
   resetNotificationView:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
   stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
@@ -183,3 +183,18 @@ test("malformed links and unrelated responses cannot open any event",async()=>{
  assert.equal(h.calls.length,0);assert.equal(h.shown.length,0);
  assert.equal(h.notice.textContent,"This activity is unavailable.");
 });
+
+ test("a stalled linked lookup times out, can retry and ignores its late response",async()=>{
+ let finish,expire,guard,calls=0;
+ const h=harness((_,active)=>{if(++calls===1){guard=active;return new Promise(resolve=>{finish=resolve;});}return [{id:"fixture-2",title:"Retry"}];});
+ h.context.setTimeout=callback=>{expire=callback;return 1;};h.context.clearTimeout=()=>{};
+ await h.setSession(h.account);await tick();assert.equal(h.shown.length,0);
+ expire();await tick();assert.equal(guard(),false);assert.match(h.notice.textContent,/Could not load/);
+ await h.action.onclick();finish([{id:"fixture-2",title:"Old response"}]);await tick();
+ assert.deepEqual(h.shown.map(row=>row.name),["Retry"]);
+ });
+ test("closing a resolved mixed-case link preserves unrelated URL parameters",async()=>{
+ const h=harness(async()=>[{id:"fixture-2",title:"Activity"}],"?keep=yes&event=FIXTURE-2#details");
+ await h.setSession(h.account);await tick();assert.equal(h.shown.length,1);h.close();
+ assert.equal(h.location.search,"?keep=yes");assert.equal(h.location.hash,"#details");
+ });
