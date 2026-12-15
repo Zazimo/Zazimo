@@ -39,7 +39,9 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
    context.currentEventId=row.id;el("detailTitle").textContent=row.name;
   }
  };
- vm.runInNewContext(source.slice(begin,end)+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
+ const categoryStart=source.indexOf("function normalizeActivityCategory("),categoryEnd=source.indexOf("function loadActivities(",categoryStart);
+ assert.ok(categoryStart>=0&&categoryEnd>categoryStart);
+ vm.runInNewContext(source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
  return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }
@@ -257,4 +259,13 @@ test("authenticated feed errors never print raw database or request details",asy
  h.context.fetchAllRestRows=async()=>{throw Error("permission denied for table events");};
  await h.refreshRemote();
  assert.equal(h.el("activityCount").textContent,"Could not load activities. Please try again.");
+});
+
+
+test("a legacy archery invitation uses Sport and the archery subcategory",async()=>{
+ const h=harness(async()=>[{id:"fixture-2",title:"Archery",category:"Lukostreľba"}]);
+ await h.setSession(h.account);await tick();
+ assert.equal(h.shown.length,1);
+ assert.equal(h.shown[0].category,"Sport");
+ assert.equal(h.shown[0].subcategory,"Bogenschießen");
 });
