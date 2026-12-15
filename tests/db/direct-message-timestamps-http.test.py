@@ -81,6 +81,10 @@ def run_cases():
         require(status == 403, "Client timestamps denied over HTTP")
     require(request("/direct_messages", message)[0] in (401, 403), "Anonymous send denied")
     require(request("/direct_messages", message, c)[0] == 403, "Forged sender denied")
+    require(request("/direct_messages", message, token())[0] == 403,
+            "Authenticated role without subject cannot send")
+    require(request("/direct_messages", message, token(A, secret=SECRET+"wrong"))[0] == 401,
+            "Invalid JWT signature cannot send")
     # A bulk insert with one unauthorized row must not leave the permitted
     # row committed, even when it appears first in the request.
     batch_id = "00000000-0000-4000-8000-000000000021"
@@ -114,7 +118,17 @@ def run_cases():
                     "PATCH")[0] == 204, "App recipient read update works")
     require(request(path, jwt=a)[1][0]["read_at"] is not None, "Read receipt persists")
     photo = {"mid": PHOTO, "target": B, "caption": "fixture photo", "picture": "fixture"}
-    require(request("/rpc/send_chat_photo", photo, a)[0] in (200, 204), "Invoker photo RPC works")
+    # A failure in the second INSERT must also roll back the message created
+    # by the first INSERT, so the client can safely retry its original ID.
+    require(request("/rpc/send_chat_photo", {**photo, "picture": None}, a)[0] == 400,
+            "Invalid attachment is rejected")
+    require(sql(f"select count(*)=0 from public.direct_messages where id='{PHOTO}'") == "t",
+            "Failed photo RPC rolls back its message")
+    require(sql(f"select count(*)=0 from public.chat_photos where message_id='{PHOTO}'") == "t",
+            "Failed photo RPC leaves no attachment")
+    require(request("/rpc/send_chat_photo", photo, a)[0] in (200, 204), "Invoker photo RPC retry works")
+    require(request("/rpc/send_chat_photo", photo, a)[0] == 409,
+            "Photo retry after commit does not create duplicates")
     require(sql(f"select count(*)=1 from public.chat_photos where message_id='{PHOTO}'") == "t",
             "Photo persisted with message")
     require(request("/direct_messages?id=eq." + PHOTO, jwt=b)[1][0]["read_at"] is None,
