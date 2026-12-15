@@ -1324,7 +1324,17 @@ async function retryRecoveredLiveStops(){
  }
  return recoveredLiveStops===queue&&session?.user?.id===user&&queue.size===0;
 }
-let liveRecoveryRequest=0;async function reconcileRecoveredLiveShare(rows,expected){if(!expected||liveShare!==expected||liveStopPending||session?.user?.id!==expected.user)return false;if(!expected.stopRequested&&(liveStartPending||rows.some(item=>item.share_id===expected.id)))return false;return await endLiveShare();}
+let liveRecoveryRequest=0;async function reconcileRecoveredLiveShare(rows,expected){
+ if(!expected||liveShare!==expected||liveStopPending||session?.user?.id!==expected.user)return false;
+ if(!expected.stopRequested){
+  const row=rows.find(item=>item.share_id===expected.id);
+  // A grant ID alone cannot establish consent for a different recipient.
+  // Absence during creation may be a stale snapshot; a conflicting recipient
+  // is never valid, even while the invitation is still being delivered.
+  if(row?row.recipient_id===expected.recipient:liveStartPending)return false;
+ }
+ return await endLiveShare();
+}
 async function recoverLiveShares(){
  const request=++liveRecoveryRequest,user=session?.user?.id,expected=liveShare,root=document.getElementById("liveLocationRecovery");
  const view=liveRecoveryView={root,stopped:new Set(),cards:new Map()};
