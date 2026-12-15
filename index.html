@@ -2796,7 +2796,7 @@ document.getElementById("placeOnMap").onclick=()=>{
     document.getElementById("manualLat").value=point.lat;
     document.getElementById("manualLon").value=point.lon;
     syncManualCoordinates();
-    locationMap?.setView([point.lat,point.lon],16);
+    locationMap?.setView([point.lat,point.lon],16,{animate:false});
   }
 };
 
@@ -2891,7 +2891,7 @@ if(context.pick){
   context.result={pair:lat.toFixed(5)+","+lon.toFixed(5),name:row.display_name};
   locationQuery.value=row.display_name;
 }
-document.getElementById("manualLat").value=lat.toFixed(5);document.getElementById("manualLon").value=lon.toFixed(5);if(locationMap){locationMap.setView([lat,lon],16);if(locationMarker)locationMarker.setLatLng([lat,lon]);else locationMarker=L.marker([lat,lon]).addTo(locationMap);}document.getElementById("locationMapStatus").textContent=uiText("Treffpunkt ausgewählt. Bitte bestätigen.");locationResults.replaceChildren();};locationResults.append(button);}}catch(e){if(seq===locationLookupSequence)locationResults.textContent=e.name==="AbortError"?"Die Suche dauert zu lange. Bitte erneut versuchen.":e.message;}finally{if(seq===locationLookupSequence)lookupButton.disabled=false;}};locationQuery.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(!lookupButton.disabled)lookupButton.click();}});
+document.getElementById("manualLat").value=lat.toFixed(5);document.getElementById("manualLon").value=lon.toFixed(5);if(locationMap){locationMap.setView([lat,lon],16,{animate:false});if(locationMarker)locationMarker.setLatLng([lat,lon]);else locationMarker=L.marker([lat,lon]).addTo(locationMap);}document.getElementById("locationMapStatus").textContent=uiText("Treffpunkt ausgewählt. Bitte bestätigen.");locationResults.replaceChildren();};locationResults.append(button);}}catch(e){if(seq===locationLookupSequence)locationResults.textContent=e.name==="AbortError"?"Die Suche dauert zu lange. Bitte erneut versuchen.":e.message;}finally{if(seq===locationLookupSequence)lookupButton.disabled=false;}};locationQuery.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(!lookupButton.disabled)lookupButton.click();}});
 // The existing translation rows start with Slovak. Missing locales use the German source.
 Object.assign(translations, {
   "Ort auf Karte wählen":["Vybrať miesto na mape","Vybrat místo na mapě","Choose on map","Wybierz na mapie","Kiválasztás a térképen","Choisir sur la carte","Elegir en el mapa","Escolher no mapa","Scegli sulla mappa","Haritadan seç","Вибрати на карті","Выбрать на карте","اختر على الخريطة","मैप पर चुनें","在地图上选择","地図で選択","지도에서 선택","Pilih di peta"],
