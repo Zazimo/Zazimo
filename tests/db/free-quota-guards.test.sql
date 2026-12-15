@@ -131,4 +131,112 @@ BEGIN
  PERFORM private.assert_quota(NOT EXISTS(SELECT 1 FROM private.new_contact_log WHERE user_id=u AND recipient_id=private.fixture_id(26)),
   'missing UID contact guard bypasses quota (requires separate API ACL audit)');
 END $$;
+-- RLS composition fixture: production INSERT policies and role grants as audited
+-- 2026-12-15. Other production chat triggers and constraints are not modeled.
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN BYPASSRLS;
+CREATE TABLE public.profiles(id uuid PRIMARY KEY, avatar_path text);
+CREATE TABLE public.user_blocks(blocker_id uuid, blocked_id uuid);
+CREATE TABLE private.account_suspensions(user_id uuid, revoked_at timestamptz, expires_at timestamptz);
+CREATE FUNCTION private.message_allowed(a uuid,b uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+ SELECT NOT EXISTS(SELECT 1 FROM public.user_blocks WHERE (blocker_id=a AND blocked_id=b) OR (blocker_id=b AND blocked_id=a))
+$$;
+CREATE FUNCTION private.visit_pair_allowed(a uuid,b uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+ SELECT (SELECT auth.uid()) IN (a,b) AND NOT EXISTS(SELECT 1 FROM public.user_blocks WHERE (blocker_id=a AND blocked_id=b) OR (blocker_id=b AND blocked_id=a))
+$$;
+CREATE FUNCTION private.account_is_suspended() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+ SELECT EXISTS(SELECT 1 FROM private.account_suspensions s WHERE s.user_id=auth.uid() AND s.revoked_at IS NULL AND s.expires_at>now())
+$$;
+INSERT INTO public.profiles SELECT private.fixture_id(n),CASE WHEN n=213 THEN NULL ELSE 'fixture-avatar' END
+FROM generate_series(210,214) n;
+INSERT INTO public.user_blocks VALUES(private.fixture_id(211),private.fixture_id(201));
+INSERT INTO private.account_suspensions VALUES(private.fixture_id(202),NULL,now()+interval '1 hour');
+ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profile_photo_likes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+GRANT USAGE ON SCHEMA public,private,auth TO authenticated;
+GRANT INSERT ON public.direct_messages TO authenticated;
+GRANT INSERT(user_id,profile_id) ON public.profile_photo_likes TO authenticated;
+GRANT SELECT ON public.profiles TO authenticated;
+CREATE POLICY "Send own messages" ON public.direct_messages FOR INSERT TO authenticated
+ WITH CHECK (sender_id=(SELECT auth.uid()) AND private.message_allowed(sender_id,recipient_id));
+CREATE POLICY suspension_insert_guard ON public.direct_messages AS RESTRICTIVE FOR INSERT TO authenticated
+ WITH CHECK (NOT (SELECT private.account_is_suspended()));
+CREATE POLICY photo_like_insert ON public.profile_photo_likes FOR INSERT TO authenticated
+ WITH CHECK (user_id=(SELECT auth.uid()) AND private.visit_pair_allowed(user_id,profile_id)
+ AND EXISTS(SELECT 1 FROM public.profiles p WHERE p.id=profile_photo_likes.profile_id AND p.avatar_path IS NOT NULL));
+CREATE POLICY "Read public profiles" ON public.profiles FOR SELECT TO authenticated USING(true);
+CREATE POLICY hide_blocked_profiles ON public.profiles AS RESTRICTIVE FOR SELECT TO authenticated
+ USING(private.visit_pair_allowed((SELECT auth.uid()),id));
+-- No direct quota-log privileges, even for the application role.
+REVOKE ALL ON private.new_contact_log,private.photo_like_log FROM PUBLIC,anon,authenticated,service_role;
+DO $$
+BEGIN
+ PERFORM private.assert_quota(NOT has_any_column_privilege('anon','public.direct_messages','INSERT')
+  AND NOT has_any_column_privilege('anon','public.profile_photo_likes','INSERT')
+  AND NOT has_any_column_privilege('service_role','public.direct_messages','INSERT')
+  AND NOT has_any_column_privilege('service_role','public.profile_photo_likes','INSERT'),'anon and service role lack direct inserts');
+END $$;
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE u uuid:=private.fixture_id(201); suspended uuid:=private.fixture_id(202);
+BEGIN
+ -- Direct missing-UID path bypasses the contact trigger, but MUST fail RLS.
+ PERFORM set_config('request.jwt.claim.sub','',true);
+ BEGIN
+  INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(210),'missing UID');
+  RAISE EXCEPTION 'Missing UID contact accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  INSERT INTO public.profile_photo_likes(user_id,profile_id) VALUES(u,private.fixture_id(210));
+  RAISE EXCEPTION 'Missing UID like accepted';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'Invalid user' THEN RAISE; END IF; END;
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ -- The BEFORE trigger may write quota logs before the RLS WITH CHECK rejects.
+ BEGIN
+  INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(211),'blocked');
+  RAISE EXCEPTION 'Blocked message accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  INSERT INTO public.profile_photo_likes(user_id,profile_id) VALUES(u,private.fixture_id(211));
+  RAISE EXCEPTION 'Blocked like accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  INSERT INTO public.profile_photo_likes(user_id,profile_id) VALUES(u,private.fixture_id(213));
+  RAISE EXCEPTION 'Like without avatar accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  INSERT INTO public.profile_photo_likes(user_id,profile_id,created_at) VALUES(u,private.fixture_id(214),now()-interval '2 days');
+  RAISE EXCEPTION 'Client timestamp accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  INSERT INTO private.new_contact_log(user_id,recipient_id) VALUES(u,private.fixture_id(214));
+  RAISE EXCEPTION 'Client quota log write accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  DELETE FROM private.photo_like_log WHERE user_id=u;
+  RAISE EXCEPTION 'Client quota log delete accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(210),'allowed');
+ INSERT INTO public.profile_photo_likes(user_id,profile_id) VALUES(u,private.fixture_id(210));
+ PERFORM set_config('request.jwt.claim.sub',suspended::text,true);
+ BEGIN
+  INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(suspended,private.fixture_id(212),'suspended');
+  RAISE EXCEPTION 'Suspended message accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+DO $$
+DECLARE u uuid:=private.fixture_id(201); suspended uuid:=private.fixture_id(202);
+BEGIN
+ PERFORM private.assert_quota((SELECT count(*)=1 FROM private.new_contact_log WHERE user_id=u)
+  AND (SELECT count(*)=1 FROM private.photo_like_log WHERE user_id=u),'RLS rejects roll back BEFORE trigger quota writes');
+ PERFORM private.assert_quota(NOT EXISTS(SELECT 1 FROM private.new_contact_log WHERE user_id=suspended),'suspended insert rolls back quota');
+ PERFORM private.assert_quota((SELECT count(*)=1 FROM public.direct_messages WHERE sender_id=u)
+  AND (SELECT count(*)=1 FROM public.profile_photo_likes WHERE user_id=u),'only allowed application rows persist');
+END $$;
 ROLLBACK;
