@@ -1,0 +1,49 @@
+name: Direct message timestamp ACL regression
+on:
+  push:
+    branches: ['fix/direct-message-server-timestamps-20261215']
+    paths:
+      - 'db/direct-message-server-timestamps-draft.sql'
+      - 'tests/db/direct-message-server-timestamps.test.sql'
+      - '.github/workflows/direct-message-timestamps.yml'
+  pull_request:
+    paths:
+      - 'db/direct-message-server-timestamps-draft.sql'
+      - 'tests/db/direct-message-server-timestamps.test.sql'
+      - '.github/workflows/direct-message-timestamps.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_chat_fixture
+          POSTGRES_PASSWORD: local-chat-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd 'pg_isready -U postgres -d zazimo_chat_fixture'
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run actual draft in disposable database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-chat-fixture-only
+          PGDATABASE: zazimo_chat_fixture
+          EXPECTED_PG_MAJOR: ${{ matrix.pg }}
+        run: |
+          test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = "$EXPECTED_PG_MAJOR"
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/direct-message-server-timestamps.test.sql
