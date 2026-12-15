@@ -227,6 +227,21 @@ async function runGpsSenderTests(html){
   h.fixes[0].error({code:1});await flush();
   check(!h.watch()&&!h.api.state().share,"Heartbeat permission denial stops and revokes sharing");
  }
+ {
+  const h=harness(),d=deferred();await h.api.start();h.advance(30000);h.fire(30000);
+  h.responses.set("update_live_location",()=>d.promise);h.fixes[0].success(h.pos());await flush();
+  const req=h.calls.find(x=>x.key==="update_live_location");check(req.canSend(),"Foreground heartbeat can reach transport");
+  h.document.hidden=true;check(!req.canSend(),"Heartbeat queued during refresh cannot transmit while hidden");
+  d.resolve(true);await flush();
+  check(!!h.watch(),"Hidden heartbeat does not revoke a consented share");
+ }
+ {
+  const h=harness();await h.api.start();const stale=[...h.timers.values()].find(t=>t.ms===30000);
+  h.api.reset("bob");h.api.reset("alice");await h.api.start();
+  stale.fn();h.advance(30000);h.fire(30000);
+  check(h.fixes.length===1,"Stale heartbeat timer cannot clobber new share timer");
+  await h.api.stop();check(![...h.timers.values()].some(t=>t.ms===30000),"New heartbeat timer remains cancellable");
+ }
  return checks;
 }
 
