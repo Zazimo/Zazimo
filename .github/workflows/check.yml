@@ -7,6 +7,9 @@ on:
       - 'tests/event-cover.test.cjs'
       - 'supabase/drafts/event_cover_photos.sql'
       - 'activity-photo-preview.js'
+      - 'tests/sql/event-cover-fixture.sql'
+      - 'tests/sql/event-cover-rls.sql'
+      - 'tests/sql/run-event-cover-rls.sh'
       - '.github/workflows/check.yml'
   pull_request:
     paths:
@@ -15,6 +18,9 @@ on:
       - 'tests/event-cover.test.cjs'
       - 'supabase/drafts/event_cover_photos.sql'
       - 'activity-photo-preview.js'
+      - 'tests/sql/event-cover-fixture.sql'
+      - 'tests/sql/event-cover-rls.sql'
+      - 'tests/sql/run-event-cover-rls.sh'
       - '.github/workflows/check.yml'
   workflow_dispatch:
 permissions:
@@ -25,7 +31,7 @@ concurrency:
 jobs:
   static:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,3 +39,5 @@ jobs:
           node-version: '22'
       - run: node tests/check-html.mjs
       - run: node --test tests/event-cover.test.cjs
+      - name: Verify draft cover RLS in disposable PostgreSQL (no Supabase network)
+        run: bash tests/sql/run-event-cover-rls.sh
