@@ -31,3 +31,7 @@ jobs:
           node-version: '24'
       - name: Check application syntax and simulated chat requests
         run: node --test tests/chat-*.cjs tests/chat-*.test.mjs
+      - name: Install Playwright for the runner's Chrome
+        run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - name: Exercise two isolated browsers with an in-memory mailbox
+        run: node tests/chat-delivery.browser.mjs
