@@ -67,7 +67,7 @@ alter table private.event_cover_path_state enable row level security;
 
 create function private.event_cover_path_valid(p_path text) returns boolean
 language sql immutable set search_path='' as $$
-  select coalesce(p_path ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jpg,false)
+  select coalesce(p_path ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jpg$',false)
 $$;
 revoke all on function private.event_cover_path_valid(text) from public, anon, authenticated, service_role;
 
