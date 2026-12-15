@@ -223,6 +223,25 @@ def test_drift_rollback():
         finally:
             sql("alter table public.direct_messages " + restore)
 
+    # GPS invitations use the generated ID, while ordinary chat retries use a
+    # client-supplied UUID. Both contracts must survive the ACL migration.
+    for mutation, restore in (
+        ("alter column id drop default", "alter column id set default gen_random_uuid()"),
+        ("alter column id set default '00000000-0000-4000-8000-000000000099'::uuid",
+         "alter column id set default gen_random_uuid()"),
+        ("drop constraint direct_messages_pkey", "add primary key(id)"),
+        ("drop constraint direct_messages_pkey, add primary key(id) deferrable initially deferred",
+         "drop constraint direct_messages_pkey, add primary key(id)"),
+    ):
+        sql("alter table public.direct_messages " + mutation)
+        try:
+            result = apply_draft()
+            require(result.returncode != 0 and
+                    "Unexpected direct message ID contract" in result.stderr,
+                    "Unexpected ID schema blocks migration: " + mutation)
+        finally:
+            sql("alter table public.direct_messages " + restore)
+
     result = apply_draft()
     require(result.returncode == 0, "Restored fixture permits idempotent migration")
 

@@ -5,9 +5,21 @@ BEGIN;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='15s';
 -- Refuse schema drift: restricted clients must still get a server timestamp
--- and a genuinely unread message without providing either column.
+-- and a genuinely unread message without providing either column. GPS invitations
+-- omit the ID; ordinary chat/photo retries rely on the client-supplied ID being unique.
 DO $defaults$
 BEGIN
+ IF NOT EXISTS (
+  SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
+   ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+  JOIN pg_constraint c ON c.conrelid=a.attrelid AND c.conkey=ARRAY[a.attnum]
+  JOIN pg_index i ON i.indexrelid=c.conindid
+  WHERE a.attrelid='public.direct_messages'::regclass
+   AND a.attname='id' AND NOT a.attisdropped AND a.attnotnull
+   AND a.atttypid='uuid'::regtype AND pg_get_expr(d.adbin,d.adrelid)='gen_random_uuid()'
+   AND c.contype='p' AND c.convalidated AND NOT c.condeferrable
+   AND i.indisvalid AND i.indisready AND i.indisunique
+ ) THEN RAISE EXCEPTION 'Unexpected direct message ID contract'; END IF;
  IF NOT EXISTS (
   SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
    ON d.adrelid=a.attrelid AND d.adnum=a.attnum
