@@ -58,6 +58,9 @@ async function run(browser,viewport,engine,validateJpeg){
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',route=>{
   const u=new URL(route.request().url());
+  // Blob previews are browser-local, not external network. WebKit may route
+  // them through interception unlike Chromium. Do not replace/abort their bytes.
+  if(u.protocol==='blob:'&&u.origin==='https://cover-test.invalid')return route.continue();
   if(u.origin!=='https://cover-test.invalid'){outside.push(u.origin);return route.abort();}
   if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html; charset=utf-8',body:markup});
   if(u.pathname.startsWith('/storage/v1/object/sign/event-cover-photos/'))return route.fulfill({contentType:'image/jpeg',body:jpeg});
@@ -68,8 +71,14 @@ async function run(browser,viewport,engine,validateJpeg){
   const picker=page.locator('#activityPhoto'),img=page.locator('#activityPhotoPreview');
   const file={name:'fixture.png',mimeType:'image/png',buffer:png};
   await picker.setInputFiles(file);
-  await img.waitFor({state:'visible'});
-  await page.waitForFunction(()=>document.querySelector('#activityPhotoPreview').naturalWidth===8);
+  try{
+   await img.waitFor({state:'visible',timeout:10000});
+   await page.waitForFunction(()=>document.querySelector('#activityPhotoPreview').naturalWidth===8,{},{timeout:10000});
+  }catch(error){
+   // Diagnostics for synthetic fixture only, no blob contents, URLs or photos.
+   const details=await page.evaluate(()=>({status:document.querySelector('#activityPhotoStatus').textContent,files:Array.from(document.querySelector('#activityPhoto').files||[],f=>({type:f.type,size:f.size})),hidden:document.querySelector('#activityPhotoPreview').hidden,hasSrc:document.querySelector('#activityPhotoPreview').hasAttribute('src')}));
+   throw Error(engine+' preview failed: '+JSON.stringify(details)+'; '+error.message);
+  }
   assert.match(await page.locator('#activityPhotoStatus').innerText(),/Náhľad/);
   await page.locator('form').evaluate(f=>f.reset());assert.equal(await img.isVisible(),false);
   await picker.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('not an image')});
