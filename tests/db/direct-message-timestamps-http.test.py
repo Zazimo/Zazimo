@@ -81,6 +81,16 @@ def run_cases():
         require(status == 403, "Client timestamps denied over HTTP")
     require(request("/direct_messages", message)[0] in (401, 403), "Anonymous send denied")
     require(request("/direct_messages", message, c)[0] == 403, "Forged sender denied")
+    # A bulk insert with one unauthorized row must not leave the permitted
+    # row committed, even when it appears first in the request.
+    batch_id = "00000000-0000-4000-8000-000000000021"
+    forged_id = "00000000-0000-4000-8000-000000000022"
+    batch = [{**message, "id": batch_id},
+             {**message, "id": forged_id, "sender_id": C}]
+    require(request("/direct_messages", batch, a)[0] == 403,
+            "Mixed authorized/forged bulk insert denied")
+    require(sql("select count(*)=0 from public.direct_messages") == "t",
+            "Mixed bulk request rolled back every row")
     require(request("/direct_messages", message, a)[0] == 201, "App text insert works")
     status, rows = request(path, jwt=b)
     require(status == 200 and len(rows) == 1 and rows[0]["created_at"] and
@@ -94,6 +104,12 @@ def run_cases():
             "Recipient cannot edit content")
     require(request(path, {"created_at": "2000-01-01T00:00:00Z"}, b, "PATCH")[0] == 403,
             "Recipient cannot change server timestamp")
+    for extra in ({"sender_id": C}, {"recipient_id": C}, {"id": batch_id},
+                  {"body": "tampered"}, {"created_at": "2099-01-01T00:00:00Z"}):
+        require(request(path, {"read_at": "2026-01-01T00:00:00Z", **extra}, b, "PATCH")[0] == 403,
+                "Combined read receipt and forbidden mutation denied")
+        require(request(path, jwt=b)[1] == rows,
+                "Forbidden combined patch leaves whole message unchanged")
     require(request(path + "&read_at=is.null", {"read_at": "2026-01-01T00:00:00Z"}, b,
                     "PATCH")[0] == 204, "App recipient read update works")
     require(request(path, jwt=a)[1][0]["read_at"] is not None, "Read receipt persists")
