@@ -282,6 +282,501 @@
         "en": "Field archery",
         "pl": "Łucznictwo terenowe",
         "hu": "Terepíjászat"
+      },
+      {
+        "id": "sport-14",
+        "de": "Futsal",
+        "sk": "Futsal",
+        "cs": "Futsal",
+        "en": "Futsal",
+        "pl": "Futsal",
+        "hu": "Futsal"
+      },
+      {
+        "id": "sport-15",
+        "de": "Streetball",
+        "sk": "Streetball",
+        "cs": "Streetball",
+        "en": "Streetball",
+        "pl": "Streetball",
+        "hu": "Streetball"
+      },
+      {
+        "id": "sport-16",
+        "de": "Beachvolleyball",
+        "sk": "Plážový volejbal",
+        "cs": "Plážový volejbal",
+        "en": "Beach volleyball",
+        "pl": "Siatkówka plażowa",
+        "hu": "Strandröplabda"
+      },
+      {
+        "id": "sport-17",
+        "de": "Handball",
+        "sk": "Hádzaná",
+        "cs": "Házená",
+        "en": "Handball",
+        "pl": "Piłka ręczna",
+        "hu": "Kézilabda"
+      },
+      {
+        "id": "sport-18",
+        "de": "Floorball",
+        "sk": "Florbal",
+        "cs": "Florbal",
+        "en": "Floorball",
+        "pl": "Unihokej",
+        "hu": "Floorball"
+      },
+      {
+        "id": "sport-19",
+        "de": "Eishockey",
+        "sk": "Ľadový hokej",
+        "cs": "Lední hokej",
+        "en": "Ice hockey",
+        "pl": "Hokej na lodzie",
+        "hu": "Jégkorong"
+      },
+      {
+        "id": "sport-20",
+        "de": "Feldhockey",
+        "sk": "Pozemný hokej",
+        "cs": "Pozemní hokej",
+        "en": "Field hockey",
+        "pl": "Hokej na trawie",
+        "hu": "Gyeplabda"
+      },
+      {
+        "id": "sport-21",
+        "de": "Inlinehockey",
+        "sk": "Inline hokej",
+        "cs": "Inline hokej",
+        "en": "Inline hockey",
+        "pl": "Hokej na rolkach",
+        "hu": "Inline hoki"
+      },
+      {
+        "id": "sport-22",
+        "de": "Rugby",
+        "sk": "Ragby",
+        "cs": "Ragby",
+        "en": "Rugby",
+        "pl": "Rugby",
+        "hu": "Rögbi"
+      },
+      {
+        "id": "sport-23",
+        "de": "American Football",
+        "sk": "Americký futbal",
+        "cs": "Americký fotbal",
+        "en": "American football",
+        "pl": "Futbol amerykański",
+        "hu": "Amerikai futball"
+      },
+      {
+        "id": "sport-24",
+        "de": "Flag Football",
+        "sk": "Flag futbal",
+        "cs": "Flag fotbal",
+        "en": "Flag football",
+        "pl": "Futbol flagowy",
+        "hu": "Flagfutball"
+      },
+      {
+        "id": "sport-25",
+        "de": "Baseball",
+        "sk": "Bejzbal",
+        "cs": "Baseball",
+        "en": "Baseball",
+        "pl": "Baseball",
+        "hu": "Baseball"
+      },
+      {
+        "id": "sport-26",
+        "de": "Softball",
+        "sk": "Softbal",
+        "cs": "Softball",
+        "en": "Softball",
+        "pl": "Softball",
+        "hu": "Softball"
+      },
+      {
+        "id": "sport-27",
+        "de": "Cricket",
+        "sk": "Kriket",
+        "cs": "Kriket",
+        "en": "Cricket",
+        "pl": "Krykiet",
+        "hu": "Krikett"
+      },
+      {
+        "id": "sport-28",
+        "de": "Lacrosse",
+        "sk": "Lakros",
+        "cs": "Lakros",
+        "en": "Lacrosse",
+        "pl": "Lacrosse",
+        "hu": "Lacrosse"
+      },
+      {
+        "id": "sport-29",
+        "de": "Ultimate Frisbee",
+        "sk": "Ultimate frisbee",
+        "cs": "Ultimate frisbee",
+        "en": "Ultimate frisbee",
+        "pl": "Ultimate frisbee",
+        "hu": "Ultimate frizbi"
+      },
+      {
+        "id": "sport-30",
+        "de": "Wasserball",
+        "sk": "Vodné pólo",
+        "cs": "Vodní pólo",
+        "en": "Water polo",
+        "pl": "Piłka wodna",
+        "hu": "Vízilabda"
+      },
+      {
+        "id": "sport-31",
+        "de": "Pickleball",
+        "sk": "Pickleball",
+        "cs": "Pickleball",
+        "en": "Pickleball",
+        "pl": "Pickleball",
+        "hu": "Pickleball"
+      },
+      {
+        "id": "sport-32",
+        "de": "Crossminton",
+        "sk": "Crossminton",
+        "cs": "Crossminton",
+        "en": "Crossminton",
+        "pl": "Crossminton",
+        "hu": "Crossminton"
+      },
+      {
+        "id": "sport-33",
+        "de": "Fußballtennis",
+        "sk": "Nohejbal",
+        "cs": "Nohejbal",
+        "en": "Football tennis",
+        "pl": "Siatkonoga",
+        "hu": "Lábtenisz"
+      },
+      {
+        "id": "sport-34",
+        "de": "Darts",
+        "sk": "Šípky",
+        "cs": "Šipky",
+        "en": "Darts",
+        "pl": "Dart",
+        "hu": "Darts"
+      },
+      {
+        "id": "sport-35",
+        "de": "Kegeln",
+        "sk": "Kolky",
+        "cs": "Kuželky",
+        "en": "Ninepin bowling",
+        "pl": "Kręgle klasyczne",
+        "hu": "Teke"
+      },
+      {
+        "id": "sport-36",
+        "de": "Golf",
+        "sk": "Golf",
+        "cs": "Golf",
+        "en": "Golf",
+        "pl": "Golf",
+        "hu": "Golf"
+      },
+      {
+        "id": "sport-37",
+        "de": "Discgolf",
+        "sk": "Discgolf",
+        "cs": "Discgolf",
+        "en": "Disc golf",
+        "pl": "Disc golf",
+        "hu": "Diszk golf"
+      },
+      {
+        "id": "sport-38",
+        "de": "Pétanque",
+        "sk": "Pétanque",
+        "cs": "Pétanque",
+        "en": "Pétanque",
+        "pl": "Pétanque",
+        "hu": "Pétanque"
+      },
+      {
+        "id": "sport-39",
+        "de": "Boccia",
+        "sk": "Boccia",
+        "cs": "Boccia",
+        "en": "Boccia",
+        "pl": "Boccia",
+        "hu": "Boccia"
+      },
+      {
+        "id": "sport-40",
+        "de": "Klettern",
+        "sk": "Lezenie",
+        "cs": "Lezení",
+        "en": "Climbing",
+        "pl": "Wspinaczka",
+        "hu": "Mászás"
+      },
+      {
+        "id": "sport-41",
+        "de": "Orientierungslauf",
+        "sk": "Orientačný beh",
+        "cs": "Orientační běh",
+        "en": "Orienteering",
+        "pl": "Bieg na orientację",
+        "hu": "Tájfutás"
+      },
+      {
+        "id": "sport-42",
+        "de": "Slackline",
+        "sk": "Slackline",
+        "cs": "Slackline",
+        "en": "Slacklining",
+        "pl": "Slackline",
+        "hu": "Slackline"
+      },
+      {
+        "id": "sport-43",
+        "de": "Parkour",
+        "sk": "Parkour",
+        "cs": "Parkour",
+        "en": "Parkour",
+        "pl": "Parkour",
+        "hu": "Parkour"
+      },
+      {
+        "id": "sport-44",
+        "de": "Hindernislauf",
+        "sk": "Prekážkový beh",
+        "cs": "Překážkový běh",
+        "en": "Obstacle course racing",
+        "pl": "Bieg z przeszkodami",
+        "hu": "Akadályfutás"
+      },
+      {
+        "id": "sport-45",
+        "de": "Inlineskaten",
+        "sk": "Inline korčuľovanie",
+        "cs": "Inline bruslení",
+        "en": "Inline skating",
+        "pl": "Jazda na rolkach",
+        "hu": "Egysoros görkorcsolyázás"
+      },
+      {
+        "id": "sport-46",
+        "de": "Rollschuhlaufen",
+        "sk": "Kolieskové korčuľovanie",
+        "cs": "Bruslení na kolečkových bruslích",
+        "en": "Roller skating",
+        "pl": "Jazda na wrotkach",
+        "hu": "Görkorcsolyázás"
+      },
+      {
+        "id": "sport-47",
+        "de": "Skateboarden",
+        "sk": "Skateboarding",
+        "cs": "Skateboarding",
+        "en": "Skateboarding",
+        "pl": "Jazda na deskorolce",
+        "hu": "Gördeszkázás"
+      },
+      {
+        "id": "sport-48",
+        "de": "Longboarden",
+        "sk": "Longboarding",
+        "cs": "Longboarding",
+        "en": "Longboarding",
+        "pl": "Jazda na longboardzie",
+        "hu": "Longboardozás"
+      },
+      {
+        "id": "sport-49",
+        "de": "Roller Derby",
+        "sk": "Roller derby",
+        "cs": "Roller derby",
+        "en": "Roller derby",
+        "pl": "Roller derby",
+        "hu": "Roller derby"
+      },
+      {
+        "id": "sport-50",
+        "de": "Boxen",
+        "sk": "Box",
+        "cs": "Box",
+        "en": "Boxing",
+        "pl": "Boks",
+        "hu": "Ökölvívás"
+      },
+      {
+        "id": "sport-51",
+        "de": "Kickboxen",
+        "sk": "Kickbox",
+        "cs": "Kickbox",
+        "en": "Kickboxing",
+        "pl": "Kickboxing",
+        "hu": "Kick-box"
+      },
+      {
+        "id": "sport-52",
+        "de": "Muay Thai",
+        "sk": "Thajský box",
+        "cs": "Thajský box",
+        "en": "Muay Thai",
+        "pl": "Boks tajski",
+        "hu": "Thaiboksz"
+      },
+      {
+        "id": "sport-53",
+        "de": "Karate",
+        "sk": "Karate",
+        "cs": "Karate",
+        "en": "Karate",
+        "pl": "Karate",
+        "hu": "Karate"
+      },
+      {
+        "id": "sport-54",
+        "de": "Judo",
+        "sk": "Džudo",
+        "cs": "Judo",
+        "en": "Judo",
+        "pl": "Judo",
+        "hu": "Cselgáncs"
+      },
+      {
+        "id": "sport-55",
+        "de": "Taekwondo",
+        "sk": "Taekwondo",
+        "cs": "Taekwondo",
+        "en": "Taekwondo",
+        "pl": "Taekwondo",
+        "hu": "Taekwondo"
+      },
+      {
+        "id": "sport-56",
+        "de": "Brazilian Jiu-Jitsu",
+        "sk": "Brazílske džiu-džicu",
+        "cs": "Brazilské jiu-jitsu",
+        "en": "Brazilian jiu-jitsu",
+        "pl": "Brazylijskie jiu-jitsu",
+        "hu": "Brazil jiu-jitsu"
+      },
+      {
+        "id": "sport-57",
+        "de": "Ringen",
+        "sk": "Zápasenie",
+        "cs": "Zápas",
+        "en": "Wrestling",
+        "pl": "Zapasy",
+        "hu": "Birkózás"
+      },
+      {
+        "id": "sport-58",
+        "de": "Aikido",
+        "sk": "Aikido",
+        "cs": "Aikido",
+        "en": "Aikido",
+        "pl": "Aikido",
+        "hu": "Aikidó"
+      },
+      {
+        "id": "sport-59",
+        "de": "MMA",
+        "sk": "MMA",
+        "cs": "MMA",
+        "en": "MMA",
+        "pl": "MMA",
+        "hu": "MMA"
+      },
+      {
+        "id": "sport-60",
+        "de": "Fechten",
+        "sk": "Šerm",
+        "cs": "Šerm",
+        "en": "Fencing",
+        "pl": "Szermierka",
+        "hu": "Vívás"
+      },
+      {
+        "id": "sport-61",
+        "de": "Leichtathletik",
+        "sk": "Atletika",
+        "cs": "Atletika",
+        "en": "Athletics",
+        "pl": "Lekkoatletyka",
+        "hu": "Atlétika"
+      },
+      {
+        "id": "sport-62",
+        "de": "Triathlon",
+        "sk": "Triatlon",
+        "cs": "Triatlon",
+        "en": "Triathlon",
+        "pl": "Triathlon",
+        "hu": "Triatlon"
+      },
+      {
+        "id": "sport-63",
+        "de": "Duathlon",
+        "sk": "Duatlon",
+        "cs": "Duatlon",
+        "en": "Duathlon",
+        "pl": "Duathlon",
+        "hu": "Duatlon"
+      },
+      {
+        "id": "sport-64",
+        "de": "Freiwasserschwimmen",
+        "sk": "Plávanie na otvorenej vode",
+        "cs": "Plavání na otevřené vodě",
+        "en": "Open water swimming",
+        "pl": "Pływanie na wodach otwartych",
+        "hu": "Nyílt vízi úszás"
+      },
+      {
+        "id": "sport-65",
+        "de": "Turnen",
+        "sk": "Gymnastika",
+        "cs": "Gymnastika",
+        "en": "Gymnastics",
+        "pl": "Gimnastyka",
+        "hu": "Torna"
+      },
+      {
+        "id": "sport-66",
+        "de": "Akrobatik",
+        "sk": "Akrobacia",
+        "cs": "Akrobacie",
+        "en": "Acrobatics",
+        "pl": "Akrobatyka",
+        "hu": "Akrobatika"
+      },
+      {
+        "id": "sport-67",
+        "de": "Trampolinspringen",
+        "sk": "Skoky na trampolíne",
+        "cs": "Skoky na trampolíně",
+        "en": "Trampolining",
+        "pl": "Skoki na trampolinie",
+        "hu": "Trambulinugrás"
+      },
+      {
+        "id": "sport-68",
+        "de": "Cheerleading",
+        "sk": "Cheerleading",
+        "cs": "Cheerleading",
+        "en": "Cheerleading",
+        "pl": "Cheerleading",
+        "hu": "Cheerleading"
       }
     ],
     "cs": "Sport a fitness",

@@ -24,8 +24,8 @@ async function runGpsSenderTests(html){
    setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},
    api:async(path,options,canSend)=>{const key=path.includes("premium_entitlements")?"premium":path.includes("my_active_live_locations")?"recover":path.split("/").pop();
     const item={key,path,options,canSend};calls.push(item);const answer=responses.get(key);if(!answer)throw Error("Unexpected request "+path);return await answer(item);},
-   loadMessages:async()=>{},refreshDailyQuotas:async()=>{},livePlanText:i=>"plan:"+i};
-  const api=new Function("env", "const {document,window,navigator,confirm,AbortController,setTimeout,clearTimeout,api,loadMessages,refreshDailyQuotas,livePlanText}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},logoutInProgress=false,blockedIds=[],publicProfiles=[],currentLanguage='en';\n"+source+"\nreturn {start:()=>liveStart.onclick(),stop:endLiveShare,recover:recoverLiveShares,refreshPlan:refreshLiveDurationOptions,fetchRecovery:fetchAllLiveRecovery,reset(user){resetLiveSession();session=user?{user:{id:user}}:null;},state:()=>({share:liveShare,watch:liveWatch,start:liveStartPending,stop:liveStopPending,epoch:liveSessionEpoch,recovered:recoveredLiveStops.size,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled}),requestRecoveredLiveStop,retryRecoveredLiveStops,block(id){blockedIds=[id];observeLiveBlock(id);},unblock(){blockedIds=[];},setBlocked(id){blockedIds=[id];},setLogout(){logoutInProgress=true;}};")(env);
+   loadMessages:async()=>{},refreshDailyQuotas:async()=>{},quotaRejection:e=>e?.message==="Free: daily new contact limit reached"?"contact quota reached":"",livePlanText:i=>"plan:"+i};
+  const api=new Function("env", "const {document,window,navigator,confirm,AbortController,setTimeout,clearTimeout,api,loadMessages,refreshDailyQuotas,quotaRejection,livePlanText}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},logoutInProgress=false,blockedIds=[],publicProfiles=[],currentLanguage='en';\n"+source+"\nreturn {start:()=>liveStart.onclick(),stop:endLiveShare,recover:recoverLiveShares,refreshPlan:refreshLiveDurationOptions,fetchRecovery:fetchAllLiveRecovery,reset(user){resetLiveSession();session=user?{user:{id:user}}:null;},state:()=>({share:liveShare,watch:liveWatch,start:liveStartPending,stop:liveStopPending,epoch:liveSessionEpoch,recovered:recoveredLiveStops.size,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled}),requestRecoveredLiveStop,retryRecoveredLiveStops,block(id){blockedIds=[id];observeLiveBlock(id);},unblock(){blockedIds=[];},setBlocked(id){blockedIds=[id];},setLogout(){logoutInProgress=true;}};")(env);
   responses.set("start_live_location",async()=>uuid);
   responses.set("direct_messages",async()=>null);
   responses.set("stop_live_location",async()=>true);
@@ -112,6 +112,11 @@ async function runGpsSenderTests(html){
  {
   const h=harness();h.responses.set("start_live_location",async()=>"bad");await h.api.start();
   check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"),"Malformed UUID never starts watch or invitation");
+ }
+ {
+  const h=harness();h.responses.set("direct_messages",async()=>{throw Error("Free: daily new contact limit reached");});await h.api.start();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Contact quota rejection revokes the grant without GPS");
+  check(h.api.state().status==="contact quota reached","Confirmed revocation preserves localized quota rejection");
  }
  for(const duration of [15,60,240,480,720,1440]){
   const h=harness();h.document.getElementById("liveLocationDuration").value=String(duration);await h.api.start();
@@ -578,16 +583,17 @@ console.log("GPS transport and integration wiring checks passed:",await runGpsTr
 
 
 async function runBlockLifecycleTests(html){
- const lines=html.split("\n");
- const source=lines.filter(line=>line.startsWith("let blocksLoadGeneration=0;")||line.startsWith("function updateBlockButton()")||line.startsWith('document.getElementById("blockContact").addEventListener("click",async')).join("\n");
+ const start=html.indexOf("let blocksLoadGeneration=0;"),end=html.indexOf("let chatReadObserver=null;",start);
+ if(start<0||end<=start)throw Error("Missing block lifecycle module");
+ const source=html.slice(start,end);
  let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
  const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  function harness(){
   const nodes=new Map(),calls=[],observed=[];let click,closed=0,answer;
   const document={getElementById(id){if(!nodes.has(id))nodes.set(id,{value:id==="messageRecipient"?"bob":"",textContent:"",disabled:false,addEventListener(name,fn){click=fn;}});return nodes.get(id);}};
-  const env={document,api:async(path,options,canSend)=>{calls.push({path,options,canSend});return await answer(path,options);},observeLiveBlock:id=>observed.push(id),closeChatLocations:()=>closed++,renderPeople(){},scheduleNearbySearch(){},chatText:i=>"chat:"+i};
-  const hooks=new Function("env","const {document,api,observeLiveBlock,closeChatLocations,renderPeople,scheduleNearbySearch,chatText}=env;let session={user:{id:'alice'}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];\n"+source+"\nreturn {load:loadBlocks,reset(id){session={user:{id}};liveSessionEpoch++;blockedIds=[];},blocked:()=>[...blockedIds]};")(env);
+  const env={document,api:async(path,options,canSend)=>{calls.push({path,options,canSend});return await answer(path,options);},observeLiveBlock:id=>observed.push(id),closeChatLocations:()=>closed++,navigator:{onLine:true},directoryVisible:()=>false,renderNearbyPage(){},recToggle:{disabled:true,checked:false},refreshMemberRecommendations(){},clearMemberSearch(){},scheduleMemberSearch(){},nearbyPage:null,nearbyFlight:null,renderPeople(){},scheduleNearbySearch(){},memberNotice:i=>"member:"+i,chatText:i=>"chat:"+i};
+  const hooks=new Function("env","const {document,api,observeLiveBlock,closeChatLocations,navigator,directoryVisible,renderNearbyPage,recToggle,refreshMemberRecommendations,clearMemberSearch,scheduleMemberSearch,nearbyPage,nearbyFlight,renderPeople,scheduleNearbySearch,memberNotice,chatText}=env;let session={user:{id:'alice'}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];\n"+source+"\nreturn {load:loadBlocks,reset(id){session={user:{id}};liveSessionEpoch++;blockedIds=[];},blocked:()=>[...blockedIds]};")(env);
   return {hooks,calls,observed,closed:()=>closed,click:()=>click(),respond:fn=>answer=fn};
  }
  {
