@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import jpeg from "npm:jpeg-js@0.4.4";
 import {createHandler,inspectJpeg} from "../../supabase/drafts/event-cover-upload/handler.mjs";
+import {createReadHandler} from "../../supabase/drafts/event-cover-read/handler.mjs";
 import {COVER_JPEG_BASE64} from "./event-cover-fixture.mjs";
 
 Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
@@ -29,15 +30,18 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  };
  const [a,b]=[await newUser(),await newUser()];
  const fake='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
- const gateway=createHandler({baseUrl:fake,anonKey:anon,serviceKey:service,origins:[origin],codec:jpeg,request:(target,options)=>{
+ const upstream=(target,options)=>{
   const u=new URL(target);assert.equal(u.origin,fake);
   return fetch(url+u.pathname+u.search,{...options,redirect:'error'});
- }});
+ };
+ const gateway=createHandler({baseUrl:fake,anonKey:anon,serviceKey:service,origins:[origin],codec:jpeg,request:upstream});
+ const readGateway=createReadHandler({baseUrl:fake,anonKey:anon,serviceKey:service,origins:[origin],request:upstream});
  const create=async(group_id)=>(await json(await call('/rest/v1/events',a.token,write('POST',{organizer_id:a.id,title:'Local cover test',group_id})),'Create local event'))[0].id;
  const event=await create(null),group=await create(crypto.randomUUID());
  const bucket='event-cover-photos',root='/rest/v1/event_cover_photos',row=root+'?event_id=eq.'+event;
  const object=path=>'/storage/v1/object/'+bucket+'/'+path;
- const sign=(path,token)=>call('/storage/v1/object/sign/'+bucket+'/'+path,token,write('POST',{expiresIn:60}));
+ const sign=(path,token,expiresIn=60)=>call('/storage/v1/object/sign/'+bucket+'/'+path,token,write('POST',{expiresIn}));
+ const read=(id,token)=>readGateway(new Request('https://gateway.invalid/',{method:'POST',headers:{origin,'x-event-id':id,...(token?{Authorization:'Bearer '+token}:{})}}));
  const retire=async(path,token)=>json(await call('/rest/v1/rpc/retire_event_cover',token,write('POST',{p_path:path})),'Retire');
  const remove=(path,token)=>call('/storage/v1/object/'+bucket,token,write('DELETE',{prefixes:[path]}));
  const bytes=Uint8Array.from(atob(COVER_JPEG_BASE64),c=>c.charCodeAt(0));
@@ -48,9 +52,14 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
   return object_path;
  };
  const verifyImage=async(path,token)=>{
-  const signed=await json(await sign(path,token),'Sign eligible cover');
+  const signed=await json(await read(event,token),'Gateway signs eligible cover');
+  assert.equal(signed.object_path,path);
   const suffix=signed.signedURL;
-  assert.ok(typeof suffix==='string'&&suffix.startsWith('/object/sign/'+bucket+'/'));
+  assert.ok(typeof suffix==='string'&&suffix.startsWith('/object/sign/'+bucket+'/'+path+'?token='));
+  // Inspect expiry without printing the bearer link. Storage clock is local.
+  const jwt=new URL(url+'/storage/v1'+suffix).searchParams.get('token');
+  const claims=JSON.parse(atob(jwt.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
+  assert.ok(claims.exp>Math.floor(Date.now()/1000)&&claims.exp<=Math.floor(Date.now()/1000)+65,'Server-bounded signed URL lifetime');
   const r=await fetch(url+'/storage/v1'+suffix,{redirect:'error',signal:AbortSignal.timeout(15000)});
   assert.equal(r.ok,true,'Download actual bytes');
   assert.deepEqual(inspectJpeg(new Uint8Array(await r.arrayBuffer())),{width:8,height:4,metadata:false});
@@ -62,10 +71,15 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  await reject(await call('/rest/v1/rpc/reserve_event_cover_upload',a.token,write('POST',{p_user_id:a.id,p_event_id:event})),'Client cannot invoke privileged reservation');
  const first=await upload();
  await reject(await sign(first,b.token),'Unpublished cover hidden');
+ await reject(await read(event,b.token),'Unpublished cover gateway hidden');
+ await reject(await read(event,null),'Guest read gateway denied');
+ await reject(await read(group,a.token),'Group read gateway denied');
  await reject(await sign(first,anon),'Anonymous cover hidden');
  await reject(await call(root,b.token,write('POST',{event_id:event,object_path:first})),'Non-owner publication denied');
  await json(await call(root,a.token,write('POST',{event_id:event,object_path:first})),'Publish');
  await verifyImage(first,b.token);
+ await reject(await sign(first,b.token,86400),'Viewer cannot mint a longer-lived direct link');
+ await reject(await call('/storage/v1/object/authenticated/'+bucket+'/'+first,b.token),'Viewer cannot bypass gateway with direct byte read');
  await emptyOrDenied(await call(row,anon),'Guest metadata denied');
  await emptyOrDenied(await call(row,b.token,write('DELETE')),'Foreign removal denied');
  assert.equal(await retire(first,b.token),false);
@@ -75,6 +89,7 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  await json(await privileged('/rest/v1/cover_fixture_blocks',write('POST',{viewer_id:b.id,organizer_id:a.id})),'Block viewer');
  await emptyOrDenied(await call(row,b.token),'Blocked viewer metadata hidden');
  await reject(await sign(first,b.token),'Blocked viewer cannot obtain new signed URL');
+ await reject(await read(event,b.token),'Blocked viewer denied by read gateway');
  await json(await privileged('/rest/v1/cover_fixture_blocks?viewer_id=eq.'+b.id,write('DELETE')),'Unblock viewer');
  await verifyImage(first,b.token);
  const second=await upload();
@@ -88,6 +103,7 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  await reject(await sign(first,a.token),'Deleted object absent');
  await verifyImage(second,b.token);
  await json(await call(row,a.token,write('DELETE')),'Unpublish second cover');
+ await reject(await read(event,b.token),'Unpublished cover denied by gateway');
  assert.equal(await retire(second,a.token),true);
  const candidates=await json(await privileged('/rest/v1/rpc/event_cover_orphan_candidates',write('POST',{p_limit:50})),'List retired orphan candidates');
  assert.ok(candidates.some(x=>x.object_path===second));
