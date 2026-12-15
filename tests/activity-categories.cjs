@@ -11,6 +11,48 @@ assert.deepEqual(catalog.flatMap(group => group.subcategories
   .filter(item => item.sk === 'Lukostreľba')
   .map(item => [group.id, item.de])), [['sport', 'Bogenschießen']]);
 
+const sportsLabels = {
+  de: ['Mannschaftssport', 'Schläger- und Netzsport', 'Freizeit- und Präzisionssport', 'Klettern und Outdoor',
+    'Rollen und Skaten', 'Kampfsport', 'Leichtathletik, Schwimmen und Ausdauer', 'Turnen und Akrobatik'],
+  sk: ['Kolektívne športy', 'Raketové a sieťové športy', 'Rekreačné športy a hry na presnosť', 'Lezenie a športy v prírode',
+    'Športy na kolieskach', 'Bojové športy', 'Atletika, plávanie a vytrvalostné športy', 'Gymnastika a akrobacia']
+};
+const interests = new Map(catalog.flatMap(group => group.subcategories.map(item => [item.de, item])));
+
+async function checkSports(page, language) {
+  const grouped = selector => page.locator(selector + ' optgroup').evaluateAll(groups => groups.map(group => ({
+    label: group.label, options: Array.from(group.children, option => [option.value, option.label])
+  })));
+  const groups = await grouped('#subcategory');
+  assert.deepEqual(await grouped('#subcategoryFilter'), groups);
+  for (const selector of ['#subcategory', '#subcategoryFilter']) {
+    assert.equal(await page.locator(selector + ' option:not([value=""])').count(), 72);
+  }
+  assert.deepEqual(groups.map(group => group.label), sportsLabels[language]);
+  assert.ok(groups.every(group => group.options.length));
+  const options = groups.flatMap(group => group.options);
+  assert.equal(options.length, 72);
+  assert.equal(new Set(options.map(([key]) => key)).size, 72);
+  const collator = new Intl.Collator(language);
+  for (const group of groups) {
+    const labels = group.options.map(option => option[1]);
+    assert.deepEqual(labels, [...labels].sort(collator.compare));
+  }
+  for (const [key, label] of options) {
+    assert.equal(label, interests.get(key)?.[language], key);
+    for (const lang of ['de', 'sk', 'en', 'cs', 'pl', 'hu']) assert.ok(interests.get(key)[lang]?.trim(), key);
+  }
+  return new Map(options);
+}
+
+async function combinedSports(page, label) {
+  const group = page.locator(`#subcategoryFilter optgroup[label="${label}"]`);
+  assert.equal(await group.count(), 1);
+  const entries = await group.locator('option').evaluateAll(options => options.map(o => [o.value, o.label]));
+  assert.equal(entries.length, 72);
+  return new Map(entries);
+}
+
 async function check(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, locale: 'de-DE', serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
@@ -38,6 +80,7 @@ async function check(browser, width) {
   });
   const saved = { name: 'Lokal', place: 'Test', date: '2099-01-03T15:00', description: 'Test', category: 'Lukostreľba' };
   await page.addInitScript(row => {
+    if (localStorage.getItem('zazimo.demo.activities.v1')) return;
     localStorage.setItem('zazimo.demo.activities.v1', JSON.stringify([row]));
     localStorage.setItem('zazimo.activity.draft.v2.guest', JSON.stringify(row));
   }, saved);
@@ -58,11 +101,15 @@ async function check(browser, width) {
   });
   assert.deepEqual(feedRequests, ['Bearer test-viewer']);
   await cards.locator('h3').filter({ hasText: /^Neu$/ }).waitFor();
+  const german = await combinedSports(page, 'Sport');
   await page.selectOption('#categoryFilter', 'Sport');
+  assert.deepEqual(await checkSports(page, 'de'), german);
   assert.deepEqual(await titles(), ['Alt', 'Andere', 'Darts Abend', 'Lokal', 'Neu']);
   await page.selectOption('#subcategoryFilter', 'Bogenschießen');
   assert.deepEqual(await titles(), ['Alt', 'Lokal', 'Neu']);
   await page.selectOption('#languageSelect', 'sk');
+  const slovak = await checkSports(page, 'sk');
+  assert.deepEqual(new Set(slovak.keys()), new Set(german.keys()));
   assert.match(await page.textContent('#previewCategory'), /Šport · Lukostreľba/);
   assert.match(await page.textContent('#subcategoryFilter option:checked'), /^Lukostreľba$/);
   for (const pill of await cards.locator('.pill').allTextContents()) assert.match(pill, /Šport · Lukostreľba/);
@@ -77,6 +124,7 @@ async function check(browser, width) {
   assert.equal(await page.inputValue('#subcategoryFilter'), '');
   assert.deepEqual(await titles(), ['Spoločná túra']);
   await page.click('#resetActivityFilters');
+  assert.deepEqual(await combinedSports(page, 'Šport'), slovak);
   assert.equal(await page.locator('#category option, #categoryFilter option, #quickCategories button').filter({ hasText: /Bogenschießen|Lukostreľba/ }).count(), 0);
   const sport = page.locator('#subcategoryFilter optgroup[label="Šport"]');
   assert.equal(await sport.locator('option[value="Bogenschießen"]').count(), 1);
@@ -108,6 +156,50 @@ async function check(browser, width) {
   assert.equal(stored[0].category, 'Sport');
   assert.equal(stored[0].subcategory, 'Bogenschießen');
   assert.deepEqual(stored[1], saved);
+  // The new sport must survive a guest save and remain searchable by its translated label alone.
+  await page.locator('.hero button[onclick="showForm()"]').click();
+  await page.fill('#name', 'Na piesku');
+  for (const field of ['place', 'date', 'description']) await page.fill('#' + field, saved[field]);
+  await page.selectOption('#category', 'Sport');
+  await page.selectOption('#subcategory', 'Beachvolleyball');
+  assert.match(await page.textContent('#previewCategory'), /Šport · Plážový volejbal$/);
+  await page.selectOption('#languageSelect', 'de');
+  assert.match(await page.textContent('#previewCategory'), /Sport · Beachvolleyball$/);
+  await page.selectOption('#languageSelect', 'sk');
+  assert.equal(await page.inputValue('#subcategory'), 'Beachvolleyball');
+  await page.locator('#activityForm').evaluate(form => form.requestSubmit());
+  await page.reload();
+  await page.selectOption('#categoryFilter', 'Sport');
+  await page.selectOption('#subcategoryFilter', 'Beachvolleyball');
+  assert.deepEqual(await titles(), ['Na piesku']);
+  assert.match(await cards.locator('.pill').textContent(), /Šport · Plážový volejbal$/);
+  await page.selectOption('#languageSelect', 'de');
+  assert.equal(await page.inputValue('#subcategoryFilter'), 'Beachvolleyball');
+  assert.deepEqual(await titles(), ['Na piesku']);
+  await page.selectOption('#languageSelect', 'sk');
+  assert.equal(await page.textContent('#subcategoryFilter option:checked'), 'Plážový volejbal');
+  await page.click('#resetActivityFilters');
+  await page.fill('#activitySearch', 'plazovy volejbal');
+  assert.deepEqual(await titles(), ['Na piesku']);
+  // Open the profile with a simulated account. The local catalog needs no API calls.
+  await page.evaluate(() => {
+    session = { user: { id: 'viewer', email: 'viewer@example.invalid' }, access_token: 'test-viewer' };
+    document.getElementById('profilePanel').classList.remove('hidden');
+  });
+  await page.click('#interestPicker > summary');
+  await page.fill('#interestCatalog input[type=search]', 'plazovy volejbal');
+  const matches = page.locator('#interestCatalog label:visible');
+  assert.deepEqual(await matches.allTextContents(), ['Plážový volejbal']);
+  await matches.locator('input').check();
+  assert.equal(await page.inputValue('#interests'), 'Beachvolleyball');
+  await page.selectOption('#languageSelect', 'de');
+  await page.fill('#interestCatalog input[type=search]', 'Beachvolleyball');
+  assert.equal(await matches.locator('input').isChecked(), true);
+  await page.fill('#interests', [...interests.keys()].slice(0, 174).join(', '));
+  await page.locator('#profileForm').evaluate(form => form.requestSubmit());
+  assert.match(await page.textContent('#profileStatus'), /173/);
+  assert.equal((await page.inputValue('#interests')).split(',').length, 174);
+  console.log('72 sports in 8 groups, activity and profile search passed at ' + width + 'px');
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
   await page.close();

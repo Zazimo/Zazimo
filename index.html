@@ -20,7 +20,7 @@ header{background:#fff;padding:16px max(20px,calc((100vw - 1100px)/2));box-shado
 .hero{background:linear-gradient(120deg,#075d59,#0c968b 60%,#3fc6a4);color:white;padding:70px 20px;text-align:center}.hero p{max-width:620px;margin:14px auto 24px;font-size:18px}.hero button{background:white;color:#087f73}.hero button:hover{background:#e8faf6}
 .hero h1{font-size:30px;margin:0 0 12px}
 .hero p{line-height:1.5}
-main{max-width:1100px;margin:auto;padding:20px}.toolbar{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}.toolbar input,.toolbar select{margin:0}.activity-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.activity-grid .card{margin:0}.pill{display:inline-block;background:#e4f5f1;color:#087f73;border-radius:30px;padding:6px 10px;font-size:12px;font-weight:700}.muted{color:#667085}.favorite{background:#fff;color:#087f73;border:1px solid #087f73}.favorite[aria-pressed="true"]{background:#087f73;color:white}@media(max-width:650px){.toolbar{grid-template-columns:1fr}.hero{padding:32px 18px}}
+main{max-width:1100px;margin:auto;padding:20px}.toolbar{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px}.toolbar input,.toolbar select{margin:0;min-width:0}#subcategory,#subcategoryFilter{width:100%;min-width:0}.activity-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.activity-grid .card{margin:0}.pill{display:inline-block;background:#e4f5f1;color:#087f73;border-radius:30px;padding:6px 10px;font-size:12px;font-weight:700}.muted{color:#667085}.favorite{background:#fff;color:#087f73;border:1px solid #087f73}.favorite[aria-pressed="true"]{background:#087f73;color:white}@media(max-width:650px){.toolbar{grid-template-columns:1fr}.hero{padding:32px 18px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;transition-duration:0.01ms!important}.activity-grid .card:hover{transform:none}}
 :where(button,a,input,select,textarea,summary):focus-visible{outline:3px solid #269dbe;outline-offset:3px}
 button{background:#087f73;color:white;border:0;border-radius:9px;padding:13px 18px;font-weight:bold;cursor:pointer}
@@ -409,31 +409,146 @@ let favorites=[];
 try{const value=JSON.parse(localStorage.getItem(favoriteKey)||"[]");if(Array.isArray(value))favorites=value.filter(x=>typeof x==="string");}catch{}
 function activityId(a){return [a.name,a.place,a.date,a.description].join("|");}
 function toggleFavorite(a){const id=activityId(a);const next=favorites.includes(id)?favorites.filter(x=>x!==id):[...favorites,id];try{localStorage.setItem(favoriteKey,JSON.stringify(next));favorites=next;render();}catch{alert(uiText("Merkliste konnte nicht gespeichert werden."));}}
-const eventSubcategories={"Wandern":["Bergwandern","Klettersteig","Fernwandern","Winterwandern","Spaziergang"],"Sport":["Bogenschießen","Fußball","Basketball","Volleyball","Tennis","Badminton","Schwimmen","Klettern","Darts","Tischtennis"],"Radfahren":["Mountainbike","Rennrad","Gravel","Radtour"],"Laufen":["Jogging","Trailrunning","Marathon"],"Fitness":["Krafttraining","Yoga","Pilates","Spinning"],"Reisen":["Städtereise","Camping","Tagesausflug"],"Treffen":["Stammtisch","Kennenlernen","Afterwork"],"Spiele":["Brettspiele","Kartenspiele","Quiz"],"Essen & Trinken":["Kochen","Backen","Café","Frühstück","Picknick","Grillen","Verkostung"],"Kultur":["Museum","Kino","Theater"],"Musik":["Konzert","Musizieren"],"Tanzen":["Salsa","Standardtanz"],"Sprachen":["Sprachtandem","Sprachkurs"],"Sonstiges":["Ehrenamt","Workshop"],"Restaurants":["Restaurantbesuch","Fine Dining","Buffet","Brunch","Streetfood","Vegetarisch & Vegan","Internationale Küche"],"Nachtleben":["Diskothek","Club","Bar","Cocktailabend","Karaoke","Party","Live-DJ"],"Wellness":["Sauna","Therme","Meditation","Spa"],"Natur & Tiere":["Hundespaziergang","Tierpark","Naturbeobachtung","Garten"],"Kreativität":["Fotografie","Malen","Handarbeiten","Basteln"],"Bildung":["Vortrag","Kurs","Lesekreis"],"Familie":["Familienausflug","Spielplatz","Elterntreffen"],"Shopping & Märkte":["Flohmarkt","Weihnachtsmarkt","Shopping"],"Feste & Veranstaltungen":["Festival","Volksfest","Stadtfest","Messe"],"Wassersport":["Kajak","SUP","Segeln","Tauchen"],"Wintersport":["Skifahren","Snowboard","Rodeln","Langlauf"]};const activityCategoryIcons={"Wandern":"🏔️","Sport":"⚽","Radfahren":"🚲","Laufen":"🏃","Fitness":"🏋️","Reisen":"🧳","Treffen":"🤝","Spiele":"🎲","Essen & Trinken":"🍕","Kultur":"🎭","Musik":"🎵","Tanzen":"💃","Sprachen":"💬","Sonstiges":"✨","Restaurants":"🍽️","Nachtleben":"🪩","Wellness":"🧖","Natur & Tiere":"🐾","Kreativität":"🎨","Bildung":"📚","Familie":"👪","Shopping & Märkte":"🛍️","Feste & Veranstaltungen":"🎡","Wassersport":"🛶","Wintersport":"⛷️"};const activityLabelsSk={"Wandern":"Turistika","Sport":"Šport","Radfahren":"Cyklistika","Laufen":"Beh","Fitness":"Fitness","Reisen":"Cestovanie","Treffen":"Stretnutia","Spiele":"Hry","Essen & Trinken":"Jedlo a pitie","Kultur":"Kultúra","Musik":"Hudba","Tanzen":"Tanec","Sprachen":"Jazyky","Sonstiges":"Ostatné","Restaurants":"Reštaurácie","Nachtleben":"Nočný život","Wellness":"Wellness","Natur & Tiere":"Príroda a zvieratá","Kreativität":"Kreativita","Bildung":"Vzdelávanie","Familie":"Rodina","Shopping & Märkte":"Nakupovanie a trhy","Feste & Veranstaltungen":"Festivaly a podujatia","Wassersport":"Vodné športy","Wintersport":"Zimné športy","Bogenschießen":"Lukostreľba","Diskothek":"Diskotéka","Club":"Klub","Bar":"Bar","Restaurantbesuch":"Návšteva reštaurácie","Bergwandern":"Horská turistika","Klettersteig":"Ferraty","Fernwandern":"Diaľkové pochody","Winterwandern":"Zimná turistika","Spaziergang":"Prechádzky","Fußball":"Futbal","Basketball":"Basketbal","Volleyball":"Volejbal","Tennis":"Tenis","Badminton":"Bedminton","Schwimmen":"Plávanie","Klettern":"Lezenie","Darts":"Šípky","Tischtennis":"Stolný tenis","Mountainbike":"Horská cyklistika","Rennrad":"Cestná cyklistika","Gravel":"Gravel","Radtour":"Cyklovýlety","Jogging":"Rekreačný beh","Trailrunning":"Trailový beh","Marathon":"Maratón","Krafttraining":"Silový tréning","Yoga":"Joga","Pilates":"Pilates","Spinning":"Spinning","Städtereise":"Mestské výlety","Camping":"Kempovanie","Tagesausflug":"Jednodňové výlety","Stammtisch":"Posedenie","Kennenlernen":"Zoznamovanie","Afterwork":"Po práci","Brettspiele":"Spoločenské hry","Kartenspiele":"Kartové hry","Quiz":"Kvíz","Kochen":"Varenie","Backen":"Pečenie","Café":"Kaviareň","Frühstück":"Raňajky","Picknick":"Piknik","Grillen":"Grilovanie","Verkostung":"Ochutnávka","Museum":"Múzeum","Kino":"Kino","Theater":"Divadlo","Konzert":"Koncert","Musizieren":"Hranie hudby","Salsa":"Salsa","Standardtanz":"Spoločenské tance","Sprachtandem":"Jazykový tandem","Sprachkurs":"Jazykový kurz","Ehrenamt":"Dobrovoľníctvo","Workshop":"Workshop","Fine Dining":"Zážitková gastronómia","Buffet":"Bufet","Brunch":"Brunch","Streetfood":"Pouličné jedlo","Vegetarisch & Vegan":"Vegetariánske a vegánske jedlá","Internationale Küche":"Medzinárodná kuchyňa","Cocktailabend":"Koktailový večer","Karaoke":"Karaoke","Party":"Párty","Live-DJ":"Živý DJ","Sauna":"Sauna","Therme":"Termálne kúpele","Meditation":"Meditácia","Spa":"Spa","Hundespaziergang":"Venčenie psov","Tierpark":"Zoo","Naturbeobachtung":"Pozorovanie prírody","Garten":"Záhrada","Fotografie":"Fotografovanie","Malen":"Maľovanie","Handarbeiten":"Ručné práce","Basteln":"Tvorenie","Vortrag":"Prednáška","Kurs":"Kurz","Lesekreis":"Čitateľský klub","Familienausflug":"Rodinný výlet","Spielplatz":"Ihrisko","Elterntreffen":"Stretnutie rodičov","Flohmarkt":"Blší trh","Weihnachtsmarkt":"Vianočný trh","Shopping":"Nakupovanie","Festival":"Festival","Volksfest":"Ľudové slávnosti","Stadtfest":"Mestské slávnosti","Messe":"Veľtrh","Kajak":"Kajak","SUP":"Paddleboarding","Segeln":"Plachtenie","Tauchen":"Potápanie","Skifahren":"Lyžovanie","Snowboard":"Snowboarding","Rodeln":"Sánkovanie","Langlauf":"Bežkovanie"};function activityCategoryLabel(category,subcategory){const label=v=>currentLanguage==="sk"?(activityLabelsSk[v]||v):v;return (activityCategoryIcons[category||"Sonstiges"]||"")+" "+[category||"Sonstiges",subcategory].filter(Boolean).map(label).join(" · ");}function syncCategoryLabels(){for(const id of ["category","categoryFilter"]){const select=document.getElementById(id);for(const option of select.options){if(!option.hasAttribute("value"))option.value=option.textContent;const value=option.value;option.textContent=value?((activityCategoryIcons[value]||"")+" "+(currentLanguage==="sk"?(activityLabelsSk[value]||value):value)).trim():(currentLanguage==="sk"?(id==="category"?"Vybrať kategóriu":"Všetky kategórie"):(id==="category"?"Kategorie auswählen":"Alle Kategorien"));}}}
-function syncSubcategoryOptions(select,category){
-  const filtering=select.id==="subcategoryFilter";
-  const previous=select.value;
-  const sk=currentLanguage==="sk";
-  const placeholder=filtering
-    ? (sk?"Všetky podkategórie":"Alle Unterkategorien")
-    : (sk?"Vybrať podkategóriu":"Unterkategorie auswählen");
-  select.replaceChildren(new Option(placeholder,""));
-  const seen=new Set();
-  for(const [parent,values] of Object.entries(eventSubcategories)){
-    if(category && parent!==category)continue;
-    if(!category && !filtering)break;
-    // Keep all sports together even when browsing across categories.
-    const group=category?select:document.createElement("optgroup");
-    if(!category)group.label=sk?(activityLabelsSk[parent]||parent):parent;
-    for(const value of values){
-      if(seen.has(value))continue;
+// Keep the activity picker available offline. German values are stable keys for saved
+// activities and interests. The browser tests check both languages against the catalog.
+const sportGroups = [
+  { de: "Mannschaftssport", sk: "Kolektívne športy", sports: {
+    "Fußball": "Futbal",
+    "Futsal": "Futsal",
+    "Basketball": "Basketbal",
+    "Streetball": "Streetball",
+    "Volleyball": "Volejbal",
+    "Beachvolleyball": "Plážový volejbal",
+    "Handball": "Hádzaná",
+    "Floorball": "Florbal",
+    "Eishockey": "Ľadový hokej",
+    "Feldhockey": "Pozemný hokej",
+    "Inlinehockey": "Inline hokej",
+    "Rugby": "Ragby",
+    "American Football": "Americký futbal",
+    "Flag Football": "Flag futbal",
+    "Baseball": "Bejzbal",
+    "Softball": "Softbal",
+    "Cricket": "Kriket",
+    "Lacrosse": "Lakros",
+    "Ultimate Frisbee": "Ultimate frisbee",
+    "Wasserball": "Vodné pólo"
+  } },
+  { de: "Schläger- und Netzsport", sk: "Raketové a sieťové športy", sports: {
+    "Badminton": "Bedminton",
+    "Tennis": "Tenis",
+    "Tischtennis": "Stolný tenis",
+    "Padel": "Padel",
+    "Squash": "Squash",
+    "Pickleball": "Pickleball",
+    "Crossminton": "Crossminton",
+    "Fußballtennis": "Nohejbal"
+  } },
+  { de: "Freizeit- und Präzisionssport", sk: "Rekreačné športy a hry na presnosť", sports: {
+    "Bogenschießen": "Lukostreľba",
+    "Darts": "Šípky",
+    "Billard": "Biliard",
+    "Snooker": "Snooker",
+    "Bowling": "Bowling",
+    "Kegeln": "Kolky",
+    "Tischfußball": "Stolný futbal",
+    "Golf": "Golf",
+    "Minigolf": "Minigolf",
+    "Discgolf": "Discgolf",
+    "Pétanque": "Pétanque",
+    "Boccia": "Boccia"
+  } },
+  { de: "Klettern und Outdoor", sk: "Lezenie a športy v prírode", sports: {
+    "Klettern": "Lezenie",
+    "Bouldern": "Bouldering",
+    "Reiten": "Jazda na koni",
+    "Orientierungslauf": "Orientačný beh",
+    "Slackline": "Slackline",
+    "Parkour": "Parkour",
+    "Hindernislauf": "Prekážkový beh"
+  } },
+  { de: "Rollen und Skaten", sk: "Športy na kolieskach", sports: {
+    "Inlineskaten": "Inline korčuľovanie",
+    "Rollschuhlaufen": "Kolieskové korčuľovanie",
+    "Skateboarden": "Skateboarding",
+    "Longboarden": "Longboarding",
+    "Roller Derby": "Roller derby"
+  } },
+  { de: "Kampfsport", sk: "Bojové športy", sports: {
+    "Boxen": "Box",
+    "Kickboxen": "Kickbox",
+    "Muay Thai": "Thajský box",
+    "Karate": "Karate",
+    "Judo": "Džudo",
+    "Taekwondo": "Taekwondo",
+    "Brazilian Jiu-Jitsu": "Brazílske džiu-džicu",
+    "Ringen": "Zápasenie",
+    "Aikido": "Aikido",
+    "MMA": "MMA",
+    "Fechten": "Šerm"
+  } },
+  { de: "Leichtathletik, Schwimmen und Ausdauer", sk: "Atletika, plávanie a vytrvalostné športy", sports: {
+    "Leichtathletik": "Atletika",
+    "Triathlon": "Triatlon",
+    "Duathlon": "Duatlon",
+    "Schwimmen": "Plávanie",
+    "Freiwasserschwimmen": "Plávanie na otvorenej vode"
+  } },
+  { de: "Turnen und Akrobatik", sk: "Gymnastika a akrobacia", sports: {
+    "Turnen": "Gymnastika",
+    "Akrobatik": "Akrobacia",
+    "Trampolinspringen": "Skoky na trampolíne",
+    "Cheerleading": "Cheerleading"
+  } },
+];
+const sportLabelsSk = Object.assign({}, ...sportGroups.map(group => group.sports));
+const eventSubcategories={"Wandern":["Bergwandern","Klettersteig","Fernwandern","Winterwandern","Spaziergang"],"Sport":Object.keys(sportLabelsSk),"Radfahren":["Mountainbike","Rennrad","Gravel","Radtour"],"Laufen":["Jogging","Trailrunning","Marathon"],"Fitness":["Krafttraining","Yoga","Pilates","Spinning"],"Reisen":["Städtereise","Camping","Tagesausflug"],"Treffen":["Stammtisch","Kennenlernen","Afterwork"],"Spiele":["Brettspiele","Kartenspiele","Quiz"],"Essen & Trinken":["Kochen","Backen","Café","Frühstück","Picknick","Grillen","Verkostung"],"Kultur":["Museum","Kino","Theater"],"Musik":["Konzert","Musizieren"],"Tanzen":["Salsa","Standardtanz"],"Sprachen":["Sprachtandem","Sprachkurs"],"Sonstiges":["Ehrenamt","Workshop"],"Restaurants":["Restaurantbesuch","Fine Dining","Buffet","Brunch","Streetfood","Vegetarisch & Vegan","Internationale Küche"],"Nachtleben":["Diskothek","Club","Bar","Cocktailabend","Karaoke","Party","Live-DJ"],"Wellness":["Sauna","Therme","Meditation","Spa"],"Natur & Tiere":["Hundespaziergang","Tierpark","Naturbeobachtung","Garten"],"Kreativität":["Fotografie","Malen","Handarbeiten","Basteln"],"Bildung":["Vortrag","Kurs","Lesekreis"],"Familie":["Familienausflug","Spielplatz","Elterntreffen"],"Shopping & Märkte":["Flohmarkt","Weihnachtsmarkt","Shopping"],"Feste & Veranstaltungen":["Festival","Volksfest","Stadtfest","Messe"],"Wassersport":["Kajak","SUP","Segeln","Tauchen"],"Wintersport":["Skifahren","Snowboard","Rodeln","Langlauf"]};
+const activityCategoryIcons={"Wandern":"🏔️","Sport":"⚽","Radfahren":"🚲","Laufen":"🏃","Fitness":"🏋️","Reisen":"🧳","Treffen":"🤝","Spiele":"🎲","Essen & Trinken":"🍕","Kultur":"🎭","Musik":"🎵","Tanzen":"💃","Sprachen":"💬","Sonstiges":"✨","Restaurants":"🍽️","Nachtleben":"🪩","Wellness":"🧖","Natur & Tiere":"🐾","Kreativität":"🎨","Bildung":"📚","Familie":"👪","Shopping & Märkte":"🛍️","Feste & Veranstaltungen":"🎡","Wassersport":"🛶","Wintersport":"⛷️"};
+const activityLabelsSk={...sportLabelsSk,"Wandern":"Turistika","Sport":"Šport","Radfahren":"Cyklistika","Laufen":"Beh","Fitness":"Fitness","Reisen":"Cestovanie","Treffen":"Stretnutia","Spiele":"Hry","Essen & Trinken":"Jedlo a pitie","Kultur":"Kultúra","Musik":"Hudba","Tanzen":"Tanec","Sprachen":"Jazyky","Sonstiges":"Ostatné","Restaurants":"Reštaurácie","Nachtleben":"Nočný život","Wellness":"Wellness","Natur & Tiere":"Príroda a zvieratá","Kreativität":"Kreativita","Bildung":"Vzdelávanie","Familie":"Rodina","Shopping & Märkte":"Nakupovanie a trhy","Feste & Veranstaltungen":"Festivaly a podujatia","Wassersport":"Vodné športy","Wintersport":"Zimné športy","Diskothek":"Diskotéka","Club":"Klub","Bar":"Bar","Restaurantbesuch":"Návšteva reštaurácie","Bergwandern":"Horská turistika","Klettersteig":"Ferraty","Fernwandern":"Diaľkové pochody","Winterwandern":"Zimná turistika","Spaziergang":"Prechádzky","Mountainbike":"Horská cyklistika","Rennrad":"Cestná cyklistika","Gravel":"Gravel","Radtour":"Cyklovýlety","Jogging":"Rekreačný beh","Trailrunning":"Trailový beh","Marathon":"Maratón","Krafttraining":"Silový tréning","Yoga":"Joga","Pilates":"Pilates","Spinning":"Spinning","Städtereise":"Mestské výlety","Camping":"Kempovanie","Tagesausflug":"Jednodňové výlety","Stammtisch":"Posedenie","Kennenlernen":"Zoznamovanie","Afterwork":"Po práci","Brettspiele":"Spoločenské hry","Kartenspiele":"Kartové hry","Quiz":"Kvíz","Kochen":"Varenie","Backen":"Pečenie","Café":"Kaviareň","Frühstück":"Raňajky","Picknick":"Piknik","Grillen":"Grilovanie","Verkostung":"Ochutnávka","Museum":"Múzeum","Kino":"Kino","Theater":"Divadlo","Konzert":"Koncert","Musizieren":"Hranie hudby","Salsa":"Salsa","Standardtanz":"Spoločenské tance","Sprachtandem":"Jazykový tandem","Sprachkurs":"Jazykový kurz","Ehrenamt":"Dobrovoľníctvo","Workshop":"Workshop","Fine Dining":"Zážitková gastronómia","Buffet":"Bufet","Brunch":"Brunch","Streetfood":"Pouličné jedlo","Vegetarisch & Vegan":"Vegetariánske a vegánske jedlá","Internationale Küche":"Medzinárodná kuchyňa","Cocktailabend":"Koktailový večer","Karaoke":"Karaoke","Party":"Párty","Live-DJ":"Živý DJ","Sauna":"Sauna","Therme":"Termálne kúpele","Meditation":"Meditácia","Spa":"Spa","Hundespaziergang":"Venčenie psov","Tierpark":"Zoo","Naturbeobachtung":"Pozorovanie prírody","Garten":"Záhrada","Fotografie":"Fotografovanie","Malen":"Maľovanie","Handarbeiten":"Ručné práce","Basteln":"Tvorenie","Vortrag":"Prednáška","Kurs":"Kurz","Lesekreis":"Čitateľský klub","Familienausflug":"Rodinný výlet","Spielplatz":"Ihrisko","Elterntreffen":"Stretnutie rodičov","Flohmarkt":"Blší trh","Weihnachtsmarkt":"Vianočný trh","Shopping":"Nakupovanie","Festival":"Festival","Volksfest":"Ľudové slávnosti","Stadtfest":"Mestské slávnosti","Messe":"Veľtrh","Kajak":"Kajak","SUP":"Paddleboarding","Segeln":"Plachtenie","Tauchen":"Potápanie","Skifahren":"Lyžovanie","Snowboard":"Snowboarding","Rodeln":"Sánkovanie","Langlauf":"Bežkovanie"}
+function activityCategoryLabel(category,subcategory){const label=v=>currentLanguage==="sk"?(activityLabelsSk[v]||v):v;return (activityCategoryIcons[category||"Sonstiges"]||"")+" "+[category||"Sonstiges",subcategory].filter(Boolean).map(label).join(" · ");}function syncCategoryLabels(){for(const id of ["category","categoryFilter"]){const select=document.getElementById(id);for(const option of select.options){if(!option.hasAttribute("value"))option.value=option.textContent;const value=option.value;option.textContent=value?((activityCategoryIcons[value]||"")+" "+(currentLanguage==="sk"?(activityLabelsSk[value]||value):value)).trim():(currentLanguage==="sk"?(id==="category"?"Vybrať kategóriu":"Všetky kategórie"):(id==="category"?"Kategorie auswählen":"Alle Kategorien"));}}}
+// A title edit or a search keystroke should not rebuild every option.
+const subcategoryLists = new WeakMap();
+function syncSubcategoryOptions(select, category) {
+  const filtering = select.id === "subcategoryFilter";
+  const sk = currentLanguage === "sk";
+  const key = (sk ? "sk:" : "de:") + category;
+  if (subcategoryLists.get(select) === key) return;
+  const previous = select.value;
+  const placeholder = filtering
+    ? (sk ? "Všetky podkategórie" : "Alle Unterkategorien")
+    : (sk ? "Vybrať podkategóriu" : "Unterkategorie auswählen");
+  select.replaceChildren(new Option(placeholder, ""));
+  const seen = new Set();
+  const label = value => sk ? (activityLabelsSk[value] || value) : value;
+  const collator = new Intl.Collator(sk ? "sk" : "de");
+  function appendOptions(values, title, sortSports) {
+    const group = title ? document.createElement("optgroup") : select;
+    if (title) group.label = title;
+    const items = sortSports
+      ? [...values].sort((a, b) => collator.compare(label(a), label(b)))
+      : values;
+    for (const value of items) {
+      if (seen.has(value)) continue;
       seen.add(value);
-      group.append(new Option(sk?(activityLabelsSk[value]||value):value,value));
+      group.append(new Option(label(value), value));
     }
-    if(!category && group.childElementCount)select.append(group);
+    if (title && group.childElementCount) select.append(group);
   }
-  if(seen.has(previous))select.value=previous;
-  select.disabled=!seen.size;
+  if (category === "Sport") {
+    for (const group of sportGroups) {
+      appendOptions(Object.keys(group.sports), sk ? group.sk : group.de, true);
+    }
+  } else if (category) {
+    appendOptions(eventSubcategories[category] || []);
+  } else if (filtering) {
+    // HTML optgroups cannot nest. Use one alphabetical Sport list across categories.
+    for (const [parent, values] of Object.entries(eventSubcategories)) {
+      appendOptions(values, label(parent), parent === "Sport");
+    }
+  }
+  if (seen.has(previous)) select.value = previous;
+  select.disabled = !seen.size;
+  subcategoryLists.set(select, key);
 }
 function localizeActivityForm(){const sk=currentLanguage==="sk";const form=document.getElementById("activityForm");document.querySelector("#form h2").textContent=sk?"Nová aktivita":"Neue Aktivität";document.getElementById("name").placeholder=sk?"Názov aktivity":"Titel der Aktivität";document.getElementById("place").placeholder=sk?"Miesto":"Ort";document.querySelector('label[for="subcategory"]').textContent=sk?"Podkategória":"Unterkategorie";document.getElementById("capacity").setAttribute("aria-label",sk?"Maximálny počet účastníkov":"Maximale Teilnehmerzahl");document.getElementById("description").placeholder=sk?"Opis aktivity":"Beschreibung";document.querySelector("#activityPreviewPanel summary").textContent=sk?"Náhľad aktivity":"Vorschau der Aktivität";document.getElementById("storageNotice").textContent=sk?"Bez prihlásenia zostanú aktivity uložené iba v tomto prehliadači.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";document.getElementById("discardActivityDraft").textContent=sk?"Zahodiť koncept":"Entwurf verwerfen";form.querySelector('button[type="submit"]').textContent=sk?"Uložiť aktivitu":"Aktivität speichern";}
 function updateActivityPreview(){localizeActivityForm();syncCategoryLabels();syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);const val=id=>document.getElementById(id).value.trim();document.getElementById("previewCategory").textContent=activityCategoryLabel(val("category"),document.getElementById("subcategory").disabled?"":val("subcategory"));document.getElementById("previewTitle").textContent=val("name")||(currentLanguage==="sk"?"Názov aktivity":"Titel der Aktivität");document.getElementById("previewPlace").textContent="📍 "+(val("place")||(currentLanguage==="sk"?"Miesto bude doplnené":"Ort folgt"));const date=val("date"),parsed=date?new Date(date):null;document.getElementById("previewDate").textContent="📅 "+(parsed&&Number.isFinite(parsed.getTime())?parsed.toLocaleString(currentLanguage==="sk"?"sk-SK":"de-DE"):(currentLanguage==="sk"?"Termín bude doplnený":"Termin folgt"));document.getElementById("previewCapacity").textContent="👥 "+(val("capacity")||"–")+(currentLanguage==="sk"?" miest":" Plätze");document.getElementById("previewDescription").textContent=val("description")||(currentLanguage==="sk"?"Opis bude doplnený":"Beschreibung folgt");document.getElementById("descriptionCounter").textContent=document.getElementById("description").value.length+(currentLanguage==="sk"?" / 1000 znakov":" / 1000 Zeichen");}document.getElementById("activityForm").addEventListener("input",updateActivityPreview);document.getElementById("activityForm").addEventListener("change",updateActivityPreview);
@@ -600,12 +715,19 @@ document.getElementById("resetDialog").addEventListener("close",()=>{
  if(session?.user)void resolveLinkedActivity();
  else openGuestLinkedActivity();
 });
-function renderRecommendations(){const root=document.getElementById("recommendations");root.replaceChildren();const profile=publicProfiles.find(p=>p.id===session?.user?.id);const norm=x=>String(x||"").normalize("NFKD").replace(/\p{M}/gu,"").toLocaleLowerCase("de-DE").trim();const interests=[...new Set((Array.isArray(profile?.interests)?profile.interests:[]).map(norm).filter(Boolean))];const interestAliases={"Diskothek":["Disco"],"Club":["Clubs"],"Restaurantbesuch":["Restaurants"],"Spaziergang":["Spaziergänge"],"Vegetarisch & Vegan":["Vegetarisch"]};const activityHay=a=>norm([a.name,a.description,a.category,a.subcategory,activityLabelsSk[a.category],activityLabelsSk[a.subcategory],...(interestAliases[a.subcategory]||[])].filter(Boolean).join(" "));const city=norm(profile?.city||"");const score=a=>{const hay=activityHay(a);return interests.filter(x=>hay.includes(x)).length*3+(city&&norm(a.place||"").includes(city)?2:0);};const attendeeCounts=new Map(),joinedEventIds=new Set(),uniqueAttendance=new Set();for(const p of participants){if(p.event_id==null||p.user_id==null)continue;const id=String(p.event_id),memberId=String(p.user_id),key=JSON.stringify([id,memberId]);if(uniqueAttendance.has(key))continue;uniqueAttendance.add(key);attendeeCounts.set(id,(attendeeCounts.get(id)||0)+1);if(session?.user&&memberId===String(session.user.id))joinedEventIds.add(id);}const upcoming=remoteActivities.filter(a=>a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date).getTime()>=Date.now()&&(!Number.isFinite(Number(a.capacity))||Number(a.capacity)<=0||(attendeeCounts.get(String(a.id))||0)<Number(a.capacity))&&(!session?.user||a.organizer_id!==session.user.id)&&(!session?.user||!joinedEventIds.has(String(a.id)))).sort((a,b)=>score(b)-score(a)||new Date(a.date)-new Date(b.date)).slice(0,3);document.getElementById("recommendationHint").textContent=interests.length||city?uiText("Nach deinen Interessen und deinem Wohnort sortiert."):uiText("Kommende Aktivitäten aus der Community.");if(!upcoming.length){const p=document.createElement("p");p.className="empty";p.textContent=uiText("Noch keine kommenden Online-Aktivitäten. Starte dein eigenes Treffen!");root.append(p);}for(const a of upcoming){const card=document.createElement("article");card.className="card";const label=document.createElement("span");label.className="pill";const reasons=[];const hay=activityHay(a);if(interests.some(x=>hay.includes(x)))reasons.push(uiText("Deine Interessen"));if(city&&norm(a.place||"").includes(city))reasons.push(uiText("Dein Wohnort"));label.textContent=reasons.join(" · ")||uiText("Demnächst");const title=document.createElement("h3");title.textContent=a.name;const info=document.createElement("p");info.className="small";info.textContent=a.place+" · "+new Date(a.date).toLocaleDateString(activityLocale());const btn=document.createElement("button");btn.type="button";btn.textContent=uiText("Ansehen");btn.onclick=()=>showDetails(a);card.append(label,title,info,btn);root.append(card);}const quick=document.getElementById("quickCategories");quick.replaceChildren();const select=document.getElementById("categoryFilter");for(const option of select.options){const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=option.textContent;b.setAttribute("aria-pressed",String(select.value===option.value));b.onclick=()=>{select.value=option.value;document.getElementById("subcategoryFilter").value="";render();document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});};quick.append(b);}}
+const martialArts = new Set(Object.keys(sportGroups.find(group => group.de === "Kampfsport").sports));
+function sportInterestTerms(activity) {
+  if (activity.category !== "Sport") return "";
+  if (martialArts.has(activity.subcategory)) return "Kampfsport Bojové športy";
+  if (activity.subcategory === "Darts") return "Steeldarts Softdarts";
+  return "";
+}
+function renderRecommendations(){const root=document.getElementById("recommendations");root.replaceChildren();const profile=publicProfiles.find(p=>p.id===session?.user?.id);const norm=x=>String(x||"").normalize("NFKD").replace(/\p{M}/gu,"").toLocaleLowerCase("de-DE").trim();const interests=[...new Set((Array.isArray(profile?.interests)?profile.interests:[]).map(norm).filter(Boolean))];const interestAliases={"Diskothek":["Disco"],"Club":["Clubs"],"Restaurantbesuch":["Restaurants"],"Spaziergang":["Spaziergänge"],"Vegetarisch & Vegan":["Vegetarisch"]};const activityHay=a=>norm([a.name,a.description,a.category,a.subcategory,activityLabelsSk[a.category],activityLabelsSk[a.subcategory],sportInterestTerms(a),...(interestAliases[a.subcategory]||[])].filter(Boolean).join(" "));const city=norm(profile?.city||"");const score=a=>{const hay=activityHay(a);return interests.filter(x=>hay.includes(x)).length*3+(city&&norm(a.place||"").includes(city)?2:0);};const attendeeCounts=new Map(),joinedEventIds=new Set(),uniqueAttendance=new Set();for(const p of participants){if(p.event_id==null||p.user_id==null)continue;const id=String(p.event_id),memberId=String(p.user_id),key=JSON.stringify([id,memberId]);if(uniqueAttendance.has(key))continue;uniqueAttendance.add(key);attendeeCounts.set(id,(attendeeCounts.get(id)||0)+1);if(session?.user&&memberId===String(session.user.id))joinedEventIds.add(id);}const upcoming=remoteActivities.filter(a=>a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date).getTime()>=Date.now()&&(!Number.isFinite(Number(a.capacity))||Number(a.capacity)<=0||(attendeeCounts.get(String(a.id))||0)<Number(a.capacity))&&(!session?.user||a.organizer_id!==session.user.id)&&(!session?.user||!joinedEventIds.has(String(a.id)))).sort((a,b)=>score(b)-score(a)||new Date(a.date)-new Date(b.date)).slice(0,3);document.getElementById("recommendationHint").textContent=interests.length||city?uiText("Nach deinen Interessen und deinem Wohnort sortiert."):uiText("Kommende Aktivitäten aus der Community.");if(!upcoming.length){const p=document.createElement("p");p.className="empty";p.textContent=uiText("Noch keine kommenden Online-Aktivitäten. Starte dein eigenes Treffen!");root.append(p);}for(const a of upcoming){const card=document.createElement("article");card.className="card";const label=document.createElement("span");label.className="pill";const reasons=[];const hay=activityHay(a);if(interests.some(x=>hay.includes(x)))reasons.push(uiText("Deine Interessen"));if(city&&norm(a.place||"").includes(city))reasons.push(uiText("Dein Wohnort"));label.textContent=reasons.join(" · ")||uiText("Demnächst");const title=document.createElement("h3");title.textContent=a.name;const info=document.createElement("p");info.className="small";info.textContent=a.place+" · "+new Date(a.date).toLocaleDateString(activityLocale());const btn=document.createElement("button");btn.type="button";btn.textContent=uiText("Ansehen");btn.onclick=()=>showDetails(a);card.append(label,title,info,btn);root.append(card);}const quick=document.getElementById("quickCategories");quick.replaceChildren();const select=document.getElementById("categoryFilter");for(const option of select.options){const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=option.textContent;b.setAttribute("aria-pressed",String(select.value===option.value));b.onclick=()=>{select.value=option.value;document.getElementById("subcategoryFilter").value="";render();document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});};quick.append(b);}}
 function render(){
 syncCategoryLabels();renderRecommendations();
 const container=document.getElementById("activities");
 container.replaceChildren();
-const normalizeActivitySearch=value=>String(value||"").normalize("NFKD").replace(/\p{M}/gu,"").toLocaleLowerCase("de-DE").replace(/\s+/g," ").trim();
+const normalizeActivitySearch=value=>normalizeMemberText(String(value||""));
 const query=normalizeActivitySearch(document.getElementById("activitySearch").value);document.getElementById("clearActivitySearch").hidden=!document.getElementById("activitySearch").value;
 const category=document.getElementById("categoryFilter").value;const subFilter=document.getElementById("subcategoryFilter");syncSubcategoryOptions(subFilter,category);const subcategory=subFilter.value;
 const onlyFavorites=document.getElementById("favoritesOnly").checked;
@@ -627,12 +749,12 @@ const matchesQuery = a => {
   const haystack = normalizeActivitySearch([
     a.name, a.title, a.place, a.description, a.category, a.subcategory, a.city,
     activityLabelsSk[a.category], activityLabelsSk[a.subcategory],
-    sample?.name, sample?.description, sample?.place
+    sportInterestTerms(a), sample?.name, sample?.description, sample?.place
   ].filter(Boolean).join(" "));
   return terms.every(term => haystack.includes(term));
 };
 const filtered=uniqueActivities.filter(a=>matchesQuery(a)&&(!category||(a.category||"Sonstiges")===category)&&(!subcategory||a.subcategory===subcategory)&&(!onlyFavorites||favorites.includes(activityId(a)))&&(!myEventsOnly||(session?.user&&a.organizer_id===session.user.id))&&(!document.getElementById("hideMyActivities").checked||!session?.user||a.organizer_id!==session.user.id)&&(!joinedOnly||(session?.user&&participants.some(p=>p.event_id===a.id&&p.user_id===session.user.id)))&&(!upcomingOnly||(a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date).getTime()>=now))&&(!from||(dateKey(a)&&dateKey(a)>=from))&&(!to||(dateKey(a)&&dateKey(a)<=to))&&(!weekendOnly||(a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date)>=saturday&&new Date(a.date)<monday&&new Date(a.date).getTime()>=now))&&(!document.getElementById("freePlacesOnly").checked||a.id==null||!Number.isFinite(Number(a.capacity))||Number(a.capacity)<=0||participants.filter(p=>String(p.event_id)===String(a.id)).length<Number(a.capacity)));
-if(sort==="recommended"){const profile=publicProfiles.find(p=>p.id===session?.user?.id);const interests=[...new Set((profile?.interests||[]).map(normalizeActivitySearch).filter(Boolean))];const city=normalizeActivitySearch(profile?.city);const score=a=>{const hay=normalizeActivitySearch([a.name,a.description,a.category,a.subcategory,activityLabelsSk[a.category],activityLabelsSk[a.subcategory]].filter(Boolean).join(" "));return interests.filter(i=>hay.includes(i)).length*3+(city&&normalizeActivitySearch(a.place).includes(city)?2:0);};filtered.sort((a,b)=>score(b)-score(a)||(Date.parse(a.date)||Infinity)-(Date.parse(b.date)||Infinity));}
+if(sort==="recommended"){const profile=publicProfiles.find(p=>p.id===session?.user?.id);const interests=[...new Set((profile?.interests||[]).map(normalizeActivitySearch).filter(Boolean))];const city=normalizeActivitySearch(profile?.city);const score=a=>{const hay=normalizeActivitySearch([a.name,a.description,a.category,a.subcategory,activityLabelsSk[a.category],activityLabelsSk[a.subcategory],sportInterestTerms(a)].filter(Boolean).join(" "));return interests.filter(i=>hay.includes(i)).length*3+(city&&normalizeActivitySearch(a.place).includes(city)?2:0);};filtered.sort((a,b)=>score(b)-score(a)||(Date.parse(a.date)||Infinity)-(Date.parse(b.date)||Infinity));}
 if(sort==="newest")filtered.sort((a,b)=>{const timestamp=a=>{const value=a.created_at||a.createdAt||a.date;const time=value?new Date(value).getTime():NaN;return Number.isFinite(time)?time:0;};return timestamp(b)-timestamp(a);});
 if(sort==="title")filtered.sort((a,b)=>String(activityDisplay(a).name||a.title||"").localeCompare(String(activityDisplay(b).name||b.title||""),activityLocale(),{sensitivity:"base"}));
 if(sort==="date")filtered.sort((a,b)=>{const time=a=>{const parsed=a.date?new Date(a.date).getTime():NaN;return Number.isFinite(parsed)?parsed:Infinity;};return time(a)-time(b);});
@@ -1267,7 +1389,20 @@ document.getElementById("authForm").addEventListener("submit",e=>{e.preventDefau
 document.getElementById("logout").addEventListener("click",async()=>{if(logoutInProgress)return;logoutInProgress=true;const logoutButton=document.getElementById("logout");logoutButton.disabled=true;logoutButton.setAttribute("aria-busy","true");try{if(liveShare){const stopped=await endLiveShare();if(!stopped){liveStatus.textContent="Standortfreigabe konnte nicht beendet werden. Bitte erneut stoppen, bevor du dich abmeldest.";return;}}try{await detachDevicePush(session?.user?.id);}catch{alert("Push-Abonnement konnte nicht beendet werden. Bitte erneut versuchen.");return;}try{await api("/auth/v1/logout",{method:"POST"});}catch{}await setSession(null);refreshSocialFeed();}finally{logoutInProgress=false;logoutButton.disabled=false;logoutButton.removeAttribute("aria-busy");}});
 const profileMessages={"Bitte anmelden und ein Foto auswählen.":["Sign in and select a photo.","Prihlás sa a vyber fotografiu.","Přihlas se a vyber fotografii.","Zaloguj się i wybierz zdjęcie.","Jelentkezz be és válassz fényképet.","Connectez-vous et sélectionnez une photo.","Inicia sesión y selecciona una foto.","Inicie sessão e selecione uma fotografia.","Accedi e seleziona una foto.","Giriş yapın ve bir fotoğraf seçin.","Увійдіть і виберіть фотографію.","Войдите и выберите фотографию.","سجّل الدخول واختر صورة.","लॉग इन करें और फ़ोटो चुनें।","请登录并选择照片。","ログインして写真を選択してください。","로그인하고 사진을 선택하세요.","Masuk dan pilih foto."],"Nur JPG, PNG oder WebP bis 2 MB erlaubt.":["Only JPG, PNG or WebP up to 2 MB allowed.","Povolené sú JPG, PNG alebo WebP do 2 MB.","Povoleny jsou JPG, PNG nebo WebP do 2 MB.","Dozwolone są JPG, PNG lub WebP do 2 MB.","Csak JPG, PNG vagy WebP, legfeljebb 2 MB.","Seuls les fichiers JPG, PNG ou WebP de 2 Mo maximum sont autorisés.","Solo se permiten archivos JPG, PNG o WebP de hasta 2 MB.","Apenas são permitidos ficheiros JPG, PNG ou WebP até 2 MB.","Sono consentiti solo file JPG, PNG o WebP fino a 2 MB.","Yalnızca 2 MB boyutuna kadar JPG, PNG veya WebP dosyalarına izin verilir.","Дозволено лише JPG, PNG або WebP розміром до 2 МБ.","Разрешены только JPG, PNG или WebP размером до 2 МБ.","يُسمح فقط بملفات JPG أو PNG أو WebP بحجم يصل إلى 2 ميغابايت.","केवल 2 एमबी तक की JPG, PNG या WebP फ़ाइलें स्वीकार की जाती हैं।","仅支持不超过 2 MB 的 JPG、PNG 或 WebP 文件。","2 MB 以下の JPG、PNG、WebP ファイルのみ使用できます。","2 MB 이하의 JPG, PNG 또는 WebP 파일만 허용됩니다.","Hanya file JPG, PNG, atau WebP hingga 2 MB yang diizinkan."],"Profilfoto gespeichert.":["Profile photo saved.","Profilová fotografia uložená.","Profilová fotografie uložena.","Zdjęcie profilowe zapisane.","Profilkép mentve.","Photo de profil enregistrée.","Foto de perfil guardada.","Fotografia de perfil guardada.","Foto del profilo salvata.","Profil fotoğrafı kaydedildi.","Фото профілю збережено.","Фото профиля сохранено.","تم حفظ صورة الملف الشخصي.","प्रोफ़ाइल फ़ोटो सहेजी गई।","头像已保存。","プロフィール写真を保存しました。","프로필 사진이 저장되었습니다.","Foto profil disimpan."],"Profil gespeichert.":["Profile saved.","Profil uložený.","Profil uložen.","Profil zapisany.","Profil mentve.","Profil enregistré.","Perfil guardado.","Perfil guardado.","Profilo salvato.","Profil kaydedildi.","Профіль збережено.","Профиль сохранён.","تم حفظ الملف الشخصي.","प्रोफ़ाइल सहेजी गई।","个人资料已保存。","プロフィールを保存しました。","프로필이 저장되었습니다.","Profil disimpan."],"Upload fehlgeschlagen.":["Photo upload failed.","Nahrávanie fotografie zlyhalo.","Nahrávání fotografie selhalo.","Nie udało się przesłać zdjęcia.","A fénykép feltöltése sikertelen.","Échec du téléchargement de la photo.","No se pudo subir la foto.","Falha no carregamento da fotografia.","Caricamento della foto non riuscito.","Fotoğraf yüklenemedi.","Не вдалося завантажити фото.","Не удалось загрузить фото.","تعذر رفع الصورة.","फ़ोटो अपलोड नहीं हो सकी।","照片上传失败。","写真のアップロードに失敗しました。","사진 업로드에 실패했습니다.","Gagal mengunggah foto."],"Profil konnte nicht gespeichert werden.":["Could not save profile.","Profil sa nepodarilo uložiť.","Profil se nepodařilo uložit.","Nie udało się zapisać profilu.","A profil mentése sikertelen.","Impossible d’enregistrer le profil.","No se pudo guardar el perfil.","Não foi possível guardar o perfil.","Impossibile salvare il profilo.","Profil kaydedilemedi.","Не вдалося зберегти профіль.","Не удалось сохранить профиль.","تعذر حفظ الملف الشخصي.","प्रोफ़ाइल सहेजी नहीं जा सकी।","无法保存个人资料。","プロフィールを保存できませんでした。","프로필을 저장하지 못했습니다.","Gagal menyimpan profil."]};function profileText(key){return currentLanguage==='de'?key:(profileMessages[key]?.[({en:0,sk:1,cs:2,pl:3,hu:4,fr:5,es:6,pt:7,it:8,tr:9,uk:10,ru:11,ar:12,hi:13,zh:14,ja:15,ko:16,id:17})[currentLanguage]??0]||key);}
 document.getElementById("uploadAvatar").addEventListener("click",async()=>{const status=document.getElementById("profileStatus");const file=document.getElementById("avatarFile").files[0];if(!session?.user||!file){status.textContent=profileText("Bitte anmelden und ein Foto auswählen.");return;}if(file.size>2097152||!["image/jpeg","image/png","image/webp"].includes(file.type)){status.textContent=profileText("Nur JPG, PNG oder WebP bis 2 MB erlaubt.");return;}const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file.type];const owner=session.user.id,epoch=avatarAccountEpoch,active=()=>avatarAccountEpoch===epoch&&session?.user?.id===owner;const path=owner+"/avatar-"+Date.now()+"."+ext;try{const response=await fetch(API+"/storage/v1/object/avatars/"+path,{method:"POST",headers:{"apikey":KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":file.type,"x-upsert":"false"},body:file});if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.message||"Upload fehlgeschlagen");}if(!active())return;await api("/rest/v1/profiles",{method:"POST",headers:{"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({id:owner,avatar_path:path})});if(!active())return;if(document.getElementById("avatarFile").files[0]===file)document.getElementById("avatarFile").value="";const photo=document.getElementById("myAvatar");setAvatarSource(photo,path);photo.hidden=false;status.textContent=profileText("Profilfoto gespeichert.");await refreshProfiles();}catch(e){if(!active())return;status.textContent=profileText('Upload fehlgeschlagen.');}});
-document.getElementById("profileForm").addEventListener("submit",async e=>{e.preventDefault();const status=document.getElementById("profileStatus");try{await api("/rest/v1/profiles",{method:"POST",headers:{"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({id:session.user.id,display_name:document.getElementById("displayName").value,city:document.getElementById("city").value,bio:document.getElementById("bio").value,interests:document.getElementById("interests").value.split(",").map(s=>s.trim()).filter(Boolean).slice(0,173)})});status.textContent=profileText("Profil gespeichert.");}catch(err){status.textContent=profileText('Profil konnte nicht gespeichert werden.');}});
+document.getElementById("profileForm").addEventListener("submit",async e=>{e.preventDefault();const status=document.getElementById("profileStatus");
+  const interests = document.getElementById("interests").value.split(",").map(s => s.trim()).filter(Boolean);
+  // A larger catalog must not silently drop selected interests past the existing limit.
+  if (interests.length > 173) {
+    status.textContent = ({
+      sk: "Vyber najviac 173 záujmov. Odstráň niektoré a profil ulož znova.",
+      de: "Bitte wähle höchstens 173 Interessen aus und speichere dein Profil erneut.",
+      cs: "Vyber nejvýše 173 zájmů a profil znovu ulož.",
+      pl: "Wybierz maksymalnie 173 zainteresowania i ponownie zapisz profil.",
+      hu: "Legfeljebb 173 érdeklődési kört válassz, majd mentsd újra a profilodat."
+    })[currentLanguage] || "Select up to 173 interests and save your profile again.";
+    return;
+  }
+  try{await api("/rest/v1/profiles",{method:"POST",headers:{"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({id:session.user.id,display_name:document.getElementById("displayName").value,city:document.getElementById("city").value,bio:document.getElementById("bio").value,interests})});status.textContent=profileText("Profil gespeichert.");}catch(err){status.textContent=profileText('Profil konnte nicht gespeichert werden.');}});
 async function restoreSession(){if(session?.user||logoutInProgress)return;let stored;try{stored=JSON.parse(localStorage.getItem(sessionKey)||"null");}catch{localStorage.removeItem(sessionKey);return;}if(!stored?.refresh_token)return;if(!navigator.onLine)return;try{const response=await api("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:stored.refresh_token})});if(session?.user||logoutInProgress||localStorage.getItem(sessionKey)!==JSON.stringify(stored))return;await setSession(response);}catch(error){if(!session?.user&&!logoutInProgress&&localStorage.getItem(sessionKey)===JSON.stringify(stored)){const transient=!navigator.onLine||/Offline|Server nicht erreichbar|Serverfehler (?:5\d\d|429)|Failed to fetch|NetworkError|timeout|timed out|rate limit|too many requests/i.test(String(error?.message||error));if(!transient)localStorage.removeItem(sessionKey);}}}
 const themeButton=document.getElementById("themeToggle");
 function syncTheme(){const dark=document.documentElement.dataset.theme==="dark";themeButton.textContent=uiText(dark?"☀ Hell":"☾ Dunkel");themeButton.setAttribute("aria-pressed",String(dark));}
@@ -2328,7 +2463,78 @@ async function loadReceivedLikes(){
  more.onclick=nextPage;
  await nextPage();
 }
-let interestCatalogCache=null;document.getElementById("interestPicker").addEventListener("toggle",async()=>{if(!document.getElementById("interestPicker").open)return;const root=document.getElementById("interestCatalog"),field=document.getElementById("interests");try{if(!interestCatalogCache){const res=await fetch("./data/interest-catalog.json");if(!res.ok)throw Error("Catalog");interestCatalogCache=await res.json();}root.replaceChildren();const selected=new Set(field.value.split(",").map(x=>x.trim()).filter(Boolean));const labels={"hiking":"Wandern & Berge","sport":"Sport & Fitness","cycling":"Radfahren","winter":"Wintersport","water":"Wassersport","nature":"Natur & Camping","travel":"Reisen","social":"Kaffee & Treffen","food":"Gastronomie","music":"Musik & Konzerte","nightlife":"Nachtleben","culture":"Kultur & Theater","film":"Kino & Filme","games":"Spiele & Gaming","darts":"Darts & Billard","photo":"Fotografie","creative":"Kunst & Kreativität","animals":"Tiere","wellness":"Wellness","education":"Bildung","languages":"Sprachen","volunteer":"Ehrenamt","tech":"Technologie","other":"Sonstiges"};for(const c of interestCatalogCache){const d=document.createElement("details");const h=document.createElement("summary");h.textContent=(Object.hasOwn(c,currentLanguage)&&typeof c[currentLanguage]==="string"?c[currentLanguage]:null)||(currentLanguage==="de"?labels[c.id]:c.en)||labels[c.id]||c.sk;d.append(h);for(const sub of c.subcategories){const label=document.createElement("label");label.style.cssText="display:inline-flex;align-items:center;gap:6px;margin:6px";const cb=document.createElement("input");cb.type="checkbox";cb.style.width="auto";cb.checked=selected.has(sub.de);cb.onchange=()=>{const current=new Set(field.value.split(",").map(x=>x.trim()).filter(Boolean));if(cb.checked)current.add(sub.de);else current.delete(sub.de);field.value=[...current].join(", ");};label.append(cb,document.createTextNode((Object.hasOwn(sub,currentLanguage)&&typeof sub[currentLanguage]==="string"?sub[currentLanguage]:null)||(currentLanguage==="de"?sub.de:sub.en)||sub.de));d.append(label);}root.append(d);}const search=document.createElement("input");search.type="search";search.placeholder="Interessen suchen";search.setAttribute("aria-label","Interessen suchen");root.prepend(search);search.addEventListener("input",()=>{const q=search.value.trim().toLocaleLowerCase();for(const group of root.querySelectorAll("details")){const categoryMatch=group.querySelector("summary").textContent.toLocaleLowerCase().includes(q);let matches=0;for(const label of group.querySelectorAll("label")){const match=categoryMatch||label.textContent.toLocaleLowerCase().includes(q);label.style.display=match?"inline-flex":"none";if(match)matches++;}group.hidden=matches===0;if(q&&matches)group.open=true;}});}catch{root.textContent="Katalog nicht verfügbar. Interessen können weiterhin manuell eingegeben werden.";}});function activityHistoryButton(userId){const b=document.createElement("button");b.type="button";b.textContent="Aktivitäten · Verlauf";b.onclick=()=>openActivityHistory(userId);return b;}
+let interestCatalogCache = null;
+document.getElementById("interestPicker").addEventListener("toggle", async () => {
+  const picker = document.getElementById("interestPicker");
+  if (!picker.open) return;
+  const root = document.getElementById("interestCatalog");
+  const field = document.getElementById("interests");
+  try {
+    if (!interestCatalogCache) {
+      const res = await fetch("./data/interest-catalog.json");
+      if (!res.ok) throw Error("Catalog");
+      interestCatalogCache = await res.json();
+    }
+    if (!picker.open) return;
+    root.replaceChildren();
+    const selected = new Set(field.value.split(",").map(x => x.trim()).filter(Boolean));
+    const labels={"hiking":"Wandern & Berge","sport":"Sport & Fitness","cycling":"Radfahren","winter":"Wintersport","water":"Wassersport","nature":"Natur & Camping","travel":"Reisen","social":"Kaffee & Treffen","food":"Gastronomie","music":"Musik & Konzerte","nightlife":"Nachtleben","culture":"Kultur & Theater","film":"Kino & Filme","games":"Spiele & Gaming","darts":"Darts & Billard","photo":"Fotografie","creative":"Kunst & Kreativität","animals":"Tiere","wellness":"Wellness","education":"Bildung","languages":"Sprachen","volunteer":"Ehrenamt","tech":"Technologie","other":"Sonstiges"};
+    const localized = row => Object.hasOwn(row, currentLanguage) && typeof row[currentLanguage] === "string"
+      ? row[currentLanguage] : "";
+    const interestName = sub => localized(sub) || sub.en || sub.de;
+    const collator = new Intl.Collator(currentLanguage);
+    for (const category of interestCatalogCache) {
+      const group = document.createElement("details");
+      const heading = document.createElement("summary");
+      heading.textContent = localized(category) || (currentLanguage === "de" ? labels[category.id] : category.en) || labels[category.id] || category.sk;
+      group.append(heading);
+      const choices = category.id === "sport"
+        ? [...category.subcategories].sort((a,b) => collator.compare(interestName(a), interestName(b)))
+        : category.subcategories;
+      for (const sub of choices) {
+        const label = document.createElement("label");
+        label.style.cssText = "display:inline-flex;align-items:center;gap:6px;margin:6px";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.style.width = "auto";
+        cb.checked = selected.has(sub.de);
+        cb.onchange = () => {
+          const current = new Set(field.value.split(",").map(x => x.trim()).filter(Boolean));
+          if (cb.checked) current.add(sub.de);
+          else current.delete(sub.de);
+          field.value = [...current].join(", ");
+        };
+        label.append(cb, document.createTextNode(interestName(sub)));
+        label.dataset.search = normalizeMemberText([interestName(sub), sub.de, sub.sk].join(" "));
+        group.append(label);
+      }
+      root.append(group);
+    }
+    const search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = ({sk:"Hľadať záujmy",de:"Interessen suchen",cs:"Hledat zájmy",pl:"Szukaj zainteresowań",hu:"Érdeklődési körök keresése"})[currentLanguage] || "Search interests";
+    search.setAttribute("aria-label", search.placeholder);
+    root.prepend(search);
+    search.addEventListener("input", () => {
+      const query = normalizeMemberText(search.value);
+      for (const group of root.querySelectorAll("details")) {
+        const categoryMatch = normalizeMemberText(group.querySelector("summary").textContent).includes(query);
+        let matches = 0;
+        for (const label of group.querySelectorAll("label")) {
+          const match = categoryMatch || label.dataset.search.includes(query);
+          label.style.display = match ? "inline-flex" : "none";
+          if (match) matches++;
+        }
+        group.hidden = matches === 0;
+        if (query && matches) group.open = true;
+      }
+    });
+  } catch {
+    root.textContent = currentLanguage === "sk" ? "Katalóg nie je dostupný. Záujmy môžeš zadať ručne."
+      : "Katalog nicht verfügbar. Interessen können weiterhin manuell eingegeben werden.";
+  }
+});
+function activityHistoryButton(userId){const b=document.createElement("button");b.type="button";b.textContent="Aktivitäten · Verlauf";b.onclick=()=>openActivityHistory(userId);return b;}
 async function openActivityHistory(userId){if(!session?.user)return;const viewer=session.user.id;const d=document.createElement("dialog");d.setAttribute("data-activity-history","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Aktivitäten · Verlauf";const body=document.createElement("div");body.textContent="Wird geladen…";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const retry=document.createElement("button");
 retry.type="button";retry.textContent="Erneut versuchen";retry.hidden=true;
 const notice=document.createElement("p");notice.setAttribute("role","status");
