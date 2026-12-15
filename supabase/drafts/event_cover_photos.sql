@@ -66,21 +66,21 @@ revoke all on private.event_cover_path_state from public, anon, authenticated, s
 alter table private.event_cover_path_state enable row level security;
 
 create function private.event_cover_path_valid(p_path text) returns boolean
-language sql immutable set search_path='' as $
+language sql immutable set search_path='' as $$
   select coalesce(p_path ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]jpg,false)
-$;
+$$;
 revoke all on function private.event_cover_path_valid(text) from public, anon, authenticated, service_role;
 
 create function private.event_cover_path_retired(p_path text) returns boolean
-language sql stable security definer set search_path='' as $
+language sql stable security definer set search_path='' as $$
   select exists (select 1 from private.event_cover_path_state s
     where s.object_path=p_path and s.state='retired')
-$;
+$$;
 revoke all on function private.event_cover_path_retired(text) from public, anon, authenticated, service_role;
 grant execute on function private.event_cover_path_retired(text) to authenticated;
 
 create function private.event_cover_link() returns trigger
-language plpgsql security definer set search_path='' as $
+language plpgsql security definer set search_path='' as $$
 declare linked boolean;
 begin
   -- BEFORE triggers run before RLS WITH CHECK. Verify ownership before privileged
@@ -110,13 +110,13 @@ begin
     raise exception 'Cover object missing; upload a new file' using errcode='23514';
   end if;
   return new;
-end $;
+end $$;
 revoke all on function private.event_cover_link() from public, anon, authenticated, service_role;
 create trigger event_cover_link_guard before insert or update of object_path
   on public.event_cover_photos for each row execute function private.event_cover_link();
 
 create function private.event_cover_unlink() returns trigger
-language plpgsql security definer set search_path='' as $
+language plpgsql security definer set search_path='' as $$
 begin
   if tg_op='UPDATE' then
     if new.object_path=old.object_path then return new; end if;
@@ -125,13 +125,13 @@ begin
     where object_path=old.object_path and state='linked';
   if tg_op='DELETE' then return old; end if;
   return new;
-end $;
+end $$;
 revoke all on function private.event_cover_unlink() from public, anon, authenticated, service_role;
 create trigger event_cover_unlink_guard after update of object_path or delete
   on public.event_cover_photos for each row execute function private.event_cover_unlink();
 
 create function private.event_cover_try_retire(p_path text) returns boolean
-language plpgsql security definer set search_path='' as $
+language plpgsql security definer set search_path='' as $$
 declare claimed boolean;
 begin
   -- Defense in depth: do not claim a currently referenced path. The UPSERT is
@@ -144,13 +144,13 @@ begin
     on conflict(object_path) do update set state='retired' where s.state in ('unlinked','retired')
     returning true into claimed;
   return coalesce(claimed,false);
-end $;
+end $$;
 revoke all on function private.event_cover_try_retire(text) from public, anon, authenticated, service_role;
 
 -- Organizer cleanup can retire an already unpublished object immediately.
 -- Foreign, malformed and nonexistent paths all return false.
 create function public.retire_event_cover(p_path text) returns boolean
-language plpgsql security definer set search_path='' as $
+language plpgsql security definer set search_path='' as $$
 begin
   if not private.event_cover_path_valid(p_path) then return false; end if;
   if not exists(select 1 from public.events e where e.id::text=split_part(p_path,'/',1)
@@ -158,7 +158,7 @@ begin
   if not exists(select 1 from storage.objects o where o.bucket_id='event-cover-photos'
       and o.name=p_path) then return false; end if;
   return private.event_cover_try_retire(p_path);
-end $;
+end $$;
 revoke all on function public.retire_event_cover(text) from public, anon, authenticated, service_role;
 grant execute on function public.retire_event_cover(text) to authenticated;
 
@@ -178,7 +178,7 @@ create policy event_cover_only_retired_delete on storage.objects as restrictive
 -- are left alone for at least 24h. Already-retired files are safe to retry.
 create function public.event_cover_orphan_candidates(p_limit integer default 50)
 returns table(object_path text)
-language sql stable security definer set search_path='' as $
+language sql stable security definer set search_path='' as $$
   select o.name from storage.objects o
   left join private.event_cover_path_state s on s.object_path=o.name
   where o.bucket_id='event-cover-photos'
@@ -188,7 +188,7 @@ language sql stable security definer set search_path='' as $
     and not exists(select 1 from public.event_cover_photos p where p.object_path=o.name)
   order by o.created_at,o.name
   limit least(100,greatest(1,coalesce(p_limit,50)))
-$;
+$$;
 revoke all on function public.event_cover_orphan_candidates(integer) from public, anon, authenticated, service_role;
 grant execute on function public.event_cover_orphan_candidates(integer) to service_role;
 
@@ -196,14 +196,14 @@ grant execute on function public.event_cover_orphan_candidates(integer) to servi
 -- per transaction. Physical deletion must happen through the Storage API after
 -- this RPC commits, not by deleting the storage.objects database row.
 create function public.claim_event_cover_orphan(p_path text) returns boolean
-language plpgsql security definer set search_path='' as $
+language plpgsql security definer set search_path='' as $$
 begin
   if not private.event_cover_path_valid(p_path) then return false; end if;
   if not exists(select 1 from storage.objects o where o.bucket_id='event-cover-photos'
       and o.name=p_path and (o.created_at <= now()-interval '24 hours'
         or private.event_cover_path_retired(p_path))) then return false; end if;
   return private.event_cover_try_retire(p_path);
-end $;
+end $$;
 revoke all on function public.claim_event_cover_orphan(text) from public, anon, authenticated, service_role;
 grant execute on function public.claim_event_cover_orphan(text) to service_role;
 
