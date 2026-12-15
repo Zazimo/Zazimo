@@ -9,7 +9,6 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
  const allowed=new Set(origins);
- const fetchInternal=(path,options)=>request(baseUrl+path,{...options,redirect:'error',signal:AbortSignal.timeout(10000)});
  return async req=>{
   const origin=req.headers.get('origin');
   const headers={'Cache-Control':'private, no-store','Vary':'Origin'};
@@ -24,6 +23,10 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
   if(!UUID.test(eventId))return reply(400,'invalid_event');
   // The request body is never used: no user-supplied path, TTL or identity.
   try{
+   // One end-to-end upstream deadline, including both metadata checks. A
+   // disconnected caller must not keep the authorization/signing chain alive.
+   const signal=AbortSignal.any([req.signal,AbortSignal.timeout(10000)]);
+   const fetchInternal=(path,options)=>request(baseUrl+path,{...options,redirect:'error',signal});
    const userHeaders={apikey:anonKey,Authorization:authorization};
    const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:userHeaders});
    if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
