@@ -7,6 +7,15 @@ end $$;
 
 set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $ begin
+  begin
+    insert into public.event_cover_photos(event_id,object_path)
+    values ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg');
+    raise exception 'Missing cover object unexpectedly published';
+  exception when check_violation then null;
+  end;
+  if exists(select 1 from public.event_cover_photos) then raise exception 'Failed publication left metadata'; end if;
+end $;
 insert into storage.objects(bucket_id,name) values ('event-cover-photos','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg');
 do $$ begin
   if (select count(*) from storage.objects) <> 1 then raise exception 'Owner cannot see unpublished object'; end if;
@@ -40,6 +49,12 @@ end $$;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
 insert into public.event_cover_photos values ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg');
 do $$ declare affected integer; begin
+  begin
+    update public.event_cover_photos set object_path='10000000-0000-4000-8000-000000000001/bbbbbbbb-0000-4000-8000-000000000001.jpg';
+    raise exception 'Missing replacement object unexpectedly published';
+  exception when check_violation then null;
+  end;
+  if not exists(select 1 from public.event_cover_photos where object_path='10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg') then raise exception 'Failed replacement lost original metadata'; end if;
   update storage.objects set name='10000000-0000-4000-8000-000000000001/bbbbbbbb-0000-4000-8000-000000000001.jpg';
   get diagnostics affected=row_count;
   if affected<>0 then raise exception 'Object overwrite unexpectedly permitted'; end if;
