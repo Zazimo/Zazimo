@@ -85,6 +85,18 @@ returns integer language plpgsql set search_path = '' as $changed$
 begin return 0; end
 $changed$;
 """, {"reviewed_rpc_revision"}),
+    ("duplicate_cron_start", """
+update cron.job_run_details set start_time=now() where start_time=now()-interval '5 minutes';
+""", {"cron_recent_runs"}),
+    ("compressed_cron_history", """
+update cron.job_run_details set start_time=now()-(now()-start_time)*0.8;
+""", {"cron_recent_runs"}),
+    ("unknown_cron_status", """
+update cron.job_run_details set status=null where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("missing_cron_start", """
+update cron.job_run_details set start_time=null where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
     ("missing_cron_interval", """
 update cron.job_run_details set start_time=start_time-interval '5 minutes'
 where start_time<=now()-interval '15 minutes';
