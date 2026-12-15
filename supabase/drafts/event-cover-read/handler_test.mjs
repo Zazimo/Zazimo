@@ -11,7 +11,8 @@ function fixture({authStatus=200,anonymous=false,first=path,second=first,signSta
   const u=new URL(target);
   assert.equal(u.origin,base);
   assert.equal(options.redirect,'error');
-  calls.push({path:u.pathname,query:u.search,headers:options.headers,body:options.body});
+  calls.push({path:u.pathname,query:u.search,headers:options.headers,body:options.body,signal:options.signal});
+  if(options.signal.aborted)throw Error('aborted');
   if(throwNetwork)throw Error('network');
   if(u.pathname==='/auth/v1/user')return Response.json({id:user,role:'authenticated',is_anonymous:anonymous},{status:authStatus});
   if(u.pathname==='/rest/v1/event_cover_photos'){
@@ -23,7 +24,7 @@ function fixture({authStatus=200,anonymous=false,first=path,second=first,signSta
   return Response.json({signedURL},{status:signStatus});
  };
  const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request});
- const send=({token='caller',id=event,from=origin,method='POST',body}={})=>handler(new Request('https://gateway.invalid/',{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(from?{origin:from}:{}),'x-event-id':id},...(body?{body}: {})}));
+ const send=({token='caller',id=event,from=origin,method='POST',body,signal}={})=>handler(new Request('https://gateway.invalid/',{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(from?{origin:from}:{}),'x-event-id':id},...(body?{body}: {}),...(signal?{signal}:{})}));
  return {calls,send};
 }
 Deno.test('eligible viewer uses caller RLS twice and server-fixed lifetime',async()=>{
@@ -33,6 +34,7 @@ Deno.test('eligible viewer uses caller RLS twice and server-fixed lifetime',asyn
  assert.deepEqual(await r.json(),{object_path:path,signedURL:prefix+'synthetic.jwt'});
  assert.deepEqual(calls.map(x=>x.headers.Authorization),['Bearer caller','Bearer caller','Bearer service','Bearer caller']);
  assert.deepEqual(JSON.parse(calls[2].body),{expiresIn:COVER_TTL_SECONDS});
+ assert.ok(calls.every(x=>x.signal===calls[0].signal),'One deadline signal for entire upstream chain');
 });
 Deno.test('guest, invalid ID, method or foreign origin never reach upstream',async()=>{
  const {send,calls}=fixture();
@@ -63,4 +65,9 @@ Deno.test('block or replacement during signing withholds the link',async()=>{
 });
 Deno.test('network failure returns sanitized error',async()=>{
  const {send}=fixture({throwNetwork:true});const r=await send();assert.equal(r.status,503);assert.deepEqual(await r.json(),{message:'cover_unavailable'});
+});
+
+Deno.test('aborted caller cannot progress to metadata or signing',async()=>{
+ const {send,calls}=fixture(),controller=new AbortController();controller.abort();
+ const r=await send({signal:controller.signal});assert.equal(r.status,503);assert.equal(calls.length,1);assert.equal(calls[0].signal.aborted,true);
 });
