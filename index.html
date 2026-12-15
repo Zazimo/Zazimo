@@ -1278,6 +1278,10 @@ async function fetchAllLiveRecovery(current){
   for(const item of page){
    const id=item?.share_id;
    if(typeof id!=="string"||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)||id<=cursor)throw Error("Invalid recovery cursor");
+   // A malformed grant must not produce an invalid contact/expiry card or
+   // be treated as an authoritative snapshot for reconciling a running watch.
+   if(typeof item.recipient_id!=="string"||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(item.recipient_id)||
+      typeof item.expires_at!=="string"||!Number.isFinite(Date.parse(item.expires_at)))throw Error("Invalid recovery metadata");
    cursor=id;all.push(item);
   }
   if(page.length<30)return all;
