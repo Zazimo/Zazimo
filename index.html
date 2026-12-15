@@ -127,7 +127,9 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 .meeting-picker .meeting-row span{flex:1 1 11rem}
 .meeting-picker button,.meeting-picker a{font-size:.92rem;padding:10px 12px;min-height:44px}
 .meeting-picker a{color:inherit;text-underline-offset:3px}
-.meeting-picker #placeWidget,.meeting-picker #placeSuggestions{margin:0 0 10px;width:100%}
+.meeting-picker #placeWidget,.meeting-picker #placeQuery{margin:0 0 6px;width:100%}
+.meeting-picker #placeMode{display:flex;flex-wrap:wrap;gap:6px;margin-block:4px}
+.meeting-picker #placeMode button{margin:0}
 .meeting-picker #placeChosen:not(:empty){border-inline-start:3px solid #129684;padding:5px 10px;margin-bottom:12px}
 .meeting-picker #placeChosen strong{display:block;font-weight:650}
 .meeting-picker #placeWidget>*{width:100%}
@@ -157,14 +159,19 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 <form id="activityForm"><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><p id="eventGroupLabel" class="small"></p>
 <input id="name" placeholder="Titel der Aktivität" required maxlength="100">
 <fieldset class="meeting-picker">
-  <legend id="placeLegend">Treffpunkt</legend>
-  <button type="button" id="placeSuggestions" hidden>Mit Google Maps suchen</button>
+  <legend id="placeLegend">Ort</legend>
+  <input id="placeQuery" type="search" autocomplete="off" maxlength="160" placeholder="Ort mit Google Maps suchen" aria-label="Ort mit Google Maps suchen" aria-describedby="placeWidgetStatus" hidden>
   <div id="placeWidget" hidden></div>
   <p class="small" id="placeWidgetStatus" role="status"></p>
   <p id="placeChosen" class="small" role="status"></p>
   <div class="meeting-row">
     <input id="place" placeholder="Name oder Adresse" aria-label="Name oder Adresse" maxlength="100" required>
     <button id="placeMapsSearch" class="favorite" type="button">In Google Maps auswählen ↗</button>
+  </div>
+  <div id="placeMode">
+    <button type="button" class="favorite" id="placeOnMap" aria-haspopup="dialog" aria-controls="manualLocationDialog">Ort auf Karte wählen</button>
+    <button type="button" class="favorite" id="placeManual" hidden>Ort manuell eingeben</button>
+    <button type="button" class="favorite" id="placeSuggestions" hidden>Mit Google Maps suchen</button>
   </div>
   <label for="placeMapsUrl" id="placeMapsLabel">Google Maps-Link (optional)</label>
   <p class="small" id="placeMapsHelp">Ort in Google Maps auswählen, auf „Teilen“ tippen, Link kopieren und hier einfügen.</p>
@@ -534,7 +541,13 @@ function meetingCalendarNotes(a) {
   return [a.description, meetingPlace(a.place).pin?.url].filter(Boolean).join("\n");
 }
 const meetingMessages = {
-  legend:["Treffpunkt","Miesto stretnutia","Místo setkání","Meeting point"],
+  legend:["Ort","Miesto stretnutia","Místo setkání","Meeting point"],
+  map:["Ort auf Karte wählen","Vybrať miesto na mape","Vybrat místo na mapě","Choose on map"],
+  pinned:["Markierung auf der Karte","Bod na mape","Bod na mapě","Map pin"],
+  query:["Ort mit Google Maps suchen","Hľadať miesto v Google Maps","Hledat místo v Google Maps","Search for a place with Google Maps"],
+  manual:["Ort manuell eingeben","Zadať miesto ručne","Zadat místo ručně","Enter place manually"],
+  cancel:["Bisherigen Ort behalten","Ponechať pôvodné miesto","Ponechat původní místo","Keep previous place"],
+  choose:["Wähle einen Vorschlag oder gib den Ort manuell ein.","Vyber miesto z návrhov alebo ho zadaj ručne.","Vyber místo z návrhů nebo ho zadej ručně.","Select a suggestion or enter the place manually."],
   name:["Name oder Adresse","Názov miesta alebo adresa","Název místa nebo adresa","Name or address"],
   search:["In Google Maps auswählen ↗","Vybrať v Google Maps ↗","Vybrat v Google Maps ↗","Choose in Google Maps ↗"],
   link:["Google Maps-Link (optional)","Odkaz z Google Maps (nepovinné)","Odkaz z Google Maps (nepovinné)","Google Maps link (optional)"],
@@ -559,10 +572,18 @@ function meetingText(key) {
 const meetingName = document.getElementById("place");
 const meetingLink = document.getElementById("placeMapsUrl");
 const suggestionButton = document.getElementById("placeSuggestions");
+const placeQuery = document.getElementById("placeQuery");
+const manualButton = document.getElementById("placeManual");
 const widgetRoot = document.getElementById("placeWidget");
 const widgetStatus = document.getElementById("placeWidgetStatus");
 const mapsBrowserKey = document.querySelector('meta[name="zazimo-maps-browser-key"]')?.content.trim();
 let suggestionsUnavailable = false;
+// In auto mode, an existing address or pin always wins over a fresh search.
+let placeMode = "auto";
+function searchingForPlace() {
+  return !!mapsBrowserKey && (placeMode === "search" ||
+    (placeMode === "auto" && !suggestionsUnavailable && !meetingName.value && !meetingLink.value));
+}
 function clearChosenPlace() {
   document.getElementById("placeChosen").replaceChildren();
 }
@@ -573,29 +594,42 @@ function updateMeetingPicker() {
   meetingLink.setCustomValidity(invalid ? meetingText("invalid") : "");
   meetingLink.setAttribute("aria-invalid",String(invalid));
   const direct = !!pin?.placeId;
-  const showLinkField = !mapsBrowserKey || suggestionsUnavailable || invalid || (!!pin && !direct);
+  const search = searchingForPlace();
+  const mapPoint = pin?.destination && pin.destination === pin.label && !pin.placeId;
+  const showLinkField = !search && !mapPoint && (!mapsBrowserKey || suggestionsUnavailable || invalid || (!!pin && !direct));
+  placeQuery.placeholder = meetingText("query");
+  placeQuery.setAttribute("aria-label",placeQuery.placeholder);
+  placeQuery.hidden = !search || !widgetRoot.hidden;
+  manualButton.hidden = !search;
+  manualButton.textContent = meetingText(meetingName.value || meetingLink.value ? "cancel" : "manual");
+  suggestionButton.hidden = !mapsBrowserKey || search;
+  meetingName.hidden = meetingName.disabled = search;
+  meetingLink.disabled = search;
+  document.getElementById("placeChosen").hidden = search;
   for (const id of ["placeMapsSearch","placeMapsLabel","placeMapsHelp","placeMapsUrl"]) {
     document.getElementById(id).hidden = !showLinkField;
   }
   suggestionButton.textContent = meetingText(direct ? "change" : "suggest");
-  meetingName.required = !direct;
+  meetingName.required = !search && !direct;
   meetingName.placeholder = meetingText(direct ? "optional" : "name");
   meetingName.setAttribute("aria-label",meetingName.placeholder);
   const missing = isUrl || (pin && !direct && !meetingName.value.trim());
   meetingName.setCustomValidity(missing ? meetingText("missing") : "");
   const status = invalid ? "invalid" : missing ? "missing" : direct ? "selected" : pin ? "attached" : "";
-  document.getElementById("placeMapsStatus").textContent = status ? meetingText(status) : "";
+  document.getElementById("placeMapsStatus").textContent = !search && mapPoint
+    ? meetingText("pinned") + " · " + pin.destination
+    : !search && status ? meetingText(status) : "";
   const preview = document.getElementById("placeMapsPreview");
-  preview.hidden = !pin;
+  preview.hidden = search || !pin;
   preview.textContent = meetingText(direct ? "open" : "check");
-  document.getElementById("placeMapsClear").textContent = meetingText(direct ? "remove" : "clear");
+  document.getElementById("placeMapsClear").textContent = meetingText(direct || mapPoint ? "remove" : "clear");
   if (pin) preview.href = pin.url;
   else preview.removeAttribute("href");
-  document.getElementById("placeMapsClear").hidden = !meetingLink.value;
+  document.getElementById("placeMapsClear").hidden = search || !meetingLink.value;
 }
 function translateMeetingPicker() {
   for (const [id,key] of Object.entries({
-    placeLegend:"legend",placeMapsSearch:"search",placeMapsLabel:"link",placeMapsHelp:"help",
+    placeLegend:"legend",placeOnMap:"map",placeMapsSearch:"search",placeMapsLabel:"link",placeMapsHelp:"help",
   })) document.getElementById(id).textContent = meetingText(key);
   updateMeetingPicker();
 }
@@ -633,8 +667,10 @@ meetingLink.addEventListener("change", () => {
   if (pin) meetingLink.value = pin.url;
 });
 document.getElementById("placeMapsClear").onclick = () => {
+  const pin = parseGoogleMeetingLink(meetingLink.value);
+  if (pin?.placeId || (pin?.destination && meetingName.value === pin.destination)) meetingName.value = "";
   changeMeetingLink("");
-  (meetingLink.hidden ? suggestionButton : meetingLink).focus();
+  (searchingForPlace() ? placeQuery : meetingName).focus();
 };
 
 // Optional browser integration. No Google script or search is requested on form open.
@@ -677,10 +713,11 @@ function loadPlaceLibrary() {
 }
 function resetPlaceSuggestions() {
   placeWidgetRevision++;
+  placeMode = "auto";
+  placeQuery.value = "";
   widgetRoot.replaceChildren();
   widgetRoot.hidden = true;
   widgetStatus.textContent = "";
-  suggestionButton.hidden = !mapsBrowserKey;
   suggestionButton.disabled = false;
 }
 document.getElementById("activityForm").addEventListener("reset", () => {
@@ -688,9 +725,28 @@ document.getElementById("activityForm").addEventListener("reset", () => {
   clearChosenPlace();
   suggestionsUnavailable = false;
 });
-suggestionButton.hidden = !mapsBrowserKey;
-suggestionButton.onclick = async () => {
-  if (!mapsBrowserKey || suggestionButton.disabled) return;
+manualButton.onclick = () => {
+  resetPlaceSuggestions();
+  placeMode = "manual";
+  updateMeetingPicker();
+  meetingName.focus();
+};
+suggestionButton.onclick = () => {
+  placeMode = "search";
+  updateMeetingPicker();
+  placeQuery.focus();
+  startPlaceSearch();
+};
+// A click or keyboard input in Ort loads Google's widget in this same slot.
+// The transient search field is deliberately excluded from saved drafts.
+placeQuery.addEventListener("click",startPlaceSearch);
+placeQuery.addEventListener("input",startPlaceSearch);
+function focusPlaceSearch() {
+  (widgetRoot.firstElementChild || placeQuery).focus();
+}
+async function startPlaceSearch() {
+  if (!searchingForPlace() || suggestionButton.disabled || !widgetRoot.hidden) return;
+  placeMode = "search";
   const revision = ++placeWidgetRevision;
   const user = session?.user?.id;
   const active = () => revision === placeWidgetRevision && user === session?.user?.id;
@@ -706,16 +762,19 @@ suggestionButton.onclick = async () => {
   try {
     const {PlaceAutocompleteElement} = await loadPlaceLibrary();
     if (!active()) return;
-    const widget = new PlaceAutocompleteElement({requestedLanguage: currentLanguage});
-    widget.placeholder = meetingText("name");
+    const widget = new PlaceAutocompleteElement({requestedLanguage: currentLanguage, value:placeQuery.value});
+    widget.placeholder = meetingText("query");
+    widget.setAttribute("aria-label",widget.placeholder);
     widget.addEventListener("gmp-error", failed);
     widget.addEventListener("gmp-select", event => {
       if (!active()) return;
       const id = event.placePrediction?.placeId;
       if (!id || !/^[\w-]+$/.test(id)) return failed();
       // Keep only the durable place ID and the organizer's own meeting point label.
-      const link = meetingSearch(meetingName.value.trim(),id);
+      const link = meetingSearch("",id);
       if (!parseGoogleMeetingLink(link)) return failed();
+      // Old addresses and entrance notes are tied to the previous destination.
+      if (parseGoogleMeetingLink(meetingLink.value)?.placeId !== id) meetingName.value = "";
       suggestionsUnavailable = false;
       changeMeetingLink(link);
       // Display the result only in the current editor. Never persist prediction text.
@@ -729,12 +788,14 @@ suggestionButton.onclick = async () => {
       document.getElementById("placeMapsPreview").focus();
     });
     widgetStatus.textContent = "";
+    const shouldFocus = document.activeElement === placeQuery;
+    placeQuery.hidden = true;
+    placeQuery.value = "";
     widgetRoot.hidden = false;
-    suggestionButton.hidden = true;
     widgetRoot.replaceChildren(widget);
-    widget.focus();
+    if (shouldFocus) widget.focus();
   } catch { failed(); }
-};
+}
 
 function activityDisplay(activity) {
   const display = currentLanguage === "sk" ? sampleLabelsSk.get(activity) || activity : activity;
@@ -1154,6 +1215,11 @@ document.getElementById("activityForm").addEventListener("submit",async e=>{
 e.preventDefault();
 if(activitySavePending)return;
 updateMeetingPicker();
+if(searchingForPlace()){
+  widgetStatus.textContent=meetingText("choose");
+  focusPlaceSearch();
+  return;
+}
 if(!meetingName.reportValidity() || !meetingLink.reportValidity())return;
 const selectedPin = parseGoogleMeetingLink(meetingLink.value);
 const meetingLabel = meetingName.value.trim();
@@ -3127,7 +3193,69 @@ const manualDialog=document.getElementById("manualLocationDialog");let manualCon
  status.textContent="Koordinaten übernommen. Bitte bestätigen.";
 }
 for(const id of ["manualLat","manualLon"])document.getElementById(id).addEventListener("input",syncManualCoordinates);
-function initLocationMap(){const status=document.getElementById("locationMapStatus");if(!window.L){status.textContent="Karte nicht verfügbar. Koordinaten können manuell eingegeben werden.";return;}if(!locationMap){locationMap=L.map("locationMap").setView([50,15],5);L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"}).addTo(locationMap);locationMap.on("click",e=>{resetLocationLookup();const lat=e.latlng.lat,lon=((e.latlng.lng+180)%360+360)%360-180;document.getElementById("manualLat").value=lat.toFixed(5);document.getElementById("manualLon").value=lon.toFixed(5);if(locationMarker)locationMarker.setLatLng([lat,lon]);else locationMarker=L.marker([lat,lon]).addTo(locationMap);status.textContent="Treffpunkt ausgewählt. Bitte bestätigen.";});}if(locationMarker){locationMarker.remove();locationMarker=null;}status.textContent="Karte verschieben, zoomen und Treffpunkt antippen.";requestAnimationFrame(()=>locationMap?.invalidateSize());}for(const [id,fieldId,cancelGps,getContext] of [["messageLocation","messageBody",invalidateMessageLocation,()=>document.getElementById("messageRecipient").value],["groupLocation","groupPostBody",cancelGroupGps,()=>discussionGroup?.id],["eventLocation","commentBody",invalidateEventLocation,()=>document.getElementById("eventDialog").open?currentEventId:null]]){const button=document.createElement("button");button.type="button";button.className="favorite";button.textContent="Ort auf Karte wählen";document.getElementById(id).after(button);button.onclick=()=>{const user=session?.user?.id,context=getContext();if(!user||!context)return;const field=document.getElementById(fieldId);if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;cancelGps();manualContext={user,context,getContext,field,draft:field.value};document.getElementById("manualLocationForm").reset();manualDialog.showModal();initLocationMap();};}document.getElementById("manualLocationCancel").onclick=()=>manualDialog.close();manualDialog.addEventListener("close",()=>{if(!manualDialog.open)manualContext=null;});document.getElementById("manualLocationForm").onsubmit=e=>{e.preventDefault();const c=manualContext;if(!c||session?.user?.id!==c.user||c.getContext()!==c.context||c.field.value!==c.draft){manualDialog.close();return;}const latRaw=document.getElementById("manualLat").value.trim(),lonRaw=document.getElementById("manualLon").value.trim();if(!latRaw||!lonRaw){document.getElementById("locationMapStatus").textContent="Bitte zuerst einen Treffpunkt auswählen oder beide Koordinaten eingeben.";return;}const lat=Number(latRaw),lon=Number(lonRaw);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;c.field.value="📍 Standort: "+lat.toFixed(5)+", "+lon.toFixed(5);c.field.dispatchEvent(new Event("input",{bubbles:true}));manualDialog.close();};
+function initLocationMap(){const status=document.getElementById("locationMapStatus");if(!window.L){status.textContent="Karte nicht verfügbar. Koordinaten können manuell eingegeben werden.";return;}if(!locationMap){locationMap=L.map("locationMap").setView([50,15],5);L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'}).addTo(locationMap);locationMap.on("click",e=>{if(!manualDialog.open||!manualContext||e.target!==locationMap)return;resetLocationLookup();const lat=e.latlng.lat,lon=((e.latlng.lng+180)%360+360)%360-180;document.getElementById("manualLat").value=lat.toFixed(5);document.getElementById("manualLon").value=lon.toFixed(5);if(locationMarker)locationMarker.setLatLng([lat,lon]);else locationMarker=L.marker([lat,lon]).addTo(locationMap);status.textContent="Treffpunkt ausgewählt. Bitte bestätigen.";});}if(locationMarker){locationMarker.remove();locationMarker=null;}status.textContent="Karte verschieben, zoomen und Treffpunkt antippen.";requestAnimationFrame(()=>locationMap?.invalidateSize());}
+
+// Activity planning has no recipient. Only an explicit confirmation updates the
+// current editor. Neither map clicks nor search results send a message or event.
+function activityMapContext() {
+  return JSON.stringify([placeWidgetRevision, meetingLink.value,
+    document.getElementById("editEventId").value,
+    document.getElementById("eventGroupId").value,
+    document.getElementById("form").classList.contains("hidden")]);
+}
+function clearMeetingMap() {
+  locationMap?.remove();
+  locationMap = locationMarker = null;
+}
+document.getElementById("placeOnMap").onclick = () => {
+  if (manualDialog.open || activitySavePending) return;
+  const previous = parseGoogleMeetingLink(meetingLink.value);
+  // Never send a Google prediction or the organizer's note to another provider.
+  const point = previous?.destination && previous.destination === previous.label && !previous.placeId
+    ? previous.destination : "";
+  if (placeMode === "search") {
+    resetPlaceSuggestions();
+    updateMeetingPicker();
+  }
+  clearMeetingMap();
+  resetLocationLookup();
+  locationQuery.value = "";
+  document.getElementById("manualLocationForm").reset();
+  manualContext = {
+    user:session?.user?.id, field:meetingName, draft:meetingName.value,
+    context:activityMapContext(), getContext:activityMapContext,
+    pick(lat,lon) {
+      const pair = lat.toFixed(5) + "," + lon.toFixed(5);
+      const label = this.result?.pair === pair ? this.result.name : "";
+      const unchanged = point && point.split(",").every((x,i) => Number(x) === [lat,lon][i]);
+      meetingName.value = (unchanged && this.draft.trim()) || label || pair;
+      inferredPlaceName = "";
+      changeMeetingLink(meetingSearch(pair));
+    }
+  };
+  manualDialog.showModal();
+  initLocationMap();
+  if (point) {
+    const [lat,lon] = point.split(",").map(Number);
+    document.getElementById("manualLat").value = lat;
+    document.getElementById("manualLon").value = lon;
+    syncManualCoordinates();
+    locationMap?.setView([lat,lon],16);
+  }
+};
+for(const [id,fieldId,cancelGps,getContext] of [["messageLocation","messageBody",invalidateMessageLocation,()=>document.getElementById("messageRecipient").value],["groupLocation","groupPostBody",cancelGroupGps,()=>discussionGroup?.id],["eventLocation","commentBody",invalidateEventLocation,()=>document.getElementById("eventDialog").open?currentEventId:null]]){const button=document.createElement("button");button.type="button";button.className="favorite";button.textContent="Ort auf Karte wählen";document.getElementById(id).after(button);button.onclick=()=>{const user=session?.user?.id,context=getContext();if(!user||!context)return;const field=document.getElementById(fieldId);if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;cancelGps();manualContext={user,context,getContext,field,draft:field.value};document.getElementById("manualLocationForm").reset();manualDialog.showModal();initLocationMap();};}document.getElementById("manualLocationCancel").onclick=()=>manualDialog.close();
+manualDialog.addEventListener("close",()=>{
+  if (manualDialog.open) return;
+  if (manualContext?.pick) clearMeetingMap();
+  manualContext=null;
+});
+document.getElementById("manualLocationForm").onsubmit=e=>{e.preventDefault();const c=manualContext;if(!manualDialog.open||!c||session?.user?.id!==c.user||c.getContext()!==c.context||c.field.value!==c.draft){manualDialog.close();return;}const latRaw=document.getElementById("manualLat").value.trim(),lonRaw=document.getElementById("manualLon").value.trim();if(!latRaw||!lonRaw){document.getElementById("locationMapStatus").textContent="Bitte zuerst einen Treffpunkt auswählen oder beide Koordinaten eingeben.";return;}const lat=Number(latRaw),lon=Number(lonRaw);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
+if (c.pick) {
+  c.pick(lat,lon);
+  manualDialog.close();
+  return;
+}
+c.field.value="📍 Standort: "+lat.toFixed(5)+", "+lon.toFixed(5);c.field.dispatchEvent(new Event("input",{bubbles:true}));manualDialog.close();};
 let locationLookupSequence=0,lastLocationLookup=0;const locationLookupCache=new Map();const lookupButton=document.getElementById("locationLookup"),locationQuery=document.getElementById("locationQuery"),locationResults=document.getElementById("locationResults");let activeLocationLookup=null;
 function resetAccountMap(){
  manualContext=null;
@@ -3149,7 +3277,12 @@ function resetLocationLookup(){
  lookupButton.disabled=false;
 }
 locationQuery.addEventListener("input",resetLocationLookup);
-manualDialog.addEventListener("close",()=>{if(manualDialog.open)return;resetLocationLookup();locationQuery.value="";});lookupButton.onclick=async()=>{const q=locationQuery.value.trim(),context=manualContext;if(q.length<3||!context)return;const seq=++locationLookupSequence;locationResults.textContent="Suche läuft…";lookupButton.disabled=true;try{let rows=locationLookupCache.get(q);if(!rows){if(Date.now()-lastLocationLookup<1500)throw Error("Bitte kurz warten.");lastLocationLookup=Date.now();const controller=new AbortController();activeLocationLookup=controller;const timeout=setTimeout(()=>controller.abort(),12000);let response;try{response=await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q="+encodeURIComponent(q),{referrerPolicy:"strict-origin-when-cross-origin",signal:controller.signal});if(!response.ok)throw Error("Suche nicht verfügbar.");rows=await response.json();}finally{clearTimeout(timeout);if(activeLocationLookup===controller)activeLocationLookup=null;}if(seq!==locationLookupSequence)return;if(!Array.isArray(rows))throw Error("Ungültige Suchantwort.");rows=rows.filter(row=>row&&typeof row==="object"&&typeof row.display_name==="string"&&row.display_name.trim()&&row.lat!=null&&row.lon!=null&&String(row.lat).trim()&&String(row.lon).trim());if(locationLookupCache.size>=50)locationLookupCache.clear();locationLookupCache.set(q,rows);}if(seq!==locationLookupSequence||manualContext!==context||!manualDialog.open)return;locationResults.replaceChildren();rows=rows.filter(row=>Number.isFinite(Number(row.lat))&&Number.isFinite(Number(row.lon))&&Math.abs(Number(row.lat))<=90&&Math.abs(Number(row.lon))<=180);if(!rows.length)locationResults.textContent="Keine Orte gefunden.";for(const row of rows){const lat=Number(row.lat),lon=Number(row.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)continue;const button=document.createElement("button");button.type="button";button.className="favorite";button.textContent=row.display_name;button.style.cssText="display:block;width:100%;margin:4px 0;text-align:left;overflow-wrap:anywhere";button.onclick=()=>{if(seq!==locationLookupSequence||manualContext!==context||!manualDialog.open)return;document.getElementById("manualLat").value=lat.toFixed(5);document.getElementById("manualLon").value=lon.toFixed(5);if(locationMap){locationMap.setView([lat,lon],16);if(locationMarker)locationMarker.setLatLng([lat,lon]);else locationMarker=L.marker([lat,lon]).addTo(locationMap);}document.getElementById("locationMapStatus").textContent="Treffpunkt ausgewählt. Bitte bestätigen.";locationResults.replaceChildren();};locationResults.append(button);}}catch(e){if(seq===locationLookupSequence)locationResults.textContent=e.name==="AbortError"?"Die Suche dauert zu lange. Bitte erneut versuchen.":e.message;}finally{if(seq===locationLookupSequence)lookupButton.disabled=false;}};locationQuery.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(!lookupButton.disabled)lookupButton.click();}});
+manualDialog.addEventListener("close",()=>{if(manualDialog.open)return;resetLocationLookup();locationQuery.value="";});lookupButton.onclick=async()=>{const q=locationQuery.value.trim(),context=manualContext;if(q.length<3||!context)return;const seq=++locationLookupSequence;locationResults.textContent="Suche läuft…";lookupButton.disabled=true;try{let rows=locationLookupCache.get(q);if(!rows){if(Date.now()-lastLocationLookup<1500)throw Error("Bitte kurz warten.");lastLocationLookup=Date.now();const controller=new AbortController();activeLocationLookup=controller;const timeout=setTimeout(()=>controller.abort(),12000);let response;try{response=await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q="+encodeURIComponent(q),{referrerPolicy:"strict-origin-when-cross-origin",signal:controller.signal});if(!response.ok)throw Error("Suche nicht verfügbar.");rows=await response.json();}finally{clearTimeout(timeout);if(activeLocationLookup===controller)activeLocationLookup=null;}if(seq!==locationLookupSequence)return;if(!Array.isArray(rows))throw Error("Ungültige Suchantwort.");rows=rows.filter(row=>row&&typeof row==="object"&&typeof row.display_name==="string"&&row.display_name.trim()&&row.lat!=null&&row.lon!=null&&String(row.lat).trim()&&String(row.lon).trim());if(locationLookupCache.size>=50)locationLookupCache.clear();locationLookupCache.set(q,rows);}if(seq!==locationLookupSequence||manualContext!==context||!manualDialog.open)return;locationResults.replaceChildren();rows=rows.filter(row=>Number.isFinite(Number(row.lat))&&Number.isFinite(Number(row.lon))&&Math.abs(Number(row.lat))<=90&&Math.abs(Number(row.lon))<=180);if(!rows.length)locationResults.textContent="Keine Orte gefunden.";for(const row of rows){const lat=Number(row.lat),lon=Number(row.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)continue;const button=document.createElement("button");button.type="button";button.className="favorite";button.textContent=row.display_name;button.style.cssText="display:block;width:100%;margin:4px 0;text-align:left;overflow-wrap:anywhere";button.onclick=()=>{if(seq!==locationLookupSequence||manualContext!==context||!manualDialog.open)return;
+if (context.pick) {
+  context.result = { pair:lat.toFixed(5)+","+lon.toFixed(5),
+    name:row.display_name.trim().replace(/\s+/g," ").slice(0,meetingName.maxLength) };
+}
+document.getElementById("manualLat").value=lat.toFixed(5);document.getElementById("manualLon").value=lon.toFixed(5);if(locationMap){locationMap.setView([lat,lon],16);if(locationMarker)locationMarker.setLatLng([lat,lon]);else locationMarker=L.marker([lat,lon]).addTo(locationMap);}document.getElementById("locationMapStatus").textContent="Treffpunkt ausgewählt. Bitte bestätigen.";locationResults.replaceChildren();};locationResults.append(button);}}catch(e){if(seq===locationLookupSequence)locationResults.textContent=e.name==="AbortError"?"Die Suche dauert zu lange. Bitte erneut versuchen.":e.message;}finally{if(seq===locationLookupSequence)lookupButton.disabled=false;}};locationQuery.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();if(!lookupButton.disabled)lookupButton.click();}});
 // The existing translation rows start with Slovak. Missing locales use the German source.
 Object.assign(translations, {
   "Zum Hauptinhalt springen": ["Prejsť na hlavný obsah"],
