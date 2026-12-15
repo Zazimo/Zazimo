@@ -11,13 +11,13 @@ async function runGpsSenderTests(html){
  const uuid="12345678-1234-1234-1234-123456789abc",peer="abcdefab-1234-1234-1234-123456789abc";
  function harness(){
   const nodes=new Map(),timers=new Map(),calls=[],handlers={},responses=new Map();
-  let nextTimer=0,watch=null,cleared=0,now=100000;
+  let nextTimer=0,watch=null,cleared=0,now=100000;const fixes=[];
   function element(){return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){this.children.push(...a);},addEventListener(){},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
   const document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},createElement:element,addEventListener(name,fn){handlers[name]=fn;}};
   document.getElementById("messageRecipient").value=peer;
   document.getElementById("liveLocationDuration").value="15";
   document.getElementById("liveLocationDuration").options=[15,60,240,480,720,1440].map(n=>({value:String(n),disabled:false}));
-  const navigator={onLine:true,geolocation:{watchPosition(success,error){watch={success,error};return 0;},clearWatch(){watch=null;cleared++;}}};
+  const navigator={onLine:true,geolocation:{watchPosition(success,error){watch={success,error};return 0;},clearWatch(){watch=null;cleared++;},getCurrentPosition(success,error,options){fixes.push({success,error,options});}}};
   const window={addEventListener(name,fn){handlers[name]=fn;}};
   const Controller=globalThis.AbortController||class {signal={aborted:false};abort(){this.signal.aborted=true;}};
   const env={document,window,navigator,confirm:()=>true,AbortController:Controller,now:()=>now,
@@ -32,7 +32,7 @@ async function runGpsSenderTests(html){
   responses.set("update_live_location",async()=>true);
   responses.set("recover",async()=>[]);
   responses.set("premium",async()=>[]);
-  return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({timestamp:now,coords:{latitude:48,longitude:11,accuracy:4}})};
+  return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,fixes,fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error('Missing timer '+ms);timers.delete(entry[0]);entry[1].fn();},advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({timestamp:now,coords:{latitude:48,longitude:11,accuracy:4}})};
  }
  {
   const h=harness();await h.api.refreshPlan();
@@ -191,6 +191,41 @@ async function runGpsSenderTests(html){
   h.responses.set("update_live_location",async()=>true);
   await h.watch().success(h.pos());
   check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after delayed transport can be sent");
+ }
+ {
+  const h=harness();await h.api.start();await h.watch().success(h.pos());h.advance(30000);h.fire(30000);
+  check(h.fixes.length===1&&h.fixes[0].options.maximumAge===0,"Stationary foreground share requests a fresh heartbeat");
+  h.fixes[0].success(h.pos());await flush();
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Stationary heartbeat updates server");
+  h.advance(20000);await h.watch().success(h.pos());h.advance(10000);h.fire(30000);
+  check(h.fixes.length===1,"Recent watch fix suppresses redundant heartbeat");
+  await h.api.stop();check(![...h.timers.values()].some(t=>t.ms===30000),"Stopping clears heartbeat timer");
+ }
+ {
+  const h=harness();await h.api.start();h.document.hidden=true;h.advance(30000);h.fire(30000);
+  check(h.fixes.length===0,"Hidden share does not request heartbeat");
+  h.document.hidden=false;h.navigator.onLine=false;h.advance(30000);h.fire(30000);
+  check(h.fixes.length===0,"Offline share does not request heartbeat");
+  h.navigator.onLine=true;h.advance(30000);h.fire(30000);
+  check(h.fixes.length===1,"Foreground online share resumes heartbeat");
+  h.advance(30000);h.fire(30000);check(h.fixes.length===1,"Pending heartbeat is not duplicated");
+  h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;
+  h.fixes[0].success(h.pos());await flush();
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Pre-outage heartbeat callback cannot transmit after reconnect");
+  h.advance(30000);h.fire(30000);check(h.fixes.length===2,"A new heartbeat can follow the rejected callback");
+  await h.api.stop();h.fixes[1].success(h.pos());await flush();
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Stopped share rejects late heartbeat");
+ }
+ {
+  const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+  h.api.reset("bob");h.api.reset("alice");await h.api.start();
+  h.fixes[0].success(h.pos());await flush();
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Heartbeat callback cannot cross A-B-A session transition");
+ }
+ {
+  const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+  h.fixes[0].error({code:1});await flush();
+  check(!h.watch()&&!h.api.state().share,"Heartbeat permission denial stops and revokes sharing");
  }
  return checks;
 }
