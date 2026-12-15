@@ -53,4 +53,23 @@ create policy event_cover_object_delete on storage.objects for delete to authent
   ) and not exists (select 1 from public.event_cover_photos p where p.object_path=objects.name)
 );
 -- No UPDATE policy: immutable object names, replacement creates a new object.
+-- Verify publication against an actual object row, with the caller's own RLS.
+-- AFTER avoids disclosing object presence to callers whose metadata write is denied.
+-- This does not certify image bytes or serialize external Storage API deletion.
+create function public.ensure_event_cover_object_exists()
+returns trigger language plpgsql security invoker set search_path = '' as $
+begin
+  if not exists (
+    select 1 from storage.objects o
+    where o.bucket_id='event-cover-photos' and o.name=new.object_path
+  ) then
+    raise exception using errcode='23514', message='Cover object must exist before publication';
+  end if;
+  return null;
+end;
+$;
+revoke all on function public.ensure_event_cover_object_exists() from public, anon, authenticated;
+create trigger event_cover_existing_object
+after insert or update of object_path on public.event_cover_photos
+for each row execute function public.ensure_event_cover_object_exists();
 commit;
