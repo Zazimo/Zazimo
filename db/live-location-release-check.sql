@@ -114,11 +114,13 @@ with expected_rpc(signature,security_definer) as (
    and (r.rolsuper or r.rolbypassrls or (not c.relforcerowsecurity and pg_has_role(r.oid,c.relowner,'USAGE')))
   )),false),
   'Exactly one expected five-minute purge job in this database with an RLS-capable maintenance role' from gps_job
- union all select 'cron_recent_runs',count(*)=8 and coalesce(bool_and(status='succeeded' and identity_matches),false)
+ union all select 'cron_recent_runs',count(*)=8 and count(start_time)=8 and coalesce(bool_and(coalesce(status='succeeded' and identity_matches,false)),false)
   and coalesce(max(start_time)>now()-interval '10 minutes',false)
   and coalesce(max(start_time)<=now()+interval '1 minute',false)
   and coalesce(min(start_time)>now()-interval '45 minutes',false)
-  and coalesce(max(gap)<interval '10 minutes',false),
+  -- Reject duplicate/clustered runs that could mask a missed scheduled purge.
+  and coalesce(min(gap)>=interval '3 minutes' and max(gap)<interval '10 minutes',false)
+  and coalesce(max(start_time)-min(start_time)>=interval '30 minutes',false),
   'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; matching job identity: '||count(*) filter(where identity_matches)||'; latest: '||coalesce(max(start_time)::text,'none')
   from run_gaps
  union all select 'cleanup_backlog',count(*)=0,
