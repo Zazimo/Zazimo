@@ -13,12 +13,14 @@ test('panel starts its timer and thread even if overview stalls, and stops when 
   const start=html.indexOf('async function openMessagePanel(');
   const end=html.indexOf('document.getElementById("messagesOpen").addEventListener',start);
   assert.ok(start>=0&&end>start);
-  const calls=[],gate=Promise.withResolvers();
+  const calls=[],gate=Promise.withResolvers(),gpsGate=Promise.withResolvers();
+  let recoveries=0,durationChecks=0;
   let tick,hidden=false;
   const panel={classList:{remove(){},contains:()=>hidden},scrollIntoView(){}};
   const document={hidden:false,getElementById:()=>panel},session={user:{id:"viewer"}};
   const open=vm.runInNewContext(html.slice(start,end)+'\nopenMessagePanel',{
     document,session,messagePanelGeneration:1,stopMessageRefresh(){},refreshProfiles(){},loadBlocks(){},
+    recoverLiveShares(){recoveries++;return gpsGate.promise;},refreshLiveDurationOptions(){durationChecks++;},
     setInterval(fn,ms){assert.equal(ms,15000);tick=fn;},
     loadConversationOverview(periodic=false){calls.push(["overview",periodic]);return gate.promise;},
     loadMessages(periodic=false){calls.push(["thread",periodic]);},
@@ -27,11 +29,12 @@ test('panel starts its timer and thread even if overview stalls, and stops when 
   const pending=open();
   await new Promise(done=>setImmediate(done));
   assert.deepEqual(calls,[["overview",false],["thread",false]]);
+  assert.equal(recoveries,1);assert.equal(durationChecks,1);
   document.hidden=true;tick();assert.equal(calls.length,2);
   document.hidden=false;tick();
   assert.deepEqual(calls.slice(2),[["overview",true],["thread",true],["locations"]]);
   hidden=true;tick();assert.equal(calls.length,5);
-  gate.resolve();await pending;
+  gate.resolve();await pending;gpsGate.resolve();
 });
 
 test('a later contact choice wins while a profile shortcut is loading',async()=>{
@@ -44,7 +47,7 @@ test('a later contact choice wins while a profile shortcut is loading',async()=>
   let tick;
   const open=vm.runInNewContext(html.slice(start,end)+'\nopenMessagePanel',{
     document,session:{user:{id:'viewer'}},CustomEvent,stopMessageRefresh(){},messagePanelGeneration:1,
-    refreshProfiles:()=>gate.promise,loadBlocks(){},setInterval(fn){tick=fn;},
+    refreshProfiles:()=>gate.promise,loadBlocks(){},recoverLiveShares(){},refreshLiveDurationOptions(){},setInterval(fn){tick=fn;},
     loadConversationOverview(){},loadMessages(){loads.push(select.value);},refreshOpenedLocations(){}
   });
   const pending=open('A');
