@@ -100,6 +100,15 @@ def run_cases():
     require(status == 200 and len(rows) == 1 and rows[0]["created_at"] and
             rows[0]["read_at"] is None, "Recipient sees server-created unread message")
     require(request(path, jwt=c) == (200, []), "Third party cannot read")
+    require(request(path)[0] in (401, 403), "Anonymous message read denied")
+    require(request(path, jwt=token()) == (200, []), "Missing subject cannot read")
+    require(request(path, {"read_at": "2026-01-01T00:00:00Z"}, method="PATCH")[0] in (401, 403),
+            "Anonymous read receipt denied")
+    for identity in (c, token()):
+        require(request(path, {"read_at": "2026-01-01T00:00:00Z"}, identity, "PATCH")[0] == 204,
+                "Unrelated or missing subject cannot match an authorized update row")
+        require(request(path, jwt=b)[1] == rows,
+                "Unauthorized read receipt leaves the message unchanged")
     require(request("/direct_messages", message, a)[0] == 409, "Client ID retry is a conflict")
     require(request(path, {"read_at": "2026-01-01T00:00:00Z"}, a, "PATCH")[0] == 204,
             "Sender read update has no authorized row")
