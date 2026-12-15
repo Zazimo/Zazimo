@@ -34,7 +34,8 @@ async function api(path,options={},active=()=>true){
   if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);return p?[{object_path:p}]:[];}
  }
  if(url.pathname.startsWith('/storage/v1/object/sign/')){
-  const result={signedURL:'/object/sign/event-cover-photos/event/fixture.jpg?token=synthetic'};
+  const result={signedURL:url.pathname.slice('/storage/v1'.length)+'?token=synthetic'};
+  if(state.signMode==='wrong-object')return {signedURL:'/object/sign/event-cover-photos/event/wrong.jpg?token=synthetic'};
   if(state.signMode==='foreign')return {signedURL:'/object/sign/other-bucket/event/fixture.jpg?token=synthetic'};
   if(state.signMode==='delayed')return new Promise(resolve=>{state.resolveSign=()=>resolve(result);});
   return result;
@@ -96,6 +97,9 @@ async function run(browser,viewport){
   assert.equal(await coverImage.count(),0);
   await page.evaluate(()=>{coverTest.signMode='foreign';showCard({id:'event',organizer_id:'owner'});});
   await page.waitForFunction(()=>coverTest.calls.filter(c=>c.path.startsWith('/storage/v1/object/sign/')).length>=3);
+  assert.equal(await coverImage.isVisible(),false);assert.equal(await coverImage.getAttribute('src'),null);
+  await page.evaluate(()=>{coverTest.signMode='wrong-object';showCard({id:'event',organizer_id:'owner'});});
+  await page.waitForFunction(()=>coverTest.calls.filter(c=>c.path.startsWith('/storage/v1/object/sign/')).length>=4);
   assert.equal(await coverImage.isVisible(),false);assert.equal(await coverImage.getAttribute('src'),null);
   await page.evaluate(()=>{coverTest.signMode='delayed';showCard({id:'event',organizer_id:'owner'});});
   await page.waitForFunction(()=>typeof coverTest.resolveSign==='function');
