@@ -9,9 +9,9 @@ const makeJpeg=(width=8,height=4)=>{
  return Uint8Array.from(jpeg.encode({width,height,data},80).data);
 };
 const valid=makeJpeg();
-function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg}={}){
+function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg,bodyTimeoutMs}={}){
  const calls=[];
- const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,request:async(url,opt)=>{
+ const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,bodyTimeoutMs,request:async(url,opt)=>{
   calls.push({url,opt});assert.equal(opt.redirect,'error');
   if(url.endsWith('/auth/v1/user'))return Response.json(auth,{status:authStatus});
   if(url.endsWith('/reserve_event_cover_upload'))return Response.json(reservation);
@@ -85,4 +85,41 @@ import {COVER_JPEG_BASE64} from '../../../tests/integration/event-cover-fixture.
 Deno.test('shared staging JPEG fixture is fully decodable',()=>{
  const bytes=Uint8Array.from(atob(COVER_JPEG_BASE64),c=>c.charCodeAt(0));
  assert.deepEqual(inspectJpeg(canonicalizeJpeg(bytes,jpeg)),{width:8,height:4,metadata:false});
+});
+
+function streamRequest(body,headers={},signal){
+ return new Request('https://gateway.invalid/',{method:'POST',headers:{origin,authorization:'Bearer synthetic-user','x-event-id':event,'content-type':'image/jpeg',...headers},body,signal});
+}
+Deno.test('stalled authenticated upload is canceled with 408, no Storage write',async()=>{
+ const f=fixture({bodyTimeoutMs:30});let canceled=false;
+ const body=new ReadableStream({start(c){c.enqueue(valid.subarray(0,8));},cancel(){canceled=true;}});
+ const r=await f.handler(streamRequest(body));
+ assert.equal(r.status,408);assert.equal((await r.json()).message,'upload_timeout');
+ assert.equal(canceled,true);assert.equal(f.calls.length,2);
+});
+Deno.test('abort and stream error fail without decoding or Storage writes',async()=>{
+ const controller=new AbortController();let canceled=false;
+ const f=fixture({bodyTimeoutMs:1000,codec:{decode(){assert.fail('aborted stream decoded');}}});
+ const body=new ReadableStream({start(c){c.enqueue(valid.subarray(0,2));},cancel(){canceled=true;}});
+ const response=f.handler(streamRequest(body,{},controller.signal));
+ // Allow mocked authentication/reservation and body read to start.
+ await new Promise(resolve=>setTimeout(resolve,10));controller.abort();
+ const r=await response;assert.equal(r.status,400);assert.equal((await r.json()).message,'upload_interrupted');assert.equal(canceled,true);assert.equal(f.calls.length,2);
+ const broken=fixture();const bad=new ReadableStream({start(c){c.error(Error('broken input'));}});
+ const failed=await broken.handler(streamRequest(bad));assert.equal(failed.status,400);assert.equal(broken.calls.length,2);
+});
+Deno.test('chunked valid JPEG and declared length boundaries',async()=>{
+ for(const delta of [0,-1,1]){
+  const f=fixture();let pos=0;
+  const body=new ReadableStream({pull(c){if(pos===valid.length)c.close();else c.enqueue(valid.subarray(pos,++pos));}});
+  const r=await f.handler(streamRequest(body,{'content-length':String(valid.length+delta)}));
+  assert.equal(r.status,delta===0?201:400);assert.equal(f.calls.length,delta===0?3:2);await r.body?.cancel();
+ }
+});
+Deno.test('timeout cancels even if underlying stream cancel never settles',async()=>{
+ // The cancellation promise itself must not extend the request lifetime.
+ const f=fixture({bodyTimeoutMs:25});let canceled=false;
+ const body=new ReadableStream({cancel(){canceled=true;return new Promise(()=>{});}});
+ const r=await f.handler(streamRequest(body));
+ assert.equal(r.status,408);assert.equal(canceled,true);assert.equal(f.calls.length,2);await r.body?.cancel();
 });
