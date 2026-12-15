@@ -5,6 +5,8 @@ on:
       - 'index.html'
       - 'tests/check-html.mjs'
       - 'tests/event-cover.test.cjs'
+      - 'tests/event-cover-cleanup.test.mjs'
+      - 'scripts/event-cover-cleanup.mjs'
       - 'supabase/drafts/event_cover_photos.sql'
       - 'supabase/drafts/event_cover_retirement.sql'
       - 'activity-photo-preview.js'
@@ -18,6 +20,8 @@ on:
       - 'index.html'
       - 'tests/check-html.mjs'
       - 'tests/event-cover.test.cjs'
+      - 'tests/event-cover-cleanup.test.mjs'
+      - 'scripts/event-cover-cleanup.mjs'
       - 'supabase/drafts/event_cover_photos.sql'
       - 'supabase/drafts/event_cover_retirement.sql'
       - 'activity-photo-preview.js'
@@ -42,6 +46,6 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/check-html.mjs
-      - run: node --test tests/event-cover.test.cjs
+      - run: node --test tests/event-cover.test.cjs tests/event-cover-cleanup.test.mjs
       - name: Verify draft cover RLS in disposable PostgreSQL (no Supabase network)
         run: bash tests/sql/run-event-cover-rls.sh
