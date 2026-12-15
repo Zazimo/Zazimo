@@ -27,6 +27,7 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   const obj=path=>'/storage/v1/object/'+bucket+'/'+path;
   const upload=(path,token,upsert=false)=>call(obj(path),token,{method:'POST',headers:{'Content-Type':'image/jpeg','x-upsert':String(upsert)},body:jpeg});
   const sign=(path,token)=>call('/storage/v1/object/sign/'+bucket+'/'+path,token,{method:'POST',body:JSON.stringify({expiresIn:60})});
+  const retire=async(path,token)=>{const r=await call('/rest/v1/rpc/retire_event_cover',token,{method:'POST',body:JSON.stringify({p_path:path})});assert.equal(r.ok,true,'Retirement RPC failed');return r.json();};
   const remove=(path,token)=>call('/storage/v1/object/'+bucket,token,{method:'DELETE',body:JSON.stringify({prefixes:[path]})});
   const verifySign=async(path,token)=>{const r=await sign(path,token);assert.equal(r.ok,true,'Eligible viewer must sign published cover');const {signedURL}=await r.json();assert.ok(signedURL?.startsWith('/object/sign/'+bucket+'/'));const image=await fetch(url+'/storage/v1'+signedURL,{signal:AbortSignal.timeout(15000),redirect:'error'});assert.equal(image.ok,true);assert.deepEqual(Buffer.from(await image.arrayBuffer()),jpeg);};
   assert.equal((await upload(foreign,b.access_token)).ok,false,'Non-owner upload denied');
@@ -39,6 +40,8 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   const guest=await call(base,null);await denied(guest,'Guest metadata visibility denied');
   await denied(await call(base,b.access_token,write('PATCH',{object_path:foreign})),'Non-owner replacement denied');
   await denied(await call(base,b.access_token,write('DELETE')),'Non-owner removal denied');
+  assert.equal(await retire(first,b.access_token),false,'Foreign retirement denied');
+  assert.equal(await retire(first,a.access_token),false,'Linked cover cannot be retired');
   await remove(first,b.access_token);await verifySign(first,a.access_token);
   await remove(first,a.access_token);await verifySign(first,a.access_token); // linked files cannot be removed
   assert.equal((await upload(first,a.access_token,true)).ok,false,'Existing object cannot be overwritten');
@@ -46,11 +49,16 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   assert.equal((await rows(await call(base+'&object_path=eq.'+encodeURIComponent(first),a.access_token,write('PATCH',{object_path:second})),'Publish replacement'))[0]?.object_path,second);
   await denied(await call(base+'&object_path=eq.'+encodeURIComponent(first),a.access_token,write('DELETE')),'Stale deletion must affect zero rows');
   assert.equal((await sign(first,b.access_token)).ok,false,'Previous cover no longer signable by viewer');
+  await remove(first,a.access_token);await verifySign(first,a.access_token); // unretired object cannot be deleted
+  assert.equal(await retire(first,a.access_token),true,'Owner retires obsolete object');
+  assert.equal((await call(base,a.access_token,write('PATCH',{object_path:first}))).ok,false,'Retired path cannot be published again');
   assert.equal((await remove(first,a.access_token)).ok,true,'Owner removes obsolete object');
+  assert.equal((await upload(first,a.access_token)).ok,false,'Retired object path cannot be reused');
   assert.equal((await sign(first,a.access_token)).ok,false,'Obsolete object deleted');
   await verifySign(second,b.access_token);
   assert.equal((await rows(await call(base,a.access_token,write('DELETE')),'Unpublish current cover')).length,1);
   assert.equal((await sign(second,b.access_token)).ok,false,'Removed cover no longer signable by viewer');
+  assert.equal(await retire(second,a.access_token),true,'Owner retires unpublished object');
   assert.equal((await remove(second,a.access_token)).ok,true,'Owner removes unpublished object');
   assert.equal((await sign(second,a.access_token)).ok,false,'Removed object deleted');
  }finally{
@@ -59,6 +67,7 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
     const token=sessions[0].access_token;
     const metadata=await call('/rest/v1/event_cover_photos?event_id=eq.'+encodeURIComponent(eventId),token,write('DELETE'));
     assert.equal(metadata.ok,true,'Fixture metadata cleanup failed');
+    for(const p of paths){const claim=await call('/rest/v1/rpc/retire_event_cover',token,{method:'POST',body:JSON.stringify({p_path:p})});assert.equal(claim.ok,true,'Fixture retirement failed');}
     if(paths.length){const objects=await call('/storage/v1/object/'+bucket,token,{method:'DELETE',body:JSON.stringify({prefixes:paths})});assert.equal(objects.ok,true,'Fixture Storage cleanup failed');}
     const deleted=await call('/rest/v1/events?id=eq.'+encodeURIComponent(eventId),token,write('DELETE'));
     assert.equal(deleted.ok,true,'Fixture event cleanup failed');

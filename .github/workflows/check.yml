@@ -10,6 +10,9 @@ on:
       - 'tests/sql/event-cover-fixture.sql'
       - 'tests/sql/event-cover-rls.sql'
       - 'tests/sql/run-event-cover-rls.sh'
+      - 'tests/sql/event-cover-races.sh'
+      - 'scripts/event-cover-cleanup.mjs'
+      - 'tests/event-cover-cleanup.test.mjs'
       - '.github/workflows/check.yml'
   pull_request:
     paths:
@@ -21,6 +24,9 @@ on:
       - 'tests/sql/event-cover-fixture.sql'
       - 'tests/sql/event-cover-rls.sql'
       - 'tests/sql/run-event-cover-rls.sh'
+      - 'tests/sql/event-cover-races.sh'
+      - 'scripts/event-cover-cleanup.mjs'
+      - 'tests/event-cover-cleanup.test.mjs'
       - '.github/workflows/check.yml'
   workflow_dispatch:
 permissions:
@@ -38,6 +44,6 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/check-html.mjs
-      - run: node --test tests/event-cover.test.cjs
+      - run: node --test tests/event-cover.test.cjs tests/event-cover-cleanup.test.mjs
       - name: Verify draft cover RLS in disposable PostgreSQL (no Supabase network)
         run: bash tests/sql/run-event-cover-rls.sh

@@ -33,6 +33,7 @@ async function api(path,options={},active=()=>true){
   if(method==='POST'){const p=JSON.parse(options.body);state.records.set(p.event_id,p.object_path);return [p];}
   if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);return p?[{object_path:p}]:[];}
  }
+ if(url.pathname==='/rest/v1/rpc/retire_event_cover')return true;
  if(url.pathname.startsWith('/storage/v1/object/sign/')){
   const result={signedURL:'/object/sign/event-cover-photos/event/fixture.jpg?token=synthetic'};
   if(state.signMode==='foreign')return {signedURL:'/object/sign/other-bucket/event/fixture.jpg?token=synthetic'};
@@ -86,7 +87,9 @@ async function run(browser,viewport){
   assert(saved.updated.startsWith('event/'));assert.notEqual(saved.updated,'event/00000000-0000-4000-8000-000000000001.jpg');
   assert(saved.calls.some(c=>c.method==='POST'&&c.type==='image/jpeg'));
   assert(saved.calls.some(c=>c.method==='PATCH'&&c.path.includes('object_path=eq.')));
-  assert(saved.calls.some(c=>c.method==='DELETE'&&c.path==='/storage/v1/object/event-cover-photos'));
+  const claimIndex=saved.calls.findIndex(c=>c.method==='POST'&&c.path==='/rest/v1/rpc/retire_event_cover');
+  const deletionIndex=saved.calls.findIndex(c=>c.method==='DELETE'&&c.path==='/storage/v1/object/event-cover-photos');
+  assert(claimIndex>=0&&deletionIndex>claimIndex,'must retire before deleting bytes');
   await page.evaluate(()=>{setAccount('viewer');showCard({id:'event',organizer_id:'owner'});});
   await coverImage.waitFor({state:'visible'});
   assert.equal(await page.getByRole('button',{name:'Spravovať fotku'}).count(),0);
