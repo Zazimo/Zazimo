@@ -1,7 +1,7 @@
 name: Free quota guard regression
 on:
   push:
-    branches: ['test/free-quota-regression-20261215']
+    branches: ['main', 'test/free-quota-regression-20261215']
     paths: ['tests/db/free-quota-guards.test.sql', 'tests/db/free-quota-concurrency.test.py', '.github/workflows/free-quota-guards.yml']
   pull_request:
     paths: ['tests/db/free-quota-guards.test.sql', 'tests/db/free-quota-concurrency.test.py', '.github/workflows/free-quota-guards.yml']
