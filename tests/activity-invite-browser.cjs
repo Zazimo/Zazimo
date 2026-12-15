@@ -1,0 +1,88 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const html = readFileSync(join(__dirname, '../index.html'), 'utf8');
+
+async function inviteFlow(browser, variant) {
+  const page = await browser.newPage({ locale: 'en-US', reducedMotion: 'reduce', serviceWorkers: 'block' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  // No external resources, authentication, user data or API writes.
+  await page.route('**/*', route => route.request().isNavigationRequest() &&
+    new URL(route.request().url()).origin === 'https://app.invalid'
+    ? route.fulfill({ contentType: 'text/html', body: html }) : route.abort());
+  await page.addInitScript(mode => {
+    const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
+      organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
+    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, signedIn:false };
+    window.fetch = async url => {
+      const {pathname,searchParams} = new URL(url, location.href);
+      if (pathname === '/auth/v1/token') {
+        log.signedIn = true;
+        return Response.json({ user:{ id:'member', email:'member@example.invalid' }, access_token:'synthetic' });
+      }
+      if (pathname === '/auth/v1/logout') log.signedIn = false;
+      if (!log.signedIn && ['/rest/v1/events','/rest/v1/event_participants','/rest/v1/profiles','/rest/v1/event_comments'].includes(pathname)) {
+        log.guestReads.push(pathname);
+        return Response.json({ message:'permission denied for table events' }, {status:403});
+      }
+      if (pathname === '/rest/v1/events') {
+        if (searchParams.has('id') && searchParams.get('id').startsWith('eq.')) {
+          ++log.lookups;
+          return Response.json(mode === 'allowed' && searchParams.get('id') === 'eq.fixture-2' ? [row] : []);
+        }
+        if (searchParams.has('offset') && searchParams.get('order') === 'starts_at.asc,id.asc') ++log.feeds;
+        return Response.json([{...row,id:'fixture-3',title:'Other activity'}]);
+      }
+      if (pathname.endsWith('/is_platform_admin')) return Response.json(false);
+      return Response.json([]);
+    };
+  }, variant);
+  const target = 'https://app.invalid/?keep=yes' + (variant === 'ordinary' ? '' : '&event=fixture-2');
+  await page.goto(target);
+  if (variant === 'ordinary') {
+    await page.locator('#activityCount').filter({ hasText: 'Sign in to see online activities.' }).waitFor();
+    await page.locator('#authOpen').click();
+  } else {
+    await page.locator('#linkedActivityAction').waitFor();
+    assert.equal(await page.locator('#eventDialog').isVisible(), false);
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    assert.equal(new URL(page.url()).searchParams.get('event'), 'fixture-2');
+    await page.locator('#linkedActivityAction').click();
+  }
+  assert.deepEqual(await page.evaluate(() => activityTest.guestReads), []);
+  assert.doesNotMatch(await page.locator('#activityCount').innerText(),/permission denied/i);
+  await page.locator('#email').fill('member@example.invalid');
+  await page.locator('#password').fill('synthetic-only');
+  await page.locator('#loginBtn').click();
+  await page.waitForFunction(() => activityTest.feeds > 0);
+  if (variant === 'allowed') {
+    await page.locator('#eventDialog').waitFor();
+    assert.equal(await page.locator('#detailTitle').innerText(), 'Synthetic hike');
+    await page.locator('#closeDetail').click();
+    await page.waitForFunction(() => !new URL(location.href).searchParams.has('event'));
+    assert.equal(new URL(page.url()).searchParams.get('keep'), 'yes');
+  } else if (variant === 'unavailable') {
+    await page.locator('#linkedActivityStatus').filter({ hasText:'This activity is unavailable.' }).waitFor();
+    assert.equal(await page.locator('#eventDialog').isVisible(), false);
+  }
+  assert.equal(await page.evaluate(() => activityTest.lookups), variant === 'ordinary' ? 0 : 1);
+  await page.locator('#activities').filter({hasText:'Other activity'}).waitFor();
+  await page.evaluate(() => setSession(null));
+  assert.doesNotMatch(await page.locator('#activities').innerText(), /Other activity/);
+  assert.deepEqual(errors, []);
+  console.log('Passed Chromium guest flow: ' + variant);
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const variant of ['allowed','unavailable','ordinary']) await inviteFlow(browser, variant);
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
