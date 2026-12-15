@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/meeting-place.cjs', 'tests/meeting-links.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/meeting-place.cjs', 'tests/meeting-links.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,10 @@ jobs:
         run: |
           node --test tests/activity-invite.cjs
           node tests/activity-invite-browser.cjs
+      - name: Verify Google Maps meeting links and planning
+        run: |
+          node tests/meeting-links.cjs
+          node tests/meeting-place.cjs
       - name: Verify activity filters and legacy sport categories
         run: node tests/activity-categories.cjs
       - name: Verify activity chat scrolling, read receipts and connection recovery
