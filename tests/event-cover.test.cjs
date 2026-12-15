@@ -81,3 +81,32 @@ test('account switch while reading prevents any write',async()=>{
  const {calls,save}=fixture({switchAfterRead:true});await assert.rejects(save('event',{},'user',1),/context changed/);
  assert.deepEqual(calls.map(c=>c.method),['GET']);
 });
+
+test('failed metadata reads can be retried without evicting a newer request',async()=>{
+ const begin=html.indexOf('function coverRead('),finish=html.indexOf('async function coverJpeg(',begin);
+ assert(begin>=0&&finish>begin);
+ const cache=new Map();let calls=0,rejectFirst;
+ const api=()=>{calls++;return calls===1?new Promise((_,reject)=>{rejectFirst=reject;}):Promise.resolve([{object_path:'event/new.jpg'}]);};
+ const read=new Function('api','coverContext','eventCoverReads',html.slice(begin,finish)+';return coverRead;')(api,()=>true,cache);
+ const initial=read('event','user',1);
+ assert.equal(read('event','user',1),initial);
+ rejectFirst(Error('temporary network failure'));
+ await assert.rejects(initial,/temporary network failure/);
+ assert.equal(cache.size,0);
+ const retry=read('event','user',1);
+ assert.equal(await retry,'event/new.jpg');
+ assert.equal(read('event','user',1),retry);
+ assert.equal(calls,2);
+});
+test('late failure from an old render cannot evict a newer lookup',async()=>{
+ const begin=html.indexOf('function coverRead('),finish=html.indexOf('async function coverJpeg(',begin);
+ const cache=new Map();let rejectOld,calls=0;
+ const api=()=>++calls===1?new Promise((_,reject)=>{rejectOld=reject;}):Promise.resolve([{object_path:'event/new.jpg'}]);
+ const read=new Function('api','coverContext','eventCoverReads',html.slice(begin,finish)+';return coverRead;')(api,()=>true,cache);
+ const old=read('event','user',1);cache.clear();
+ const current=read('event','user',1);
+ rejectOld(Error('late network failure'));
+ await assert.rejects(old,/late network failure/);
+ assert.equal(await current,'event/new.jpg');assert.equal(read('event','user',1),current);
+ assert.equal(calls,2);
+});
