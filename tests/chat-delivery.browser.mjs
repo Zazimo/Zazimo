@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 
 const url='https://zazimo.invalid/';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const profiles=['Alice','Bob'].map((display_name,i)=>({
+const profiles=['Alice','Bob','Carol'].map((display_name,i)=>({
  id:'00000000-0000-4000-8000-00000000000'+(i+1),display_name,city:'',bio:'',interests:[]
 }));
-const [alice,bob]=profiles;
+const [alice,bob,carol]=profiles;
+let profileDelay;
 const rows=new Map(),posts=[],lookups=[],receipts=[],errors=[],browsers=[];
 const cors={
  'access-control-allow-origin':new URL(url).origin,
@@ -29,7 +30,15 @@ async function handle(route,user){
   assert.equal(req.postDataJSON().email,email);
   return reply({access_token:'test-'+user.id,refresh_token:'dummy',expires_at:4102444800,user:{id:user.id,email}});
  }
- if(pathname==='/rest/v1/profiles')return reply(profiles.filter(p=>!q.has('id')||q.get('id')==='eq.'+p.id));
+ if(pathname==='/rest/v1/profiles'){
+  if(user===alice&&profileDelay&&q.get('limit')==='1000'){
+   const delay=profileDelay;
+   profileDelay=null;
+   delay.started.resolve();
+   await delay.resume.promise;
+  }
+  return reply(profiles.filter(p=>!q.has('id')||q.get('id')==='eq.'+p.id));
+ }
  if(pathname!=='/rest/v1/direct_messages'){
   if(pathname.startsWith('/rest/v1/'))return reply([]);
   return route.abort();
@@ -165,6 +174,32 @@ try{
  for(const page of [desktop,mobile])assert.equal(await page.locator('#messageThread [data-chat-id]').count(),2);
  assert.deepEqual(errors,[]);
  console.log('Both clients received exactly two messages and confirmed reading the other message');
+
+ // Open Bob's profile shortcut but manually choose Carol before profiles return.
+ const peer=desktop.locator('#messageRecipient'),draft=desktop.locator('#messageBody');
+ await draft.fill('Draft for Bob');
+ const delay={started:Promise.withResolvers(),resume:Promise.withResolvers()};
+ profileDelay=delay;
+ const deadline=setTimeout(()=>delay.started.reject(Error('Expected a pending profile refresh')),7500);
+ try{
+  await desktop.evaluate(id=>{window.panelOpened=openMessagePanel(id);},bob.id);
+  await delay.started.promise;
+  await peer.selectOption(carol.id);
+  await draft.fill('Draft for Carol');
+ }finally{
+  clearTimeout(deadline);
+  delay.resume.resolve();
+ }
+ await desktop.evaluate(()=>window.panelOpened);
+ assert.equal(await peer.inputValue(),carol.id);
+ assert.equal(await draft.inputValue(),'Draft for Carol');
+ assert.equal(await desktop.locator('#messageThread [data-chat-id]').count(),0);
+ await peer.selectOption(bob.id);
+ assert.equal(await draft.inputValue(),'Draft for Bob');
+ await showMessage(desktop,replyId,answer);
+ assert.equal(posts.length,3);
+ assert.deepEqual(errors,[]);
+ console.log('Delayed profile response preserved manual selection and both private drafts');
 }catch(error){
  console.error('Observed counts', {posts:posts.length,rows:rows.size,lookups:lookups.length,receipts:receipts.length,errors});
  throw error;

@@ -167,3 +167,18 @@ test('same contact can recover after a failed first load',async()=>{
   assert.equal(c.messageLoadStatus.textContent,'');
   assert.match(c.messageThread.textContent,/back/);
 });
+
+test('an automatic retry leaves the first-load error visible until recovery',async()=>{
+  const c=chat();
+  const first=c.load();
+  c.calls[0].reject(Error('offline'));
+  await first;
+  const warning=c.messageLoadStatus.textContent;
+  assert.ok(warning);
+  const retry=c.load(true);
+  assert.equal(c.messageLoadStatus.textContent,warning);
+  c.calls[1].resolve([row('A','recovered')]);
+  await retry;
+  assert.equal(c.messageLoadStatus.textContent,'');
+  assert.match(c.messageThread.textContent,/recovered/);
+});
