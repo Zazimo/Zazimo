@@ -7,7 +7,7 @@ end $$;
 
 set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
-do $ begin
+do $missing_cover$ begin
   begin
     insert into public.event_cover_photos(event_id,object_path)
     values ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg');
@@ -15,7 +15,7 @@ do $ begin
   exception when check_violation then null;
   end;
   if exists(select 1 from public.event_cover_photos) then raise exception 'Failed publication left metadata'; end if;
-end $;
+end $missing_cover$;
 insert into storage.objects(bucket_id,name) values ('event-cover-photos','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg');
 do $$ begin
   if (select count(*) from storage.objects) <> 1 then raise exception 'Owner cannot see unpublished object'; end if;
