@@ -4,6 +4,25 @@
 BEGIN;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='15s';
+-- Refuse schema drift: restricted clients must still get a server timestamp
+-- and a genuinely unread message without providing either column.
+DO $
+BEGIN
+ IF NOT EXISTS (
+  SELECT 1 FROM pg_attribute a JOIN pg_attrdef d
+   ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+  WHERE a.attrelid='public.direct_messages'::regclass
+   AND a.attname='created_at' AND NOT a.attisdropped AND a.attnotnull
+   AND a.atttypid='timestamptz'::regtype
+   AND pg_get_expr(d.adbin,d.adrelid)='now()'
+ ) OR NOT EXISTS (
+  SELECT 1 FROM pg_attribute a LEFT JOIN pg_attrdef d
+   ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+  WHERE a.attrelid='public.direct_messages'::regclass
+   AND a.attname='read_at' AND NOT a.attisdropped AND NOT a.attnotnull
+   AND a.atttypid='timestamptz'::regtype AND d.oid IS NULL
+ ) THEN RAISE EXCEPTION 'Unexpected direct message timestamp defaults'; END IF;
+END $;
 REVOKE INSERT ON TABLE public.direct_messages FROM authenticated;
 REVOKE INSERT (created_at, read_at) ON TABLE public.direct_messages FROM authenticated;
 GRANT INSERT (id,sender_id,recipient_id,body) ON TABLE public.direct_messages TO authenticated;
