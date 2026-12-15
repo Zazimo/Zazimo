@@ -39,6 +39,21 @@ language sql stable security definer set search_path = '' as $function$
  order by s.id
 $function$;
 
+-- Live fixes must not remain readable through RPC after they become stale.
+-- Keep active grant metadata so the recipient can wait for a new fix.
+create or replace function private.read_live_location(share uuid)
+returns table(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamptz, expires_at timestamptz)
+language sql stable security definer set search_path = '' as $function$
+ select
+  case when s.updated_at>now()-interval '120 seconds' and s.updated_at<=now() then s.latitude end,
+  case when s.updated_at>now()-interval '120 seconds' and s.updated_at<=now() then s.longitude end,
+  case when s.updated_at>now()-interval '120 seconds' and s.updated_at<=now() then s.accuracy_m end,
+  s.updated_at,s.expires_at
+ from public.live_location_shares s where s.id=share and auth.uid() is not null
+ and auth.uid() in (s.sender_id,s.recipient_id) and s.stopped_at is null and s.expires_at>now()
+ and not exists(select 1 from public.user_blocks b where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
+$function$;
+
 create or replace function private.revoke_gps_on_block()
 returns trigger language plpgsql security definer set search_path = '' as $function$
 begin
