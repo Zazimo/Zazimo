@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const checkHomeLocale = require('./home-locale.cjs');
 const catalog = require('../data/interest-catalog.json');
 
 assert.equal(catalog.some(group => group.id === 'archery'), false);
@@ -62,7 +63,7 @@ async function check(browser, width) {
   assert.equal(await page.locator('#subcategory option[value="Bogenschießen"]').count(), 0);
   await page.selectOption('#categoryFilter', 'Wandern');
   assert.equal(await page.inputValue('#subcategoryFilter'), '');
-  assert.deepEqual(await titles(), ['Gemeinsame Wanderung']);
+  assert.deepEqual(await titles(), ['Spoločná túra']);
   await page.click('#resetActivityFilters');
   assert.equal(await page.locator('#category option, #categoryFilter option, #quickCategories button').filter({ hasText: /Bogenschießen|Lukostreľba/ }).count(), 0);
   const sport = page.locator('#subcategoryFilter optgroup[label="Šport"]');
@@ -100,6 +101,9 @@ async function check(browser, width) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
-    for (const width of [1280, 390]) await check(browser, width);
+    for (const width of [1280, 390]) {
+      await check(browser, width);
+      await checkHomeLocale(browser, width);
+    }
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
