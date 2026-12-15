@@ -12,7 +12,7 @@ async function runGpsSenderTests(html){
  function harness(){
   const nodes=new Map(),timers=new Map(),calls=[],handlers={},responses=new Map();
   let nextTimer=0,watch=null,cleared=0,now=100000;const fixes=[];
-  function element(){return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){this.children.push(...a);},addEventListener(){},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
+  function element(){return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){for(const node of a)node.remove=()=>{this.children=this.children.filter(child=>child!==node);};this.children.push(...a);},addEventListener(){},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
   const document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},createElement:element,addEventListener(name,fn){handlers[name]=fn;}};
   document.getElementById("messageRecipient").value=peer;
   document.getElementById("liveLocationDuration").value="15";
@@ -162,6 +162,35 @@ async function runGpsSenderTests(html){
   check(h.calls[1].path.includes(encodeURIComponent(ids[29])),"Cursor advances");
   h.responses.set("recover",async()=>[{share_id:"invalid"}]);let rejected=false;try{await h.api.fetchRecovery(()=>true);}catch{rejected=true;}check(rejected,"Invalid recovery cursor rejected");
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await h.api.recover();check(!h.watch(),"Recovery never auto-resumes GPS");
+ }
+ {
+  const h=harness(),late=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  h.responses.set("recover",()=>late.promise);
+  const reading=h.api.recover();await flush();
+  check(h.calls.at(-1).key==="recover","Recovery already in flight before stop");
+  check(await h.api.stop(),"Confirmed stop while listing active shares");
+  late.resolve([uuid,peer].map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"})));
+  await reading;
+  const cards=root.children.filter(row=>row.className==="card");
+  check(cards.length===1,"Old recovery cannot restore the stopped card");
+  await cards[0].children[1].onclick();
+  check(JSON.parse(h.calls.at(-1).options.body).share===peer,"Unrelated share retains its own stop control");
+  check(!root.querySelector(".card"),"Last confirmed stop clears the recovery list");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  h.responses.set("stop_live_location",async()=>{throw Error("offline");});
+  check(!await h.api.stop()&&!!root.querySelector(".card"),"Unconfirmed stop remains actionable");
+  h.responses.set("stop_live_location",async()=>false);
+  check(await h.api.stop()&&!root.querySelector(".card"),"Primary stop removes the existing recovery card");
+  const late=deferred();h.responses.set("recover",()=>late.promise);
+  const pending=h.api.recover();await flush();h.api.reset("bob");h.api.reset("alice");
+  late.resolve([{share_id:peer,recipient_id:uuid,expires_at:"2099-01-01"}]);await pending;
+  check(!root.querySelector(".card")&&!root.textContent,"A-B-A discards old recovery results");
  }
  {
   const h=harness();const d=deferred();h.responses.set("stop_live_location",()=>d.promise);const a=h.api.requestRecoveredLiveStop(uuid,"alice"),b=h.api.requestRecoveredLiveStop(uuid,"alice");await flush();
@@ -391,8 +420,9 @@ console.log('GPS receiver regression checks passed:',await runGpsReceiverTests(h
 
 // Exercise the real transport guard, not only the GPS module's mock API.
 async function runGpsTransportTests(html){
- const source=html.split("\n").find(line=>line.startsWith("let logoutInProgress=false;let sessionRefreshPromise=null;async function api("));
- if(!source)throw Error("Transport module missing");
+ const start=html.indexOf("let logoutInProgress=false"),end=html.indexOf("let profileRefreshFlight",start);
+ if(start<0||end<=start)throw Error("Transport module missing");
+ const source=html.slice(start,end);
  let checks=0;
  const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
  const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
@@ -405,7 +435,7 @@ async function runGpsTransportTests(html){
    if(url.includes("/auth/v1/token"))return {ok:true,json:()=>gate.promise};
    return {ok:true,json:async()=>true};
   };
-  const make=new Function("fetch","initial","const API='https://invalid.test';const navigator={onLine:true};const headers=token=>({Authorization:'Bearer '+token});let session=initial;async function setSession(s){session=s;}\n"+source+"\nreturn {api,switchAccount(s){session=s;},setLogout(){logoutInProgress=true;},session:()=>session};");
+  const make=new Function("fetch","initial","const API='https://invalid.test';const navigator={onLine:true};const headers=token=>({Authorization:'Bearer '+token});let session=initial;const sessionKey='auth',localStorage={setItem(){}};async function setSession(s){session=s;}\n"+source+"\nreturn {api,switchAccount(s){session=s;},setLogout(){logoutInProgress=true;},cleanup(){logoutInProgress=true;logoutCleanupSession=session;},session:()=>session};");
   return {app:make(fetch,old),gate,calls};
  }
  const path="/rest/v1/rpc/update_live_location";
@@ -437,9 +467,37 @@ async function runGpsTransportTests(html){
   h.app.setLogout();h.gate.resolve(renewed);
   check(await pending&&h.calls.length===1,"Logout during refresh prevents the GPS request");
  }
+ const stopPath="/rest/v1/rpc/stop_live_location";
+ {
+  const h=harness();
+  const update=h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true);
+  h.app.cleanup();
+  const stop=h.app.api(stopPath,{method:"POST"},()=>true);
+  h.gate.resolve(renewed);
+  check(await update&&await stop===true,"Logout completes revocation but cancels an update on the same refresh");
+  check(h.calls.length===2&&h.calls[1].url.endsWith(stopPath)&&h.calls[1].options.headers.Authorization==="Bearer new","Only the stop is sent after renewal");
+  check(await h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true)&&h.calls.length===2,"No fresh coordinate request during cleanup");
+ }
+ {
+  const h=harness();h.app.cleanup();
+  const detach=h.app.api("/rest/v1/push_subscriptions?user_id=eq.alice",{method:"DELETE"},()=>true);
+  h.gate.resolve(renewed);
+  check(await detach&&h.calls[1].options.headers.Authorization==="Bearer new","Push-only logout also refreshes credentials");
+ }
+ for(const change of ["replaced","wrong user","invalidated"]){
+  const h=harness();h.app.cleanup();
+  let active=true;
+  const stop=h.app.api(stopPath,{method:"POST"},()=>active).then(()=>false,()=>true);
+  const other={...renewed,user:{id:"bob"}};
+  if(change==="replaced")h.app.switchAccount(other);
+  if(change==="invalidated")active=false;
+  h.gate.resolve(change==="wrong user"?other:renewed);
+  check(await stop&&h.calls.length===1,"No logout cleanup RPC for "+change+" context");
+  if(change!=="invalidated")check(h.app.session()===(change==="replaced"?other:old),"Cleanup leaves account untouched for "+change);
+ }
  const sessionStart=html.indexOf("async function setSession(s)"),sessionAssignment=html.indexOf("session=s;",sessionStart);
  const resetBranch=html.slice(sessionStart,sessionAssignment);
- check(resetBranch.includes("if(previousUserId!==s?.user?.id){resetLiveSession();"),"Account changes invalidate GPS session before replacement");
+ check(resetBranch.includes("if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();"),"Account changes invalidate GPS session before replacement");
  for(const hook of ["invalidateMessageLocation()","resetEventComment()","closeDiscussion()","resetAccountMap()"]){
   check(resetBranch.includes(hook),"GPS merge preserves account privacy hook: "+hook);
  }

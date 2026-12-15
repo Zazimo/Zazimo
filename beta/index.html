@@ -33,7 +33,7 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <p>Táto beta je zatiaľ určená pre existujúce účty.</p>
 </section>
 <section id="app" hidden>
-<div class="card"><h2>Nastavenia upozornení</h2><label><input id="notifyEventChanges" type="checkbox" style="width:auto"> Upozornenia na zmeny aktivít</label><button id="saveNotificationPreferences" class="secondary">Uložiť nastavenie</button></div><div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><div id="notifications" aria-live="polite"></div></div>
+<div class="card"><h2>Nastavenia upozornení</h2><label><input id="notifyEventChanges" type="checkbox" style="width:auto"> Upozornenia na zmeny aktivít</label><button id="saveNotificationPreferences" class="secondary">Uložiť nastavenie</button></div><div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><label id="unreadNotificationFilter" hidden><input id="unreadNotificationsOnly" type="checkbox" style="width:auto"> Len neprečítané</label><div id="notifications" aria-live="polite"></div></div>
 <div class="card">
 <h2>Aktivity</h2>
 <div id="events"></div>
@@ -57,28 +57,47 @@ const db=window.supabase.createClient("https://yurqbwylqbzuvpgdcyvv.supabase.co"
 const el=id=>document.getElementById(id);
 const say=text=>el("message").textContent=text;
 
+let notificationSession=null,notificationVersion=0;
 function showSession(session){
- const signedIn=Boolean(session?.user);
+ const userId=session?.user?.id;
+ const signedIn=Boolean(userId);
  el("login").hidden=signedIn;
  el("app").hidden=!signedIn;
+ if(!signedIn||notificationSession?.userId!==userId){
+  // Object identity distinguishes a new session even after signing back into the same account.
+  notificationSession=signedIn?{userId,preferencesLoaded:false}:null;
+  ++notificationVersion;
+  el("unreadNotificationsOnly").checked=false;
+  el("unreadNotificationFilter").hidden=true;
+  el("notifications").textContent="";
+  el("notifyEventChanges").checked=false;
+  el("notifyEventChanges").disabled=true;
+  el("saveNotificationPreferences").disabled=true;
+ }
  if(!signedIn){
   el("myLocationId").textContent="Neprihlásený";
   el("locationRecipient").value="";
   clearEditor();
   activeLocationId=null;
   ++locationEpoch;
-  el("receivedLocations").replaceChildren();
+  el("receivedLocations").textContent="";
   ++loadVersion;
-  el("events").replaceChildren();
-  el("notifications").replaceChildren();
-  el("notifyEventChanges").checked=false;
+  el("events").textContent="";
  }
+}
+async function loadSignedIn(){
+ const account=notificationSession;
+ el("myLocationId").textContent=account.userId;
+ const notices=loadNotifications();
+ await load();
+ if(account===notificationSession)await restoreLocationShare();
+ await notices;
 }
 async function refresh(){
  const {data,error}=await db.auth.getSession();
  showSession(data?.session);
  if(error){say(error.message);return;}
- if(data?.session){el("myLocationId").textContent=data.session.user.id;await load();await loadNotificationPreferences();await loadNotifications();await restoreLocationShare();}
+ if(notificationSession)await loadSignedIn();
 }
 let loadVersion=0;
 async function load(){
@@ -96,7 +115,7 @@ async function load(){
  const {data:events,error}=eventResult;
  if(error){say(error.message);return;}
  const list=el("events");
- list.replaceChildren();
+ list.textContent="";
  if(!events.length){
   list.textContent="Zatiaľ žiadne aktivity.";
   return;
@@ -156,64 +175,86 @@ async function load(){
   list.append(card);
  });
 }
-async function loadNotificationPreferences(){
- try{
-  const {data:auth,error:authError}=await db.auth.getUser();
-  if(authError||!auth?.user||el("app").hidden)return;
-  const {data,error}=await db.from("notification_preferences").select("event_changes").eq("user_id",auth.user.id).maybeSingle();
-  if(error)throw error;
-  const {data:check}=await db.auth.getUser();
-  if(el("app").hidden||check?.user?.id!==auth.user.id)return;
-  el("notifyEventChanges").checked=data?.event_changes??true;
- }catch{if(!el("app").hidden)say("Nastavenia upozornení sa nepodarilo načítať.");}
+function activeNotificationSession(account){
+ return !!account&&notificationSession===account&&!el("app").hidden;
+}
+async function verifyNotificationUser(account){
+ const {data,error}=await db.auth.getUser();
+ if(error||data?.user?.id!==account.userId)throw new Error("Nepodarilo sa overiť prihlásenie. Skús to znova.");
 }
 el("saveNotificationPreferences").onclick=async()=>{
- const button=el("saveNotificationPreferences");
- if(button.disabled)return;
- button.disabled=true;
+ const account=notificationSession,button=el("saveNotificationPreferences"),toggle=el("notifyEventChanges");
+ if(button.disabled||!activeNotificationSession(account))return;
+ const value=toggle.checked;
+ button.disabled=toggle.disabled=true;
  try{
-  const {data:auth,error:authError}=await db.auth.getUser();
-  if(authError||!auth?.user||el("app").hidden)throw new Error("Prihlás sa znova.");
-  const value=el("notifyEventChanges").checked;
-  const {error}=await db.from("notification_preferences").upsert({user_id:auth.user.id,event_changes:value},{onConflict:"user_id"});
+  await verifyNotificationUser(account);
+  if(!activeNotificationSession(account))return;
+  const {error}=await db.from("notification_preferences").upsert({user_id:account.userId,event_changes:value},{onConflict:"user_id"});
   if(error)throw error;
-  const {data:check}=await db.auth.getUser();
-  if(!el("app").hidden&&check?.user?.id===auth.user.id){say("Nastavenie upozornení uložené.");await loadNotifications();}
- }catch(error){if(!el("app").hidden)say("Uloženie nastavenia zlyhalo: "+(error.message||"chyba"));}
- finally{button.disabled=false;}
+  if(!activeNotificationSession(account))return;
+  say("Nastavenie upozornení uložené.");
+  await loadNotifications();
+ }catch(error){if(activeNotificationSession(account))say("Uloženie nastavenia zlyhalo: "+(error.message||"chyba"));}
+ finally{if(activeNotificationSession(account))button.disabled=toggle.disabled=false;}
 };
-let notificationVersion=0;
 async function loadNotifications(){
+ const account=notificationSession;
+ if(!activeNotificationSession(account))return;
  const version=++notificationVersion;
- const target=el("notifications");
- if(el("app").hidden)return;
+ const target=el("notifications"),filter=el("unreadNotificationFilter");
+ const currentView=()=>version===notificationVersion&&activeNotificationSession(account);
+ const unreadOnly=el("unreadNotificationsOnly").checked;
  target.textContent="Načítavam upozornenia…";
  try{
-  const {data:auth,error:authError}=await db.auth.getUser();
-  if(authError||!auth?.user)throw new Error("Prihlás sa znova.");
+  await verifyNotificationUser(account);
+  if(!currentView())return;
   const {data:preferences,error:prefError}=await db.from("notification_preferences")
-   .select("event_changes").eq("user_id",auth.user.id).maybeSingle();
+   .select("event_changes").eq("user_id",account.userId).maybeSingle();
   if(prefError)throw prefError;
-  if(preferences?.event_changes===false){
-   if(version===notificationVersion&&!el("app").hidden){
-    const {data:current}=await db.auth.getUser();
-    if(current?.user?.id===auth.user.id)target.textContent="Upozornenia na zmeny aktivít máš vypnuté v nastaveniach.";
-   }
+  if(!currentView())return;
+  const enabled=preferences?.event_changes!==false;
+  const showPreference=()=>{
+   if(account.preferencesLoaded)return;
+   el("notifyEventChanges").checked=enabled;
+   el("notifyEventChanges").disabled=el("saveNotificationPreferences").disabled=false;
+   account.preferencesLoaded=true;
+  };
+  if(!enabled){
+   await verifyNotificationUser(account);
+   if(!currentView())return;
+   showPreference();
+   filter.hidden=true;
+   el("unreadNotificationsOnly").checked=false;
+   target.textContent="Upozornenia na zmeny aktivít máš vypnuté v nastaveniach.";
    return;
   }
-  const {data,error}=await db.from("event_change_notifications")
-   .select("id,title,kind,time_changed,location_changed,created_at,read_at")
-   .eq("user_id",auth.user.id).order("created_at",{ascending:false}).limit(30);
-  if(error)throw error;
-  if(version!==notificationVersion||el("app").hidden)return;
-  const {data:check}=await db.auth.getUser();
-  if(check?.user?.id!==auth.user.id)return;
-  target.replaceChildren();
-  if(!data?.length){target.textContent="Nemáš upozornenia na zmeny aktivít.";return;}
-  const unread=data.filter(n=>!n.read_at).length;
+  let rows=db.from("event_change_notifications")
+   .select("id,title,kind,time_changed,location_changed,created_at,read_at").eq("user_id",account.userId);
+  if(unreadOnly)rows=rows.is("read_at",null);
+  const [listResult,totalResult]=await Promise.allSettled([
+   rows.order("created_at",{ascending:unreadOnly}).order("id",{ascending:unreadOnly}).limit(30),
+   db.from("event_change_notifications").select("id",{count:"exact",head:true})
+    .eq("user_id",account.userId).is("read_at",null)
+  ]);
+  if(!currentView())return;
+  await verifyNotificationUser(account);
+  if(!currentView())return;
+  showPreference();
+  filter.hidden=false;
+  if(listResult.status!=="fulfilled"||listResult.value.error||!Array.isArray(listResult.value.data))throw new Error("Zoznam nie je dostupný.");
+  const data=listResult.value.data;
+  const unread=totalResult.status==="fulfilled"&&!totalResult.value.error?totalResult.value.count:null;
+  target.textContent="";
   const summary=document.createElement("p");
-  summary.textContent="Neprečítané upozornenia: "+unread;
+  summary.textContent=Number.isInteger(unread)&&unread>=0?"Neprečítané upozornenia celkom: "+unread:"Celkový počet neprečítaných sa nepodarilo zistiť.";
   target.append(summary);
+  if(!data.length){
+   const empty=document.createElement("p");
+   empty.textContent=unreadOnly?"Nemáš neprečítané upozornenia.":"Nemáš upozornenia na zmeny aktivít.";
+   target.append(empty);
+   return;
+  }
   for(const notice of data){
    const item=document.createElement("p");
    const changes=[notice.time_changed?"čas":null,notice.location_changed?"miesto":null].filter(Boolean).join(" a ");
@@ -224,29 +265,32 @@ async function loadNotifications(){
     mark.className="secondary";
     mark.textContent="Označiť ako prečítané";
     mark.onclick=async()=>{
-     if(mark.disabled)return;
+     if(mark.disabled||!currentView())return;
      mark.disabled=true;
      try{
-      const {data:current,error:authError}=await db.auth.getUser();
-      if(authError||current?.user?.id!==auth.user.id||el("app").hidden)throw new Error("Prihlásenie sa zmenilo.");
+      await verifyNotificationUser(account);
+      if(!activeNotificationSession(account))return;
       const {data:updated,error:updateError}=await db.from("event_change_notifications")
        .update({read_at:new Date().toISOString()})
-       .eq("id",notice.id).eq("user_id",auth.user.id).is("read_at",null)
+       .eq("id",notice.id).eq("user_id",account.userId).is("read_at",null)
        .select("id").maybeSingle();
       if(updateError)throw updateError;
-      if(!updated)throw new Error("Upozornenie už bolo zmenené. Obnov zoznam.");
-      if(version===notificationVersion&&!el("app").hidden)await loadNotifications();
-     }catch(error){if(!el("app").hidden)say(error.message||"Označenie sa nepodarilo.");}
+      if(!activeNotificationSession(account))return;
+      if(!updated)say("Upozornenie už bolo zmenené. Obnovujem zoznam.");
+      // Refresh whichever filter is now visible, even if it changed during the write.
+      await loadNotifications();
+     }catch(error){if(activeNotificationSession(account))say(error.message||"Označenie sa nepodarilo.");}
      finally{mark.disabled=false;}
     };
     target.append(mark);
    }
   }
  }catch(error){
-  if(version===notificationVersion&&!el("app").hidden)target.textContent="Upozornenia sa nepodarilo načítať. Skús obnoviť zoznam.";
+  if(currentView())target.textContent="Upozornenia sa nepodarilo načítať. Skús obnoviť zoznam.";
  }
 }
 el("reloadNotifications").onclick=loadNotifications;
+el("unreadNotificationsOnly").onchange=loadNotifications;
 let signingIn=false;
 el("signin").onclick=async()=>{
  if(signingIn)return;
@@ -261,10 +305,8 @@ el("signin").onclick=async()=>{
   if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
   showSession(data.session);
   el("password").value="";
-  el("myLocationId").textContent=data.session.user.id;
   say("Prihlásenie úspešné.");
-  await load();
-  await restoreLocationShare();
+  await loadSignedIn();
  }catch(error){
   say("Prihlásenie sa nepodarilo. Skontroluj údaje a pripojenie.");
  }finally{
@@ -436,7 +478,7 @@ el("viewLocations").onclick=async()=>{
   const {data,error}=await db.from("live_location_shares").select("sender_id,latitude,longitude,accuracy_m,expires_at").eq("recipient_id",user.id).gt("expires_at",new Date().toISOString()).is("stopped_at",null);
   if(error)throw error;
   if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
-  const target=el("receivedLocations");target.replaceChildren();
+  const target=el("receivedLocations");target.textContent="";
   if(!data?.length){target.textContent="Žiadne aktívne zdieľané polohy.";return;}
   for(const item of data){
    const p=document.createElement("p");
@@ -445,6 +487,13 @@ el("viewLocations").onclick=async()=>{
   }
  }catch(error){say(error.message||"Polohy sa nepodarilo načítať.");}
 };
+db.auth.onAuthStateChange((event,session)=>{
+ // Invalidate a previous account immediately on a sign-out or switch in another tab.
+ if(notificationSession&&(event==="SIGNED_OUT"||event==="SIGNED_IN"&&session?.user?.id!==notificationSession.userId)){
+  showSession(null);
+  say("Prihlásenie sa zmenilo. Obnov stránku.");
+ }
+});
 refresh();
 </script>
 </body>
