@@ -47,6 +47,27 @@ cases = [
     ("immutable_private_recovery", "alter function private.my_active_live_locations() immutable;", {"gps_rpc_acl"}),
     ("strict_nullable_update", "alter function private.update_live_location(uuid,double precision,double precision,double precision) strict;", {"gps_rpc_acl"}),
     ("parallel_safe_read", "alter function public.read_live_location(uuid) parallel safe;", {"gps_rpc_acl"}),
+    ("wrong_update_default", """
+create or replace function public.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default 0)
+returns boolean language sql set search_path to ''
+as $function$select private.update_live_location(share,lat,lon,accuracy)$function$;
+""", {"gps_rpc_acl"}),
+    ("renamed_recovery_output", """
+drop function public.my_active_live_locations();
+create function public.my_active_live_locations()
+returns table(wrong_id uuid,recipient_id uuid,expires_at timestamptz,updated_at timestamptz)
+language sql set search_path to ''
+as $function$
+ select * from private.my_active_live_locations()
+$function$;
+revoke execute on function public.my_active_live_locations() from public,anon;
+grant execute on function public.my_active_live_locations() to authenticated;
+""", {"gps_rpc_acl"}),
+    ("unreviewed_public_overload", """
+create function public.stop_live_location(share text) returns boolean
+language sql as $select false$;
+grant execute on function public.stop_live_location(text) to authenticated;
+""", {"gps_rpc_acl"}),
     ("extra_rpc_configuration", "alter function private.read_live_location(uuid) set timezone to 'UTC';", {"gps_rpc_acl"}),
     ("stable_purge", "alter function private.purge_expired_live_locations() stable;", {"purge_rpc_acl"}),
     ("stable_block_trigger", "alter function private.revoke_gps_on_block() stable;", {"block_trigger"}),

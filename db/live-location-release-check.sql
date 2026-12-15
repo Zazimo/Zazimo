@@ -23,6 +23,31 @@ with expected_rpc(signature,security_definer) as (
   and p.prolang=(select oid from pg_language where lanname=case
    when not e.security_definer or e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)') then 'sql' else 'plpgsql' end)
   and not p.proisstrict and p.proparallel='u'
+  -- PostgREST resolves named inputs and serializes named outputs. Matching
+  -- the signature and source alone does not establish that HTTP contract.
+  and p.prokind='f'
+  and p.proargnames=case p.proname
+   when 'start_live_location' then array['target','duration_minutes']
+   when 'update_live_location' then array['share','lat','lon','accuracy']
+   when 'stop_live_location' then array['share']
+   when 'read_live_location' then array['share','latitude','longitude','accuracy_m','updated_at','expires_at']
+   when 'my_active_live_locations' then array['share_id','recipient_id','expires_at','updated_at'] end
+  and coalesce(p.proargmodes::text,'')=case p.proname
+   when 'read_live_location' then '{i,t,t,t,t,t}'
+   when 'my_active_live_locations' then '{t,t,t,t}' else '' end
+  and pg_get_function_result(p.oid)=case p.proname
+   when 'start_live_location' then 'uuid'
+   when 'read_live_location' then 'TABLE(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamp with time zone, expires_at timestamp with time zone)'
+   when 'my_active_live_locations' then 'TABLE(share_id uuid, recipient_id uuid, expires_at timestamp with time zone, updated_at timestamp with time zone)'
+   else 'boolean' end
+  and p.pronargdefaults=case when p.proname='update_live_location' then 1 else 0 end
+  and pg_get_expr(p.proargdefaults,0) is not distinct from
+   case when p.proname='update_live_location' then 'NULL::double precision' end
+  -- Reject app-callable, unreviewed overloads with the same RPC name.
+  and not exists(select 1 from pg_proc other
+   where other.pronamespace=p.pronamespace and other.proname=p.proname and other.oid<>p.oid
+    and (has_function_privilege('authenticated',other.oid,'EXECUTE')
+      or has_function_privilege('anon',other.oid,'EXECUTE')))
   and p.proretset=(e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','public.my_active_live_locations()','public.read_live_location(uuid)'))
   and (not e.security_definer or p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares')))
   and has_schema_privilege('authenticated',p.pronamespace,'USAGE')
@@ -71,7 +96,7 @@ with expected_rpc(signature,security_definer) as (
   and not has_any_column_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES'),
   'No direct app role access'
  union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
-  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present with reviewed planner attributes, role ACL, schema USAGE, definer owner and exact search_path')
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present with reviewed HTTP contract, planner attributes, role ACL, schema USAGE, definer owner and exact search_path')
   from rpc
  union all select 'reviewed_rpc_revision',coalesce(bool_and(ok),false),
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All twelve reviewed GPS RPC bodies installed')
