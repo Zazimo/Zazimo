@@ -1,0 +1,18 @@
+name: Community photo upload policy checks
+on:
+  pull_request:
+    paths:
+      - 'supabase/drafts/community_photo_owner_path.sql'
+      - 'tests/sql/community-photo-*.sql'
+      - 'tests/sql/run-community-photo-rls.sh'
+      - '.github/workflows/community-photo-policy.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/sql/run-community-photo-rls.sh
