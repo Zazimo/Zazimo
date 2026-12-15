@@ -34,7 +34,7 @@ export function gpsConfig(env){
  assert.equal(new Set(fixtures.map(x=>x.email.toLowerCase())).size,3);
  return {url,key,fixtures};
 }
-export async function runGps(config,transport=fetch){
+export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
  const {url,key,fixtures}=config;
  const sessions=[],created=[],attempted=new Map();
  const call=async(path,token,body,method='POST')=>{
@@ -130,7 +130,7 @@ export async function runGps(config,transport=fetch){
   // Wait past the 120-second server freshness window, not the 15-minute grant.
   // This is executed only in the manual, exclusive hosted acceptance job.
   const lastFix=(await read(b,id))[0];
-  await new Promise(resolve=>setTimeout(resolve,125000));
+  await wait(125000);
   for(const s of [a,b]){
    const stale=await read(s,id);
    assert.equal(stale.length,1,'Stale fix does not revoke the active grant');
@@ -284,6 +284,74 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
    throw Error('Unexpected request');
   }),e=>e instanceof AggregateError&&e.errors.some(x=>x.message==='Response lost after commit')&&e.errors.length===(unexpected?2:1));
   assert.equal(stops,unexpected?0:1);assert.equal(active,unexpected);assert.equal(loggedOut,3);
+ }
+});
+// This tests the acceptance runner itself, not Supabase authorization. In
+// particular, the injected wait must detect a stale-coordinate leak and clean up.
+test('hosted runner covers fresh/stale/re-consent lifecycle and detects a stale leak',async()=>{
+ for(const leakStale of [false,true]){
+  const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
+  const shares=new Map();let blocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
+  const timestamp=()=>new Date(lastTime=Math.max(Date.now(),lastTime+1)).toISOString();
+  const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
+  const transport=async(url,options)=>{
+   const path=new URL(url).pathname,actor=options.headers.Authorization?.slice(7);
+   const payload=options.body?JSON.parse(options.body):{};
+   if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
+   if(path==='/auth/v1/logout'){logout++;return new Response(null,{status:204});}
+   if(path==='/rest/v1/live_location_shares')return json({},403);
+   if(path==='/rest/v1/user_blocks'){
+    if(options.method==='POST'){
+     assert.equal(actor,b.id);blocked=true;
+     for(const row of shares.values())if((row.sender===a.id&&row.recipient_id===b.id)||(row.sender===b.id&&row.recipient_id===a.id))row.stopped=true;
+     return new Response(null,{status:201});
+    }
+    if(options.method==='DELETE'){assert.equal(actor,b.id);blocked=false;return new Response(null,{status:204});}
+    return json(blocked&&actor===b.id?[{blocker_id:b.id}]:[]);
+   }
+   if(path==='/rest/v1/rpc/my_daily_quotas')return json({premium:actor===b.id});
+   if(path==='/rest/v1/rpc/my_active_live_locations'){
+    const rows=[...shares.values()].filter(r=>r.sender===actor&&!r.stopped).map(({share_id,recipient_id,expires_at,updated_at})=>({share_id,recipient_id,expires_at,updated_at}));
+    return json(rows.slice(0,1));
+   }
+   if(path==='/rest/v1/rpc/start_live_location'){
+    const {target,duration_minutes:duration}=payload;
+    if(!durations.includes(duration))return json({message:'Invalid duration'},400);
+    if(blocked)return json({message:'Sharing unavailable'},400);
+    if(actor===a.id&&duration!==15)return json({message:'Premium required'},400);
+    const id='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
+    shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(Date.now()+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,stale:false,stopped:false});
+    return json(id);
+   }
+   const row=shares.get(payload.share);
+   if(path==='/rest/v1/rpc/read_live_location'){
+    if(!actor)return json({},401);
+    if(!row||row.stopped||![row.sender,row.recipient_id].includes(actor))return json([]);
+    const {latitude,longitude,accuracy_m,updated_at,expires_at}=row;
+    const mask=row.stale&&!leakStale;
+    return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at}]);
+   }
+   if(path==='/rest/v1/rpc/update_live_location'){
+    const {lat,lon,accuracy}=payload;
+    if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
+    if(!row||row.stopped||row.sender!==actor)return json(false);
+    Object.assign(row,{latitude:lat,longitude:lon,accuracy_m:accuracy,updated_at:timestamp(),stale:false});
+    return json(true);
+   }
+   if(path==='/rest/v1/rpc/stop_live_location'){
+    if(!row||row.stopped||row.sender!==actor)return json(false);
+    row.stopped=true;return json(true);
+   }
+   throw Error('Unexpected mocked route');
+  };
+  const wait=async ms=>{assert.equal(ms,125000);waited++;for(const row of shares.values())row.stale=true;};
+  const run=runGps(config,transport,wait);
+  if(leakStale)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Stale coordinates must be hidden')));
+  else await run;
+  assert.equal(waited,1);
+  assert.equal(logout,3);
+  assert.equal(blocked,false);
+  assert([...shares.values()].every(row=>row.stopped),'Every test grant stopped');
  }
 });
 test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>runGps(gpsConfig(process.env)));
