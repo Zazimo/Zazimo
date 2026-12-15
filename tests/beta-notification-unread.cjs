@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,"..","beta","index.html"),"utf8
 const vm=require("node:vm");
 const script=new vm.Script(source.match(/<script>([\s\S]*?)<\/script>/)[1]);
 
-function inbox({disabled=false,failCount=false,rows=[],beforeList=async()=>{},
+function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCount=false,rows=[],beforeList=async()=>{},
  beforeWrite=async()=>{},failVerification=false,restored=false}={}){
  class Node{
   constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";}
@@ -23,6 +23,7 @@ function inbox({disabled=false,failCount=false,rows=[],beforeList=async()=>{},
  const session=()=>uid?{user:{id:uid}}:null;
  const auth={
   async getUser(){
+   if(beforeUser)await beforeUser();
    if(++checks===2&&failVerification)return {data:{user:null},error:Error("offline")};
    return {data:{user:session()?.user}};
   },
@@ -32,12 +33,26 @@ function inbox({disabled=false,failCount=false,rows=[],beforeList=async()=>{},
    authChanged("SIGNED_IN",session());
    return {data:{session:session()}};
   },
+  async signOut(){
+   if(signOut){const result=await signOut();if(result?.error)return result;}
+   uid=null;
+   authChanged("SIGNED_OUT",null);
+   return {error:null};
+  },
   onAuthStateChange(fn){authChanged=fn;}
  };
- const db={auth,from(table){
+ const calls=[];
+ const db={auth,rpc(name,args){
+  const request={name,args};calls.push(request);
+  return {
+   select(columns){request.columns=columns;return this;},
+   abortSignal(signal){request.signal=signal;return rpc(request);}
+  };
+ },from(table){
   const q={table,columns:"",filters:{},sort:[],max:Infinity};
   queries.push(q);
   const chain={
+   insert(values){return insertEvent(values);},
    select(columns,opts){q.columns=columns;q.opts=opts;return this;},
    eq(k,v){q.filters[k]=v;return this;},
    is(k,v){q.filters[k]=v;return this;},
@@ -47,7 +62,6 @@ function inbox({disabled=false,failCount=false,rows=[],beforeList=async()=>{},
    update(values){q.update=values;return this;},
    upsert(values){disabled=!values.event_changes;return Promise.resolve({error:null});},
    async maybeSingle(){
-    if(table==="live_location_shares")return {data:null};
     if(table==="notification_preferences")return {data:{event_changes:!disabled}};
     assert.equal(table,"event_change_notifications");
     await beforeWrite();
@@ -69,7 +83,7 @@ function inbox({disabled=false,failCount=false,rows=[],beforeList=async()=>{},
   };
   return chain;
  }};
- const context=vm.createContext({document,window:{supabase:{createClient:()=>db}}});
+ const context=vm.createContext({document,AbortController,setTimeout,clearTimeout,...clock,window:{supabase:{createClient:()=>db}}});
  const ready=script.runInContext(context);
  const login=async(name="alice")=>{
   await ready;
@@ -83,7 +97,7 @@ function inbox({disabled=false,failCount=false,rows=[],beforeList=async()=>{},
   await el("reloadNotifications").onclick();
  };
  const switchTo=newId=>{uid=newId;authChanged(uid?"SIGNED_IN":"SIGNED_OUT",session());};
- return {el,queries,load,login,ready,switchTo,messages:()=>el("notifications").children.map(n=>n.textContent)};
+ return {el,queries,calls,load,login,ready,switchTo,messages:()=>el("notifications").children.map(n=>n.textContent)};
 }
 
 const fixture=(onlyOldest=true)=>Array.from({length:31},(_,i)=>({id:String(i).padStart(2,"0"),user_id:"alice",title:"Notice "+i,created_at:new Date(Date.UTC(2026,0,i+1)).toISOString(),read_at:onlyOldest&&i>0?"read":null}));
@@ -227,3 +241,137 @@ test("saving disabled preferences clears the filter and skips fetching the inbox
  await h.el("saveNotificationPreferences").onclick();
  assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 1");
 });
+
+const share=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const listShares="my_active_live_locations";
+const revoke="stop_live_location";
+
+test("the public beta never reads coordinates or uses the legacy GPS table",async()=>{
+ assert.doesNotMatch(source,/live_location_shares|navigator\.geolocation|read_live_location|start_live_location|update_live_location/);
+ let exits=0;
+ const h=inbox({restored:true,rpc:()=>({data:[]}),signOut:()=>{exits++;}});
+ await h.ready;
+ assert.equal(h.calls.length,0);
+ await h.el("logout").onclick();
+ assert.deepEqual(h.calls.map(x=>[x.name,x.columns]),[[listShares,"share_id"]]);
+ assert.equal(exits,1);
+ assert.equal(h.el("app").hidden,true);
+ assert.equal(h.el("login").hidden,false);
+ assert.equal(h.el("notifications").textContent,"");
+ assert.equal(h.el("message").textContent,"Odhlásenie úspešné.");
+});
+
+test("logout drains multiple batches and verifies zero before sign-out",async()=>{
+ const active=Array.from({length:31},(_,i)=>share(i));
+ const stopped=[];
+ let remaining;
+ const h=inbox({restored:true,rpc:({name,args})=>{
+  if(name===listShares)return {data:active.slice(0,30).map(share_id=>({share_id}))};
+  assert.equal(name,revoke);
+  assert.equal(args.share,active.shift());
+  stopped.push(args.share);
+  return {data:stopped.length!==1}; // One ended concurrently.
+ },signOut:()=>{remaining=active.length;}});
+ await h.ready;
+ await h.el("logout").onclick();
+ assert.equal(remaining,0);
+ assert.equal(stopped.length,31);
+ assert.equal(h.calls.filter(x=>x.name===listShares).length,3);
+ assert.equal(h.calls.at(-1).name,listShares);
+});
+
+test("manual revocation stays signed in and double clicks do not duplicate requests",async()=>{
+ const g=gate();
+ let active=true;
+ const h=inbox({restored:true,rpc:async({name})=>{
+  if(name===listShares)return {data:active?[{share_id:share(1)}]:[]};
+  await g.pause();active=false;return {data:true};
+ }});
+ await h.ready;
+ const pending=h.el("stopLocation").onclick();
+ await g.entered;
+ await h.el("logout").onclick();await h.el("stopLocation").onclick();
+ g.release();await pending;
+ assert.equal(h.el("app").hidden,false);
+ assert.equal(h.el("logout").disabled,false);
+ assert.deepEqual(h.calls.map(x=>x.name),[listShares,revoke,listShares]);
+ assert.match(h.el("locationStatus").textContent,/ukončené/);
+});
+
+for(const mode of ["offline","invalid id","invalid list","missing confirmation","unchanged list","logout error"]){
+ test("retry after "+mode+" never reports false success",async()=>{
+  let failed=true,exits=0;
+  const h=inbox({restored:true,rpc:({name})=>{
+   if(!failed||mode==="logout error")return {data:[]};
+   if(mode==="offline")throw Error("offline");
+   if(mode==="invalid list")return {data:null};
+   if(name===listShares)return {data:[{share_id:mode==="invalid id"?"invalid":share(3)}]};
+   return {data:mode==="missing confirmation"?null:true};
+  },signOut:()=>{if(failed)return {error:Error("network")};exits++;}});
+  await h.ready;
+  await h.el("logout").onclick();
+  assert.equal(exits,0);
+  assert.equal(h.el("app").hidden,false);
+  assert.equal(h.el("logout").disabled,false);
+  assert.match(h.el("locationStatus").textContent,/nepodarilo/);
+  assert.equal(h.calls.filter(c=>c.name===revoke).length,["missing confirmation","unchanged list"].includes(mode)?1:0);
+  failed=false;
+  await h.el("logout").onclick();
+  assert.equal(exits,1);
+ });
+}
+
+test("a stalled RPC times out and a late response cannot sign out",async()=>{
+ const g=gate();let timer;
+ const clock={setTimeout(fn,ms){assert.equal(ms,15000);timer=fn;return fn;},clearTimeout(fn){if(fn===timer)timer=null;}};
+ const h=inbox({restored:true,clock,rpc:async()=>{await g.pause();return {data:[]};}});
+ await h.ready;
+ const pending=h.el("logout").onclick();
+ await g.entered;timer();
+ await pending;
+ assert.equal(h.calls[0].signal.aborted,true);
+ assert.equal(h.el("app").hidden,false);
+ assert.equal(h.el("logout").disabled,false);
+ g.release();await new Promise(r=>setImmediate(r));
+ assert.equal(h.el("app").hidden,false);
+});
+
+for(const phase of ["list","stop"]){
+ test("a delayed GPS "+phase+" cannot sign out a replacement session",async()=>{
+  const g=gate();let exits=0;
+  const h=inbox({restored:true,signOut:()=>{exits++;},rpc:async({name})=>{
+   if((phase==="list")===(name===listShares))await g.pause();
+   if(name===listShares)return {data:[{share_id:share(4)}]};
+   return {data:true};
+  }});
+  await h.ready;
+  const pending=h.el("logout").onclick();
+  await g.entered;
+  h.switchTo(null);await h.login("alice");
+  const status=h.el("message").textContent;
+  g.release();await pending;
+  assert.equal(exits,0);
+  assert.equal(h.el("app").hidden,false);
+  assert.equal(h.el("locationStatus").textContent,"");
+  assert.equal(h.el("message").textContent,status);
+  assert.equal(h.calls.length,phase==="list"?1:2);
+ });
+}
+
+for(const phase of ["verification","insert"]){
+ test("switching accounts during activity "+phase+" protects both drafts",async()=>{
+  let armed=false;const g=gate(),writes=[];
+  const h=inbox({restored:true,beforeUser:async()=>{if(armed&&phase==="verification"){armed=false;await g.pause();}},
+   insertEvent:async values=>{writes.push(values);await g.pause();return {error:null};}});
+  await h.ready;
+  h.el("title").value="Alice draft";h.el("date").value="2099-01-01T10:00";armed=true;
+  const pending=h.el("create").onclick();await g.entered;
+  h.switchTo("bob");await h.login("bob");
+  assert.equal(h.el("title").value,"");
+  h.el("title").value="Bob draft";
+  g.release();await pending;
+  assert.deepEqual(writes.map(r=>r.organizer_id),phase==="insert"?["alice"]:[]);
+  assert.equal(h.el("title").value,"Bob draft");
+  assert.equal(h.el("create").disabled,false);
+ });
+}
