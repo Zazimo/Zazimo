@@ -2,9 +2,9 @@ name: Free quota guard regression
 on:
   push:
     branches: ['test/free-quota-regression-20261215']
-    paths: ['tests/db/free-quota-guards.test.sql', '.github/workflows/free-quota-guards.yml']
+    paths: ['tests/db/free-quota-guards.test.sql', 'tests/db/free-quota-concurrency.test.py', '.github/workflows/free-quota-guards.yml']
   pull_request:
-    paths: ['tests/db/free-quota-guards.test.sql', '.github/workflows/free-quota-guards.yml']
+    paths: ['tests/db/free-quota-guards.test.sql', 'tests/db/free-quota-concurrency.test.py', '.github/workflows/free-quota-guards.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,4 +39,6 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: local-quota-fixture-only
           PGDATABASE: zazimo_quota_test
-        run: psql -X -v ON_ERROR_STOP=1 -f tests/db/free-quota-guards.test.sql
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/free-quota-guards.test.sql
+          python3 tests/db/free-quota-concurrency.test.py
