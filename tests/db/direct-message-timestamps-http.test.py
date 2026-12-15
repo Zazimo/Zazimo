@@ -123,7 +123,7 @@ def main():
       grant usage on schema auth to authenticated;
       create function auth.uid() returns uuid language sql stable as $$
         select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid
-      $;
+      $$;
       commit;""")
     sql("""begin;
       create or replace function public.fixture_uid() returns uuid language sql stable
