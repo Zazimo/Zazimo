@@ -12,7 +12,7 @@ async function runGpsSenderTests(html){
  function harness(){
   const nodes=new Map(),timers=new Map(),calls=[],handlers={},responses=new Map();
   let nextTimer=0,watch=null,cleared=0,now=100000;const fixes=[];
-  function element(){return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){for(const node of a)node.remove=()=>{this.children=this.children.filter(child=>child!==node);};this.children.push(...a);},addEventListener(){},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
+  function element(){const listeners=new Map();return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){for(const node of a)node.remove=()=>{this.children=this.children.filter(child=>child!==node);};this.children.push(...a);},addEventListener(name,fn){listeners.set(name,fn);},dispatchEvent(event){listeners.get(event.type)?.(event);},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
   const document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},createElement:element,addEventListener(name,fn){handlers[name]=fn;}};
   document.getElementById("messageRecipient").value=peer;
   document.getElementById("liveLocationDuration").value="15";
@@ -63,6 +63,43 @@ async function runGpsSenderTests(html){
   check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by its exact ID");
   check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Cancelled start never sends invitation or GPS");
   check(!h.api.state().startDisabled&&h.api.state().status.includes("stopped"),"Confirmed cancellation enables a fresh explicit start");
+ }
+ {
+  // A -> B -> A while the initial grant is pending cannot restore consent.
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const select=h.document.getElementById("messageRecipient");
+  select.value="other";select.dispatchEvent({type:"change"});
+  select.value=peer;select.dispatchEvent({type:"change"});
+  check(h.api.state().start.cancelled,"Conversation switch cancels pending consent even after switching back");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Late grant for previous conversation is revoked");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"No invitation or location sent after conversation switch");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before conversation switch");
+  const select=h.document.getElementById("messageRecipient");
+  select.value="other";select.dispatchEvent({type:"change"});
+  check(!invite.canSend(),"Pending invitation cannot dispatch after recipient change");
+  d.resolve(null);await pending;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Switch during invitation revokes grant without GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.document.getElementById("messageRecipient").value="other";
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"),"Programmatic recipient change without event still cancels grant");
+ }
+ {
+  const h=harness();await h.api.start();
+  const select=h.document.getElementById("messageRecipient");
+  select.value="other";select.dispatchEvent({type:"change"});
+  check(h.watch()&&h.api.state().share?.recipient===peer,"Established share remains tied to original consenting recipient");
+  await h.api.stop();
  }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
