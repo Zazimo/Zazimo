@@ -1,0 +1,26 @@
+name: Event cover local Supabase integration
+on:
+  pull_request:
+    paths:
+      - 'supabase/drafts/event_cover*.sql'
+      - 'supabase/drafts/event-cover-upload/**'
+      - 'tests/integration/event-cover*'
+      - 'tests/integration/run-event-cover-local.sh'
+      - '.github/workflows/event-cover-local.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run disposable Supabase stack and real Storage lifecycle
+        run: bash tests/integration/run-event-cover-local.sh

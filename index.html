@@ -765,10 +765,10 @@ async function coverJpeg(file){
  const image=await createImageBitmap(file);
  try{
   if(image.width*image.height>40000000)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel."));
-  const scale=Math.min(1,1600/Math.max(image.width,image.height));
+  const scale=Math.min(1,1024/Math.max(image.width,image.height));
   const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
   const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
-  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.85));if(!blob||blob.type!=="image/jpeg"||blob.size<1||blob.size>5242880)throw Error("Invalid encoded image");
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.85));if(!blob||blob.type!=="image/jpeg"||blob.size<1||blob.size>2097152)throw Error("Invalid encoded image");
   return blob;
  }finally{image.close();}
 }
@@ -784,9 +784,12 @@ async function coverSave(eventId,file,user,epoch){
   const rows=await api(previous,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==old)throw Error("Cover changed; refresh and retry");
  }else{
-  const blob=await coverJpeg(file),path=eventId+"/"+crypto.randomUUID()+".jpg";
+  const blob=await coverJpeg(file);
   if(!active())throw Error("Request context changed");
-  await api("/storage/v1/object/"+eventCoverBucket+"/"+coverObjectPath(path),{method:"POST",headers:{"Content-Type":"image/jpeg","x-upsert":"false"},body:blob},active);
+  const upload=await api("/functions/v1/event-cover-upload",{method:"POST",headers:{"Content-Type":"image/jpeg","x-event-id":eventId},body:blob},active);
+  const path=upload?.object_path;
+  if(!active())throw Error("Request context changed");
+  if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw Error("Invalid cover upload response");
   const rows=await api(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==path)throw Error("Cover changed; refresh and retry");
  }
@@ -820,7 +823,7 @@ function appendEventCover(card,a,manage=false){
   const label=document.createElement("label"),file=document.createElement("input"),status=document.createElement("p"),save=document.createElement("button"),remove=document.createElement("button"),close=document.createElement("button");
   label.textContent=coverText("JPG, PNG alebo WebP do 5 MB. Pridávaj len fotografie, ktoré smieš zverejniť.","JPG, PNG oder WebP bis 5 MB. Nur Bilder verwenden, die du veröffentlichen darfst.");
   file.type="file";file.accept="image/jpeg,image/png,image/webp";label.append(file);status.setAttribute("role","status");save.textContent=coverText("Uložiť fotku","Foto speichern");remove.textContent=coverText("Odstrániť fotku","Foto entfernen");close.textContent=coverText("Zavrieť","Schließen");
-  let busy=false;const work=async chosen=>{if(busy||!d.open||!coverContext(user,epoch))return;busy=true;save.disabled=remove.disabled=true;try{await coverSave(a.id,chosen,user,epoch);if(d.open&&coverContext(user,epoch)){d.close();render();}}catch{if(d.open&&coverContext(user,epoch))status.textContent=coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.");}finally{busy=false;save.disabled=remove.disabled=false;}};
+  let busy=false;const work=async chosen=>{if(busy||!d.open||!coverContext(user,epoch))return;busy=true;save.disabled=remove.disabled=true;try{await coverSave(a.id,chosen,user,epoch);if(d.open&&coverContext(user,epoch)){d.close();render();}}catch(error){if(d.open&&coverContext(user,epoch))status.textContent=error?.message==="upload_not_allowed_or_limit"?coverText("Nahrávanie nie je povolené alebo bol dosiahnutý limit. Skús neskôr.","Upload nicht erlaubt oder Limit erreicht. Bitte später erneut versuchen."):coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.");}finally{busy=false;save.disabled=remove.disabled=false;}};
   save.onclick=()=>{if(file.files[0])work(file.files[0]);};remove.onclick=()=>{if(confirm(coverText("Odstrániť fotku?","Foto entfernen?")))work(null);};close.onclick=()=>d.close();d.addEventListener("close",()=>d.remove(),{once:true});d.append(label,status,save,remove,close);document.body.append(d);d.showModal();
  };
 }
