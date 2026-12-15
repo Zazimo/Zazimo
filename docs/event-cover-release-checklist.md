@@ -88,3 +88,51 @@ including disposable local Supabase Auth/PostgREST/Storage lifecycle integration
 reported success at inspection. This does not constitute a hosted Edge or
 production release. Production still has no cover table/bucket; no data or
 paid infrastructure changed. The new follow-up has its own CI result.
+
+
+## Fixed-lifetime viewer read gateway (2026-12-16)
+
+A caller-visible Storage SELECT policy also permits direct signed-URL creation.
+The prior client requested 60 seconds, but that is not a server-enforced bound
+for an ordinary eligible viewer calling Storage directly. Do not claim instant
+block revocation or a universal 60-second lifetime based solely on client code.
+
+This stacked draft restricts direct Storage SELECT for the cover bucket to its
+organizer; non-owner viewers must use `event-cover-read`. The Edge handler
+authenticates the caller, reads the current cover through caller RLS, signs the
+exact validated path with service credentials for a fixed 60 seconds, and
+rechecks the metadata through caller RLS before returning the URL. No
+client-selected path or lifetime, no shared cache, no URL or credential logging.
+The frontend coalesces only concurrent reads and rejects mismatched paths or
+tokens; images become visible only after a successful load in the same account.
+
+Owners retain direct access to their own bytes for retirement/deletion;
+this does not prevent an organizer from sharing their own original image.
+A URL already delivered to an eligible viewer can still be used until its
+expiry (and a downloaded image cannot be recalled). The new server-mediated
+viewer path narrows, but cannot eliminate, the in-flight block/replacement race.
+The 60-second bound is for gateway-issued links. Hosted rate limits, response
+latency, storage cache behavior and direct owner-sharing semantics remain
+release gates.
+
+Apply the reviewed stacked `event_cover_photos.sql`, `event_cover_upload_gateway.sql`
+and `event_cover_read_gateway.sql` only to an isolated project, deploy both
+functions `event-cover-upload` and `event-cover-read` with platform JWT checks
+enabled and the same exact staging-origin allowlist, then enable the matching
+frontend. No production deploy or migration. Do not mix the independent
+retirement draft on PR #27 with the different lifecycle protocol on PR #29:
+PRs #29–#31 are a stacked alternative from an older #27 snapshot; #29 is
+currently unmergeable against the newer base. Reconcile and retest a single
+canonical migration chain before any promotion, rather than applying both.
+
+Tests: read handler unit cases, disposable PostgreSQL restrictive-policy
+assertions, actual local Storage lifecycle including viewer direct signing
+and download denial and signed-token expiry, Chromium/WebKit client routing
+and stale/wrong-path rejection, opt-in hosted staging block/unblock in both
+directions. The actual `user_blocks` staging assertions were also added to
+the separate #27 branch (a185b86) and carried to #31 (2fe5e9d) before this
+follow-up. The staging test refuses a pre-existing pair block, deletes only
+its exact synthetic block, and never uses production. No independent hosted
+staging project/branch was available at inventory check; hosted tests remain
+unexecuted. GitHub CI is authoritative for the new head; do not infer passing
+checks from the earlier stack.
