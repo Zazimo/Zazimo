@@ -1,0 +1,172 @@
+"""PostgREST wire-contract checks for the direct-message ACL draft.
+Disposable GitHub CI only; fixture UUIDs and keys are not accounts.
+Tests the actual applied migration, simplified RLS and the deployed photo RPC shape.
+Does not emulate every production entitlement or anti-spam trigger.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+A, B, C = [f"00000000-0000-4000-8000-00000000000{i}" for i in (1, 2, 3)]
+BASE = "http://127.0.0.1:38082"
+SECRET = "chat-ci-only-not-a-real-signing-key-20261215"
+PASSWORD = "chat-http-fixture-only"
+IMAGE = "postgrest/postgrest:v14.18"
+CONTAINER = "zazimo-chat-http-fixture"
+checks = 0
+
+
+def require(condition, message):
+    global checks
+    if not condition:
+        raise AssertionError(message)
+    checks += 1
+
+
+def sql(statement):
+    return subprocess.run(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", statement],
+        check=True, capture_output=True, text=True, timeout=15
+    ).stdout.strip()
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def token(subject=None, secret=SECRET):
+    claims = {"role": "authenticated", "exp": int(time.time()) + 600}
+    if subject is not None:
+        claims["sub"] = subject
+    parts = b".".join(b64(json.dumps(obj).encode()) for obj in
+                      ({"alg": "HS256", "typ": "JWT"}, claims))
+    return (parts + b"." + b64(hmac.new(secret.encode(), parts, hashlib.sha256).digest())).decode()
+
+
+def request(path, body=None, jwt=None, method=None):
+    headers = {"Accept": "application/json"}
+    if jwt:
+        headers["Authorization"] = "Bearer " + jwt
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            status, raw = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read()
+    return status, json.loads(raw) if raw else None
+
+
+MID = "00000000-0000-4000-8000-000000000011"
+PHOTO = "00000000-0000-4000-8000-000000000012"
+
+
+def run_cases():
+    a, b, c = token(A), token(B), token(C)
+    message = {"id": MID, "sender_id": A, "recipient_id": B, "body": "fixture"}
+    path = "/direct_messages?id=eq." + MID
+    for extra in ({"created_at": "2000-01-01T00:00:00Z"},
+                  {"created_at": "2099-01-01T00:00:00Z"},
+                  {"read_at": None}, {"read_at": "2026-01-01T00:00:00Z"}):
+        status, _ = request("/direct_messages", {**message, **extra}, a)
+        require(status == 403, "Client timestamps denied over HTTP")
+    require(request("/direct_messages", message)[0] in (401, 403), "Anonymous send denied")
+    require(request("/direct_messages", message, c)[0] == 403, "Forged sender denied")
+    require(request("/direct_messages", message, a)[0] == 201, "App text insert works")
+    status, rows = request(path, jwt=b)
+    require(status == 200 and len(rows) == 1 and rows[0]["created_at"] and
+            rows[0]["read_at"] is None, "Recipient sees server-created unread message")
+    require(request(path, jwt=c) == (200, []), "Third party cannot read")
+    require(request("/direct_messages", message, a)[0] == 409, "Client ID retry is a conflict")
+    require(request(path, {"read_at": "2026-01-01T00:00:00Z"}, a, "PATCH")[0] == 204,
+            "Sender read update has no authorized row")
+    require(request(path, jwt=b)[1][0]["read_at"] is None, "Sender cannot mark read")
+    require(request(path, {"body": "tampered"}, b, "PATCH")[0] == 403,
+            "Recipient cannot edit content")
+    require(request(path, {"created_at": "2000-01-01T00:00:00Z"}, b, "PATCH")[0] == 403,
+            "Recipient cannot change server timestamp")
+    require(request(path + "&read_at=is.null", {"read_at": "2026-01-01T00:00:00Z"}, b,
+                    "PATCH")[0] == 204, "App recipient read update works")
+    require(request(path, jwt=a)[1][0]["read_at"] is not None, "Read receipt persists")
+    photo = {"mid": PHOTO, "target": B, "caption": "fixture photo", "picture": "fixture"}
+    require(request("/rpc/send_chat_photo", photo, a)[0] in (200, 204), "Invoker photo RPC works")
+    require(sql(f"select count(*)=1 from public.chat_photos where message_id='{PHOTO}'") == "t",
+            "Photo persisted with message")
+    require(request("/direct_messages?id=eq." + PHOTO, jwt=b)[1][0]["read_at"] is None,
+            "Photo message starts unread")
+    require(sql("select count(*)=2 from public.direct_messages") == "t",
+            "Rejected inserts never added rows")
+
+
+def main():
+    require(os.getenv("PGHOST") == "127.0.0.1" and os.getenv("PGDATABASE") == "zazimo_chat_fixture"
+            and os.getenv("PGUSER") == "postgres" and os.getenv("PGPASSWORD") == "local-chat-fixture-only"
+            and os.getenv("GITHUB_ACTIONS") == "true", "Refusing non-CI database")
+    port = int(os.environ["PGPORT"])
+    require(0 < port < 65536, "Expected local fixture port")
+    require(sql("select current_database()='zazimo_chat_fixture' and current_user='postgres' "
+                "and to_regclass('public.direct_messages') is not null") == "t", "Fixture database identity")
+    require(sql("select count(*)=0 from public.direct_messages") == "t", "Empty fixture required")
+    sql("""begin;
+      create role chat_http_authenticator login noinherit password 'chat-http-fixture-only';
+      grant anon, authenticated to chat_http_authenticator;
+      create schema auth;
+      grant usage on schema auth to authenticated;
+      create function auth.uid() returns uuid language sql stable as $$
+        select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid
+      $;
+      commit;""")
+    sql("""begin;
+      create or replace function public.fixture_uid() returns uuid language sql stable
+        as $$ select auth.uid() $$;
+      create table public.chat_photos(message_id uuid primary key references public.direct_messages(id),
+        author uuid not null, viewer uuid not null, jpeg text not null);
+      alter table public.chat_photos enable row level security;
+      grant insert on public.chat_photos to authenticated;
+      create policy fixture_photo_insert on public.chat_photos for insert to authenticated
+        with check(author=auth.uid());
+      create function public.send_chat_photo(mid uuid,target uuid,caption text,picture text)
+        returns void language plpgsql set search_path to '' as $$
+        begin
+          insert into public.direct_messages(id,sender_id,recipient_id,body) values(mid,auth.uid(),target,caption);
+          insert into public.chat_photos(message_id,author,viewer,jpeg) values(mid,auth.uid(),target,picture);
+        end; $$;
+      revoke all on function public.send_chat_photo(uuid,uuid,text,text) from public;
+      grant execute on function public.send_chat_photo(uuid,uuid,text,text) to authenticated;
+      commit;""")
+    command = ["docker", "run", "--rm", "-d", "--name", CONTAINER, "--network", "host",
+               "-e", f"PGRST_DB_URI=postgres://chat_http_authenticator:{PASSWORD}@127.0.0.1:{port}/zazimo_chat_fixture",
+               "-e", "PGRST_DB_SCHEMAS=public", "-e", "PGRST_DB_ANON_ROLE=anon",
+               "-e", "PGRST_SERVER_HOST=127.0.0.1", "-e", "PGRST_SERVER_PORT=38082",
+               "-e", f"PGRST_JWT_SECRET={SECRET}", IMAGE]
+    subprocess.run(command, check=True, timeout=90)
+    try:
+        for _ in range(30):
+            try:
+                if request("/direct_messages?limit=1", jwt=token(A))[0] == 200:
+                    break
+            except (OSError, ValueError):
+                pass
+            time.sleep(1)
+        else:
+            raise RuntimeError("PostgREST did not become ready")
+        run_cases()
+        print(f"Direct-message PostgREST HTTP regression: {checks} checks passed")
+    except Exception:
+        subprocess.run(["docker", "logs", "--tail", "30", CONTAINER], check=False, timeout=10)
+        raise
+    finally:
+        subprocess.run(["docker", "rm", "-f", CONTAINER], check=False, timeout=15)
+
+
+if __name__ == "__main__":
+    main()
