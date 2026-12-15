@@ -13,16 +13,16 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: node --test tests/member-directory.cjs
-      - run: npm install --no-save --ignore-scripts playwright@1.51.1
-      - run: npx playwright install --with-deps chromium
-      - name: Test activity photo picker and private cover UI on desktop and mobile
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1 jpeg-js@0.4.4
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Test activity cover UI and real JPEG codec in Chromium and WebKit
         run: node tests/event-cover-browser.cjs
       - name: Test guest access and activity invitations
         run: |

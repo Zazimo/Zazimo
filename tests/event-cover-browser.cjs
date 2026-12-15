@@ -1,7 +1,8 @@
 'use strict';
 // Browser fixture executes the actual cover module and photo preview script, without real accounts or external network.
 const assert=require('node:assert/strict');
-const {chromium}=require('playwright');
+const {chromium,webkit}=require('playwright');
+const jpegCodec=require('jpeg-js');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const html=readFileSync(join(__dirname,'../index.html'),'utf8');
@@ -10,7 +11,9 @@ const start=html.indexOf('/* Private event covers:'),end=html.indexOf('function 
 assert(start>=0&&end>start,'cover module must exist');
 const cover=html.slice(start,end);
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFUlEQVR4nGPUiKpoYMADmPBJUkcBAME4AYKzkDyVAAAAAElFTkSuQmCC','base64');
-const jpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAEAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJEAsV//2Q==','base64');
+// Real baseline fixture rather than a permissive browser-only JPEG sample.
+const jpeg=Buffer.from(jpegCodec.encode({width:8,height:4,data:Buffer.alloc(8*4*4,255)},80).data);
+
 const fixture=String.raw`
 let currentLanguage='sk',session={user:{id:'owner'}},avatarAccountEpoch=1;
 const API='https://cover-test.invalid';
@@ -45,8 +48,9 @@ async function api(path,options={},active=()=>true){
 }
 `;
 const markup='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px}article{width:min(300px,100%)}img[hidden]{display:none}dialog{max-width:90%}</style><form><input id="activityPhoto" type="file"><img id="activityPhotoPreview" hidden><p id="activityPhotoStatus"></p></form><main id="cards"></main><script>'+fixture+cover+'</script><script>'+preview+'</script>';
-async function run(browser,viewport){
- const page=await browser.newPage({viewport,serviceWorkers:'block'});
+async function run(browser,viewport,engine,validateJpeg){
+ const mobile=viewport.width<500;
+ const page=await browser.newPage({viewport,serviceWorkers:'block',...(mobile?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{})});
  const errors=[];const outside=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',route=>{
@@ -70,11 +74,14 @@ async function run(browser,viewport){
   assert.match(await page.locator('#activityPhotoStatus').innerText(),/JPG/);
   const converted=await page.evaluate(async()=>{
    const canvas=document.createElement('canvas');canvas.width=2000;canvas.height=1000;
+   const ctx=canvas.getContext('2d'),gradient=ctx.createLinearGradient(0,0,2000,1000);
+   gradient.addColorStop(0,'#1a3954');gradient.addColorStop(1,'#edc78d');ctx.fillStyle=gradient;ctx.fillRect(0,0,2000,1000);
    const source=await new Promise(r=>canvas.toBlob(r,'image/png'));
    const out=await coverJpeg(new File([source],'photo.png',{type:'image/png'}));
-   const bitmap=await createImageBitmap(out);const result={width:bitmap.width,height:bitmap.height,type:out.type,size:out.size};bitmap.close();return result;
+   const bitmap=await createImageBitmap(out);const result={width:bitmap.width,height:bitmap.height,type:out.type,size:out.size,bytes:Array.from(new Uint8Array(await out.arrayBuffer()))};bitmap.close();return result;
   });
-  assert.equal(converted.width,1024);assert.equal(converted.height,512);assert.equal(converted.type,'image/jpeg');assert(converted.size>0&&converted.size<=5242880);
+  assert.equal(converted.width,1024);assert.equal(converted.height,512);assert.equal(converted.type,'image/jpeg');assert(converted.size>0&&converted.size<=2097152);
+  assert.deepEqual(validateJpeg(Uint8Array.from(converted.bytes)),{width:1024,height:512,metadata:false});
   await page.evaluate(()=>showCard({id:'event',organizer_id:'owner'}));
   const coverImage=page.locator('#cards img');
   await coverImage.waitFor({state:'visible'});
@@ -106,7 +113,16 @@ async function run(browser,viewport){
   await page.evaluate(async()=>{setAccount('other');coverTest.resolveSign();await new Promise(requestAnimationFrame);});
   assert.equal(await coverImage.isVisible(),false);assert.equal(await coverImage.getAttribute('src'),null);
   assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);
-  console.log('Passed photo preview, JPEG conversion and private cover UI at '+viewport.width+'px');
+  console.log('Passed photo preview, JPEG conversion and private cover UI in '+engine+' at '+viewport.width+'px');
  }finally{await page.close();}
 }
-(async()=>{const browser=await chromium.launch();try{for(const viewport of [{width:1280,height:800},{width:390,height:844}])await run(browser,viewport);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{
+ const {canonicalizeJpeg,inspectJpeg}=await import('../supabase/drafts/event-cover-upload/handler.mjs');
+ const validate=bytes=>inspectJpeg(canonicalizeJpeg(bytes,jpegCodec));
+ const engines=process.env.ZAZIMO_COVER_BROWSER==='webkit'?[['webkit',webkit]]:process.env.ZAZIMO_COVER_BROWSER==='chromium'?[['chromium',chromium]]:[['chromium',chromium],['webkit',webkit]];
+ for(const [name,type] of engines){
+  const browser=await type.launch();try{
+   for(const viewport of [{width:1280,height:800},{width:390,height:844}])await run(browser,viewport,name,validate);
+  }finally{await browser.close();}
+ }
+})().catch(e=>{console.error(e);process.exitCode=1;});

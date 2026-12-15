@@ -47,30 +47,54 @@ export function canonicalizeJpeg(bytes,codec){
  return Uint8Array.from(output);
 }
 class RequestError extends Error{constructor(status,code){super(code);this.status=status;}}
-async function boundedBody(req){
+// Bound both bytes and total read time: a trickle upload must not keep an
+// authenticated worker and its quota reservation alive indefinitely.
+export const BODY_TIMEOUT_MS=10000;
+async function boundedBody(req,timeoutMs){
  const length=req.headers.get('content-length');
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)<1))throw new RequestError(400,'invalid_length');
  if(length!==null&&Number(length)>MAX_BYTES)throw new RequestError(413,'image_too_large');
  if(!req.body)throw new RequestError(400,'image_required');
  const reader=req.body.getReader(),out=new Uint8Array(MAX_BYTES);
- let used=0;
- try{
-  while(true){
-   const {done,value}=await reader.read();if(done)break;
-   if(!(value instanceof Uint8Array)||value.length>MAX_BYTES-used){
-    void reader.cancel().catch(()=>{});
-    throw new RequestError(413,'image_too_large');
-   }
+ let used=0, timer, rejectDeadline, stopped=false;
+ const deadline=new Promise((_,reject)=>{rejectDeadline=reject;});
+ const abort=()=>rejectDeadline(new RequestError(400,'upload_interrupted'));
+ timer=setTimeout(()=>rejectDeadline(new RequestError(408,'upload_timeout')),timeoutMs);
+ req.signal.addEventListener('abort',abort,{once:true});
+ const readAll=async()=>{
+  while(!stopped){
+   const {done,value}=await reader.read();
+   if(stopped)throw new RequestError(400,'upload_interrupted');
+   if(done)break;
+   if(!(value instanceof Uint8Array)||value.length>MAX_BYTES-used)throw new RequestError(413,'image_too_large');
+   if(length!==null&&value.length>Number(length)-used)throw new RequestError(400,'invalid_length');
    out.set(value,used);used+=value.length;
   }
- }finally{reader.releaseLock();}
- if(!used||(length!==null&&Number(length)!==used))throw new RequestError(400,'invalid_length');
- return out.subarray(0,used);
+  if(!used||(length!==null&&Number(length)!==used))throw new RequestError(400,'invalid_length');
+  return out.subarray(0,used);
+ };
+ try{
+  if(req.signal.aborted)abort();
+  // One race per upload, not per chunk: tiny chunks cannot accumulate
+  // a separate listener on the deadline promise for every read.
+  return await Promise.race([deadline,readAll()]);
+ }catch(e){
+  // Do not await underlying cancel: a hostile stream could stall cleanup too.
+  stopped=true;
+  void reader.cancel().catch(()=>{});
+  if(e instanceof RequestError)throw e;
+  throw new RequestError(400,'upload_interrupted');
+ }finally{
+  clearTimeout(timer);
+  req.signal.removeEventListener('abort',abort);
+  reader.releaseLock();
+ }
 }
-export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch}){
+export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS}){
  if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
+ if(!Number.isInteger(bodyTimeoutMs)||bodyTimeoutMs<1||bodyTimeoutMs>BODY_TIMEOUT_MS)throw Error('Invalid upload timeout');
  const allowed=new Set(origins);
  const fetchInternal=(path,options)=>request(baseUrl+path,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
  const serviceHeaders={apikey:serviceKey,Authorization:'Bearer '+serviceKey};
@@ -104,7 +128,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    const path=await reserved.json();
    if(path===null)return reply(403,'upload_not_allowed_or_limit');
    if(!validPath(path,eventId))return reply(503,'upload_unavailable');
-   const bytes=await boundedBody(req);
+   const bytes=await boundedBody(req,bodyTimeoutMs);
    let canonical;
    try{canonical=canonicalizeJpeg(bytes,codec);}catch{return reply(422,'invalid_jpeg');}
    // No client Storage write rights, no upsert, no public bucket, no metadata.
