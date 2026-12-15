@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'supabase/drafts/event-cover-upload/**'
+      - 'tests/integration/event-cover-fixture.mjs'
       - '.github/workflows/event-cover-gateway.yml'
   pull_request:
     paths:
       - 'supabase/drafts/event-cover-upload/**'
+      - 'tests/integration/event-cover-fixture.mjs'
       - '.github/workflows/event-cover-gateway.yml'
   workflow_dispatch:
 permissions:

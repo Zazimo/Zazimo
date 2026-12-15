@@ -80,3 +80,9 @@ Deno.test('maximum-size real JPEG benchmark (informational, hosted Edge budget s
  const output=canonicalizeJpeg(data,jpeg);assert.equal(inspectJpeg(output).width,MAX_SIDE);
  console.log('Local canonicalization milliseconds:',Math.round(performance.now()-started));
 });
+
+import {COVER_JPEG_BASE64} from '../../../tests/integration/event-cover-fixture.mjs';
+Deno.test('shared staging JPEG fixture is fully decodable',()=>{
+ const bytes=Uint8Array.from(atob(COVER_JPEG_BASE64),c=>c.charCodeAt(0));
+ assert.deepEqual(inspectJpeg(canonicalizeJpeg(bytes,jpeg)),{width:8,height:4,metadata:false});
+});
