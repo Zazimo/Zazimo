@@ -16,10 +16,10 @@ async function checkDirectory(browser, viewport) {
     : route.abort());
   await page.addInitScript(() => {
     const uid = n => 'aaaabbbb-cccc-4ddd-8eee-' + String(n).padStart(12, '0');
-    const profile = (n, display_name) => ({ id: uid(n), display_name, city: 'Rome', interests: ['Hiking'] });
+    const profile = (n, display_name) => ({ id: uid(n), display_name, city: 'Rome', interests: ['Hiking', 'Pešia turistika'] });
     const demo = window.demo = {
       session: n => ({ user: { id: uid(n), email: n + '@example.invalid' }, access_token: 'fixture-' + n }),
-      searches: [], sends: 0, likes: 0
+      searches: [], sends: 0, likes: 0, nearbyCalls: 0
     };
     const people = [profile(3, '  '), profile(3, 'Roma'), profile(4, 'Blocked')];
     window.fetch = async (url, opts = {}) => {
@@ -40,13 +40,17 @@ async function checkDirectory(browser, viewport) {
         }
         return response([...people, profile(1, 'Self')]);
       }
+      if (pathname.endsWith('/nearby_members')) {
+        ++demo.nearbyCalls;
+        return response([1, 3, 3, 4].map(n => ({ member_id:uid(n), distance_band:'10–25 km' })));
+      }
       if (pathname.endsWith('/direct_messages') && opts.method === 'POST') ++demo.sends;
       if (pathname.endsWith('/profile_photo_likes') && opts.method === 'POST') {
         ++demo.likes;
         throw new TypeError('Lost response');
       }
       if (pathname.endsWith('/profile_photo_likes')) return response(demo.likes ? [{ profile_id: uid(3) }] : []);
-      if (pathname.endsWith('/my_daily_quotas')) return response({ premium: true });
+      if (pathname.endsWith('/my_daily_quotas')) return response({ premium: false, contacts_used: 5, likes_used: 4 + demo.likes });
       return response([]);
     };
   });
@@ -67,15 +71,35 @@ async function checkDirectory(browser, viewport) {
   assert.equal(await page.evaluate(() => demo.searches.at(-1).premium_city), 'Rome');
   await page.evaluate(() => { demo.delayPremium = false; demo.releasePremium(); });
 
+  assert.equal(await page.evaluate(() => demo.nearbyCalls), 0);
+  await page.evaluate(() => { document.getElementById('nearbyPanel').open = true; });
+  await page.locator('#peopleSearch').fill('pesia');
+  const nearby = page.locator('#nearbyResults button');
+  await nearby.first().waitFor();
+  assert.equal(await nearby.count(), 1);
+  assert.match(await nearby.first().textContent(), /Roma.*10–25 km/);
+  await page.evaluate(() => { document.getElementById('nearbyPanel').open = false; });
+  await page.waitForFunction(() => !document.getElementById('nearbyResults').childElementCount);
+  await page.locator('#peopleSearch').fill('');
+  await page.locator('#languageSelect').selectOption('de');
+  await click('messagesOpen');
+  const contacts = page.locator('#messageForm #contactQuota');
+  await contacts.filter({ hasText: /0 von 5.*Bestehende Chats.*24 Stunden/ }).waitFor();
+  assert.equal(await page.locator('#messageForm button[type=submit]').isEnabled(), true);
   await page.evaluate(() => openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'), avatar_path: 'fixture.jpg' }));
   const like = page.locator('dialog[data-member-profile-dialog] button[aria-pressed]');
+  const likes = page.locator('dialog[open] [data-photo-like-quota]');
+  await likes.filter({ hasText: /Foto-Likes.*1 von 5/ }).waitFor();
   await like.click();
   await page.waitForFunction(() => document.querySelector('dialog[data-member-profile-dialog] button[aria-pressed="true"]'));
   assert.equal(await page.evaluate(() => demo.likes), 1);
+  await likes.filter({ hasText: /0 von 5.*24 Stunden/ }).waitFor();
+  assert.equal(await like.isEnabled(), true);
 
   await page.context().setOffline(true);
   await page.waitForFunction(() => !navigator.onLine && document.getElementById('peopleStatus').textContent.includes('Offline'));
   assert.equal(await like.isDisabled(), true);
+  assert.match(await likes.textContent(), /Offline/);
   await page.evaluate(() => {
     document.querySelector('dialog[data-member-profile-dialog]').close();
     document.getElementById('messageBody').value = 'offline draft';
@@ -101,6 +125,7 @@ async function checkDirectory(browser, viewport) {
   assert.deepEqual(await names.allTextContents(), []);
   for (const id of ['peopleSearch', 'premiumCity', 'messageBody']) assert.equal(await page.locator('#' + id).inputValue(), '');
   assert.equal(await page.evaluate(() => memberSearchResult), null);
+  assert.equal(await contacts.textContent(), '');
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();

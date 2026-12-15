@@ -184,6 +184,169 @@ test('A viewer without a profile sees only named, unblocked peers once in remote
   assert.deepEqual(names(), ['Bravo', 'Valid']);
 });
 
+function nearbyNames(byId) {
+  return byId('nearbyResults').children.map(button => button.textContent.split(' · ')[0]);
+}
+
+test('Nearby and local filters match accents in names, cities and interests without a viewer profile', async t => {
+  const { byId, run, names, tick } = await openDirectory(t, url => {
+    if (url.includes('/premium_entitlements')) return Response.json([{ valid_until: '2099-01-01' }]);
+  });
+  run(`Object.assign(publicProfiles.find(p => p.id === fixtures.uid(6)),
+    { display_name: "Žofia", city: "München", interests: ["Pešia turistika"] })`);
+  byId('peopleSearch').value = '  ZOFiA   munchen   pesia ';
+  byId('premiumCity').value = 'munchen';
+  byId('premiumInterest').value = 'turistika';
+  byId('nearbyPanel').open = true;
+  byId('peopleSearch').dispatchEvent(new Event('input'));
+  assert.deepEqual(names(), ['Žofia']);
+  await tick(400);
+  assert.deepEqual(nearbyNames(byId), ['Žofia']);
+  assert.match(byId('nearbyResults').textContent, /0 gemeinsame/);
+  byId('premiumShared').checked = true;
+  await run('searchNearby()');
+  assert.deepEqual(nearbyNames(byId), []);
+});
+
+test('Missing distance data shows a neutral hint and leaves ordinary results available', async t => {
+  const { byId, run, names } = await openDirectory(t, url => {
+    if (url.endsWith('/nearby_members')) return Response.json([]);
+  });
+  byId('nearbyPanel').open = true;
+  await run("currentLanguage='sk'; searchNearby()");
+  assert.deepEqual(nearbyNames(byId), []);
+  assert.match(byId('nearbyStatus').textContent, /30 dní/);
+  assert.deepEqual(names(), ['Bravo', 'Valid']);
+});
+
+test('Nearby ordering ignores unknown bands and duplicates, counts shared interests once and breaks ties by id', async t => {
+  const rows = [[9,'10–25 km'],[8,'10–25 km'],[6,'10–25 km'],[4,'5–10 km'],[6,'5–10 km'],
+    [5,'0–5 km'],[1,'0–5 km'],[10,''],[11,'unknown'],[12,null],[7,'25–50 km']];
+  const { byId, run } = await openDirectory(t, url => {
+    if (url.endsWith('/nearby_members')) return Response.json(rows.map(([id,distance_band]) => ({ member_id:uid(id), distance_band })));
+  });
+  run(`publicProfiles = [
+    { ...fixtures.profile(1,'Self'), interests:['Tanec', 'Pešia turistika'] },
+    ...[8,9].map(n => ({...fixtures.profile(n, 'Twin'), interests:['PESIA turistika', 'tanec','Tanec']})),
+    ...[4,5,6,7,10,11,12].map(n => ({ ...fixtures.profile(n, 'Peer'+n), interests:null }))
+  ];`);
+  byId('nearbyPanel').open = true;
+  await run('searchNearby()');
+  assert.deepEqual(nearbyNames(byId), ['Twin','Twin','Peer4','Peer6']);
+  assert.match(byId('nearbyResults').children[0].textContent, /2 gemeinsame/);
+  const selected = [];
+  run('openMemberProfile=p=>fixtures.selected(p.id); fixtures').selected = id => selected.push(id);
+  for (const button of byId('nearbyResults').children.slice(0,2)) button.click();
+  assert.deepEqual(selected, [uid(8), uid(9)]);
+  byId('nearbySort').value = 'distance';
+  await run('searchNearby()');
+  assert.deepEqual(nearbyNames(byId), ['Peer4','Peer6','Twin','Twin']);
+});
+
+test('A late match narrows the current distance result without a second location lookup', async t => {
+  const delayed = Promise.withResolvers();
+  let calls = 0;
+  const { byId, tick } = await openDirectory(t, url => {
+    if (url.endsWith('/relationship_matches')) return delayed.promise;
+    if (url.endsWith('/nearby_members')) ++calls;
+  });
+  byId('nearbyPanel').open = true;
+  byId('relationshipOnly').checked = true;
+  byId('relationshipOnly').dispatchEvent(new Event('change'));
+  await tick(400);
+  assert.deepEqual(nearbyNames(byId), []);
+  delayed.resolve(Response.json([{ member_id: uid(6) }]));
+  await tick();
+  await tick(400);
+  assert.deepEqual(nearbyNames(byId), ['Bravo']);
+  assert.equal(calls, 1);
+});
+
+test('Accepting a request immediately removes it from nearby pending requests', async t => {
+  let status = 'pending';
+  const { byId, tick } = await openDirectory(t, (url, opts) => {
+    if (!url.includes('/friendships')) return;
+    if (opts.method === 'PATCH') status = 'accepted';
+    return Response.json([{ id: uid(88), requester_id: uid(6), recipient_id: uid(1), status }]);
+  });
+  byId('nearbyPanel').open = true;
+  byId('requestsOnly').checked = true;
+  byId('requestsOnly').dispatchEvent(new Event('change'));
+  await tick(400);
+  assert.deepEqual(nearbyNames(byId), ['Bravo']);
+  byId('peopleResults').querySelectorAll('button').find(b => b.textContent === 'Annehmen').click();
+  await tick();
+  assert.equal(status, 'accepted');
+  assert.deepEqual(nearbyNames(byId), []);
+});
+
+test('Closing nearby search, losing the connection or changing accounts discards delayed results', async t => {
+  for (const reason of ['collapse', 'offline', 'switch']) {
+    const delayed = Promise.withResolvers();
+    const app = await openDirectory(t, url => url.endsWith('/relationship_matches') ? delayed.promise : undefined);
+    const { byId, run, tick } = app;
+    byId('nearbyPanel').open = true;
+    byId('relationshipOnly').checked = true;
+    byId('relationshipOnly').dispatchEvent(new Event('change'));
+    await tick(400);
+    if (reason === 'collapse') {
+      byId('nearbyPanel').open = false;
+      byId('nearbyPanel').dispatchEvent(new Event('toggle'));
+    } else if (reason === 'offline') network(app, false);
+    else await run('setSession(fixtures.session(2))');
+    delayed.resolve(Response.json([{ member_id: uid(6) }]));
+    await tick();
+    assert.deepEqual(nearbyNames(byId), [], reason);
+  }
+});
+
+test('Typing with the nearby panel closed does not look up distances. Disabling location cancels queued radius changes', async t => {
+  let calls = 0;
+  const delayed = Promise.withResolvers();
+  const { byId, run, tick } = await openDirectory(t, url => {
+    if (url.endsWith('/nearby_members')) {
+      ++calls;
+      if (calls === 1) return delayed.promise;
+    }
+  });
+  byId('peopleSearch').dispatchEvent(new Event('input'));
+  await tick(400);
+  assert.equal(calls, 0);
+  byId('nearbyPanel').open = true;
+  const pending = run('searchNearby()');
+  byId('nearbyRadius').value = '50';
+  byId('nearbyRadius').dispatchEvent(new Event('change'));
+  await byId('nearbyDisable').onclick();
+  delayed.resolve(Response.json([{ member_id: uid(6), distance_band: '10–25 km' }]));
+  await pending;
+  await tick(400);
+  assert.equal(calls, 1);
+  assert.deepEqual(nearbyNames(byId), []);
+  assert.match(byId('nearbyStatus').textContent, /beendet/);
+});
+
+test('A delayed location response must not re-enable the next account’s controls while it is disabling location', async t => {
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  let calls = 0;
+  const { run, byId, tick } = await openDirectory(t, url => {
+    if (url.endsWith('/set_member_location')) return ++calls === 1 ? first.promise : second.promise;
+  });
+  const a = byId('nearbyDisable').onclick();
+  await tick();
+  await run('setSession(fixtures.session(2))');
+  byId('peopleOpen').click();
+  const b = byId('nearbyDisable').onclick();
+  first.resolve(Response.json(null));
+  await a;
+  await tick();
+  assert.equal(calls, 2);
+  assert.equal(byId('nearbyEnable').disabled, true);
+  assert.equal(byId('nearbyDisable').disabled, true);
+  second.resolve(Response.json(null));
+  await b;
+  assert.equal(byId('nearbyEnable').disabled, false);
+});
+
 test('Refreshing a token preserves the open directory. Switching accounts clears it and cancels pending input', async t => {
   const { byId, run, tick, fixtures, names } = await openDirectory(t);
   const before = names();
@@ -326,6 +489,32 @@ test('Offline hides stale Free counts and reconnect refreshes the open panel, in
   assert.match(byId('quotaSummary').textContent, /Premium/);
 });
 
+test('The composer reads its own quota without opening settings and clears unavailable or stale counts', async t => {
+  let reads = 0;
+  let quota = { premium: false, contacts_used: 3, likes_used: 4 };
+  const app = await openDirectory(t, url => {
+    if (url.endsWith('my_daily_quotas')) { ++reads; return Response.json(quota); }
+  });
+  const { run, byId, tick } = app;
+  assert.equal(reads, 0);
+  await run("currentLanguage='sk'; openMessagePanel()");
+  await tick();
+  const counter = byId('contactQuota');
+  assert.equal(reads, 1);
+  assert.match(counter.textContent, /Nové kontakty.*2 z 5/);
+  network(app, false);
+  assert.match(counter.textContent, /Bez internetu/);
+  quota = { premium: false, contacts_used: -1, likes_used: 4 };
+  network(app, true);
+  await tick();
+  assert.match(counter.textContent, /nepodarilo načítať/);
+  quota = { premium: true };
+  await run('refreshVisibleQuotas()');
+  assert.match(counter.textContent, /Premium/);
+  await run('setSession(fixtures.session(2))');
+  assert.equal(counter.textContent, '');
+});
+
 test('Slow quota responses from the previous session cannot restore an old balance', async t => {
   const delayed = Promise.withResolvers();
   const { run, byId } = await createApp(t, url => url.endsWith('my_daily_quotas') ? delayed.promise : undefined);
@@ -336,6 +525,7 @@ test('Slow quota responses from the previous session cannot restore an old balan
   delayed.resolve(Response.json({ premium: true }));
   await pending;
   assert.equal(byId('quotaSummary').textContent, '');
+  assert.equal(byId('contactQuota').textContent, '');
   assert.equal(byId('quotaRefresh').disabled, false);
 });
 
@@ -369,6 +559,7 @@ test('Free contact rejection keeps the draft and refreshes the count. An existin
   assert.match(byId('messageStatus').textContent, /5 neue Kontakte.*24 Stunden/);
   assert.equal(byId('messageBody').value, 'saved draft');
   assert.match(byId('quotaSummary').textContent, /0 von 5/);
+  assert.match(byId('contactQuota').textContent, /0 von 5.*Bestehende Chats.*24 Stunden/);
   submitMessage(app, 4, 'existing chat');
   await tick();
   assert.equal(sent.length, 2);
