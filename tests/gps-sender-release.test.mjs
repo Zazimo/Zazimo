@@ -50,6 +50,7 @@ async function runGpsSenderTests(html){
   check(!h.calls[0].canSend(),"Timed out request cannot send after token refresh");
   d.resolve(uuid);await flush();check(!h.api.state().share,"Late start success ignored");
   check(h.api.state().status.includes("not confirmed"),"Unconfirmed start status shown");
+  check(h.calls.some(x=>x.key==="recover"),"An uncertain online start refreshes recovery without a new grant");
  }
  {
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
@@ -62,6 +63,19 @@ async function runGpsSenderTests(html){
   check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by its exact ID");
   check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Cancelled start never sends invitation or GPS");
   check(!h.api.state().startDisabled&&h.api.state().status.includes("stopped"),"Confirmed cancellation enables a fresh explicit start");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("start_live_location",async()=>{throw Error("Connection reset after commit");});
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.start();await flush();
+  check(h.api.state().status.includes("not confirmed")&&!!root.querySelector(".card"),"Lost response displays recovered grant and unconfirmed status");
+  check(!h.watch()&&!h.calls.some(x=>["direct_messages","update_live_location","stop_live_location"].includes(x.key)),"Recovery never resumes GPS or revokes an unidentified grant automatically");
+ }
+ {
+  const h=harness();h.responses.set("start_live_location",async()=>{throw Error("Premium required");});
+  await h.api.start();await flush();
+  check(h.api.state().status==="Premium required"&&!h.calls.some(x=>x.key==="recover"),"Explicit server rejection remains visible without unnecessary recovery");
  }
  {
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
