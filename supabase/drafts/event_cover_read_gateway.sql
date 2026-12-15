@@ -5,7 +5,7 @@
 -- their ability to distribute their own original image is not revocable.
 begin;
 create policy event_cover_viewer_read_gateway on storage.objects as restrictive
-  for select to anon,authenticated using (
+  for select to authenticated using (
     bucket_id <> 'event-cover-photos' or exists (
       select 1 from public.events e
       where e.id::text = (storage.foldername(objects.name))[1]
@@ -13,4 +13,7 @@ create policy event_cover_viewer_read_gateway on storage.objects as restrictive
         and e.organizer_id = (select auth.uid())
     )
   );
+-- Guests have no events-table grant; keep their restrictive expression independent.
+create policy event_cover_guest_read_denied on storage.objects as restrictive
+  for select to anon using (bucket_id <> 'event-cover-photos');
 commit;
