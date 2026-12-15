@@ -130,13 +130,17 @@ with expected_rpc(signature,security_definer) as (
   'Stopped shares retaining coordinates: '||count(*) from public.live_location_shares
   where stopped_at is not null and (latitude is not null or longitude is not null or accuracy_m is not null)
  union all select 'active_grant_shape',count(*)=0,
-  'Active grants with invalid participant, duration or coordinates: '||count(*)
+  'Active grants with invalid participant, duration, fix timestamp or coordinates: '||count(*)
   from public.live_location_shares s
   where s.stopped_at is null and s.expires_at>now() and (
    s.sender_id=s.recipient_id
    or case when not isfinite(s.started_at) or not isfinite(s.expires_at) then true
       else s.started_at>now() or s.expires_at-s.started_at not in
        (interval '15 minutes',interval '60 minutes',interval '240 minutes',interval '480 minutes',interval '720 minutes',interval '1440 minutes') end
+   -- A coordinate pair must have a finite fix time within its grant lifetime.
+   -- A stale but otherwise valid fix is allowed: the read RPC hides it.
+   or (s.latitude is not null and (s.updated_at is null or not isfinite(s.updated_at)
+       or s.updated_at<s.started_at or s.updated_at>now()))
    or (s.latitude is null)<>(s.longitude is null)
    or (s.latitude is not null and s.latitude not between -90 and 90)
    or (s.longitude is not null and s.longitude not between -180 and 180)

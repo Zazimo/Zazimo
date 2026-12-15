@@ -19,6 +19,9 @@ begin
   raise exception 'Unexpected GPS fixture';
  end if;
 end $$;
+-- Historical fixture coordinates predate the timestamp audit; use a valid fix time.
+update public.live_location_shares set updated_at=started_at
+where latitude is not null and stopped_at is null;
 create schema cron;
 create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text,database text,username text);
 create table cron.job_run_details(jobid bigint,status text,start_time timestamptz,end_time timestamptz,database text,username text,command text);
@@ -34,6 +37,11 @@ cases = [
     ("partial_active_coordinates", "update public.live_location_shares set longitude=null where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
     ("invalid_active_accuracy", "update public.live_location_shares set accuracy_m=-1 where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
     ("self_active_grant", "update public.live_location_shares set recipient_id=sender_id where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
+    ("missing_fix_timestamp", "update public.live_location_shares set updated_at=null where id=\'00000000-0000-4000-8000-000000000013\';", {"active_grant_shape"}),
+    ("future_fix_timestamp", "update public.live_location_shares set updated_at=now()+interval \'1 second\' where id=\'00000000-0000-4000-8000-000000000013\';", {"active_grant_shape"}),
+    ("pre_grant_fix_timestamp", "update public.live_location_shares set updated_at=started_at-interval \'1 second\' where id=\'00000000-0000-4000-8000-000000000013\';", {"active_grant_shape"}),
+    ("infinite_fix_timestamp", "update public.live_location_shares set updated_at=\'infinity\' where id=\'00000000-0000-4000-8000-000000000013\';", {"active_grant_shape"}),
+    ("valid_stale_fix", "update public.live_location_shares set started_at=now()-interval \'5 minutes\',expires_at=now()+interval \'55 minutes\',updated_at=now()-interval \'4 minutes\' where id=\'00000000-0000-4000-8000-000000000013\';", set()),
     ("valid_waiting_for_fix", "update public.live_location_shares set latitude=null,longitude=null,accuracy_m=null where id='00000000-0000-4000-8000-000000000013';", set()),
     ("immutable_public_read", "alter function public.read_live_location(uuid) immutable;", {"gps_rpc_acl"}),
     ("immutable_private_recovery", "alter function private.my_active_live_locations() immutable;", {"gps_rpc_acl"}),
