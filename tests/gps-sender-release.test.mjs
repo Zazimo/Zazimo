@@ -152,8 +152,44 @@ async function runGpsSenderTests(html){
  {
   const h=harness();const d=deferred();h.responses.set("direct_messages",()=>d.promise);const start=h.api.start();await flush();
   const invitation=h.calls.find(x=>x.key==="direct_messages");check(!!invitation,"Invitation staged");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location")&&!h.api.state().stopDisabled,"Pending invitation collects no GPS and can be stopped");
   await h.api.stop();check(!invitation.canSend(),"Stopped share cannot send queued invitation");d.resolve(null);await start;
   check(!h.api.state().share&&!h.watch(),"Late invitation cannot restart sharing");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  check(!h.watch(),"No GPS collection before acknowledged invitation");
+  d.resolve(null);await pending;
+  check(!!h.watch(),"Acknowledged invitation starts the consented watch");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();d.reject(Error("quota"));
+  await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="update_live_location"),"Rejected invitation never collects or sends GPS");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Rejected invitation revokes the grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();const invitation=h.calls.find(x=>x.key==="direct_messages");
+  h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;
+  check(!invitation.canSend(),"Reconnect cannot reauthorize pre-outage pending invitation");
+  d.resolve(null);await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Unconfirmed invitation after outage revokes without GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();h.advance(15*60000);
+  d.resolve(null);await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Invitation confirmation after expiry cannot start GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();h.timeout();await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Invitation timeout revokes without GPS");
+  d.resolve(null);await flush();
+  check(!h.watch(),"Late acknowledgement after timeout cannot start GPS");
  }
  {
   const h=harness();const ids=Array.from({length:31},(_,i)=>"12345678-1234-1234-1234-"+String(i).padStart(12,"0"));
