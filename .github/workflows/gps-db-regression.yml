@@ -16,6 +16,7 @@ on:
       - 'tests/db/live-location-release-check.test.py'
       - 'tests/db/live-location-block-revocation.test.sql'
       - 'tests/db/live-location-concurrency.test.py'
+      - 'tests/db/live-location-http.test.py'
       - '.github/workflows/gps-db-regression.yml'
   workflow_dispatch:
 permissions:
@@ -24,7 +25,7 @@ jobs:
   isolated-postgres:
     name: PostgreSQL ${{ matrix.pg }} GPS regression
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
@@ -59,3 +60,4 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
           python3 tests/db/live-location-release-check.test.py
           python3 tests/db/live-location-concurrency.test.py
+          python3 tests/db/live-location-http.test.py
