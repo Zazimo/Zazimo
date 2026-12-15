@@ -42,7 +42,7 @@ async function api(path,options={},active=()=>true){
  return [];
 }
 `;
-const markup='<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px}article{width:min(300px,100%)}img[hidden]{display:none}dialog{max-width:90%}</style><form><input id="activityPhoto" type="file"><img id="activityPhotoPreview" hidden><p id="activityPhotoStatus"></p></form><main id="cards"></main><script>'+fixture+cover+'</script><script>'+preview+'</script>';
+const markup='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px}article{width:min(300px,100%)}img[hidden]{display:none}dialog{max-width:90%}</style><form><input id="activityPhoto" type="file"><img id="activityPhotoPreview" hidden><p id="activityPhotoStatus"></p></form><main id="cards"></main><script>'+fixture+cover+'</script><script>'+preview+'</script>';
 async function run(browser,viewport){
  const page=await browser.newPage({viewport,serviceWorkers:'block'});
  const errors=[];const outside=[];
@@ -50,7 +50,7 @@ async function run(browser,viewport){
  await page.route('**/*',route=>{
   const u=new URL(route.request().url());
   if(u.origin!=='https://cover-test.invalid'){outside.push(u.origin);return route.abort();}
-  if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html',body:markup});
+  if(route.request().isNavigationRequest())return route.fulfill({contentType:'text/html; charset=utf-8',body:markup});
   if(u.pathname.startsWith('/storage/v1/object/sign/event-cover-photos/'))return route.fulfill({contentType:'image/jpeg',body:jpeg});
   return route.abort();
  });
