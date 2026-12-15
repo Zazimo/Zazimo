@@ -4,6 +4,7 @@ on:
     paths:
       - 'supabase/drafts/event_cover*.sql'
       - 'supabase/drafts/event-cover-upload/**'
+      - 'supabase/drafts/event-cover-read/**'
       - 'tests/integration/event-cover*'
       - 'tests/integration/run-event-cover-local.sh'
       - '.github/workflows/event-cover-local.yml'
