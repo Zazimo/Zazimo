@@ -151,11 +151,70 @@ async function checkActivityMap(browser, width) {
   const route = new URL(targets[0]);
   assert.equal(route.origin + route.pathname, 'https://www.google.com/maps/dir/');
   assert.equal(route.searchParams.get('destination'), point);
+  // Copying a meeting pin adds a usable location URL without navigating or
+  // sending the location to a map provider in the background.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async value => { window.copiedMeeting = value; }
+    }});
+    window.alert = () => {};
+  });
+  await page.click('#detailCopy');
+  const copied = await page.evaluate(() => window.copiedMeeting);
+  assert.ok(copied.includes(place));
+  assert.ok(copied.includes('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(point)));
+  assert.equal((await page.evaluate(() => window.openedTargets)).length, 1);
   assert.deepEqual(lookups, ['Testplatz']);
   assert.deepEqual(unexpected, []);
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Guest map selection, draft, cancellation and directions passed at ' + width + 'px');
+}
+
+async function checkNoticePages(browser, width) {
+  const page = await browser.newPage({ viewport: { width, height: 844 }, locale: 'sk-SK', serviceWorkers: 'block' });
+  const errors = [], external = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(5000);
+  await page.context().route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://zazimo.test' && ['/', '/data/interest-catalog.json', '/activity-share.js'].includes(url.pathname)) {
+      return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
+    }
+    external.push(url.hostname);
+    return route.abort();
+  });
+  await page.goto('https://zazimo.test/');
+  assert.ok(!external.includes('unpkg.com'), 'Map assets are deferred');
+  // Simulate PostgREST without touching real users, messages or read status.
+  await page.evaluate(async () => {
+    session = {user:{id:'fixture'},access_token:'dummy'};
+    window.fetch = async (input, options) => {
+      const url = new URL(input, location.href);
+      if (url.pathname !== '/rest/v1/event_change_notifications') return Response.json([]);
+      if (options.headers.Prefer !== 'count=exact') throw new Error('Missing count request');
+      const older = url.searchParams.has('or');
+      const rows = Array.from({length:older ? 1 : 100}, (_,i) => ({
+        id:String(older ? 1 : 101-i),title:'Notice '+(older ? 1 : 101-i),
+        kind:'changed',time_changed:true,created_at:'2026-01-02T03:04:05.001+00:00'
+      }));
+      return Response.json(rows,{headers:{'Content-Range':older ? '0-0/1' : '0-99/101'}});
+    };
+    document.getElementById('notificationsPanel').classList.remove('hidden');
+    await refreshNotifications();
+  });
+  const notices = page.locator('#notificationsList');
+  assert.match(await page.textContent('#notificationsOpen'),/101/);
+  const more = notices.getByRole('button',{name:'Načítať staršie upozornenia'});
+  await more.click();
+  await notices.getByText(/Notice 1$/).waitFor();
+  assert.equal(await notices.locator('p').count(),101);
+  assert.ok(await more.isHidden());
+  await page.evaluate(() => { session=null; resetNotificationView(); });
+  assert.equal(await notices.textContent(),'');
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('Older notices and account reset passed at ' + width + 'px');
 }
 
 async function check(browser, width) {
@@ -317,6 +376,7 @@ async function check(browser, width) {
     for (const width of [1280, 390]) {
       await check(browser, width);
       await checkActivityMap(browser, width);
+      await checkNoticePages(browser, width);
       await checkHomeLocale(browser, width);
     }
   } finally { await browser.close(); }
