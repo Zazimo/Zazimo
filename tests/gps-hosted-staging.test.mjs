@@ -58,7 +58,10 @@ export async function runGps(config,transport=fetch){
   assert.equal(r.data?.message,message,'Expected specific server rejection');
  };
  const failures=[];
- let original;
+ let original,blockAttempted=false;
+ const blockPath=(s,target)=>'/rest/v1/user_blocks?blocker_id=eq.'+s.id+'&blocked_id=eq.'+target.id;
+ const blocks=async(s,target)=>success(call(blockPath(s,target)+'&select=blocker_id',s.token,undefined,'GET'),'Block lookup');
+ const unblock=async(s,target)=>{const r=await call(blockPath(s,target),s.token,undefined,'DELETE');assert.equal(r.status,204,'Unblock');assert.deepEqual(await blocks(s,target),[]);};
  try{
   for(const f of fixtures){
    const login=await success(call('/auth/v1/token?grant_type=password',null,{email:f.email,password:f.password}),'Fixture login');
@@ -68,6 +71,7 @@ export async function runGps(config,transport=fetch){
   }
   const [a,b,c]=sessions;
   for(const s of sessions)assert.equal((await recovery(s)).length,0,'Fixture has a pre-existing active share; no writes permitted');
+  for(const [s,target] of [[a,b],[b,a]])assert.deepEqual(await blocks(s,target),[],'Pre-existing block: no writes permitted');
   for(const [s,premium] of [[a,false],[b,true]]){
    const quotas=await success(rpc(s,'my_daily_quotas'),'Entitlement lookup');
    assert.equal(quotas.premium,premium,'Incorrect fixture entitlement');
@@ -102,6 +106,18 @@ export async function runGps(config,transport=fetch){
   assert.deepEqual(await read(b,id),[]);
   assert.deepEqual(await recovery(a),[]);
   assert.equal(await fix(a,id),false);
+  const forward=await start(a,b,15),reverse=await start(b,a,15);
+  assert.equal(await fix(a,forward),true);assert.equal(await fix(b,reverse),true);
+  blockAttempted=true;
+  const blocked=await call('/rest/v1/user_blocks',b.token,{blocker_id:b.id,blocked_id:a.id});
+  assert.equal(blocked.status,201,'Block creation');
+  assert.deepEqual(await read(b,forward),[]);assert.deepEqual(await read(a,reverse),[]);
+  assert.deepEqual(await recovery(a),[]);assert.deepEqual(await recovery(b),[]);
+  await reject(a,b,15,'Sharing unavailable');await reject(b,a,15,'Sharing unavailable');
+  await unblock(b,a);blockAttempted=false;
+  assert.deepEqual(await read(b,forward),[]);assert.deepEqual(await read(a,reverse),[]);
+  assert.equal(await fix(a,forward),false);assert.equal(await fix(b,reverse),false);
+  assert.deepEqual(await recovery(a),[]);assert.deepEqual(await recovery(b),[]);
  }catch(e){original=e;}
  finally{
   // Stop only IDs returned by this invocation, never pre-existing grants.
@@ -111,6 +127,7 @@ export async function runGps(config,transport=fetch){
     assert.deepEqual(await read(s,id),[],'Grant remains accessible after cleanup');
    }catch{failures.push('GPS cleanup failed');}
   }
+  if(blockAttempted){try{await unblock(sessions[1],sessions[0]);}catch{failures.push('Fixture block cleanup failed');}}
   for(const s of sessions){
    try{const r=await call('/auth/v1/logout?scope=local',s.token,{});assert([200,204].includes(r.status));}
    catch{failures.push('Fixture logout failed');}
@@ -144,5 +161,17 @@ test('wrong authenticated identity fails before GPS writes and logs out',async()
   throw Error('Unexpected request');
  }));
  assert.deepEqual(paths,['/auth/v1/token','/auth/v1/logout']);
+});
+test('pre-existing active grant prevents writes and is never stopped',async()=>{
+ const config=gpsConfig(envFixture()),paths=[];
+ let login=0;
+ await assert.rejects(runGps(config,async(url,options)=>{
+  const path=new URL(url).pathname;paths.push(path);
+  if(path==='/auth/v1/token')return new Response(JSON.stringify({access_token:'offline',user:{id:config.fixtures[login++].id}}),{status:200});
+  if(path==='/rest/v1/rpc/my_active_live_locations')return new Response(JSON.stringify([{share_id:'existing'}]),{status:200});
+  if(path==='/auth/v1/logout')return new Response(null,{status:204});
+  throw Error('Unexpected request');
+ }));
+ assert.deepEqual(paths,['/auth/v1/token','/auth/v1/token','/auth/v1/token','/rest/v1/rpc/my_active_live_locations','/auth/v1/logout','/auth/v1/logout','/auth/v1/logout']);
 });
 test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>runGps(gpsConfig(process.env)));
