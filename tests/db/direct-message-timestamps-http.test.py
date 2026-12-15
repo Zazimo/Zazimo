@@ -107,6 +107,53 @@ def run_cases():
             "Rejected inserts never added rows")
 
 
+def apply_draft():
+    return subprocess.run(
+        ["psql", "-X", "-v", "ON_ERROR_STOP=1",
+         "-f", "db/direct-message-server-timestamps-draft.sql"],
+        capture_output=True, text=True, timeout=30
+    )
+
+
+def test_drift_rollback():
+    # Test fail-closed behavior against disposable catalog drift only.
+    # An unexpected column grant must survive rollback rather than allow a
+    # partly applied migration to be reported as a successful release.
+    sql("alter table public.direct_messages add column fixture_internal boolean; "
+        "grant insert(fixture_internal) on public.direct_messages to authenticated; "
+        "grant insert on public.direct_messages to authenticated")
+    try:
+        result = apply_draft()
+        require(result.returncode != 0 and
+                "Unexpected effective direct message write privileges" in result.stderr,
+                "Unexpected column grant blocks migration")
+        require(sql("select has_table_privilege('authenticated','public.direct_messages','INSERT')") == "t",
+                "Failed migration atomically restores table INSERT grant")
+    finally:
+        sql("revoke insert on public.direct_messages from authenticated; "
+            "alter table public.direct_messages drop column fixture_internal")
+
+    sql("grant update(read_at) on public.direct_messages to anon")
+    try:
+        result = apply_draft()
+        require(result.returncode != 0 and
+                "Unexpected effective direct message write privileges" in result.stderr,
+                "Unexpected anonymous write access blocks migration")
+    finally:
+        sql("revoke update(read_at) on public.direct_messages from anon")
+
+    sql("alter table public.direct_messages disable row level security")
+    try:
+        result = apply_draft()
+        require(result.returncode != 0 and "Direct message RLS is not enabled" in result.stderr,
+                "Disabled RLS blocks migration")
+    finally:
+        sql("alter table public.direct_messages enable row level security")
+
+    result = apply_draft()
+    require(result.returncode == 0, "Restored fixture permits idempotent migration")
+
+
 def main():
     require(os.getenv("PGHOST") == "127.0.0.1" and os.getenv("PGDATABASE") == "zazimo_chat_fixture"
             and os.getenv("PGUSER") == "postgres" and os.getenv("PGPASSWORD") == "local-chat-fixture-only"
@@ -116,6 +163,7 @@ def main():
     require(sql("select current_database()='zazimo_chat_fixture' and current_user='postgres' "
                 "and to_regclass('public.direct_messages') is not null") == "t", "Fixture database identity")
     require(sql("select count(*)=0 from public.direct_messages") == "t", "Empty fixture required")
+    test_drift_rollback()
     sql("""begin;
       create role chat_http_authenticator login noinherit password 'chat-http-fixture-only';
       grant anon, authenticated to chat_http_authenticator;
