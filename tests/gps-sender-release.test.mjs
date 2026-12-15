@@ -290,6 +290,23 @@ async function runGpsSenderTests(html){
  }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  for(const patch of [{recipient_id:null},{recipient_id:"invalid"},{expires_at:null},{expires_at:"invalid"},{expires_at:4102444800000}]){
+   h.responses.set("recover",async()=>[{share_id:peer,recipient_id:peer,expires_at:"2099-01-01",...patch}]);
+   let rejected=false;try{await h.api.fetchRecovery(()=>true);}catch{rejected=true;}
+   check(rejected,"Malformed recovery metadata rejects snapshot");
+   await h.api.recover();
+   check(!root.querySelector(".card")&&root.textContent.includes("Could not load"),"Malformed grant is not presented as an active share");
+   check(h.watch()&&h.api.state().share?.id===uuid,"Malformed snapshot cannot revoke running GPS");
+  }
+  check(!h.calls.some(x=>x.key==="stop_live_location"),"Malformed recovery never initiates revocation");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(!!root.querySelector(".card")&&h.watch(),"Valid retry restores list without restarting GPS");
+  await h.api.stop();
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   h.navigator.onLine=false;await h.api.recover();
   check(!h.calls.length&&!root.querySelector(".card"),"Offline recovery must not start a network read");
  }
