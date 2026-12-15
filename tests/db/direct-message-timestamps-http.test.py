@@ -136,6 +136,28 @@ def run_cases():
     require(sql("select count(*)=2 from public.direct_messages") == "t",
             "Rejected inserts never added rows")
 
+    # GPS invitations use the three-field body without a client-generated ID.
+    # Preserve that real PostgREST path under the narrower INSERT column ACL.
+    invite = {"sender_id": A, "recipient_id": B,
+              "body": "🛰 Live-Standort: 00000000-0000-4000-8000-000000000033"}
+    require(request("/direct_messages", {**invite, "created_at": "2099-01-01T00:00:00Z"}, a)[0] == 403,
+            "GPS invitation cannot supply a future timestamp")
+    require(request("/direct_messages", {**invite, "read_at": None}, a)[0] == 403,
+            "GPS invitation cannot supply read state even as null")
+    require(request("/direct_messages", invite, c)[0] == 403,
+            "Third party cannot forge GPS invitation")
+    require(request("/direct_messages", invite, a)[0] == 201,
+            "GPS invitation works without a client ID")
+    status, invites = request("/direct_messages?body=like.*Live-Standort*", jwt=b)
+    require(status == 200 and len(invites) == 1, "Recipient sees one GPS invitation")
+    item = invites[0]
+    require(item["id"] and item["body"] == invite["body"] and item["created_at"]
+            and item["read_at"] is None, "GPS invitation gets server ID and unread timestamp defaults")
+    require(request("/direct_messages?id=eq." + item["id"], jwt=c) == (200, []),
+            "Third party cannot read GPS invitation")
+    require(sql("select count(*)=3 from public.direct_messages") == "t",
+            "Rejected GPS invitations never created extra rows")
+
 
 def apply_draft():
     return subprocess.run(
