@@ -448,3 +448,46 @@ async function runGpsTransportTests(html){
  return checks;
 }
 console.log("GPS transport and integration wiring checks passed:",await runGpsTransportTests(html));
+
+
+async function runBlockLifecycleTests(html){
+ const lines=html.split("\n");
+ const source=lines.filter(line=>line.startsWith("let blocksLoadGeneration=0;")||line.startsWith("function updateBlockButton()")||line.startsWith('document.getElementById("blockContact").addEventListener("click",async')).join("\n");
+ let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
+ function harness(){
+  const nodes=new Map(),calls=[],observed=[];let click,closed=0,answer;
+  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,{value:id==="messageRecipient"?"bob":"",textContent:"",disabled:false,addEventListener(name,fn){click=fn;}});return nodes.get(id);}};
+  const env={document,api:async(path,options,canSend)=>{calls.push({path,options,canSend});return await answer(path,options);},observeLiveBlock:id=>observed.push(id),closeChatLocations:()=>closed++,renderPeople(){},scheduleNearbySearch(){},chatText:i=>"chat:"+i};
+  const hooks=new Function("env","const {document,api,observeLiveBlock,closeChatLocations,renderPeople,scheduleNearbySearch,chatText}=env;let session={user:{id:'alice'}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];\n"+source+"\nreturn {load:loadBlocks,reset(id){session={user:{id}};liveSessionEpoch++;blockedIds=[];},blocked:()=>[...blockedIds]};")(env);
+  return {hooks,calls,observed,closed:()=>closed,click:()=>click(),respond:fn=>answer=fn};
+ }
+ {
+  const h=harness(),d=deferred();h.respond((path,options)=>options?.method==="POST"?null:d.promise);
+  const pending=h.click();await flush();
+  check(h.hooks.blocked().includes("bob")&&h.observed.includes("bob")&&h.closed()===1,"Successful block invalidates GPS and closes map before network reload returns");
+  d.resolve([{blocked_id:"bob"}]);await pending;
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const pending=h.hooks.load();await flush();
+  h.hooks.reset("charlie");h.hooks.reset("alice");
+  check(!h.calls[0].canSend(),"Old block read cannot transmit after A-B-A account replacement");
+  d.resolve([{blocked_id:"bob"}]);await pending;
+  check(!h.observed.length&&!h.hooks.blocked().length,"Stale read cannot block or stop a new account's GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const pending=h.click();await flush();
+  h.hooks.reset("charlie");h.hooks.reset("alice");
+  check(!h.calls[0].canSend(),"Old block mutation cannot transmit after account replacement");
+  d.resolve(null);await pending;
+  check(!h.observed.length&&!h.hooks.blocked().length,"Late block mutation cannot affect replacement session");
+ }
+ {
+  const h=harness(),old=deferred();let count=0;h.respond((path,options)=>options?.method==="POST"?null:++count===1?old.promise:[{blocked_id:"bob"}]);
+  const prior=h.hooks.load();await flush();await h.click();old.resolve([]);await prior;
+  check(h.hooks.blocked().includes("bob"),"Pre-block read cannot undo confirmed block");
+ }
+ return checks;
+}
+console.log("GPS block lifecycle wiring checks passed:",await runBlockLifecycleTests(html));
