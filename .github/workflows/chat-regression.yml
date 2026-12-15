@@ -4,11 +4,13 @@ on:
     paths:
       - 'index.html'
       - 'tests/chat-race.test.cjs'
+      - 'tests/chat-read-receipt-regression.test.cjs'
       - '.github/workflows/chat-regression.yml'
   pull_request:
     paths:
       - 'index.html'
       - 'tests/chat-race.test.cjs'
+      - 'tests/chat-read-receipt-regression.test.cjs'
       - '.github/workflows/chat-regression.yml'
   workflow_dispatch:
 jobs:
@@ -20,5 +22,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run chat race regression checks
-        run: node tests/chat-race.test.cjs
+      - name: Check private chat races and activity chat receipts
+        run: node --test tests/chat-race.test.cjs tests/chat-read-receipt-regression.test.cjs
