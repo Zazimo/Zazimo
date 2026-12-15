@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/gps-logout.browser.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/event-chat-browser.cjs', 'tests/gps-logout.browser.mjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/gps-logout.browser.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/event-chat-browser.cjs', 'tests/gps-logout.browser.mjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Verify activity filters and legacy sport categories
         run: node tests/activity-categories.cjs
+      - name: Verify activity chat scrolling, read receipts and connection recovery
+        run: node tests/event-chat-browser.cjs
       - name: Run offline-safe browser smoke checks
         run: |
           python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/zazimo-http.log 2>&1 &

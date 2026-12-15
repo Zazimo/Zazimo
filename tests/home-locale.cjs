@@ -1,0 +1,121 @@
+// Run together with the activity filters in tests/activity-categories.cjs.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+module.exports = async function checkHomeLocale(browser, width) {
+  const page = await browser.newPage({
+    locale: 'de-DE', viewport: { width, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce'
+  });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  // User content that happens to match filter labels must stay in the original language.
+  const event = {
+    id: 'guest-test', title: 'Heute', description: 'Morgen', location: 'München',
+    category: 'Sport', starts_at: '2099-01-02T18:00:00Z', capacity: 10, organizer_id: 'host'
+  };
+  let recommendationRequests = 0;
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://zazimo.test' && ['/', '/activity-share.js', '/data/interest-catalog.json'].includes(url.pathname)) {
+      return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
+    }
+    if (url.pathname === '/rest/v1/rpc/recommend_members') {
+      recommendationRequests++;
+      return route.fulfill({ json: [{
+        user_id: '00000000-0000-4000-8000-000000000002', display_name: 'Anzeigen',
+        common_interests: ['Heute', 'Beziehung'], distance_km: 8.6
+      }] });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) {
+      return route.fulfill({ json: url.pathname === '/rest/v1/events' ? [event] : [] });
+    }
+    return route.abort();
+  });
+  const language = page.locator('#languageSelect');
+  const cards = page.locator('#activities article');
+  const titles = () => cards.locator('h3').allTextContents();
+  const assertSlovak = async () => {
+    await page.locator('#recommendations h3').waitFor();
+    assert.equal(await language.inputValue(), 'sk');
+    assert.equal(await page.innerText('#userState'), 'Režim hosťa');
+    assert.equal(await page.innerText('#memberRecommendations h2'), 'Odporúčaní členovia');
+    assert.match(await page.innerText('#recommendationsStatus'), /prihlás/i);
+    assert.equal(await page.innerText('#activityToday'), 'Dnes');
+    assert.equal(await page.innerText('#activityTomorrow'), 'Zajtra');
+    assert.equal(await page.innerText('#resetActivityFilters'), 'Obnoviť filtre');
+    assert.equal(await page.getAttribute('#activitySearch', 'aria-label'), 'Hľadať aktivity');
+    assert.equal(await page.getAttribute('#sortOrder', 'aria-label'), 'Zoradiť podľa');
+    assert.equal(await page.getAttribute('#backToTop', 'aria-label'), 'Späť hore');
+    assert.equal(await page.innerText('#recommendations h3'), event.title);
+    assert.deepEqual((await titles()).sort(), [event.title, 'Spoločná túra', 'Večer so šípkami'].sort());
+    assert.match(await cards.filter({ hasText: event.title }).innerText(), /Morgen/);
+    assert.equal(await cards.getByRole('button', { name: 'Zobraziť podrobnosti', exact: true }).count(), 3);
+  };
+
+  await page.goto('https://zazimo.test/');
+  await page.locator('#recommendations h3').waitFor();
+  assert.equal(await language.inputValue(), 'de');
+  await language.selectOption('sk');
+  await assertSlovak();
+  await page.click('#themeToggle');
+  assert.match(await page.innerText('#themeToggle'), /Tmavý režim/);
+  await page.fill('#activityDateFrom', '2099-12-01');
+  await page.fill('#activityDateTo', '2099-01-01');
+  assert.match(await page.innerText('#activityDateWarning'), /Dátum konca/);
+  await page.click('#resetActivityFilters');
+  await page.fill('#activitySearch', 'spolocna tura');
+  assert.deepEqual(await titles(), ['Spoločná túra']);
+  await cards.getByRole('button', { name: 'Zobraziť podrobnosti' }).click();
+  assert.equal(await page.innerText('#detailTitle'), 'Spoločná túra');
+  assert.match(await page.innerText('#detailMeta'), /Mníchov/);
+  assert.equal(await page.innerText('#detailAttendance'), 'Ukážková aktivita');
+  await page.click('#closeDetail');
+  await cards.locator('button.favorite').click();
+  await page.fill('#activitySearch', '');
+  await page.reload();
+  await assertSlovak();
+  await language.selectOption('de');
+  assert.equal(await page.innerText('#memberRecommendations h2'), 'Empfohlene Mitglieder');
+  assert.match(await page.innerText('#recommendationsStatus'), /Bitte anmelden/);
+  assert.equal(await page.getAttribute('#activitySearch', 'aria-label'), 'Aktivitäten suchen');
+  assert.equal(await page.innerText('#activityToday'), 'Heute');
+  assert.equal(await page.innerText('#userState'), 'Gastmodus');
+  const hike = cards.filter({ hasText: 'Gemeinsame Wanderung' });
+  assert.equal(await hike.locator('button.favorite').getAttribute('aria-pressed'), 'true');
+  assert.equal(await hike.getByRole('button', { name: 'Details ansehen' }).count(), 1);
+  // Simulate an organizer. All requests are intercepted above, including the RPC.
+  await page.evaluate(async () => {
+    session = { user: { id: 'host', email: 'host@example.invalid' } };
+    await refreshMemberRecommendations();
+  });
+  const member = page.locator('#recommendationsResults');
+  const details = cards.filter({ hasText: event.title });
+  assert.equal(await member.locator('button').innerText(), 'Profil ansehen');
+  await details.getByRole('button', {name: 'Details ansehen'}).click();
+  assert.equal(await page.innerText('#eventMembersOpen'), 'Teilnehmende ansehen');
+  assert.equal(await page.innerText('#eventChatOpen'), 'Aktivitätschat');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'aria-label'), 'Aktivität über WhatsApp teilen');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'title'), 'Aktivität über WhatsApp teilen');
+  await page.click('#closeDetail');
+  await language.selectOption('sk');
+  assert.equal(await member.locator('h3').innerText(), 'Anzeigen');
+  assert.equal(await member.locator('button').innerText(), 'Zobraziť profil');
+  assert.deepEqual(await member.locator('p').allTextContents(),
+    ['Spoločné záujmy: Heute', 'Vzdialenosť: 5–10 km']);
+  assert.equal(await page.innerText('#recommendationsStatus'), 'Počet odporúčaných členov: 1');
+  await details.getByRole('button', {name: 'Zobraziť podrobnosti'}).click();
+  assert.equal(await page.innerText('#detailTitle'), event.title);
+  assert.equal(await page.innerText('#detailDescription'), event.description);
+  assert.equal(await page.innerText('#eventMembersOpen'), 'Zobraziť účastníkov');
+  assert.equal(await page.innerText('#eventChatOpen'), 'Chat aktivity');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'aria-label'), 'Zdieľať aktivitu cez WhatsApp');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'title'), 'Zdieľať aktivitu cez WhatsApp');
+  await page.click('#closeDetail');
+  await language.selectOption('de');
+  assert.equal(await member.locator('button').innerText(), 'Profil ansehen');
+  assert.equal(recommendationRequests, 1, 'Switching languages should reuse the member list');
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log('Home language checks passed at ' + width + 'px');
+};
