@@ -41,7 +41,7 @@ def block(blocker, blocked):
     return f"insert into public.user_blocks(blocker_id,blocked_id) values('{blocker}','{blocked}');\n"
 
 
-def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, second_result=None):
+def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, second_result=None, rollback_first=False):
     """Hold transaction 1 until transaction 2 is confirmed waiting for the expected lock."""
     first = second = None
     with tempfile.TemporaryFile(mode="w+t") as log:
@@ -76,10 +76,10 @@ def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, s
                            "and wait_event_type='Lock' and wait_event in " + lock_events + ")") == "t"
 
             wait_for(waiting, "second transaction waiting for expected lock")
-            first.stdin.write("commit;\n\\q\n")
+            first.stdin.write(("rollback;" if rollback_first else "commit;") + "\n\\q\n")
             first.stdin.flush()
             first.stdin.close()
-            require(first.wait(timeout=10) == 0, "First transaction failed to commit")
+            require(first.wait(timeout=10) == 0, "First transaction failed to finish")
             # Closing the input through communicate also lets psql exit after COMMIT.
             out, err = second.communicate(timeout=10)
             if expect_second_denial:
@@ -207,6 +207,35 @@ def main():
     race(block(B, A), mutate(share, "update"), row_lock=True, second_result="f")
     verify_share_cleared(share)
     verify_revoked()
+    # Aborted starts and blocks must not leave a grant, revocation, or pair lock.
+    pair = f"((sender_id='{A}' and recipient_id='{B}') or (sender_id='{B}' and recipient_id='{A}'))"
+    before = sql("select count(*) from public.live_location_shares where " + pair)
+    race(start(A, B), block(B, A), rollback_first=True)
+    require(sql("select count(*) from public.live_location_shares where " + pair) == before,
+            "Rolled-back start left a grant")
+    verify_revoked()
+    race(block(A, B), start(B, A), rollback_first=True, second_result="t")
+    share = sql("select id from public.live_location_shares where " + pair +
+                " and stopped_at is null and sender_id='" + B + "' and latitude=1 and longitude=2")
+    require(len(share) == 36, "Rolled-back block prevented a valid new grant")
+    require(sql("begin; set local role authenticated; "
+                f"set local request.jwt.claim.sub='{B}'; "
+                f"select public.stop_live_location('{share}'); commit;") == "t",
+            "Fixture grant could not be stopped")
+    verify_share_cleared(share)
+    # A GPS update waiting on a block must proceed if the block is rolled back.
+    share = new_share()
+    race(block(B, A), mutate(share, "update"), row_lock=True, rollback_first=True, second_result="t")
+    require(sql("select stopped_at is null and latitude=7 and longitude=8 and accuracy_m=9 "
+                f"from public.live_location_shares where id='{share}'") == "t",
+            "Aborted block revoked an existing grant")
+    require(sql("begin; set local role authenticated; "
+                f"set local request.jwt.claim.sub='{A}'; "
+                f"select public.stop_live_location('{share}'); commit;") == "t",
+            "Fixture grant could not be stopped")
+    verify_share_cleared(share)
+    verify_revoked()
+    print("GPS concurrent rollback of start and block passed")
     migration_lock_timeout()
     print("GPS concurrent start/block, block/start, stop/update, update/stop and block/update passed (real PostgreSQL sessions)")
 
