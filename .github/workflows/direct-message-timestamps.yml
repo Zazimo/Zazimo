@@ -5,18 +5,20 @@ on:
     paths:
       - 'db/direct-message-server-timestamps-draft.sql'
       - 'tests/db/direct-message-server-timestamps.test.sql'
+      - 'tests/db/direct-message-timestamps-http.test.py'
       - '.github/workflows/direct-message-timestamps.yml'
   pull_request:
     paths:
       - 'db/direct-message-server-timestamps-draft.sql'
       - 'tests/db/direct-message-server-timestamps.test.sql'
+      - 'tests/db/direct-message-timestamps-http.test.py'
       - '.github/workflows/direct-message-timestamps.yml'
 permissions:
   contents: read
 jobs:
   isolated-postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
@@ -47,3 +49,4 @@ jobs:
         run: |
           test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = "$EXPECTED_PG_MAJOR"
           psql -X -v ON_ERROR_STOP=1 -f tests/db/direct-message-server-timestamps.test.sql
+          python3 tests/db/direct-message-timestamps-http.test.py
