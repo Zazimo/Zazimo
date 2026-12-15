@@ -14,6 +14,7 @@ const code=block("async function api(path","let profileRefreshFlight")+
 
 class Element{
  constructor(){this.textContent="";this.style={};this.classList={add(){}};}
+ get lastElementChild(){return this.children.at(-1)||null;}
  setAttribute(name,value){this[name]=value;}
  set textContent(value){this.value=value;this.children=[];}
  get textContent(){return this.value+this.children.map(n=>n.textContent).join("");}
@@ -21,7 +22,7 @@ class Element{
  contains(node){return this===node||this.children.some(child=>child.contains(node));}
 }
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
  const calls=[],session={user:{id:"A"}};
@@ -33,10 +34,10 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   recentGroupNotifications:async()=>[],notificationPrefs:()=>({messages:!!other}),isNotificationQuiet:()=>quiet,
   localStorage:{getItem:key=>key==="zazimo.eventChanges.A"&&disabled?"false":null},
   fetch:async(path,options)=>{
-   if(path.startsWith("/rest/v1/direct_messages?"))return {ok:true,json:async()=>Array(other).fill({})};
+   if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>Array(other).fill({})};
    const url=new URL(path,"https://mock.invalid"),params=url.searchParams;
    calls.push({params,options,url});
-   if(pause)await pause();
+   if(pause)await pause(params);
    if(fail())return {ok:false,status:503,json:async()=>({})};
    if(options.method==="PATCH"){
     remaining--;
@@ -50,7 +51,7 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   }
  };
  vm.runInNewContext(code,context);
- return {list,bell,calls,session,load:context.refreshNotifications,reset:context.resetNotificationView,
+ return {list,bell,calls,session,context,load:context.refreshNotifications,reset:context.resetNotificationView,
   entries:()=>list.children.at(-1).children[0].children,more:()=>list.children.at(-1).children.at(-1)};
 }
 
@@ -115,10 +116,10 @@ test("a failed older page preserves rows and retries the same cursor",async()=>{
  assert.equal(h.entries().length,101);
 });
 test("a pending older page cannot cross account changes or run twice",async()=>{
- let release;
- const h=inbox({pause:()=>release?pending:undefined});
+ let release,paused=false;
  const pending=new Promise(resolve=>{release=resolve;});
- const done=release;release=null;await h.load();release=done;
+ const h=inbox({pause:()=>paused?pending:undefined});
+ await h.load();paused=true;
  const previous=h.entries(),more=h.more(),next=more.onclick();
  await more.onclick();assert.equal(h.calls.length,2);
  h.reset();h.session.user.id="B";
@@ -139,4 +140,73 @@ test("reading a notice older than the first page refreshes its account's total e
  assert.equal(writes[0].params.get("user_id"),"eq.A");
  assert.equal(h.bell.textContent,"🔔 100");
  assert.equal(h.more().hidden,true);
+});
+test("an unchanged poll keeps older notices without fetching their pages again",async()=>{
+ const h=inbox({total:201});
+ await h.load();await h.more().onclick();await h.more().onclick();
+ const loaded=h.entries();
+ assert.equal(loaded.length,201);
+ await h.load();
+ assert.equal(h.entries().length,201);
+ assert.equal(h.entries()===loaded,true);
+ assert.equal(h.calls.length,4);
+ assert.equal(h.bell.textContent,"🔔 201");
+});
+test("a poll while loading older notices does not discard the click or duplicate rows",async()=>{
+ let release;
+ const pending=new Promise(resolve=>{release=resolve;});
+ const h=inbox({pause:params=>params.has("or")?pending:undefined});
+ await h.load();
+ const next=h.more().onclick();
+ await h.load();
+ release();await next;
+ assert.equal(h.entries().length,101);
+ assert.equal(h.calls.length,3);
+ assert.equal(h.more().hidden,true);
+});
+test("after a poll error keep visible rows, offer retry and replace their stale count",async()=>{
+ let fail=false;
+ const h=inbox({fail:()=>fail});
+ await h.load();await h.more().onclick();
+ fail=true;await h.load();
+ assert.match(h.list.textContent,/Activity 1Označiť/);
+ assert.match(h.list.textContent,/Skús znova/);
+ assert.equal(h.bell.textContent,"🔔 ?");
+ fail=false;await h.load();
+ assert.equal(h.entries().length,101);
+ assert.doesNotMatch(h.list.textContent,/Skús znova/);
+ assert.equal(h.bell.textContent,"🔔 101");
+});
+test("an outage in a second category retains the current account's expanded list until retry",async()=>{
+ let offline=false;
+ const h=inbox({other:3,failMessages:()=>offline});
+ await h.load();await h.more().onclick();
+ const loaded=h.entries();
+ offline=true;await h.load();
+ assert.equal(h.entries()===loaded,true);
+ assert.equal(h.bell.textContent,"🔔 ?");
+ const retry=h.list.children[0];
+ assert.match(retry.textContent,/Skús znova/);
+ offline=false;retry.onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.bell.textContent,"🔔 104");
+ assert.equal(h.entries()===loaded,true);
+});
+test("an old account's expanded pages cannot return on a failed refresh for another session",async()=>{
+ let offline=false;
+ const h=inbox({fail:()=>offline});
+ await h.load();await h.more().onclick();
+ h.context.avatarAccountEpoch++;
+ offline=true;await h.load();
+ assert.doesNotMatch(h.list.textContent,/Activity/);
+ assert.match(h.list.textContent,/Skús znova/);
+});
+test("turning off activity changes clears previously expanded pages",async()=>{
+ const h=inbox();
+ await h.load();await h.more().onclick();
+ h.context.localStorage.getItem=k=>k==="zazimo.eventChanges.A"?"false":null;
+ await h.load();
+ assert.equal(h.calls.length,2);
+ assert.doesNotMatch(h.list.textContent,/Activity/);
+ assert.equal(h.bell.textContent,"🔔");
 });
