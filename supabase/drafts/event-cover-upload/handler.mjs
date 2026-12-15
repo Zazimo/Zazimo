@@ -1,0 +1,118 @@
+// Portable, dependency-injected handler for a staging-only Edge Function draft.
+export const MAX_BYTES=2*1024*1024;
+export const MAX_SIDE=1024;
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SUFFIX=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
+const validPath=(path,id)=>typeof path==='string'&&path.startsWith(id+'/')&&SUFFIX.test(path.slice(id.length+1));
+const fail=()=>{throw Error('Invalid JPEG')};
+// Inspect dimensions before decoding to bound memory. This is not a substitute
+// for full decoding. Browser canvas outputs baseline JPEG; other encodings are
+// intentionally outside this beta gateway's accepted input format.
+export function inspectJpeg(bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.length<12||bytes.length>MAX_BYTES||
+    bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)fail();
+ let pos=2,frame=null,scan=false,metadata=false;
+ while(pos<bytes.length-2){
+  if(bytes[pos++]!==255)fail();
+  while(pos<bytes.length&&bytes[pos]===255)pos++;
+  if(pos>=bytes.length)fail();
+  const marker=bytes[pos++];
+  if(marker===217||marker===216||marker===0||marker===1||(marker>=208&&marker<=215))fail();
+  if(pos+2>bytes.length)fail();
+  const length=bytes[pos]*256+bytes[pos+1],end=pos+length;
+  if(length<2||end>bytes.length-2)fail();
+  if(marker===192){
+   if(frame||length<8||bytes[pos+2]!==8)fail();
+   const height=bytes[pos+3]*256+bytes[pos+4],width=bytes[pos+5]*256+bytes[pos+6],components=bytes[pos+7];
+   if(!width||!height||width>MAX_SIDE||height>MAX_SIDE||![1,3].includes(components)||length!==8+3*components)fail();
+   frame={width,height};
+  }else if(marker>=193&&marker<=207&&![196,200,204].includes(marker))fail();
+  if((marker>=225&&marker<=239)||marker===254)metadata=true;
+  if(marker===218){if(!frame)fail();scan=true;break;}
+  pos=end;
+ }
+ if(!frame||!scan)fail();
+ return {...frame,metadata};
+}
+export function canonicalizeJpeg(bytes,codec){
+ const expected=inspectJpeg(bytes);
+ const decoded=codec.decode(bytes,{useTArray:true,formatAsRGBA:true,tolerantDecoding:false,maxResolutionInMP:1.05,maxMemoryUsageInMB:64});
+ if(decoded?.width!==expected.width||decoded?.height!==expected.height||
+    !(decoded.data instanceof Uint8Array)||decoded.data.length!==decoded.width*decoded.height*4)fail();
+ // Never pass decoder metadata (EXIF, ICC, comments) to the encoder.
+ const output=codec.encode({width:decoded.width,height:decoded.height,data:decoded.data},82)?.data;
+ if(!(output instanceof Uint8Array))fail();
+ const final=inspectJpeg(output);
+ if(final.width!==expected.width||final.height!==expected.height||final.metadata)fail();
+ return Uint8Array.from(output);
+}
+class RequestError extends Error{constructor(status,code){super(code);this.status=status;}}
+async function boundedBody(req){
+ const length=req.headers.get('content-length');
+ if(length!==null&&(!/^\d+$/.test(length)||Number(length)<1))throw new RequestError(400,'invalid_length');
+ if(length!==null&&Number(length)>MAX_BYTES)throw new RequestError(413,'image_too_large');
+ if(!req.body)throw new RequestError(400,'image_required');
+ const reader=req.body.getReader(),out=new Uint8Array(MAX_BYTES);
+ let used=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();if(done)break;
+   if(!(value instanceof Uint8Array)||value.length>MAX_BYTES-used){
+    void reader.cancel().catch(()=>{});
+    throw new RequestError(413,'image_too_large');
+   }
+   out.set(value,used);used+=value.length;
+  }
+ }finally{reader.releaseLock();}
+ if(!used||(length!==null&&Number(length)!==used))throw new RequestError(400,'invalid_length');
+ return out.subarray(0,used);
+}
+export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch}){
+ if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
+ if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
+ if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
+ const allowed=new Set(origins);
+ const fetchInternal=(path,options)=>request(baseUrl+path,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
+ const serviceHeaders={apikey:serviceKey,Authorization:'Bearer '+serviceKey};
+ return async req=>{
+  const origin=req.headers.get('origin');
+  const headers={'Cache-Control':'no-store','Vary':'Origin'};
+  if(origin&&allowed.has(origin))Object.assign(headers,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info, x-event-id'});
+  const reply=(status,message,extra={})=>Response.json({message,...extra},{status,headers});
+  if(origin&&!allowed.has(origin))return reply(403,'origin_not_allowed');
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+  if(req.method!=='POST')return reply(405,'method_not_allowed');
+  const authorization=req.headers.get('authorization')||'';
+  if(!/^Bearer [^\s]+$/.test(authorization)||authorization.length>8192)return reply(401,'authentication_required');
+  const eventId=req.headers.get('x-event-id')||'';
+  if(!UUID.test(eventId))return reply(400,'invalid_event');
+  if(req.headers.get('content-type')!=='image/jpeg'||!['','identity'].includes(req.headers.get('content-encoding')||''))return reply(415,'jpeg_required');
+  const declared=req.headers.get('content-length');
+  if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)<1))return reply(400,'invalid_length');
+  if(declared!==null&&Number(declared)>MAX_BYTES)return reply(413,'image_too_large');
+  try{
+   // Supabase Auth verifies the bearer token. Ignore any identity in request data.
+   const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:{apikey:anonKey,Authorization:authorization}});
+   if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
+   if(!auth.ok)return reply(503,'authentication_unavailable');
+   const user=await auth.json();
+   if(!UUID.test(user?.id||'')||user.role!=='authenticated'||user.is_anonymous===true)return reply(401,'authentication_required');
+   // The service-only RPC verifies current ownership, non-group scope and an
+   // atomic per-account quota before we allocate or decode any image bytes.
+   const reserved=await fetchInternal('/rest/v1/rpc/reserve_event_cover_upload',{method:'POST',headers:{...serviceHeaders,'Content-Type':'application/json'},body:JSON.stringify({p_user_id:user.id,p_event_id:eventId})});
+   if(!reserved.ok)return reply(503,'upload_unavailable');
+   const path=await reserved.json();
+   if(path===null)return reply(403,'upload_not_allowed_or_limit');
+   if(!validPath(path,eventId))return reply(503,'upload_unavailable');
+   const bytes=await boundedBody(req);
+   let canonical;
+   try{canonical=canonicalizeJpeg(bytes,codec);}catch{return reply(422,'invalid_jpeg');}
+   // No client Storage write rights, no upsert, no public bucket, no metadata.
+   const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','x-upsert':'false'},body:canonical});
+   if(!saved.ok)return reply(503,'upload_unavailable');
+   // Publication remains a separate owner-checked compare-and-set operation;
+   // an account/ownership change or lost response leaves only a private orphan.
+   return Response.json({object_path:path},{status:201,headers});
+  }catch(e){if(e instanceof RequestError)return reply(e.status,e.message);return reply(503,'upload_unavailable');}
+ };
+}

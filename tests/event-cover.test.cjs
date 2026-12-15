@@ -8,12 +8,13 @@ const start=html.indexOf('async function coverSave(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/old.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false}={}){
+function fixture({old='event/old.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false}={}){
  const calls=[];
  const api=async(path,opt={},guard=()=>true)=>{
   if(!guard())throw Error('context');
   calls.push({path,method:opt.method||'GET',body:opt.body});
   if(!opt.method){if(switchAfterRead)active=false;return old?[{object_path:old}]:[];}
+  if(path==='/functions/v1/event-cover-upload'){if(switchAfterUpload)active=false;return {object_path:uploadPath};}
   if(path==='/rest/v1/rpc/retire_event_cover'){if(failClaim)throw Error('claim failed');if(switchAfterClaim)active=false;return claim;}
   if(path.startsWith('/rest/v1/event_cover_photos')){
    if(failMetadata)throw Error('metadata');
@@ -36,12 +37,13 @@ test('inline classic scripts parse',()=>{
 test('new cover: upload then metadata, no deletion',async()=>{
  const {calls,save}=fixture({old:null});await save('event',{},'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','POST','POST']);
+ assert.equal(calls[1].path,'/functions/v1/event-cover-upload');
 });
 test('replace: upload, publish metadata, then clean old object',async()=>{
  const {calls,save}=fixture();await save('event',{},'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST','DELETE']);
  assert.match(calls[2].path,/object_path=eq\.event%2Fold\.jpg/);
- assert.deepEqual(JSON.parse(calls[2].body),{object_path:'event/new.jpg'});
+ assert.deepEqual(JSON.parse(calls[2].body),{object_path:'event/aaaaaaaa-0000-4000-8000-000000000001.jpg'});
  assert.deepEqual(JSON.parse(calls[3].body),{p_path:'event/old.jpg'});
  assert.deepEqual(JSON.parse(calls.at(-1).body),{prefixes:['event/old.jpg']});
 });
@@ -97,4 +99,11 @@ test('failed claim leaves old bytes for privileged cleanup',async()=>{
 test('account switch after retirement does not send storage deletion',async()=>{
  const {calls,save}=fixture({switchAfterClaim:true});await save('event',{},'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST']);
+});
+
+test('foreign, malformed and stale gateway responses cannot publish a cover',async()=>{
+ for(const opts of [{uploadPath:'other/aaaaaaaa-0000-4000-8000-000000000001.jpg'},{uploadPath:'event/../avatar.jpg'},{uploadPath:null},{switchAfterUpload:true}]){
+  const {calls,save}=fixture(opts);await assert.rejects(save('event',{},'user',1));
+  assert.deepEqual(calls.map(c=>c.method),['GET','POST']);
+ }
 });

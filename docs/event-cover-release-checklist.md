@@ -39,3 +39,36 @@ Added SQL policy and two-session concurrency tests plus browser, client, worker
 unit and staging integration assertions. CI is the source of truth for results.
 Release remains blocked until real Storage API and direct-upload byte validation,
 staging cleanup with actual synthetic bytes, and privacy semantics are verified.
+
+## Validated upload gateway follow-up (2026-12-15)
+The stacked draft introduces a server-only upload endpoint; direct owner Storage
+INSERT/UPDATE is blocked for the dedicated cover bucket by restrictive RLS.
+Supabase Auth verifies the caller, a service-only RPC checks current non-group
+ownership and atomically limits expensive attempts (5 per 15 min, 20 per 24h),
+and the server generates immutable paths. Input is bounded to 2 MiB and baseline
+JPEG at most 1024 px per side. The browser continues to accept JPG/PNG/WebP source
+files up to 5 MB and converts them to that smaller format. Actual strict decoding
+and fresh encoding use pinned `jpeg-js@0.4.4`, never forwarding EXIF/comments.
+No user data or credentials are logged. CORS is restricted to configured exact
+HTTPS origins; browser requests are still fully authenticated server-side.
+
+Source is under `supabase/drafts/event-cover-upload/`, not deployed. For isolated
+staging, review dependency advisories, deploy as `event-cover-upload` with
+platform JWT verification enabled, set `EVENT_COVER_ALLOWED_ORIGINS` to the exact
+staging frontend origin, and apply both cover SQL drafts in order. Never use
+production credentials or disable JWT verification to pass staging tests.
+Enable the matching frontend only after the gateway and restrictive policies
+are ready. Run the synthetic integration workflow against the isolated project;
+the shared synthetic account must not exceed the new quota between test runs.
+
+Release gates: real mobile canvas baseline output (including Safari), actual
+hosted Edge latency/CPU/memory and repeated-upload load, dependency security
+review, quota boundaries and simultaneous reservations, direct Storage bypass,
+canonical byte inspection, orphan cleanup and real blocked-account checks.
+The hosted Edge CPU limit is 2s per worker according to the current
+[Supabase limits](https://supabase.com/docs/guides/functions/limits); local
+benchmarks do not guarantee this budget. Codec option reference:
+[jpeg-js 0.4.4](https://app.unpkg.com/jpeg-js%400.4.4/files/README.md).
+The chosen tighter dimension/byte bounds are a beta tradeoff; do not broaden them
+without profiling. No paid processing service, production deployment, or live
+data changes.

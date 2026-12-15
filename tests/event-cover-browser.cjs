@@ -33,6 +33,7 @@ async function api(path,options={},active=()=>true){
   if(method==='POST'){const p=JSON.parse(options.body);state.records.set(p.event_id,p.object_path);return [p];}
   if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);return p?[{object_path:p}]:[];}
  }
+ if(url.pathname==='/functions/v1/event-cover-upload')return {object_path:options.headers['x-event-id']+'/'+crypto.randomUUID()+'.jpg'};
  if(url.pathname==='/rest/v1/rpc/retire_event_cover')return true;
  if(url.pathname.startsWith('/storage/v1/object/sign/')){
   const result={signedURL:'/object/sign/event-cover-photos/event/fixture.jpg?token=synthetic'};
@@ -73,7 +74,7 @@ async function run(browser,viewport){
    const out=await coverJpeg(new File([source],'photo.png',{type:'image/png'}));
    const bitmap=await createImageBitmap(out);const result={width:bitmap.width,height:bitmap.height,type:out.type,size:out.size};bitmap.close();return result;
   });
-  assert.equal(converted.width,1600);assert.equal(converted.height,800);assert.equal(converted.type,'image/jpeg');assert(converted.size>0&&converted.size<=5242880);
+  assert.equal(converted.width,1024);assert.equal(converted.height,512);assert.equal(converted.type,'image/jpeg');assert(converted.size>0&&converted.size<=5242880);
   await page.evaluate(()=>showCard({id:'event',organizer_id:'owner'}));
   const coverImage=page.locator('#cards img');
   await coverImage.waitFor({state:'visible'});
@@ -85,7 +86,7 @@ async function run(browser,viewport){
   await page.waitForFunction(()=>coverTest.renders===1);
   const saved=await page.evaluate(()=>({calls:coverTest.calls,updated:coverTest.records.get('event')}));
   assert(saved.updated.startsWith('event/'));assert.notEqual(saved.updated,'event/00000000-0000-4000-8000-000000000001.jpg');
-  assert(saved.calls.some(c=>c.method==='POST'&&c.type==='image/jpeg'));
+  assert(saved.calls.some(c=>c.method==='POST'&&c.type==='image/jpeg'&&c.path==='/functions/v1/event-cover-upload'));
   assert(saved.calls.some(c=>c.method==='PATCH'&&c.path.includes('object_path=eq.')));
   const claimIndex=saved.calls.findIndex(c=>c.method==='POST'&&c.path==='/rest/v1/rpc/retire_event_cover');
   const deletionIndex=saved.calls.findIndex(c=>c.method==='DELETE'&&c.path==='/storage/v1/object/event-cover-photos');

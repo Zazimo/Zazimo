@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import jpeg from "npm:jpeg-js@0.4.4";
+import {createHandler,canonicalizeJpeg,inspectJpeg,MAX_BYTES,MAX_SIDE} from "./handler.mjs";
+const event='10000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000001',path=event+'/aaaaaaaa-0000-4000-8000-000000000001.jpg';
+const baseUrl='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
+const makeJpeg=(width=8,height=4)=>{
+ const data=new Uint8Array(width*height*4);
+ for(let i=0;i<data.length;i+=4){data[i]=i%255;data[i+1]=(i*7)%255;data[i+2]=180;data[i+3]=255;}
+ return Uint8Array.from(jpeg.encode({width,height,data},80).data);
+};
+const valid=makeJpeg();
+function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg}={}){
+ const calls=[];
+ const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,request:async(url,opt)=>{
+  calls.push({url,opt});assert.equal(opt.redirect,'error');
+  if(url.endsWith('/auth/v1/user'))return Response.json(auth,{status:authStatus});
+  if(url.endsWith('/reserve_event_cover_upload'))return Response.json(reservation);
+  if(url.includes('/storage/v1/object/'))return Response.json({ok:true},{status:storageStatus});
+  throw Error('unexpected endpoint');
+ }});
+ const send=(body=valid,headers={})=>handler(new Request('https://gateway.invalid/',{method:'POST',headers:{origin,authorization:'Bearer synthetic-user','x-event-id':event,'content-type':'image/jpeg',...headers},body}));
+ return {calls,send,handler};
+}
+Deno.test('actual codec validates and strips APP1 and comment metadata',()=>{
+ const secret=new TextEncoder().encode('private-metadata');
+ const app=new Uint8Array([255,225,0,16,69,120,105,102,0,0,73,73,42,0,0,0,0,0]);
+ const comment=new Uint8Array([255,254,0,secret.length+2,...secret]);
+ const input=new Uint8Array([255,216,...app,...comment,...valid.subarray(2)]);
+ assert.equal(inspectJpeg(input).metadata,true);
+ const clean=canonicalizeJpeg(input,jpeg);
+ assert.deepEqual(inspectJpeg(clean),{width:8,height:4,metadata:false});
+ assert.equal(new TextDecoder().decode(clean).includes('private-metadata'),false);
+ assert.equal(jpeg.decode(clean,{useTArray:true,tolerantDecoding:false}).width,8);
+});
+Deno.test('strict invalid, excessive dimensions and trailing data rejection',()=>{
+ for(const bad of [new Uint8Array([60,104,116,109,108,62]),valid.subarray(0,valid.length-2),new Uint8Array([...valid,1]),makeJpeg(MAX_SIDE+1,1)]){
+  assert.throws(()=>canonicalizeJpeg(bad,jpeg));
+ }
+});
+Deno.test('real gateway success only stores canonical bytes under reserved path',async()=>{
+ const {calls,send}=fixture();const r=await send();assert.equal(r.status,201);assert.deepEqual(await r.json(),{object_path:path});
+ assert.equal(calls.length,3);assert.equal(calls[0].opt.headers.Authorization,'Bearer synthetic-user');
+ assert.equal(calls[0].opt.headers.apikey,'synthetic-anon');
+ assert.deepEqual(JSON.parse(calls[1].opt.body),{p_user_id:user,p_event_id:event});
+ assert.equal(calls[1].opt.headers.Authorization,'Bearer synthetic-service');
+ assert.equal(calls[2].url,baseUrl+'/storage/v1/object/event-cover-photos/'+path);
+ assert.equal(calls[2].opt.headers['x-upsert'],'false');assert.equal(inspectJpeg(calls[2].opt.body).metadata,false);
+ assert.equal(r.headers.get('access-control-allow-origin'),origin);assert.equal(r.headers.get('cache-control'),'no-store');
+});
+Deno.test('anonymous, invalid token, foreign origin and wrong media cannot reserve or upload',async()=>{
+ for(const [options,headers,expected,count] of [
+  [{},{authorization:''},401,0],
+  [{authStatus:401},{},401,1],
+  [{auth:{id:user,role:'authenticated',is_anonymous:true}},{},401,1],
+  [{},{origin:'https://wrong.invalid'},403,0],
+  [{},{'content-type':'text/html'},415,0],
+  [{},{'content-encoding':'gzip'},415,0],
+  [{},{'x-event-id':'../other'},400,0],
+  [{},{'content-length':String(MAX_BYTES+1)},413,0],
+ ]){
+  const {calls,send}=fixture(options);assert.equal((await send(valid,headers)).status,expected);assert.equal(calls.length,count);
+ }
+});
+Deno.test('ownership/quota denial and wrong server path prevent storage access',async()=>{
+ for(const [reservation,status] of [[null,403],['../../avatars/x',503],[path.replace(event,'10000000-0000-4000-8000-000000000002'),503]]){
+  const {calls,send}=fixture({reservation});assert.equal((await send()).status,status);assert.equal(calls.length,2);
+ }
+});
+Deno.test('invalid JPEG and oversized actual stream cannot reach storage',async()=>{
+ const f=fixture();assert.equal((await f.send(new Uint8Array([1,2,3]))).status,422);assert.equal(f.calls.length,2);
+ const big=fixture();assert.equal((await big.send(new Uint8Array(MAX_BYTES+1))).status,413);assert.equal(big.calls.length,2);
+});
+Deno.test('CORS preflight never reserves, and storage failure never returns a path',async()=>{
+ const f=fixture({storageStatus:500});
+ const options=await f.handler(new Request('https://gateway.invalid/',{method:'OPTIONS',headers:{origin}}));assert.equal(options.status,204);assert.equal(f.calls.length,0);
+ const r=await f.send();assert.equal(r.status,503);assert.equal((await r.json()).object_path,undefined);
+});
+Deno.test('maximum-size real JPEG benchmark (informational, hosted Edge budget still unverified)',()=>{
+ const data=makeJpeg(MAX_SIDE,MAX_SIDE),started=performance.now();
+ const output=canonicalizeJpeg(data,jpeg);assert.equal(inspectJpeg(output).width,MAX_SIDE);
+ console.log('Local canonicalization milliseconds:',Math.round(performance.now()-started));
+});
