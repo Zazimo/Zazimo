@@ -372,7 +372,7 @@ async function runGpsSenderTests(html){
   h.api.setLogout();check(!call.canSend(),"Watch transport rejects during logout");
   d.resolve(true);await pending;
  }
- check(html.includes('observeLiveBlock(id);if(document.getElementById("messageRecipient").value===id)closeChatLocations();'),"Confirmed block immediately invalidates GPS and closes recipient map before reload");
+ check(html.includes('if(!blocked){observeLiveBlock(id);if(selected())closeChatLocations();}'),"Confirmed block immediately invalidates GPS and closes recipient map before reload");
  check(html.includes('for(const id of blockedIds)observeLiveBlock(id);'),"Block reload also invalidates active and pending shares");
  return checks;
 }
