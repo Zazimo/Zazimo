@@ -17,9 +17,16 @@ with expected_rpc(signature,security_definer) as (
 ), rpc as (
  select e.signature, coalesce(
   p.prosecdef=e.security_definer
+  -- Same body with altered planner attributes can still change semantics:
+  -- IMMUTABLE may cache location reads; STRICT skips nullable accuracy updates.
+  and p.provolatile=case when e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)') then 's'::"char" else 'v'::"char" end
+  and p.prolang=(select oid from pg_language where lanname=case
+   when not e.security_definer or e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)') then 'sql' else 'plpgsql' end)
+  and not p.proisstrict and p.proparallel='u'
+  and p.proretset=(e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','public.my_active_live_locations()','public.read_live_location(uuid)'))
   and (not e.security_definer or p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares')))
   and has_schema_privilege('authenticated',p.pronamespace,'USAGE')
-  and p.proconfig @> array['search_path=""']
+  and p.proconfig=array['search_path=""']
   and has_function_privilege('authenticated',p.oid,'EXECUTE')
   and not has_function_privilege('anon',p.oid,'EXECUTE'),false) as ok
  from expected_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
@@ -64,13 +71,15 @@ with expected_rpc(signature,security_definer) as (
   and not has_any_column_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES'),
   'No direct app role access'
  union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
-  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present, role ACL, schema USAGE, definer owner and search_path correct')
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present with reviewed planner attributes, role ACL, schema USAGE, definer owner and exact search_path')
   from rpc
  union all select 'reviewed_rpc_revision',coalesce(bool_and(ok),false),
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All twelve reviewed GPS RPC bodies installed')
   from revision
  union all select 'purge_rpc_acl', coalesce((
-  select not p.prosecdef and p.proconfig @> array['search_path=""']
+  select not p.prosecdef and p.proconfig=array['search_path=""']
+   and p.provolatile='v' and not p.proisstrict and p.proparallel='u' and not p.proretset
+   and p.prolang=(select oid from pg_language where lanname='plpgsql')
    and not has_function_privilege('authenticated',p.oid,'EXECUTE')
    and not has_function_privilege('anon',p.oid,'EXECUTE')
   from pg_proc p where p.oid=to_regprocedure('private.purge_expired_live_locations()')
@@ -87,7 +96,9 @@ with expected_rpc(signature,security_definer) as (
        =array['blocked_id','blocker_id']::text[]
    and p.oid=to_regprocedure('private.revoke_gps_on_block()')
    and p.prosecdef and p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares'))
-   and p.proconfig @> array['search_path=""']
+   and p.proconfig=array['search_path=""']
+   and p.provolatile='v' and not p.proisstrict and p.proparallel='u' and not p.proretset
+   and p.prolang=(select oid from pg_language where lanname='plpgsql')
    and not has_function_privilege('authenticated',p.oid,'EXECUTE')
    and not has_function_privilege('anon',p.oid,'EXECUTE')
  ),'Enabled permanent block revocation trigger and restricted trigger RPC'
