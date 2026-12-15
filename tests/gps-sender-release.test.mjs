@@ -52,6 +52,31 @@ async function runGpsSenderTests(html){
   check(h.api.state().status.includes("not confirmed"),"Unconfirmed start status shown");
  }
  {
+  const h=harness();h.navigator.onLine=false;await h.api.start();
+  check(!h.calls.length&&!h.watch()&&!h.api.state().share,"Offline start never creates a grant or watcher");
+  check(h.api.state().status.includes("Offline"),"Offline start shows network status");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();const call=h.calls[0];
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!call.canSend(),"Offline invalidates start before delayed transport");
+  h.navigator.onLine=true;
+  check(!call.canSend(),"Reconnect cannot reauthorize pre-outage start");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"),"Late start after outage never starts GPS or invitation");
+  check(h.api.state().status.includes("not confirmed")&&!h.api.state().startDisabled,"Start outage remains explicitly unconfirmed");
+  h.responses.set("start_live_location",async()=>uuid);await h.api.start();
+  check(h.watch()&&h.api.state().share?.id===uuid,"New explicit start after reconnect succeeds");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();h.navigator.onLine=false;
+  check(!h.calls[0].canSend(),"Offline flag alone invalidates start");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share,"Offline start response cannot begin GPS");
+ }
+ {
   const h=harness();h.responses.set("start_live_location",async()=>"bad");await h.api.start();
   check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"),"Malformed UUID never starts watch or invitation");
  }
