@@ -119,8 +119,12 @@ def test_drift_rollback():
     # Test fail-closed behavior against disposable catalog drift only.
     # An unexpected column grant must survive rollback rather than allow a
     # partly applied migration to be reported as a successful release.
+    # REVOKE of a table privilege also clears direct column grants, so model
+    # a surviving effective grant through an inherited role instead.
     sql("alter table public.direct_messages add column fixture_internal boolean; "
-        "grant insert(fixture_internal) on public.direct_messages to authenticated; "
+        "create role chat_fixture_inherited nologin; "
+        "grant chat_fixture_inherited to authenticated; "
+        "grant insert(fixture_internal) on public.direct_messages to chat_fixture_inherited; "
         "grant insert on public.direct_messages to authenticated")
     try:
         result = apply_draft()
@@ -131,7 +135,9 @@ def test_drift_rollback():
                 "Failed migration atomically restores table INSERT grant")
     finally:
         sql("revoke insert on public.direct_messages from authenticated; "
-            "alter table public.direct_messages drop column fixture_internal")
+            "alter table public.direct_messages drop column fixture_internal; "
+            "revoke chat_fixture_inherited from authenticated; "
+            "drop role chat_fixture_inherited")
 
     sql("grant update(read_at) on public.direct_messages to anon")
     try:
