@@ -114,11 +114,26 @@ for(const updated_at of [undefined,'invalid',new Date(0).toISOString(),new Date(
 for(const expires_at of [undefined,'invalid',new Date(0).toISOString()]){
  await view({...sample,expires_at});assert.equal(body.children.length,0);
 }
-for(const invalidate of [()=>{contact.value='other';},()=>{mock.session.access_token='new';},
-  ()=>{mock.document.hidden=true;},()=>{mock.navigator.onLine=false;},()=>{mock.blockedIds.push('friend');}]){
+// Same-account credential rotation is deliberately not a viewer invalidation.
+// Keep the epoch-based account-switch checks separate from token changes.
+const rotating=open.onclick();
+mock.session.access_token='new';
+resolveRead([sample]);await rotating;
+assert.ok(body.children[0].href.includes('mlat=48'),'Same-account token renewal preserves an authorized read');
+hide.onclick();assert.equal(timers.size,0);
+for(const invalidate of [()=>{contact.value='other';},()=>{mock.session.user.id='other';},
+  ()=>{mock.logoutInProgress=true;},()=>{mock.document.hidden=true;},
+  ()=>{mock.navigator.onLine=false;},()=>{mock.blockedIds.push('friend');}]){
  const request=open.onclick();invalidate();resolveRead([sample]);await request;
  assert.equal(body.children.length,0);assert.equal(open.dataset.liveOpened,undefined);
- contact.value='friend';mock.document.hidden=false;mock.navigator.onLine=true;mock.blockedIds.length=0;
+ contact.value='friend';mock.session.user.id='viewer';mock.logoutInProgress=false;mock.document.hidden=false;mock.navigator.onLine=true;mock.blockedIds.length=0;
 }
+// A-B-A account replacement must reject the old request even if the user ID
+// is identical again when the response arrives.
+const replacedAccount=open.onclick();
+mock.session.user.id='other';mock.liveSessionEpoch++;
+mock.session.user.id='viewer';mock.liveSessionEpoch++;
+resolveRead([sample]);await replacedAccount;
+assert.equal(body.children.length,0);assert.equal(open.dataset.liveOpened,undefined);
 assert.equal(timers.size,0);
 console.log('Private live-location consent, expiration and late-response checks passed');
