@@ -36,7 +36,7 @@ export function gpsConfig(env){
 }
 export async function runGps(config,transport=fetch){
  const {url,key,fixtures}=config;
- const sessions=[],created=[];
+ const sessions=[],created=[],attempted=new Map();
  const call=async(path,token,body,method='POST')=>{
   const response=await transport(url+path,{method,headers:{apikey:key,Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(10000)});
   const raw=await response.text();
@@ -50,8 +50,10 @@ export async function runGps(config,transport=fetch){
  const read=(s,id)=>success(rpc(s,'read_live_location',{share:id}),'Read');
  const stop=(s,id)=>success(rpc(s,'stop_live_location',{share:id}),'Stop');
  const fix=(s,id,lat=0,lon=0)=>success(rpc(s,'update_live_location',{share:id,lat,lon,accuracy:3}),'Update');
+ const rememberAttempt=(s,target)=>{attempted.set(s.id,{s,target});};
  const start=async(s,target,duration)=>{
   const before=Date.now();
+  rememberAttempt(s,target);
   const id=await success(rpc(s,'start_live_location',{target:target.id,duration_minutes:duration}),'Start');
   assert.equal(typeof id,'string');assert(uuid.test(id),'Expected scalar share UUID');
   created.push({s,id});
@@ -65,6 +67,7 @@ export async function runGps(config,transport=fetch){
   return id;
  };
  const reject=async(s,target,duration,message)=>{
+  rememberAttempt(s,target);
   const r=await rpc(s,'start_live_location',{target:target.id,duration_minutes:duration});
   if(r.status===200&&typeof r.data==='string'&&uuid.test(r.data))created.push({s,id:r.data});
   assert.equal(r.status,400,'Expected server-side rejection');
@@ -147,6 +150,24 @@ export async function runGps(config,transport=fetch){
     for(const {s,id} of created){await stop(s,id);assert.deepEqual(await read(s,id),[]);}
    }catch{failures.push('Fixture block cleanup or post-unblock verification failed');}
   }
+  // A start may have committed even if the response was lost or malformed.
+  // Only inspect senders for which a start was attempted after the empty-fixture
+  // preflight; never touch a grant to an unexpected recipient. The exclusive
+  // fixtures are a required safety assumption, not shared user accounts.
+  for(const {s,target} of attempted.values()){
+   try{
+    for(let i=0;i<20;i++){
+     const rows=await recovery(s);
+     assert(Array.isArray(rows)&&rows.length<=1,'Unexpected recovery shape');
+     if(!rows.length)break;
+     const row=rows[0];
+     assert(uuid.test(row.share_id||'')&&row.recipient_id===target.id,'Unexpected fixture grant; not stopped');
+     assert.equal(await stop(s,row.share_id),true,'Recovered grant stop failed');
+     assert.deepEqual(await read(s,row.share_id),[],'Recovered grant still readable');
+    }
+    assert.deepEqual(await recovery(s),[],'Fixture still has an active grant');
+   }catch{failures.push('Ambiguous start cleanup failed; inspect exclusive fixture');}
+  }
   for(const s of sessions){
    try{const r=await call('/auth/v1/logout?scope=local',s.token,{});assert([200,204].includes(r.status));}
    catch{failures.push('Fixture logout failed');}
@@ -206,5 +227,30 @@ test('pre-existing active grant prevents writes and is never stopped',async()=>{
   throw Error('Unexpected request');
  }));
  assert.deepEqual(paths,['/auth/v1/token','/auth/v1/token','/auth/v1/token','/rest/v1/rpc/my_active_live_locations','/auth/v1/logout','/auth/v1/logout','/auth/v1/logout']);
+});
+test('lost start response is cleaned up only on the attempted exclusive pair',async()=>{
+ for(const unexpected of [false,true]){
+  const config=gpsConfig(envFixture()),[a,b,c]=config.fixtures;
+  const id='00000000-0000-4000-8000-000000000099';
+  let login=0,active=false,stops=0,loggedOut=0;
+  const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
+  await assert.rejects(runGps(config,async(url,options)=>{
+   const path=new URL(url).pathname, auth=options.headers.Authorization;
+   if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
+   if(path==='/auth/v1/logout'){loggedOut++;return new Response(null,{status:204});}
+   if(path==='/rest/v1/rpc/my_active_live_locations')return json(active&&auth==='Bearer '+a.id?[{share_id:id,recipient_id:unexpected?c.id:b.id}]:[]);
+   if(path==='/rest/v1/user_blocks')return json([]);
+   if(path==='/rest/v1/rpc/my_daily_quotas')return json({premium:auth==='Bearer '+b.id});
+   if(path==='/rest/v1/live_location_shares')return json({},403);
+   if(path==='/rest/v1/rpc/start_live_location'){active=true;throw Error('Response lost after commit');}
+   if(path==='/rest/v1/rpc/stop_live_location'){
+    assert.equal(auth,'Bearer '+a.id);assert.equal(JSON.parse(options.body).share,id);
+    stops++;active=false;return json(true);
+   }
+   if(path==='/rest/v1/rpc/read_live_location')return json([]);
+   throw Error('Unexpected request');
+  }),e=>e instanceof AggregateError&&e.errors.some(x=>x.message==='Response lost after commit')&&e.errors.length===(unexpected?2:1));
+  assert.equal(stops,unexpected?0:1);assert.equal(active,unexpected);assert.equal(loggedOut,3);
+ }
 });
 test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>runGps(gpsConfig(process.env)));
