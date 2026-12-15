@@ -73,9 +73,12 @@ def rpc(name, body, jwt, query=""):
     return data
 
 
-def denied(name, body, jwt, statuses):
-    status, _ = request("/rpc/" + name, body, jwt)
+def denied(name, body, jwt, statuses, message=None):
+    status, data = request("/rpc/" + name, body, jwt)
     require(status in statuses, f"{name}: expected denial, got {status}")
+    if message is not None:
+        require(isinstance(data, dict) and data.get("message") == message,
+                f"{name}: expected {message}, got {data}")
 
 
 def start(target, duration, jwt):
@@ -120,9 +123,9 @@ def run_cases():
         status, _ = request("/live_location_shares?id=eq." + A, {"latitude": 0}, jwt, "PATCH")
         require(status in (401, 403, 404), "Direct GPS table write forbidden")
     require(rpc("my_active_live_locations", {}, missing) == [], "No-sub recovery denied")
-    denied("start_live_location", {"target": B, "duration_minutes": 15}, missing, (400,))
+    denied("start_live_location", {"target": B, "duration_minutes": 15}, missing, (400,), "Invalid participants")
     for duration in (60, 240, 480, 720, 1440):
-        denied("start_live_location", {"target": B, "duration_minutes": duration}, a, (400,))
+        denied("start_live_location", {"target": B, "duration_minutes": duration}, a, (400,), "Premium required")
     for duration in (15, 60, 240, 480, 720, 1440):
         share = start(A, duration, b)
         require(sql(f"select expires_at-started_at=make_interval(mins=>{duration}) "
@@ -162,7 +165,7 @@ def run_cases():
     require(rpc("update_live_location", {"share": blocked, "lat": 1, "lon": 2}, a) is True, "Block fixture update")
     sql(f"insert into public.user_blocks(blocker_id,blocked_id) values('{B}','{A}')")
     require(read(blocked, b) == [], "Block revokes read")
-    denied("start_live_location", {"target": B, "duration_minutes": 15}, a, (400,))
+    denied("start_live_location", {"target": B, "duration_minutes": 15}, a, (400,), "Sharing unavailable")
     sql(f"delete from public.user_blocks where blocker_id='{B}' and blocked_id='{A}'")
     require(read(blocked, b) == [] and blocked not in recovery(a), "Unblock does not revive GPS")
     require(rpc("update_live_location", {"share": blocked, "lat": 1, "lon": 2}, a) is False, "Old watcher denied")
@@ -192,6 +195,13 @@ def main():
                 "and to_regnamespace('private') is not null") == "t", "Fixture database identity")
     require(sql(f"select count(*)=3 and count(*) filter(where id in ('{A}','{B}','{C}'))=3 "
                 "from public.profiles") == "t", "Only synthetic fixture profiles allowed")
+    # The preceding test suite intentionally creates historical blocks. Reset only
+    # the synthetic A/B pair so entitlement tests cannot pass for the wrong reason.
+    sql(f"begin; delete from public.user_blocks where (blocker_id='{A}' and blocked_id='{B}') "
+        f"or (blocker_id='{B}' and blocked_id='{A}'); commit;")
+    require(sql(f"select not exists(select 1 from public.user_blocks where "
+                f"(blocker_id='{A}' and blocked_id='{B}') or (blocker_id='{B}' and blocked_id='{A}'))") == "t",
+            "Fixture pair must be unblocked before HTTP cases")
     # Emulate Supabase auth.uid() reading PostgREST's transaction-scoped JWT JSON.
     # Preserve the old scalar claim for the other PostgreSQL regression fixtures.
     sql("""begin;
