@@ -8,8 +8,21 @@ const durations=[15,60,240,480,720,1440];
 const labels=['FREE','PREMIUM','OBSERVER'];
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Restrict this acceptance runner to client keys, never elevated credentials.
+// Legacy JWT claims are a fail-closed format/ref check, not signature verification.
+export function assertPublicGpsKey(key,projectRef){
+ if(typeof key!=='string'||key!==key.trim())throw Error('Staging public API key required');
+ if(/^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(key))return;
+ const segments=key.split('.');
+ if(segments.length!==3||!segments.every(s=>/^[A-Za-z0-9_-]+$/.test(s)))throw Error('Staging public API key required');
+ let claims;
+ try{claims=JSON.parse(Buffer.from(segments[1],'base64url').toString('utf8'));}catch{throw Error('Staging public API key required');}
+ if(claims?.role!=='anon'||claims?.ref!==projectRef)throw Error('Staging anon key for this project required');
+}
+
 export function gpsConfig(env){
  const {url,key}=stagingConfig(env);
+ assertPublicGpsKey(key,env.ZAZIMO_STAGING_PROJECT_REF);
  assert.equal(env.ZAZIMO_GPS_FIXTURES_EXCLUSIVE,'true','Dedicated exclusive GPS fixtures required');
  const fixtures=labels.map(label=>{
   const prefix='ZAZIMO_GPS_'+label+'_';
@@ -143,7 +156,7 @@ export async function runGps(config,transport=fetch){
 }
 
 const envFixture=()=>{
- const env={ZAZIMO_STAGING_URL:'https://abcdefghijklmnopqrst.supabase.co',ZAZIMO_STAGING_PROJECT_REF:'abcdefghijklmnopqrst',ZAZIMO_ALLOW_STAGING_TESTS:'true',ZAZIMO_STAGING_ANON_KEY:'offline-only',ZAZIMO_GPS_FIXTURES_EXCLUSIVE:'true'};
+ const env={ZAZIMO_STAGING_URL:'https://abcdefghijklmnopqrst.supabase.co',ZAZIMO_STAGING_PROJECT_REF:'abcdefghijklmnopqrst',ZAZIMO_ALLOW_STAGING_TESTS:'true',ZAZIMO_STAGING_ANON_KEY:'sb_publishable_offline_fixture_not_a_real_key',ZAZIMO_GPS_FIXTURES_EXCLUSIVE:'true'};
  labels.forEach((label,i)=>Object.assign(env,{['ZAZIMO_GPS_'+label+'_EMAIL']:label+'@example.invalid',['ZAZIMO_GPS_'+label+'_PASSWORD']:'offline-only',['ZAZIMO_GPS_'+label+'_ID']:'00000000-0000-4000-8000-00000000000'+(i+1)}));
  return env;
 };
@@ -157,6 +170,20 @@ test('GPS configuration rejects production, missing opt-in, or duplicate fixture
   {ZAZIMO_GPS_FREE_EMAIL:env.ZAZIMO_GPS_PREMIUM_EMAIL},
   {ZAZIMO_GPS_OBSERVER_PASSWORD:''}
  ])assert.throws(()=>gpsConfig({...env,...patch}));
+});
+test('GPS key guard accepts only publishable or matching legacy anon keys',()=>{
+ const env=envFixture();
+ const jwt=(claims)=>['eyJhbGciOiJIUzI1NiJ9',Buffer.from(JSON.stringify(claims)).toString('base64url'),'offline_signature'].join('.');
+ const key=(value)=>gpsConfig({...env,ZAZIMO_STAGING_ANON_KEY:value});
+ assert.doesNotThrow(()=>key(env.ZAZIMO_STAGING_ANON_KEY));
+ assert.doesNotThrow(()=>key(jwt({role:'anon',ref:env.ZAZIMO_STAGING_PROJECT_REF})));
+ for(const value of [
+  'sb_secret_offline_fixture_not_a_real_key',
+  jwt({role:'service_role',ref:env.ZAZIMO_STAGING_PROJECT_REF}),
+  jwt({role:'anon',ref:'yurqbwylqbzuvpgdcyvv'}),
+  jwt({role:'authenticated',ref:env.ZAZIMO_STAGING_PROJECT_REF}),
+  jwt({role:'anon'}),jwt(null),'a.invalid.b','garbage',' '+env.ZAZIMO_STAGING_ANON_KEY
+ ])assert.throws(()=>key(value),/Staging/);
 });
 test('wrong authenticated identity fails before GPS writes and logs out',async()=>{
  const paths=[];
