@@ -1,0 +1,58 @@
+name: GPS hosted staging acceptance
+on:
+  push:
+    paths:
+      - 'tests/gps-hosted-staging.test.mjs'
+      - 'tests/integration/staging-config.mjs'
+      - '.github/workflows/gps-hosted-staging.yml'
+  pull_request:
+    paths:
+      - 'tests/gps-hosted-staging.test.mjs'
+      - 'tests/integration/staging-config.mjs'
+      - '.github/workflows/gps-hosted-staging.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/gps-hosted-staging.test.mjs
+        env:
+          ZAZIMO_RUN_HOSTED_GPS: 'false'
+  hosted:
+    if: github.event_name == 'workflow_dispatch'
+    needs: offline-guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: gps-staging
+    concurrency:
+      group: gps-exclusive-hosted-staging
+      cancel-in-progress: false
+    env:
+      ZAZIMO_RUN_HOSTED_GPS: 'true'
+      ZAZIMO_ALLOW_STAGING_TESTS: 'true'
+      ZAZIMO_GPS_FIXTURES_EXCLUSIVE: ${{ vars.ZAZIMO_GPS_FIXTURES_EXCLUSIVE }}
+      ZAZIMO_STAGING_URL: ${{ vars.ZAZIMO_STAGING_URL }}
+      ZAZIMO_STAGING_PROJECT_REF: ${{ vars.ZAZIMO_STAGING_PROJECT_REF }}
+      ZAZIMO_STAGING_ANON_KEY: ${{ secrets.ZAZIMO_STAGING_ANON_KEY }}
+      ZAZIMO_GPS_FREE_ID: ${{ vars.ZAZIMO_GPS_FREE_ID }}
+      ZAZIMO_GPS_FREE_EMAIL: ${{ secrets.ZAZIMO_GPS_FREE_EMAIL }}
+      ZAZIMO_GPS_FREE_PASSWORD: ${{ secrets.ZAZIMO_GPS_FREE_PASSWORD }}
+      ZAZIMO_GPS_PREMIUM_ID: ${{ vars.ZAZIMO_GPS_PREMIUM_ID }}
+      ZAZIMO_GPS_PREMIUM_EMAIL: ${{ secrets.ZAZIMO_GPS_PREMIUM_EMAIL }}
+      ZAZIMO_GPS_PREMIUM_PASSWORD: ${{ secrets.ZAZIMO_GPS_PREMIUM_PASSWORD }}
+      ZAZIMO_GPS_OBSERVER_ID: ${{ vars.ZAZIMO_GPS_OBSERVER_ID }}
+      ZAZIMO_GPS_OBSERVER_EMAIL: ${{ secrets.ZAZIMO_GPS_OBSERVER_EMAIL }}
+      ZAZIMO_GPS_OBSERVER_PASSWORD: ${{ secrets.ZAZIMO_GPS_OBSERVER_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/gps-hosted-staging.test.mjs
