@@ -72,3 +72,19 @@ benchmarks do not guarantee this budget. Codec option reference:
 The chosen tighter dimension/byte bounds are a beta tradeoff; do not broaden them
 without profiling. No paid processing service, production deployment, or live
 data changes.
+
+## Upload stream resource bounds (2026-12-15)
+A follow-up draft caps the total request-body read at 10 seconds, returns a
+controlled 408 for a stalled body, cancels aborted/oversized/mismatched streams,
+and avoids accumulating a deadline listener per chunk. Cancellation itself
+is not awaited. Quota attempts remain consumed even when a client disconnects.
+No bytes are written to Storage unless the body is complete and canonicalized.
+Added tests for slow, aborted, failed, fragmented and non-settling cancellation
+streams. Hosted ingress/worker limits and concurrent abuse still require
+measurement; the per-request deadline is not a global concurrency limit.
+
+Baseline gateway PR #30 head `8ca4b931`: all nine GitHub PR workflows,
+including disposable local Supabase Auth/PostgREST/Storage lifecycle integration,
+reported success at inspection. This does not constitute a hosted Edge or
+production release. Production still has no cover table/bucket; no data or
+paid infrastructure changed. The new follow-up has its own CI result.
