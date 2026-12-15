@@ -11,10 +11,11 @@ module.exports = async function checkHomeLocale(browser, width) {
   page.on('pageerror', error => errors.push(error.message));
   // User content that happens to match filter labels must stay in the original language.
   const event = {
-    id: 'guest-test', title: 'Heute', description: 'Morgen', location: 'München',
+    id: 'member-test', title: 'Heute', description: 'Morgen', location: 'München',
     category: 'Sport', starts_at: '2099-01-02T18:00:00Z', capacity: 10, organizer_id: 'host'
   };
   let recommendationRequests = 0;
+  const feedRequests = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin === 'https://zazimo.test' && ['/', '/activity-share.js', '/data/interest-catalog.json'].includes(url.pathname)) {
@@ -28,6 +29,7 @@ module.exports = async function checkHomeLocale(browser, width) {
       }] });
     }
     if (url.pathname.startsWith('/rest/v1/')) {
+      if (url.pathname === '/rest/v1/events') feedRequests.push(route.request().headers().authorization);
       return route.fulfill({ json: url.pathname === '/rest/v1/events' ? [event] : [] });
     }
     return route.abort();
@@ -35,8 +37,8 @@ module.exports = async function checkHomeLocale(browser, width) {
   const language = page.locator('#languageSelect');
   const cards = page.locator('#activities article');
   const titles = () => cards.locator('h3').allTextContents();
-  const assertSlovak = async () => {
-    await page.locator('#recommendations h3').waitFor();
+  const assertSlovakGuest = async () => {
+    await cards.locator('h3').filter({ hasText: /^Spoločná túra$/ }).waitFor();
     assert.equal(await language.inputValue(), 'sk');
     assert.equal(await page.innerText('#userState'), 'Režim hosťa');
     assert.equal(await page.innerText('#memberRecommendations h2'), 'Odporúčaní členovia');
@@ -47,17 +49,19 @@ module.exports = async function checkHomeLocale(browser, width) {
     assert.equal(await page.getAttribute('#activitySearch', 'aria-label'), 'Hľadať aktivity');
     assert.equal(await page.getAttribute('#sortOrder', 'aria-label'), 'Zoradiť podľa');
     assert.equal(await page.getAttribute('#backToTop', 'aria-label'), 'Späť hore');
-    assert.equal(await page.innerText('#recommendations h3'), event.title);
-    assert.deepEqual((await titles()).sort(), [event.title, 'Spoločná túra', 'Večer so šípkami'].sort());
-    assert.match(await cards.filter({ hasText: event.title }).innerText(), /Morgen/);
-    assert.equal(await cards.getByRole('button', { name: 'Zobraziť podrobnosti', exact: true }).count(), 3);
+    assert.match(await page.innerText('#activityCount'), /prihlás/i);
+    assert.equal(await page.locator('#recommendations h3').count(), 0);
+    assert.deepEqual((await titles()).sort(), ['Spoločná túra', 'Večer so šípkami']);
+    assert.equal(await cards.getByRole('button', { name: 'Zobraziť podrobnosti', exact: true }).count(), 2);
+    assert.deepEqual(feedRequests, [], 'Guests must not request the live feed');
+    assert.equal(recommendationRequests, 0);
   };
 
   await page.goto('https://zazimo.test/');
-  await page.locator('#recommendations h3').waitFor();
+  await cards.locator('h3').filter({ hasText: /^Gemeinsame Wanderung$/ }).waitFor();
   assert.equal(await language.inputValue(), 'de');
   await language.selectOption('sk');
-  await assertSlovak();
+  await assertSlovakGuest();
   await page.click('#themeToggle');
   assert.match(await page.innerText('#themeToggle'), /Tmavý režim/);
   await page.fill('#activityDateFrom', '2099-12-01');
@@ -74,7 +78,7 @@ module.exports = async function checkHomeLocale(browser, width) {
   await cards.locator('button.favorite').click();
   await page.fill('#activitySearch', '');
   await page.reload();
-  await assertSlovak();
+  await assertSlovakGuest();
   await language.selectOption('de');
   assert.equal(await page.innerText('#memberRecommendations h2'), 'Empfohlene Mitglieder');
   assert.match(await page.innerText('#recommendationsStatus'), /Bitte anmelden/);
@@ -84,11 +88,25 @@ module.exports = async function checkHomeLocale(browser, width) {
   const hike = cards.filter({ hasText: 'Gemeinsame Wanderung' });
   assert.equal(await hike.locator('button.favorite').getAttribute('aria-pressed'), 'true');
   assert.equal(await hike.getByRole('button', { name: 'Details ansehen' }).count(), 1);
+  // The host's own event is excluded from recommendations. Check the viewer first.
+  await page.evaluate(async () => {
+    session = { user: { id: 'viewer', email: 'viewer@example.invalid' }, access_token: 'test-viewer' };
+    await refreshRemote();
+  });
+  assert.deepEqual(feedRequests, ['Bearer test-viewer']);
+  await language.selectOption('sk');
+  assert.equal(await page.innerText('#recommendations h3'), event.title);
+  assert.deepEqual((await titles()).sort(), [event.title, 'Spoločná túra', 'Večer so šípkami'].sort());
+  assert.match(await cards.filter({ hasText: event.title }).innerText(), /Morgen/);
+  assert.equal(await cards.getByRole('button', { name: 'Zobraziť podrobnosti', exact: true }).count(), 3);
+  await language.selectOption('de');
   // Simulate an organizer. All requests are intercepted above, including the RPC.
   await page.evaluate(async () => {
-    session = { user: { id: 'host', email: 'host@example.invalid' } };
+    session = { user: { id: 'host', email: 'host@example.invalid' }, access_token: 'test-host' };
+    await refreshRemote();
     await refreshMemberRecommendations();
   });
+  assert.equal(await page.locator('#recommendations h3').count(), 0);
   const member = page.locator('#recommendationsResults');
   const details = cards.filter({ hasText: event.title });
   assert.equal(await member.locator('button').innerText(), 'Profil ansehen');
