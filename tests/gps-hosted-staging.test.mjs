@@ -104,6 +104,15 @@ export async function runGps(config,transport=fetch){
    assert.deepEqual(await read(a,id),[]);
   }
   const id=await start(a,b,15);
+  const unreadFix=await read(b,id);
+  assert.equal(unreadFix.length,1,'New grant metadata must be visible to recipient');
+  assert.deepEqual([unreadFix[0].latitude,unreadFix[0].longitude,unreadFix[0].accuracy_m],[null,null,null],'No coordinates before first fix');
+  for(const [lat,lon,accuracy] of [[91,0,3],[-91,0,3],[0,181,3],[0,-181,3],[0,0,-1],[0,0,100001],[null,0,3]]){
+   const invalid=await rpc(a,'update_live_location',{share:id,lat,lon,accuracy});
+   assert.equal(invalid.status,400,'Invalid coordinate rejected');
+   assert.equal(invalid.data?.message,'Invalid location');
+  }
+  assert.deepEqual(await read(b,id),unreadFix,'Rejected fixes cannot change the grant');
   assert.equal(await fix(a,id),true);
   for(const s of [a,b]){
    const rows=await read(s,id);
@@ -118,6 +127,23 @@ export async function runGps(config,transport=fetch){
    assert.deepEqual(await recovery(s),[]);
   }
   assert.equal((await recovery(a))[0].share_id,id);
+  // Wait past the 120-second server freshness window, not the 15-minute grant.
+  // This is executed only in the manual, exclusive hosted acceptance job.
+  const lastFix=(await read(b,id))[0];
+  await new Promise(resolve=>setTimeout(resolve,125000));
+  for(const s of [a,b]){
+   const stale=await read(s,id);
+   assert.equal(stale.length,1,'Stale fix does not revoke the active grant');
+   assert.deepEqual([stale[0].latitude,stale[0].longitude,stale[0].accuracy_m],[null,null,null],'Stale coordinates must be hidden by server');
+   assert.equal(stale[0].updated_at,lastFix.updated_at);
+   assert.equal(stale[0].expires_at,lastFix.expires_at);
+  }
+  assert.equal(await fix(a,id,1,2),true);
+  const refreshed=await read(b,id);
+  assert.equal(refreshed.length,1);
+  assert.deepEqual([refreshed[0].latitude,refreshed[0].longitude,refreshed[0].accuracy_m],[1,2,3]);
+  assert(Date.parse(refreshed[0].updated_at)>Date.parse(lastFix.updated_at),'Fresh fix has a newer server timestamp');
+  assert.equal(refreshed[0].expires_at,lastFix.expires_at);
   assert.equal(await stop(a,id),true);
   assert.deepEqual(await read(b,id),[]);
   assert.deepEqual(await recovery(a),[]);
@@ -134,6 +160,13 @@ export async function runGps(config,transport=fetch){
   assert.deepEqual(await read(b,forward),[]);assert.deepEqual(await read(a,reverse),[]);
   assert.equal(await fix(a,forward),false);assert.equal(await fix(b,reverse),false);
   assert.deepEqual(await recovery(a),[]);assert.deepEqual(await recovery(b),[]);
+  const renewed=await start(a,b,15);
+  assert.notEqual(renewed,forward,'Unblocking requires a new grant');
+  assert.equal(await fix(a,renewed),true);
+  assert.equal((await read(b,renewed)).length,1);
+  assert.deepEqual(await read(b,forward),[]);
+  assert.equal(await stop(a,renewed),true);
+  assert.deepEqual(await read(b,renewed),[]);
  }catch(e){original=e;}
  finally{
   // Stop only IDs returned by this invocation, never pre-existing grants.
