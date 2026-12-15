@@ -52,6 +52,39 @@ async function runGpsSenderTests(html){
   check(h.api.state().status.includes("not confirmed"),"Unconfirmed start status shown");
  }
  {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  check(!h.api.state().stopDisabled,"Pending grant can be cancelled");
+  check(!await h.api.stop(),"Cancel without grant ID is not a confirmed server stop");
+  check(h.api.state().start.cancelled&&h.api.state().startDisabled&&h.api.state().stopDisabled&&!h.watch(),"Cancelled pending grant cannot start a second request or collect coordinates");
+  await h.api.start();check(h.calls.filter(x=>x.key==="start_live_location").length===1,"Cancel waits for the pending grant result");
+  d.resolve(uuid);await pending;
+  check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by its exact ID");
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Cancelled start never sends invitation or GPS");
+  check(!h.api.state().startDisabled&&h.api.state().status.includes("stopped"),"Confirmed cancellation enables a fresh explicit start");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();await h.api.stop();h.timeout();await pending;
+  check(!h.watch()&&!h.api.state().share&&h.api.state().status.includes("not confirmed"),"Timed-out cancellation remains unconfirmed and instructs recovery");
+  d.resolve(uuid);await flush();
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Late timeout response never starts sharing");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  h.responses.set("stop_live_location",async()=>{throw Error("network");});
+  const pending=h.api.start();await flush();await h.api.stop();d.resolve(uuid);await pending;
+  check(!h.watch()&&h.api.state().share?.stopRequested&&!h.api.state().stopDisabled&&h.api.state().startDisabled,"Failed revocation of cancelled grant is retryable without GPS");
+  h.responses.set("stop_live_location",async()=>true);
+  check(await h.api.stop()&&!h.api.state().share,"Explicit retry revokes cancelled grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();await h.api.stop();h.api.reset("bob");h.api.reset("alice");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="stop_live_location"),"Cancelled old session cannot revoke or share in new session");
+ }
+ {
   const h=harness();h.navigator.onLine=false;await h.api.start();
   check(!h.calls.length&&!h.watch()&&!h.api.state().share,"Offline start never creates a grant or watcher");
   check(h.api.state().status.includes("Offline"),"Offline start shows network status");
