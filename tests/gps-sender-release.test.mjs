@@ -289,6 +289,35 @@ async function runGpsSenderTests(html){
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await h.api.recover();check(!h.watch(),"Recovery never auto-resumes GPS");
  }
  {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.navigator.onLine=false;await h.api.recover();
+  check(!h.calls.length&&!root.querySelector(".card"),"Offline recovery must not start a network read");
+ }
+ {
+  const h=harness(),late=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();h.responses.set("recover",()=>late.promise);
+  const pending=h.api.recover();await flush();
+  const read=h.calls.at(-1);check(read.key==="recover","Recovery read is pending");
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!read.canSend(),"Offline event invalidates pending recovery read");
+  h.navigator.onLine=true;
+  check(!read.canSend(),"Reconnect cannot reauthorize pre-outage recovery read");
+  late.resolve([]);await pending;
+  check(h.watch()&&h.api.state().share?.id===uuid,"Stale empty recovery cannot revoke a valid share");
+  check(!h.calls.some(x=>x.key==="stop_live_location"),"Outage does not initiate a stop from stale recovery");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();check(!!root.querySelector(".card"),"New online recovery renders current grant");
+  await h.api.stop();
+ }
+ {
+  const h=harness(),late=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",()=>late.promise);const pending=h.api.recover();await flush();
+  h.navigator.onLine=false;
+  check(!h.calls.at(-1).canSend(),"Offline flag alone invalidates recovery read");
+  late.resolve([{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await pending;
+  check(!root.querySelector(".card"),"Offline recovery result cannot render a stale grant");
+ }
+ {
   const h=harness(),late=deferred(),root=h.document.getElementById("liveLocationRecovery");
   await h.api.start();
   h.responses.set("recover",()=>late.promise);
