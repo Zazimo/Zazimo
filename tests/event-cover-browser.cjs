@@ -38,9 +38,12 @@ async function api(path,options={},active=()=>true){
  }
  if(url.pathname==='/functions/v1/event-cover-upload')return {object_path:options.headers['x-event-id']+'/'+crypto.randomUUID()+'.jpg'};
  if(url.pathname==='/rest/v1/rpc/retire_event_cover')return true;
- if(url.pathname.startsWith('/storage/v1/object/sign/')){
-  const result={signedURL:'/object/sign/event-cover-photos/event/fixture.jpg?token=synthetic'};
-  if(state.signMode==='foreign')return {signedURL:'/object/sign/other-bucket/event/fixture.jpg?token=synthetic'};
+ if(url.pathname==='/functions/v1/event-cover-read'){
+  const p=state.records.get(options.headers['x-event-id']);
+  if(!p)throw Error('cover_not_found');
+  const result={object_path:p,signedURL:'/object/sign/event-cover-photos/'+p+'?token=synthetic'};
+  if(state.signMode==='foreign')return {object_path:p,signedURL:'/object/sign/other-bucket/'+p+'?token=synthetic'};
+  if(state.signMode==='wrong-path')return {object_path:p,signedURL:'/object/sign/event-cover-photos/event/aaaaaaaa-0000-4000-8000-000000000001.jpg?token=synthetic'};
   if(state.signMode==='delayed')return new Promise(resolve=>{state.resolveSign=()=>resolve(result);});
   return result;
  }
@@ -106,7 +109,10 @@ async function run(browser,viewport,engine,validateJpeg){
   await page.evaluate(()=>{setAccount('owner');showCard({id:'event',group_id:'group',organizer_id:'owner'});});
   assert.equal(await coverImage.count(),0);
   await page.evaluate(()=>{coverTest.signMode='foreign';showCard({id:'event',organizer_id:'owner'});});
-  await page.waitForFunction(()=>coverTest.calls.filter(c=>c.path.startsWith('/storage/v1/object/sign/')).length>=3);
+  await page.waitForFunction(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length>=3);
+  assert.equal(await coverImage.isVisible(),false);assert.equal(await coverImage.getAttribute('src'),null);
+  await page.evaluate(()=>{coverTest.signMode='wrong-path';showCard({id:'event',organizer_id:'owner'});});
+  await page.waitForFunction(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length>=4);
   assert.equal(await coverImage.isVisible(),false);assert.equal(await coverImage.getAttribute('src'),null);
   await page.evaluate(()=>{coverTest.signMode='delayed';showCard({id:'event',organizer_id:'owner'});});
   await page.waitForFunction(()=>typeof coverTest.resolveSign==='function');
