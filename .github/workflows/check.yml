@@ -13,6 +13,7 @@ on:
       - 'tests/sql/event-cover-fixture.sql'
       - 'tests/sql/event-cover-rls.sql'
       - 'tests/sql/event-cover-retirement.sql'
+      - 'tests/sql/event-cover-concurrency.sh'
       - 'tests/sql/run-event-cover-rls.sh'
       - '.github/workflows/check.yml'
   pull_request:
@@ -28,6 +29,7 @@ on:
       - 'tests/sql/event-cover-fixture.sql'
       - 'tests/sql/event-cover-rls.sql'
       - 'tests/sql/event-cover-retirement.sql'
+      - 'tests/sql/event-cover-concurrency.sh'
       - 'tests/sql/run-event-cover-rls.sh'
       - '.github/workflows/check.yml'
   workflow_dispatch:
