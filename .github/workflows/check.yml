@@ -6,9 +6,11 @@ on:
       - 'tests/check-html.mjs'
       - 'tests/event-cover.test.cjs'
       - 'supabase/drafts/event_cover_photos.sql'
+      - 'supabase/drafts/event_cover_retirement.sql'
       - 'activity-photo-preview.js'
       - 'tests/sql/event-cover-fixture.sql'
       - 'tests/sql/event-cover-rls.sql'
+      - 'tests/sql/event-cover-retirement.sql'
       - 'tests/sql/run-event-cover-rls.sh'
       - '.github/workflows/check.yml'
   pull_request:
@@ -17,9 +19,11 @@ on:
       - 'tests/check-html.mjs'
       - 'tests/event-cover.test.cjs'
       - 'supabase/drafts/event_cover_photos.sql'
+      - 'supabase/drafts/event_cover_retirement.sql'
       - 'activity-photo-preview.js'
       - 'tests/sql/event-cover-fixture.sql'
       - 'tests/sql/event-cover-rls.sql'
+      - 'tests/sql/event-cover-retirement.sql'
       - 'tests/sql/run-event-cover-rls.sh'
       - '.github/workflows/check.yml'
   workflow_dispatch:
