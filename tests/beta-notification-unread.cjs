@@ -13,7 +13,6 @@ function inbox({disabled=false,failCount=false,rows=[],beforeList=async()=>{},
   constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";}
   set textContent(text){this.text=text;this.children=[];}
   get textContent(){return this.text+this.children.map(n=>n.textContent).join("");}
-  replaceChildren(){this.textContent="";}
   append(n){this.children.push(n);}
  }
  const els=new Map([...source.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Node()]));

@@ -69,7 +69,7 @@ function showSession(session){
   ++notificationVersion;
   el("unreadNotificationsOnly").checked=false;
   el("unreadNotificationFilter").hidden=true;
-  el("notifications").replaceChildren();
+  el("notifications").textContent="";
   el("notifyEventChanges").checked=false;
   el("notifyEventChanges").disabled=true;
   el("saveNotificationPreferences").disabled=true;
@@ -80,9 +80,9 @@ function showSession(session){
   clearEditor();
   activeLocationId=null;
   ++locationEpoch;
-  el("receivedLocations").replaceChildren();
+  el("receivedLocations").textContent="";
   ++loadVersion;
-  el("events").replaceChildren();
+  el("events").textContent="";
  }
 }
 async function loadSignedIn(){
@@ -115,7 +115,7 @@ async function load(){
  const {data:events,error}=eventResult;
  if(error){say(error.message);return;}
  const list=el("events");
- list.replaceChildren();
+ list.textContent="";
  if(!events.length){
   list.textContent="Zatiaľ žiadne aktivity.";
   return;
@@ -245,7 +245,7 @@ async function loadNotifications(){
   if(listResult.status!=="fulfilled"||listResult.value.error||!Array.isArray(listResult.value.data))throw new Error("Zoznam nie je dostupný.");
   const data=listResult.value.data;
   const unread=totalResult.status==="fulfilled"&&!totalResult.value.error?totalResult.value.count:null;
-  target.replaceChildren();
+  target.textContent="";
   const summary=document.createElement("p");
   summary.textContent=Number.isInteger(unread)&&unread>=0?"Neprečítané upozornenia celkom: "+unread:"Celkový počet neprečítaných sa nepodarilo zistiť.";
   target.append(summary);
@@ -478,7 +478,7 @@ el("viewLocations").onclick=async()=>{
   const {data,error}=await db.from("live_location_shares").select("sender_id,latitude,longitude,accuracy_m,expires_at").eq("recipient_id",user.id).gt("expires_at",new Date().toISOString()).is("stopped_at",null);
   if(error)throw error;
   if(epoch!==locationEpoch || el("app").hidden || (await locationUser()).id!==user.id)return;
-  const target=el("receivedLocations");target.replaceChildren();
+  const target=el("receivedLocations");target.textContent="";
   if(!data?.length){target.textContent="Žiadne aktívne zdieľané polohy.";return;}
   for(const item of data){
    const p=document.createElement("p");
