@@ -53,6 +53,111 @@ async function combinedSports(page, label) {
   return new Map(entries);
 }
 
+async function checkActivityMap(browser, width) {
+  const page = await browser.newPage({
+    viewport: { width, height: 844 }, locale: 'de-DE', serviceWorkers: 'block', reducedMotion: 'reduce'
+  });
+  page.setDefaultTimeout(5000);
+  const errors = [], lookups = [], unexpected = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.context().route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === 'https://zazimo.test' && ['/', '/data/interest-catalog.json', '/activity-share.js'].includes(url.pathname)) {
+      return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
+    }
+    if (url.origin + url.pathname === 'https://nominatim.openstreetmap.org/search') {
+      lookups.push(url.searchParams.get('q'));
+      return route.fulfill({
+        headers: { 'Access-Control-Allow-Origin': 'https://zazimo.test' },
+        json: [{ display_name: 'Testplatz', lat: '48.12345', lon: '11.23456' }]
+      });
+    }
+    if (url.hostname !== 'zazimo.test' && url.hostname !== 'unpkg.com') unexpected.push(url.hostname);
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    window.openedTargets = [];
+    window.open = url => { window.openedTargets.push(String(url)); return null; };
+    // Replace Leaflet only. The guest uses the real editor, dialog and save handler.
+    window.L = {
+      map(id) {
+        const el = document.getElementById(id);
+        return {
+          setView() { return this; }, getZoom() { return 12; }, invalidateSize() {},
+          remove() { el.onclick = null; },
+          on(type, callback) {
+            if (type === 'click') el.onclick = () => callback({
+              target: this, latlng: { lat: 48.11111, lng: 11.22222 }
+            });
+            return this;
+          }
+        };
+      },
+      tileLayer: () => ({ addTo() { return this; }, on() { return this; } }),
+      marker: () => ({ addTo() { return this; }, setLatLng() { return this; }, remove() {} })
+    };
+  });
+  await page.goto('https://zazimo.test/');
+  await page.locator('.hero button[onclick="showForm()"]').click();
+  await page.fill('#name', 'Treffen am Kartenpunkt');
+  await page.fill('#place', 'Alter Treffpunkt');
+  await page.selectOption('#category', 'Sport');
+  await page.fill('#date', '2099-01-06T15:00');
+  await page.fill('#description', 'Test');
+  const draft = () => page.evaluate(() => JSON.parse(localStorage.getItem('zazimo.activity.draft.v2.guest')));
+  const original = await draft();
+  assert.equal(original.place, 'Alter Treffpunkt');
+  await page.click('#placeOnMap');
+  assert.ok(await page.isVisible('#manualLocationDialog'));
+  await page.click('#locationMap');
+  assert.equal(await page.inputValue('#manualLat'), '48.11111');
+  assert.equal(await page.inputValue('#manualLon'), '11.22222');
+  await page.click('#manualLocationCancel');
+  assert.equal(await page.inputValue('#place'), original.place);
+  assert.deepEqual(await draft(), original);
+
+  const confirm = () => page.click('#manualLocationForm button[type=submit]');
+  await page.click('#placeOnMap');
+  await page.click('#locationMap');
+  await page.fill('#manualLat', '48.11112');
+  await page.fill('#manualLon', '11.22223');
+  await confirm();
+  assert.equal(await page.inputValue('#place'), '48.11112,11.22223');
+  await page.click('#placeOnMap');
+  assert.equal(await page.inputValue('#manualLat'), '48.11112');
+  assert.equal(await page.inputValue('#manualLon'), '11.22223');
+  assert.deepEqual(lookups, []);
+  await page.fill('#locationQuery', 'Testplatz');
+  await page.click('#locationLookup');
+  await page.locator('#locationResults button', { hasText: 'Testplatz' }).click();
+  await confirm();
+  const point = '48.12345,11.23456';
+  const place = 'Testplatz · ' + point;
+  assert.equal(await page.inputValue('#place'), place);
+  assert.equal((await draft()).place, place);
+  assert.equal(await page.evaluate(() => localStorage.getItem('zazimo.demo.activities.v1')), null);
+  await page.click('#activityForm button[type=submit]');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('zazimo.demo.activities.v1')));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].place, place);
+  assert.deepEqual(await page.evaluate(() => window.openedTargets), []);
+  await page.reload();
+  const card = page.locator('#activities article').filter({ hasText: 'Treffen am Kartenpunkt' });
+  assert.match(await card.innerText(), /Testplatz/);
+  await card.getByRole('button', { name: 'Details ansehen' }).click();
+  await page.click('#detailDirections');
+  const targets = await page.evaluate(() => window.openedTargets);
+  assert.equal(targets.length, 1);
+  const route = new URL(targets[0]);
+  assert.equal(route.origin + route.pathname, 'https://www.google.com/maps/dir/');
+  assert.equal(route.searchParams.get('destination'), point);
+  assert.deepEqual(lookups, ['Testplatz']);
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log('Guest map selection, draft, cancellation and directions passed at ' + width + 'px');
+}
+
 async function check(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, locale: 'de-DE', serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
@@ -211,6 +316,7 @@ async function check(browser, width) {
   try {
     for (const width of [1280, 390]) {
       await check(browser, width);
+      await checkActivityMap(browser, width);
       await checkHomeLocale(browser, width);
     }
   } finally { await browser.close(); }
