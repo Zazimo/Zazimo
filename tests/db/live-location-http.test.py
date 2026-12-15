@@ -175,12 +175,46 @@ def run_cases():
 
     blocked = start(B, 15, a)
     require(rpc("update_live_location", {"share": blocked, "lat": 1, "lon": 2}, a) is True, "Block fixture update")
-    sql(f"insert into public.user_blocks(blocker_id,blocked_id) values('{B}','{A}')")
-    require(read(blocked, b) == [], "Block revokes read")
+    reverse = start(A, 15, b)
+    unrelated = start(C, 15, a)
+    require(rpc("update_live_location", {"share": reverse, "lat": 3, "lon": 4}, b) is True,
+            "Reverse fixture fix")
+    require(rpc("update_live_location", {"share": unrelated, "lat": 5, "lon": 6}, a) is True,
+            "Unrelated fixture fix")
+    pair = {"blocker_id": B, "blocked_id": A}
+    block_path = "/user_blocks?blocker_id=eq." + B + "&blocked_id=eq." + A
+    # Exercise the actual app REST mutation under authenticated RLS, not an
+    # administrator insert. A forged block must not trigger GPS revocation.
+    for jwt in (None, a, c, missing):
+        status, _ = request("/user_blocks", pair, jwt)
+        require(status in (401, 403), "Only the blocker can insert their own block")
+    require(read(blocked, b)[0]["latitude"] == 1, "Rejected block preserves the forward grant")
+    require(read(reverse, a)[0]["latitude"] == 3, "Rejected block preserves the reverse grant")
+    status, _ = request("/user_blocks", pair, b)
+    require(status == 201, "Authenticated recipient can block the sender")
+    for share_id, jwt in ((blocked, b), (blocked, a), (reverse, a), (reverse, b)):
+        require(read(share_id, jwt) == [], "Block revokes GPS in both directions")
+    require(blocked not in recovery(a) and reverse not in recovery(b), "Block removes both recovery grants")
+    require(read(unrelated, c)[0]["latitude"] == 5, "Unrelated GPS stays readable")
     denied("start_live_location", {"target": B, "duration_minutes": 15}, a, (400,), "Sharing unavailable")
-    sql(f"delete from public.user_blocks where blocker_id='{B}' and blocked_id='{A}'")
+    denied("start_live_location", {"target": A, "duration_minutes": 15}, b, (400,), "Sharing unavailable")
+    # DELETE under RLS can return 204 even when no row was authorized.
+    for jwt in (a, c, missing):
+        status, _ = request(block_path, jwt=jwt, method="DELETE")
+        require(status == 204, "Unauthorized delete has no visible row")
+        status, rows = request(block_path + "&select=blocker_id", jwt=b)
+        require(status == 200 and rows == [{"blocker_id": B}], "Third party cannot remove someone else's block")
+    status, rows = request(block_path + "&select=blocker_id", jwt=a)
+    require(status == 200 and rows == [], "Only blocker may see own block")
+    status, _ = request(block_path, jwt=b, method="DELETE")
+    require(status == 204, "Block owner may unblock")
+    status, rows = request(block_path + "&select=blocker_id", jwt=b)
+    require(status == 200 and rows == [], "Own unblock removes the row")
     require(read(blocked, b) == [] and blocked not in recovery(a), "Unblock does not revive GPS")
+    require(read(reverse, a) == [] and reverse not in recovery(b), "Unblock does not revive reverse GPS")
     require(rpc("update_live_location", {"share": blocked, "lat": 1, "lon": 2}, a) is False, "Old watcher denied")
+    require(rpc("update_live_location", {"share": reverse, "lat": 3, "lon": 4}, b) is False, "Reverse old watcher denied")
+    require(rpc("stop_live_location", {"share": unrelated}, a) is True, "Unrelated fixture cleanup")
 
     # The actual frontend uses ordered keyset filtering on the table-valued RPC.
     sql(f"insert into public.live_location_shares(sender_id,recipient_id,expires_at) "
@@ -217,6 +251,17 @@ def main():
     # Emulate Supabase auth.uid() reading PostgREST's transaction-scoped JWT JSON.
     # Preserve the old scalar claim for the other PostgreSQL regression fixtures.
     sql("""begin;
+      -- Reproduce the deployed user_blocks policies, verified 2026-12-15.
+      alter table public.user_blocks enable row level security;
+      alter table public.user_blocks add constraint user_blocks_no_self check(blocker_id <> blocked_id);
+      revoke all on public.user_blocks from public, anon, authenticated;
+      grant select, insert, delete on public.user_blocks to authenticated;
+      create policy "Block users" on public.user_blocks for insert to authenticated
+        with check (blocker_id = (select auth.uid()));
+      create policy "Unblock users" on public.user_blocks for delete to authenticated
+        using (blocker_id = (select auth.uid()));
+      create policy "View own blocks" on public.user_blocks for select to authenticated
+        using (blocker_id = (select auth.uid()));
       create role gps_http_authenticator login noinherit password 'gps-http-fixture-only';
       grant anon, authenticated to gps_http_authenticator;
       create or replace function auth.uid() returns uuid language sql stable as $$
