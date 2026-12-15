@@ -137,53 +137,112 @@ async function check(browser, width) {
   console.log('Meeting place checks passed at ' + width + 'px');
 }
 
-async function checkSuggestions(browser) {
+async function checkSuggestions(browser, width) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const html = source.replace('<meta name="zazimo-maps-browser-key" content="">',
     '<meta name="zazimo-maps-browser-key" content="simulated-key">');
   assert.ok(html !== source, 'Missing the empty Maps browser key placeholder');
-  const { page, errors, mapRequests } = await meetingPage(browser, 390, html);
+  const { page, errors, mapRequests } = await meetingPage(browser, width, html);
   await page.addInitScript(() => {
-    window.open = () => { throw new Error('Suggestions should not open a window'); };
+    window.openedTargets = [];
+    window.open = url => { window.openedTargets.push(String(url)); return null; };
+    window.imports = [];
     class PlaceAutocompleteElement extends HTMLElement {}
     customElements.define('mock-place-autocomplete', PlaceAutocompleteElement);
     window.google = { maps: { importLibrary: async library => {
+      window.imports.push(library);
       if (library !== 'places') throw new Error('Unexpected Maps library: ' + library);
       return { PlaceAutocompleteElement };
     } } };
   });
+  const activate = async () => {
+    await page.click('#placeSuggestions');
+    return page.locator('#placeWidget mock-place-autocomplete').elementHandle();
+  };
+  const select = (widget, prediction) => widget.evaluate((element, placePrediction) => {
+    const event = new Event('gmp-select', { bubbles: true });
+    event.placePrediction = placePrediction;
+    element.dispatchEvent(event);
+  }, prediction);
+  const place = page.locator('#place');
+  const maps = page.locator('#placeMapsUrl');
+  const preview = page.locator('#placeMapsPreview');
   await page.goto('https://zazimo.test/');
   await page.locator('.hero button[onclick="showForm()"]').click();
-  await page.fill('#place', 'South entrance');
-  await page.click('#placeSuggestions');
-  const widget = await page.locator('#placeWidget mock-place-autocomplete').elementHandle();
+  await place.fill('South entrance');
+  assert.ok(await maps.isHidden());
+  assert.deepEqual(await page.evaluate(() => window.imports), []);
+  assert.deepEqual(mapRequests, []);
+  const widget = await activate();
+  assert.deepEqual(await page.evaluate(() => window.imports), ['places']);
   const placeId = 'ChIJtest_FAKE13';
-  const select = () => widget.evaluate((element, placeId) => {
-    const event = new Event('gmp-select', { bubbles: true });
-    event.placePrediction = { placeId };
-    element.dispatchEvent(event);
-  }, placeId);
-  await select();
-  const link = new URL(await page.inputValue('#placeMapsUrl'));
+  await select(widget, { placeId });
+  const link = new URL(await maps.inputValue());
   assert.equal(link.searchParams.get('query_place_id'), placeId);
-  assert.equal(await page.inputValue('#place'), 'South entrance');
+  assert.equal(await place.inputValue(), 'South entrance');
   await page.click('#discardActivityDraft');
-  assert.equal(await page.inputValue('#placeMapsUrl'), '');
-  await page.fill('#place', 'North entrance');
-  await select(); // A delayed event from the previous draft must not affect its replacement.
-  assert.equal(await page.inputValue('#placeMapsUrl'), '');
-  assert.equal(await page.inputValue('#place'), 'North entrance');
-  assert.equal(await page.locator('#placeMapsPreview').isVisible(), false);
+  assert.equal(await maps.inputValue(), '');
+  await place.fill('North entrance');
+  await select(widget, { placeId }); // A late selection must not affect the new draft.
+  assert.equal(await maps.inputValue(), '');
+  assert.equal(await place.inputValue(), 'North entrance');
+  assert.equal(await preview.isVisible(), false);
+
+  // The chosen place alone must suffice, even when the organizer supplies no label.
+  await place.fill('');
+  const station = { placeId: 'ChIJtest_FAKE42', text: { text: 'Synthetic Station' } };
+  await select(await activate(), station);
+  assert.equal(await place.evaluate(field => field.required), false);
+  assert.ok(await maps.isHidden());
+  assert.ok(await preview.isVisible());
+  const stationLink = new URL(await maps.inputValue());
+  assert.equal(stationLink.searchParams.get('query_place_id'), station.placeId);
+  assert.equal(await preview.getAttribute('href'), stationLink.href);
+  assert.match(await page.innerText('#placeChosen'), /Synthetic Station/);
+  await page.selectOption('#languageSelect', 'sk');
+  assert.equal(await page.innerText('#placeMapsStatus'), 'Miesto je vybrané v Google Maps.');
+  assert.equal(await maps.inputValue(), stationLink.href);
+  await page.selectOption('#languageSelect', 'de');
+  await page.click('#placeMapsClear');
+  assert.equal(await maps.inputValue(), '');
+  assert.equal(await page.textContent('#placeChosen'), '');
+  assert.ok(await place.evaluate(field => field.required));
+  assert.equal(await preview.isVisible(), false);
+
+  await place.fill('');
+  await select(await activate(), station);
+  await page.fill('#name', 'Treffen am Bahnhof');
+  await page.selectOption('#category', 'Sport');
+  await page.fill('#date', '2099-01-05T15:00');
+  await page.fill('#description', 'Test');
+  await page.click('#activityForm button[type=submit]');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('zazimo.demo.activities.v1')));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].name, 'Treffen am Bahnhof');
+  assert.doesNotMatch(saved[0].place, /Synthetic Station/);
+  assert.equal(new URL(saved[0].place.split('\n').pop()).searchParams.get('query_place_id'), station.placeId);
+  const card = page.locator('#activities article').filter({ hasText: saved[0].name });
+  assert.doesNotMatch(await card.innerText(), /https?:\/\/|query_place_id/);
+  await card.getByRole('button', { name: 'Details ansehen' }).click();
+  assert.deepEqual(await page.evaluate(() => window.openedTargets), []);
+  await page.click('#detailDirections');
+  const targets = await page.evaluate(() => window.openedTargets);
+  assert.equal(targets.length, 1);
+  const directions = new URL(targets[0]);
+  assert.equal(directions.origin + directions.pathname, 'https://www.google.com/maps/dir/');
+  assert.equal(directions.searchParams.get('destination_place_id'), station.placeId);
   assert.deepEqual(mapRequests, []);
   assert.deepEqual(errors, []);
   await page.close();
-  console.log('Simulated Google Places selection and draft isolation passed');
+  console.log('Simulated Google Places selection, draft isolation and directions passed at ' + width + 'px');
 }
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
-    for (const width of [1280, 390]) await check(browser, width);
-    await checkSuggestions(browser);
+    for (const width of [1280, 390]) {
+      await check(browser, width);
+      await checkSuggestions(browser, width);
+    }
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

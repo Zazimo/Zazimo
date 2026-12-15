@@ -127,7 +127,9 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 .meeting-picker .meeting-row span{flex:1 1 11rem}
 .meeting-picker button,.meeting-picker a{font-size:.92rem;padding:10px 12px;min-height:44px}
 .meeting-picker a{color:inherit;text-underline-offset:3px}
-.meeting-picker #placeWidget{margin:8px 0}
+.meeting-picker #placeWidget,.meeting-picker #placeSuggestions{margin:0 0 10px;width:100%}
+.meeting-picker #placeChosen:not(:empty){border-inline-start:3px solid #129684;padding:5px 10px;margin-bottom:12px}
+.meeting-picker #placeChosen strong{display:block;font-weight:650}
 .meeting-picker #placeWidget>*{width:100%}
 .meeting-picker #placeMapsUrl[aria-invalid="true"]{border:2px solid #ce5e36}
 @media(max-width:600px){.meeting-picker .meeting-row input,.meeting-picker #placeMapsSearch,.meeting-picker .meeting-row span{flex-basis:100%}}
@@ -156,13 +158,14 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 <input id="name" placeholder="Titel der Aktivität" required maxlength="100">
 <fieldset class="meeting-picker">
   <legend id="placeLegend">Treffpunkt</legend>
+  <button type="button" id="placeSuggestions" hidden>Mit Google Maps suchen</button>
+  <div id="placeWidget" hidden></div>
+  <p class="small" id="placeWidgetStatus" role="status"></p>
+  <p id="placeChosen" class="small" role="status"></p>
   <div class="meeting-row">
     <input id="place" placeholder="Name oder Adresse" aria-label="Name oder Adresse" maxlength="100" required>
     <button id="placeMapsSearch" class="favorite" type="button">In Google Maps auswählen ↗</button>
   </div>
-  <button type="button" class="favorite" id="placeSuggestions" hidden>Google-Vorschläge laden</button>
-  <div id="placeWidget" hidden></div>
-  <p class="small" id="placeWidgetStatus" role="status"></p>
   <label for="placeMapsUrl" id="placeMapsLabel">Google Maps-Link (optional)</label>
   <p class="small" id="placeMapsHelp">Ort in Google Maps auswählen, auf „Teilen“ tippen, Link kopieren und hier einfügen.</p>
   <input id="placeMapsUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://maps.app.goo.gl/…" aria-describedby="placeMapsHelp placeMapsStatus">
@@ -522,7 +525,8 @@ function setMeetingPlace(raw) {
   inferredPlaceName = "";
   resetPlaceSuggestions();
   const {name,pin} = meetingPlace(raw);
-  document.getElementById("place").value = name;
+  clearChosenPlace();
+  document.getElementById("place").value = pin && !String(raw).includes("\n") ? "" : name;
   document.getElementById("placeMapsUrl").value = pin?.url || "";
   updateMeetingPicker();
 }
@@ -541,7 +545,11 @@ const meetingMessages = {
   invalid:["Bitte einen gültigen Google Maps-Link zum Ort einfügen.","Vlož platný odkaz na miesto z Google Maps.","Vlož platný odkaz na místo z Google Maps.","Paste a valid Google Maps location link."],
   missing:["Gib oben noch einen Namen für den Treffpunkt ein.","Doplň hore názov miesta stretnutia.","Doplň nahoře název místa setkání.","Add a meeting point name above."],
   attached:["Link zum Treffpunkt hinzugefügt.","Odkaz na miesto je priložený.","Odkaz na místo je přiložený.","Meeting point link added."],
-  suggest:["Ortsvorschläge von Google laden","Načítať návrhy miest od Googlu","Načíst návrhy míst od Googlu","Load Google place suggestions"],
+  suggest:["Mit Google Maps suchen","Vyhľadať miesto v Google Maps","Vyhledat místo v Google Maps","Find a place in Google Maps"],
+  optional:["Treffpunkt ergänzen, z. B. Haupteingang (optional)","Spresnenie, napr. hlavný vchod (nepovinné)","Upřesnění, např. hlavní vchod (nepovinné)","Optional detail, e.g. main entrance"],
+  selected:["Ort in Google Maps ausgewählt.","Miesto je vybrané v Google Maps.","Místo je vybrané v Google Maps.","Place selected in Google Maps."],
+  remove:["Ort entfernen","Odstrániť miesto","Odstranit místo","Remove place"],
+  change:["Anderen Ort suchen","Vyhľadať iné miesto","Vyhledat jiné místo","Find another place"],
   loading:["Google Maps wird geladen…","Načítavam Google Maps…","Načítám Google Maps…","Loading Google Maps…"],
   fallback:["Vorschläge nicht verfügbar. Verwende den Maps-Link oder die Adresse.","Návrhy nie sú dostupné. Vlož odkaz z mapy alebo adresu.","Návrhy nejsou dostupné. Vlož odkaz z mapy nebo adresu.","Suggestions unavailable. Paste a Maps link or enter an address."]
 };
@@ -554,17 +562,33 @@ const suggestionButton = document.getElementById("placeSuggestions");
 const widgetRoot = document.getElementById("placeWidget");
 const widgetStatus = document.getElementById("placeWidgetStatus");
 const mapsBrowserKey = document.querySelector('meta[name="zazimo-maps-browser-key"]')?.content.trim();
+let suggestionsUnavailable = false;
+function clearChosenPlace() {
+  document.getElementById("placeChosen").replaceChildren();
+}
 function updateMeetingPicker() {
   const pin = parseGoogleMeetingLink(meetingLink.value);
   const invalid = !!meetingLink.value.trim() && !pin;
   const isUrl = /^https?:\/\//i.test(meetingName.value.trim());
   meetingLink.setCustomValidity(invalid ? meetingText("invalid") : "");
   meetingLink.setAttribute("aria-invalid",String(invalid));
-  meetingName.setCustomValidity(isUrl || (pin && !meetingName.value.trim()) ? meetingText("missing") : "");
-  const status = invalid ? "invalid" : isUrl ? "missing" : pin ? (meetingName.value.trim() ? "attached" : "missing") : "";
+  const direct = !!pin?.placeId;
+  const showLinkField = !mapsBrowserKey || suggestionsUnavailable || invalid || (!!pin && !direct);
+  for (const id of ["placeMapsSearch","placeMapsLabel","placeMapsHelp","placeMapsUrl"]) {
+    document.getElementById(id).hidden = !showLinkField;
+  }
+  suggestionButton.textContent = meetingText(direct ? "change" : "suggest");
+  meetingName.required = !direct;
+  meetingName.placeholder = meetingText(direct ? "optional" : "name");
+  meetingName.setAttribute("aria-label",meetingName.placeholder);
+  const missing = isUrl || (pin && !direct && !meetingName.value.trim());
+  meetingName.setCustomValidity(missing ? meetingText("missing") : "");
+  const status = invalid ? "invalid" : missing ? "missing" : direct ? "selected" : pin ? "attached" : "";
   document.getElementById("placeMapsStatus").textContent = status ? meetingText(status) : "";
   const preview = document.getElementById("placeMapsPreview");
   preview.hidden = !pin;
+  preview.textContent = meetingText(direct ? "open" : "check");
+  document.getElementById("placeMapsClear").textContent = meetingText(direct ? "remove" : "clear");
   if (pin) preview.href = pin.url;
   else preview.removeAttribute("href");
   document.getElementById("placeMapsClear").hidden = !meetingLink.value;
@@ -572,10 +596,7 @@ function updateMeetingPicker() {
 function translateMeetingPicker() {
   for (const [id,key] of Object.entries({
     placeLegend:"legend",placeMapsSearch:"search",placeMapsLabel:"link",placeMapsHelp:"help",
-    placeMapsPreview:"check",placeMapsClear:"clear",placeSuggestions:"suggest"
   })) document.getElementById(id).textContent = meetingText(key);
-  meetingName.placeholder = meetingText("name");
-  meetingName.setAttribute("aria-label",meetingText("name"));
   updateMeetingPicker();
 }
 document.getElementById("placeMapsSearch").onclick = () => {
@@ -598,11 +619,12 @@ meetingName.addEventListener("input", () => { inferredPlaceName = ""; });
 document.getElementById("activityForm").addEventListener("reset", () => { inferredPlaceName = ""; });
 meetingLink.addEventListener("input", () => {
   resetPlaceSuggestions();
+  clearChosenPlace();
   const pin = parseGoogleMeetingLink(meetingLink.value);
   if (pin && inferredPlaceName && meetingName.value === inferredPlaceName) {
     meetingName.value = "";
   }
-  if (!meetingName.value.trim() && pin?.label && pin.label !== "Google Maps" && pin.label.length <= meetingName.maxLength) {
+  if (!meetingName.value.trim() && pin?.label && !pin.placeId && pin.label !== "Google Maps" && pin.label.length <= meetingName.maxLength) {
     inferredPlaceName = meetingName.value = pin.label;
   }
 });
@@ -612,7 +634,7 @@ meetingLink.addEventListener("change", () => {
 });
 document.getElementById("placeMapsClear").onclick = () => {
   changeMeetingLink("");
-  meetingLink.focus();
+  (meetingLink.hidden ? suggestionButton : meetingLink).focus();
 };
 
 // Optional browser integration. No Google script or search is requested on form open.
@@ -661,7 +683,11 @@ function resetPlaceSuggestions() {
   suggestionButton.hidden = !mapsBrowserKey;
   suggestionButton.disabled = false;
 }
-document.getElementById("activityForm").addEventListener("reset",resetPlaceSuggestions);
+document.getElementById("activityForm").addEventListener("reset", () => {
+  resetPlaceSuggestions();
+  clearChosenPlace();
+  suggestionsUnavailable = false;
+});
 suggestionButton.hidden = !mapsBrowserKey;
 suggestionButton.onclick = async () => {
   if (!mapsBrowserKey || suggestionButton.disabled) return;
@@ -671,6 +697,8 @@ suggestionButton.onclick = async () => {
   const failed = () => {
     if (!active()) return;
     resetPlaceSuggestions();
+    suggestionsUnavailable = true;
+    updateMeetingPicker();
     widgetStatus.textContent = meetingText("fallback");
   };
   suggestionButton.disabled = true;
@@ -688,10 +716,17 @@ suggestionButton.onclick = async () => {
       // Keep only the durable place ID and the organizer's own meeting point label.
       const link = meetingSearch(meetingName.value.trim(),id);
       if (!parseGoogleMeetingLink(link)) return failed();
-      resetPlaceSuggestions();
+      suggestionsUnavailable = false;
       changeMeetingLink(link);
-      if (!meetingName.value.trim()) meetingName.focus();
-      else document.getElementById("placeMapsPreview").focus();
+      // Display the result only in the current editor. Never persist prediction text.
+      const text = event.placePrediction.text?.text;
+      if (text) {
+        const chosen = document.getElementById("placeChosen");
+        const label = document.createElement("strong");
+        label.textContent = text;
+        chosen.replaceChildren(label, document.createTextNode("Google Maps"));
+      }
+      document.getElementById("placeMapsPreview").focus();
     });
     widgetStatus.textContent = "";
     widgetRoot.hidden = false;
@@ -881,7 +916,7 @@ function syncSubcategoryOptions(select, category) {
   subcategoryLists.set(select, key);
 }
 function localizeActivityForm(){const sk=currentLanguage==="sk";const form=document.getElementById("activityForm");document.querySelector("#form h2").textContent=sk?"Nová aktivita":"Neue Aktivität";document.getElementById("name").placeholder=sk?"Názov aktivity":"Titel der Aktivität";translateMeetingPicker();document.querySelector('label[for="subcategory"]').textContent=sk?"Podkategória":"Unterkategorie";document.getElementById("capacity").setAttribute("aria-label",sk?"Maximálny počet účastníkov":"Maximale Teilnehmerzahl");document.getElementById("description").placeholder=sk?"Opis aktivity":"Beschreibung";document.querySelector("#activityPreviewPanel summary").textContent=sk?"Náhľad aktivity":"Vorschau der Aktivität";document.getElementById("storageNotice").textContent=sk?"Bez prihlásenia zostanú aktivity uložené iba v tomto prehliadači.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";document.getElementById("discardActivityDraft").textContent=sk?"Zahodiť koncept":"Entwurf verwerfen";form.querySelector('button[type="submit"]').textContent=sk?"Uložiť aktivitu":"Aktivität speichern";}
-function updateActivityPreview(){localizeActivityForm();syncCategoryLabels();syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);const val=id=>document.getElementById(id).value.trim();document.getElementById("previewCategory").textContent=activityCategoryLabel(val("category"),document.getElementById("subcategory").disabled?"":val("subcategory"));document.getElementById("previewTitle").textContent=val("name")||(currentLanguage==="sk"?"Názov aktivity":"Titel der Aktivität");document.getElementById("previewPlace").textContent="📍 "+(val("place")||(currentLanguage==="sk"?"Miesto bude doplnené":"Ort folgt"));const date=val("date"),parsed=date?new Date(date):null;document.getElementById("previewDate").textContent="📅 "+(parsed&&Number.isFinite(parsed.getTime())?parsed.toLocaleString(currentLanguage==="sk"?"sk-SK":"de-DE"):(currentLanguage==="sk"?"Termín bude doplnený":"Termin folgt"));document.getElementById("previewCapacity").textContent="👥 "+(val("capacity")||"–")+(currentLanguage==="sk"?" miest":" Plätze");document.getElementById("previewDescription").textContent=val("description")||(currentLanguage==="sk"?"Opis bude doplnený":"Beschreibung folgt");document.getElementById("descriptionCounter").textContent=document.getElementById("description").value.length+(currentLanguage==="sk"?" / 1000 znakov":" / 1000 Zeichen");}document.getElementById("activityForm").addEventListener("input",updateActivityPreview);document.getElementById("activityForm").addEventListener("change",updateActivityPreview);
+function updateActivityPreview(){localizeActivityForm();syncCategoryLabels();syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);const val=id=>document.getElementById(id).value.trim();document.getElementById("previewCategory").textContent=activityCategoryLabel(val("category"),document.getElementById("subcategory").disabled?"":val("subcategory"));document.getElementById("previewTitle").textContent=val("name")||(currentLanguage==="sk"?"Názov aktivity":"Titel der Aktivität");document.getElementById("previewPlace").textContent="📍 "+(val("place")||(parseGoogleMeetingLink(meetingLink.value)?.placeId ? meetingText("selected") : "")||(currentLanguage==="sk"?"Miesto bude doplnené":"Ort folgt"));const date=val("date"),parsed=date?new Date(date):null;document.getElementById("previewDate").textContent="📅 "+(parsed&&Number.isFinite(parsed.getTime())?parsed.toLocaleString(currentLanguage==="sk"?"sk-SK":"de-DE"):(currentLanguage==="sk"?"Termín bude doplnený":"Termin folgt"));document.getElementById("previewCapacity").textContent="👥 "+(val("capacity")||"–")+(currentLanguage==="sk"?" miest":" Plätze");document.getElementById("previewDescription").textContent=val("description")||(currentLanguage==="sk"?"Opis bude doplnený":"Beschreibung folgt");document.getElementById("descriptionCounter").textContent=document.getElementById("description").value.length+(currentLanguage==="sk"?" / 1000 znakov":" / 1000 Zeichen");}document.getElementById("activityForm").addEventListener("input",updateActivityPreview);document.getElementById("activityForm").addEventListener("change",updateActivityPreview);
 const activityDraftPrefix="zazimo.activity.draft.v2.";const activityForm=document.getElementById("activityForm");const draftFields=["name","place","placeMapsUrl","date","capacity","description","category","subcategory"];function activityDraftKey(){return activityDraftPrefix+(session?.user?.id||"guest");}
 function saveActivityDraft(){if(document.getElementById("editEventId").value||document.getElementById("eventGroupId").value)return;const data=Object.fromEntries(draftFields.map(id=>[id,document.getElementById(id).value]));data.placeMapsUrl=parseGoogleMeetingLink(data.placeMapsUrl)?.url||"";if(!draftFields.some(id=>id!=="capacity"&&id!=="category"&&data[id].trim())&&data.capacity==="20"){clearActivityDraft();return;}try{localStorage.setItem(activityDraftKey(),JSON.stringify(data));document.getElementById("draftStatus").textContent="Entwurf auf diesem Gerät gespeichert.";document.getElementById("discardActivityDraft").classList.remove("hidden");}catch{document.getElementById("draftStatus").textContent="Entwurf konnte nicht gespeichert werden.";}}
 function restoreActivityDraft(){if(document.getElementById("editEventId").value||document.getElementById("eventGroupId").value)return;try{const draft=JSON.parse(localStorage.getItem(activityDraftKey())||"null");if(!draft||typeof draft!=="object")return;const data=normalizeActivityCategory(draft);for(const id of draftFields){if(id==="subcategory")syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);if(typeof data[id]==="string"&&id!=="capacity"&&document.getElementById(id).value==="")document.getElementById(id).value=data[id];else if(id==="capacity"&&typeof data[id]==="string"&&document.getElementById(id).value==="20")document.getElementById(id).value=data[id];}document.getElementById("draftStatus").textContent="Gespeicherten Entwurf wiederhergestellt.";document.getElementById("discardActivityDraft").classList.remove("hidden");}catch{}}
@@ -1121,9 +1156,11 @@ if(activitySavePending)return;
 updateMeetingPicker();
 if(!meetingName.reportValidity() || !meetingLink.reportValidity())return;
 const selectedPin = parseGoogleMeetingLink(meetingLink.value);
+const meetingLabel = meetingName.value.trim();
+const pinUrl = selectedPin?.placeId ? meetingSearch(meetingLabel, selectedPin.placeId) : selectedPin?.url;
 const activity={
 name:document.getElementById("name").value,
-place:[meetingName.value.trim(),selectedPin?.url].filter(Boolean).join("\n"),
+place:[meetingLabel,pinUrl].filter(Boolean).join("\n"),
 date:document.getElementById("date").value,
 description:document.getElementById("description").value,
 category:document.getElementById("category").value,subcategory:document.getElementById("subcategory").value,
