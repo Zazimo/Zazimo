@@ -119,8 +119,16 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.equal(rows.length,1);assert.equal(rows[0].latitude,0);assert.equal(rows[0].longitude,0);
   }
   assert.deepEqual(await read(c,id),[]);
-  const anonymous=await rpc(null,'read_live_location',{share:id});
-  assert([401,403,404].includes(anonymous.status),'Anonymous GPS access allowed');
+  for(const [name,body] of [
+   ['read_live_location',{share:id}],
+   ['my_active_live_locations',{}],
+   ['update_live_location',{share:id,lat:3,lon:4,accuracy:3}],
+   ['stop_live_location',{share:id}]
+  ]){
+   const anonymous=await rpc(null,name,body);
+   assert([401,403,404].includes(anonymous.status),'Anonymous GPS RPC allowed: '+name);
+  }
+  assert.deepEqual((await read(b,id)).map(row=>[row.latitude,row.longitude]),[[0,0]],'Anonymous calls cannot modify or revoke grant');
   for(const s of [b,c]){
    assert.equal(await fix(s,id,1,1),false);
    assert.equal(await stop(s,id),false);
@@ -167,6 +175,18 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.deepEqual(await read(b,forward),[]);
   assert.equal(await stop(a,renewed),true);
   assert.deepEqual(await read(b,renewed),[]);
+  // Natural expiry is a separate hosted acceptance case, not a forced DB
+  // timestamp update. Keep the fixture exclusive and the wait bounded.
+  const expiring=await start(a,b,15);
+  assert.equal(await fix(a,expiring),true);
+  const expiry=Date.parse((await read(b,expiring))[0].expires_at);
+  const untilExpired=Math.max(0,expiry-Date.now()+2000);
+  assert(Number.isFinite(untilExpired)&&untilExpired<=16*60000,'Invalid expiry wait');
+  await wait(untilExpired);
+  for(const participant of [a,b,c])assert.deepEqual(await read(participant,expiring),[],'Expired grant must not be readable');
+  assert.deepEqual(await recovery(a),[],'Expired grant must not be recoverable');
+  assert.equal(await fix(a,expiring),false,'Expired grant cannot accept a fix');
+  assert.equal(await stop(a,expiring),false,'Expired grant is already inactive');
  }catch(e){original=e;}
  finally{
   // Stop only IDs returned by this invocation, never pre-existing grants.
@@ -292,9 +312,9 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
 });
 // This tests the acceptance runner itself, not Supabase authorization. In
 // particular, the injected wait must detect a stale-coordinate leak and clean up.
-test('hosted runner covers fresh/stale/re-consent lifecycle and detects stale leaks and duplicate grants',async()=>{
- for(const mode of ['normal','stale','duplicate']){
-  const leakStale=mode==='stale',duplicateGrant=mode==='duplicate';
+test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expiry, anonymous and duplicate defects',async()=>{
+ for(const mode of ['normal','stale','duplicate','expiry','anonymous']){
+  const leakStale=mode==='stale',duplicateGrant=mode==='duplicate',leakExpiry=mode==='expiry',allowAnonymous=mode==='anonymous';
   const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
   const shares=new Map();let blocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
   const timestamp=()=>new Date(lastTime=Math.max(Date.now(),lastTime+1)).toISOString();
@@ -314,9 +334,10 @@ test('hosted runner covers fresh/stale/re-consent lifecycle and detects stale le
     if(options.method==='DELETE'){assert.equal(actor,b.id);blocked=false;return new Response(null,{status:204});}
     return json(blocked&&actor===b.id?[{blocker_id:b.id}]:[]);
    }
+   if(path.startsWith('/rest/v1/rpc/')&&!actor){return json({},allowAnonymous?200:401);}
    if(path==='/rest/v1/rpc/my_daily_quotas')return json({premium:actor===b.id});
    if(path==='/rest/v1/rpc/my_active_live_locations'){
-    const rows=[...shares.values()].filter(r=>r.sender===actor&&!r.stopped).map(({share_id,recipient_id,expires_at,updated_at})=>({share_id,recipient_id,expires_at,updated_at}));
+    const rows=[...shares.values()].filter(r=>r.sender===actor&&!r.stopped&&!r.expired).map(({share_id,recipient_id,expires_at,updated_at})=>({share_id,recipient_id,expires_at,updated_at}));
     const limit=Number(new URL(url).searchParams.get('limit'));
     assert.equal(limit,2,'Recovery must expose a second active grant');
     return json(rows.slice(0,limit));
@@ -337,7 +358,7 @@ test('hosted runner covers fresh/stale/re-consent lifecycle and detects stale le
    const row=shares.get(payload.share);
    if(path==='/rest/v1/rpc/read_live_location'){
     if(!actor)return json({},401);
-    if(!row||row.stopped||![row.sender,row.recipient_id].includes(actor))return json([]);
+    if(!row||row.stopped||row.expired||![row.sender,row.recipient_id].includes(actor))return json([]);
     const {latitude,longitude,accuracy_m,updated_at,expires_at}=row;
     const mask=row.stale&&!leakStale;
     return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at}]);
@@ -345,25 +366,31 @@ test('hosted runner covers fresh/stale/re-consent lifecycle and detects stale le
    if(path==='/rest/v1/rpc/update_live_location'){
     const {lat,lon,accuracy}=payload;
     if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
-    if(!row||row.stopped||row.sender!==actor)return json(false);
+    if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
     Object.assign(row,{latitude:lat,longitude:lon,accuracy_m:accuracy,updated_at:timestamp(),stale:false});
     return json(true);
    }
    if(path==='/rest/v1/rpc/stop_live_location'){
-    if(!row||row.stopped||row.sender!==actor)return json(false);
+    if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
     row.stopped=true;return json(true);
    }
    throw Error('Unexpected mocked route');
   };
-  const wait=async ms=>{assert.equal(ms,125000);waited++;for(const row of shares.values())row.stale=true;};
+  const wait=async ms=>{
+   waited++;
+   if(waited===1){assert.equal(ms,125000);for(const row of shares.values())row.stale=true;}
+   else{assert(ms>0&&ms<=16*60000);if(!leakExpiry)for(const row of shares.values())if(!row.stopped)row.expired=true;}
+  };
   const run=runGps(config,transport,wait);
   if(leakStale)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Stale coordinates must be hidden')));
   else if(duplicateGrant)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes('Expected one exclusive active grant'));
+  else if(leakExpiry)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Expired grant must not be readable')));
+  else if(allowAnonymous)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Anonymous GPS RPC allowed')));
   else await run;
-  assert.equal(waited,duplicateGrant?0:1);
+  assert.equal(waited,duplicateGrant||allowAnonymous?0:leakStale?1:2);
   assert.equal(logout,3);
   assert.equal(blocked,false);
-  assert([...shares.values()].every(row=>row.stopped),'Every test grant stopped');
+  assert([...shares.values()].every(row=>row.stopped||row.expired),'Every test grant stopped or expired');
  }
 });
 test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>runGps(gpsConfig(process.env)));
