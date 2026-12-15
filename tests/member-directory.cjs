@@ -62,6 +62,7 @@ function createDocument() {
     setAttribute(name, value) { this[name === 'class' ? 'className' : name] = value; }
     hasAttribute(name) { return name in this; }
     removeAttribute(name) { delete this[name]; }
+    setCustomValidity(message) { this.validationMessage = message; }
     click() {
       if (this.disabled) return;
       const event = new Event('click');
