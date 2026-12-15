@@ -1,0 +1,510 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { setMaxListeners } = require("node:events");
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+
+const html = readFileSync(join(__dirname, '../index.html'), 'utf8');
+const scripts = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+const markup = html.replace(scripts, '');
+const uid = n => 'aaaabbbb-cccc-4ddd-8eee-' + String(n).padStart(12, '0');
+const profile = (n, display_name) => ({ id: uid(n), display_name, city: 'Berlin', interests: ['History'] });
+
+// Run the actual inline scripts. Model the DOM operations used by these flows, without layout or network.
+function createDocument() {
+  const elements = new Map();
+  class Element extends EventTarget {
+    constructor(tag = 'div', attrs = '') {
+      super();
+      this.tagName = tag.toUpperCase();
+      this.dataset = {};
+      this.style = {};
+      this.value = this.textContent = this.className = '';
+      for (const [, name, value] of attrs.matchAll(/([\w-]+)="([^"]*)"/g)) this.setAttribute(name, value);
+      for (const name of ['checked', 'disabled', 'selected', 'hidden']) {
+        this[name] = attrs.split(/\s+/).includes(name);
+      }
+      this.classList = {
+        add: name => this.classes.add(name),
+        remove: name => this.classes.delete(name),
+        contains: name => this.classes.has(name),
+        toggle: (name, on = !this.classes.has(name)) => on ? this.classes.add(name) : this.classes.delete(name),
+      };
+    }
+    set id(id) { this._id = id; elements.set(id, this); }
+    get id() { return this._id; }
+    set className(value) { this.classes = new Set(value.split(/\s+/)); }
+    get className() { return [...this.classes].join(' '); }
+    set textContent(value) { this.text = value; this.children = []; }
+    get textContent() { return this.text + this.children.map(c => c.textContent ?? c).join(''); }
+    get options() { return this.children; }
+    get childElementCount() { return this.children.length; }
+    set selectedIndex(index) { this.value = this.options[index]?.value ?? ''; }
+    set innerHTML(value) {
+      this.replaceChildren();
+      for (const [, attrs, text] of value.matchAll(/<option([^>]*)>(.*?)<\/option>/g)) {
+        const option = new Element('option', attrs);
+        option.textContent = text;
+        this.append(option);
+      }
+    }
+    append(...children) {
+      for (const child of children) {
+        if (this.tagName === 'SELECT' && (!this.children.length || child.selected)) this.value = child.value;
+        this.children.push(child);
+      }
+    }
+    replaceChildren(...children) { this.textContent = ''; this.append(...children); }
+    add(child) { this.append(child); }
+    setAttribute(name, value) { this[name === 'class' ? 'className' : name] = value; }
+    hasAttribute(name) { return name in this; }
+    removeAttribute(name) { delete this[name]; }
+    click() {
+      if (this.disabled) return;
+      const event = new Event('click');
+      this.dispatchEvent(event);
+      this.onclick?.(event);
+    }
+    querySelector(tag) {
+      // The account transition updates labels in unrelated group and activity forms.
+      if (['#groupPostForm button[type="submit"]', '#form h2', 'label[for="subcategory"]',
+        '#activityPreviewPanel summary', 'button[type="submit"]'].includes(tag)) return new Element();
+      return this.querySelectorAll(tag)[0] ?? null;
+    }
+    querySelectorAll(tag) {
+      return this.children.flatMap(c => c instanceof Element
+        ? [...(c.tagName === tag.toUpperCase() ? [c] : []), ...c.querySelectorAll(tag)] : []);
+    }
+    after() {} before() {} insertAdjacentElement() {} scrollIntoView() {} reset() {}
+  }
+  const document = new Element();
+  document.body = new Element('body');
+  document.documentElement = new Element('html');
+  document.createElement = tag => new Element(tag);
+  document.createDocumentFragment = () => new Element();
+  document.createTextNode = textContent => ({ textContent });
+  document.getElementById = id => elements.get(id) ?? null;
+  document.createTreeWalker = () => ({ nextNode: () => null });
+  for (const match of markup.matchAll(/<([a-z0-9]+)([^>]*\sid="[^"]+"[^>]*)>/gi)) {
+    const element = new Element(match[1], match[2]);
+    document.body.append(element);
+    if (element.tagName === 'SELECT') element.innerHTML = markup.slice(match.index, markup.indexOf('</select>', match.index));
+  }
+  // Independent features register their own logout handlers.
+  setMaxListeners(30, elements.get("logout"));
+  return document;
+}
+
+async function createApp(t, fetchOverride) {
+  const document = createDocument();
+  const byId = id => document.getElementById(id);
+  const names = () => byId('peopleResults').querySelectorAll('h3').map(el => el.textContent.trim()).sort();
+  const fixtures = {
+    uid, profile, searches: [],
+    session: (n, version = 1) => ({ user: { id: uid(n) }, access_token: 'synthetic-' + n + '-' + version }),
+    rows: [profile(3, '   '), profile(4, '  '), profile(4, 'Valid'), profile(5, 'Blocked'),
+      profile(6, 'Bravo'), profile(6, 'Bravo duplicate'), profile(7, null)],
+  };
+  async function fetch(url, options = {}) {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith('/search_members_advanced')) fixtures.searches.push(JSON.parse(options.body));
+    const override = await fetchOverride?.(url, options, fixtures);
+    if (override !== undefined) return override;
+    const rows = fixtures.rows;
+    if (pathname.endsWith('/profiles')) return Response.json(searchParams.has('id') ? [] : rows);
+    if (pathname.endsWith('/user_blocks')) return Response.json([{ blocked_id: uid(5) }]);
+    if (pathname.endsWith('/recommend_members')) return Response.json([{ user_id: uid(6), display_name: 'Bravo' }]);
+    if (pathname.endsWith('/nearby_members')) return Response.json(rows.map(p => ({ member_id: p.id, distance_band: '5–10 km' })));
+    if (pathname.endsWith('/search_members_advanced')) return Response.json([...rows, profile(1, 'Self')]);
+    if (pathname.endsWith('/is_platform_admin')) return Response.json(false);
+    return Response.json([]);
+  }
+  const events = new EventTarget();
+  setMaxListeners(20, events); // Multiple app features listen for reconnect.
+  const storage = new Map();
+  const timers = new Map();
+  let time = 0, serial = 0;
+  async function tick(ms = 0) {
+    time += ms;
+    for (const [id, timer] of [...timers]) {
+      if (timer.at <= time && timers.delete(id)) timer.fn();
+    }
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  const close = () => timers.clear();
+  t.after(close);
+  const env = {
+    document, fixtures, fetch, console, URL, URLSearchParams, Event, TextEncoder, AbortController,
+    crypto, queueMicrotask, NodeFilter: {}, location: new URL('https://app.invalid/'),
+    navigator: { onLine: true, language: 'de', languages: ['de'] },
+    localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    Option: class { constructor(text, value) { this.textContent = text; this.value = value; } },
+    setTimeout(fn, delay = 0) { timers.set(++serial, { fn, at: time + delay }); return serial; },
+    clearTimeout(id) { timers.delete(id); },
+    setInterval() {}, clearInterval() {},
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
+  };
+  env.window = env;
+  const context = vm.createContext(env);
+  const run = js => vm.runInContext(js, context, { filename: 'index.html', displayErrors: false });
+  for (const [, script] of html.matchAll(scripts)) run(script);
+  await tick();
+  return { run, close, tick, fixtures, byId, names };
+}
+
+async function openDirectory(t, fetchOverride) {
+  const app = await createApp(t, fetchOverride);
+  await app.run('setSession(fixtures.session(1))');
+  app.byId('peopleOpen').click();
+  await app.tick();
+  await app.tick(400);
+  assert.ok(app.fixtures.searches.length);
+  return app;
+}
+
+test('A viewer without a profile sees only named, unblocked peers once in remote, nearby and fallback searches', async t => {
+  let offline = false;
+  const app = await openDirectory(t, url => {
+    if (offline && url.endsWith('/search_members_advanced')) return Response.json({}, { status: 503 });
+  });
+  const { run, names, byId } = app;
+  assert.equal(run('publicProfiles.some(p => p.id === session.user.id)'), false);
+  assert.deepEqual(names(), ['Bravo', 'Valid']);
+  assert.match(byId('peopleResults').textContent, /0 gemeinsame Interessen/);
+  await run('searchNearby()');
+  assert.deepEqual(byId('nearbyResults').children.map(b => b.textContent.split(' · ')[0]).sort(), ['Bravo', 'Valid']);
+  offline = true;
+  await run('runMemberSearch()');
+  assert.deepEqual(names(), ['Bravo', 'Valid']);
+});
+
+test('Refreshing a token preserves the open directory. Switching accounts clears it and cancels pending input', async t => {
+  const { byId, run, tick, fixtures, names } = await openDirectory(t);
+  const before = names();
+  byId('peopleSearch').value = 'private text';
+  byId('peopleSort').value = 'city';
+  byId('requestsOnly').checked = true;
+  byId('relationshipOnly').checked = true;
+  byId('premiumCity').value = 'Rome';
+  byId('friendStatus').textContent = 'private status';
+  await run('setSession(fixtures.session(1, 2))');
+  assert.deepEqual(names(), before);
+  assert.equal(byId('peopleSearch').value, 'private text');
+  const count = fixtures.searches.length;
+  byId('peopleSearch').dispatchEvent(new Event('input'));
+  await run('setSession(fixtures.session(2))');
+  await tick(500);
+  assert.equal(fixtures.searches.length, count);
+  assert.ok(byId('peoplePanel').classList.contains('hidden'));
+  assert.deepEqual(names(), []);
+  assert.equal(byId('peopleSearch').value, '');
+  assert.equal(byId('peopleSort').value, 'shared');
+  assert.equal(byId('requestsOnly').checked, false);
+  assert.equal(byId('relationshipOnly').checked, false);
+  assert.equal(byId('premiumCity').value, '');
+  assert.equal(byId('friendStatus').textContent, '');
+});
+
+test('A response started before switching away and back cannot restore old cards', async t => {
+  let delayed;
+  const { run, names } = await openDirectory(t, url => {
+    if (url.endsWith('/search_members_advanced')) return delayed?.promise;
+  });
+  delayed = Promise.withResolvers();
+  const pending = run('runMemberSearch()');
+  await run('setSession(fixtures.session(2))');
+  await run('setSession(fixtures.session(1, 3))');
+  delayed.resolve(Response.json([profile(9, 'Old session')]));
+  await pending;
+  assert.deepEqual(names(), []);
+  assert.equal(run('memberSearchResult'), null);
+});
+
+test('Signing out via setSession clears visible results without a logout click', async t => {
+  const { run, byId, names } = await openDirectory(t);
+  assert.ok(names().length);
+  await run('setSession(null)');
+  assert.deepEqual(names(), []);
+  assert.ok(byId('peoplePanel').classList.contains('hidden'));
+});
+
+test('A confirmed block hides cards and recommendations even when refreshing the block list fails', async t => {
+  let blocked = false;
+  const { byId, tick, names } = await openDirectory(t, (url, options) => {
+    if (!url.includes('/user_blocks')) return;
+    if (options.method === 'POST') {
+      blocked = JSON.parse(options.body).blocked_id === uid(6);
+      return Response.json([]);
+    }
+    if (blocked) return Response.json({}, { status: 503 });
+  });
+  assert.ok(names().includes('Bravo'));
+  assert.match(byId('recommendationsResults').textContent, /Bravo/);
+  byId('messageRecipient').value = uid(6);
+  byId('blockContact').click();
+  await tick();
+  assert.ok(blocked);
+  assert.ok(!names().includes('Bravo'));
+  assert.doesNotMatch(byId('recommendationsResults').textContent, /Bravo/);
+});
+
+function network(app, online) {
+  app.run('navigator.onLine=' + online + '; window.dispatchEvent(new Event(navigator.onLine ? "online" : "offline"))');
+}
+
+test('Offline search stays local. Reconnecting refreshes the current query, without replaying writes', async t => {
+  const calls = [];
+  const app = await openDirectory(t, (url, opts) => { calls.push([new URL(url).pathname, opts.method]); });
+  const { byId, tick, names, fixtures } = app;
+  const count = fixtures.searches.length;
+  calls.length = 0;
+  network(app, false);
+  byId('peopleSearch').value = 'bravo';
+  byId('peopleSearch').dispatchEvent(new Event('input'));
+  await tick(500);
+  assert.deepEqual(names(), ['Bravo']);
+  assert.match(byId('peopleStatus').textContent, /Offline/);
+  const [message, friend] = byId('peopleResults').querySelectorAll('button');
+  message.click();
+  friend.click();
+  await tick();
+  assert.equal(fixtures.searches.length, count);
+  assert.equal(app.run('publicProfiles.length'), fixtures.rows.length);
+  assert.ok(!calls.some(([path]) => /profiles|friendships|nearby_members/.test(path)));
+  network(app, true);
+  await tick();
+  await tick(500);
+  assert.equal(fixtures.searches.length, count + 1);
+  assert.equal(fixtures.searches.at(-1).query_text, 'bravo');
+  assert.ok(!calls.some(([path, method]) => /friendships|direct_messages|profile_photo_likes/.test(path) && method === 'POST'));
+});
+
+test('Switching accounts while offline discards the old query and cached profiles before reconnect', async t => {
+  const app = await openDirectory(t);
+  const { byId, run, tick, names, fixtures } = app;
+  const count = fixtures.searches.length;
+  network(app, false);
+  byId('peopleSearch').value = 'Bravo';
+  byId('peopleSearch').dispatchEvent(new Event('input'));
+  await run('setSession(null)');
+  assert.deepEqual(names(), []);
+  assert.equal(run('publicProfiles.length'), 0);
+  await run('setSession(fixtures.session(2))');
+  network(app, true);
+  await tick();
+  await tick(500);
+  assert.equal(fixtures.searches.length, count);
+  assert.equal(byId('peopleSearch').value, '');
+  assert.deepEqual(names(), []);
+});
+
+test('Offline hides stale Free counts and reconnect refreshes the open panel, including Premium', async t => {
+  let quota = { premium: false, contacts_used: 5, likes_used: 2 };
+  let requests = 0;
+  const app = await createApp(t, url => {
+    if (url.endsWith('my_daily_quotas')) { ++requests; return Response.json(quota); }
+  });
+  const { run, byId, tick } = app;
+  await run('setSession(fixtures.session(1))');
+  byId('quotaDetails').open = true;
+  await run('refreshDailyQuotas()');
+  assert.match(byId('quotaSummary').textContent, /0 von 5.*3 von 5.*24 Stunden/);
+  network(app, false);
+  await run('refreshDailyQuotas()');
+  assert.match(byId('quotaSummary').textContent, /Offline/);
+  assert.equal(requests, 1);
+  quota = { premium: true };
+  network(app, true);
+  await tick();
+  assert.equal(requests, 2);
+  assert.match(byId('quotaSummary').textContent, /Premium/);
+});
+
+test('Slow quota responses from the previous session cannot restore an old balance', async t => {
+  const delayed = Promise.withResolvers();
+  const { run, byId } = await createApp(t, url => url.endsWith('my_daily_quotas') ? delayed.promise : undefined);
+  await run('setSession(fixtures.session(1))');
+  const pending = run('refreshDailyQuotas()');
+  await run('setSession(null)');
+  await run('setSession(fixtures.session(1,2))');
+  delayed.resolve(Response.json({ premium: true }));
+  await pending;
+  assert.equal(byId('quotaSummary').textContent, '');
+  assert.equal(byId('quotaRefresh').disabled, false);
+});
+
+const quotaError = kind => Response.json({ code: 'P0001', message: 'Free: daily ' + kind + ' limit reached' }, { status: 400 });
+const usedUp = () => Response.json({ premium: false, contacts_used: 5, likes_used: 5 });
+function submitMessage(app, target, body) {
+  app.byId('messageRecipient').value = uid(target);
+  app.byId('messageBody').value = body;
+  app.byId('messageForm').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+test('Free contact rejection keeps the draft and refreshes the count. An existing chat can still send', async t => {
+  const sent = [];
+  const app = await openDirectory(t, (url, opts) => {
+    if (url.endsWith('my_daily_quotas')) return usedUp();
+    if (url.endsWith('/direct_messages') && opts.method === 'POST') {
+      const row = JSON.parse(opts.body);
+      sent.push(row);
+      return row.recipient_id === uid(6) ? quotaError('new contact') : Response.json([]);
+    }
+  });
+  const { byId, tick } = app;
+  network(app, false);
+  submitMessage(app, 6, 'saved draft');
+  network(app, true);
+  await tick();
+  assert.equal(sent.length, 0);
+  assert.equal(byId('messageBody').value, 'saved draft');
+  submitMessage(app, 6, 'saved draft');
+  await tick();
+  assert.match(byId('messageStatus').textContent, /5 neue Kontakte.*24 Stunden/);
+  assert.equal(byId('messageBody').value, 'saved draft');
+  assert.match(byId('quotaSummary').textContent, /0 von 5/);
+  submitMessage(app, 4, 'existing chat');
+  await tick();
+  assert.equal(sent.length, 2);
+  assert.equal(byId('messageBody').value, '');
+});
+
+test('A lost send response is reconciled by ID and body without submitting a duplicate message', async t => {
+  let writes = 0, message;
+  const app = await openDirectory(t, (url, options) => {
+    if (url.endsWith('/direct_messages') && options.method === 'POST') {
+      ++writes;
+      message = JSON.parse(options.body);
+      throw new Error('Offline');
+    }
+    if (message && url.includes('/direct_messages?id=eq.' + message.id)) return Response.json([message]);
+  });
+  submitMessage(app, 6, 'Hello');
+  await app.tick();
+  assert.equal(app.byId('messageBody').value, '');
+  assert.equal(writes, 1);
+  assert.equal(app.run('pendingMessageIds.size'), 0);
+});
+
+async function likeApp(t, handler) {
+  const app = await createApp(t, (url, options) => {
+    if (url.endsWith('my_daily_quotas')) return usedUp();
+    if (url.includes('/profile_photo_likes')) return handler(options.method || 'GET');
+  });
+  await app.run('setSession(fixtures.session(1))');
+  app.run(`
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    attachPhotoLike(dialog, {before(like, note){fixtures.like=like;fixtures.note=note;}}, {id:fixtures.uid(6),avatar_path:'demo.jpg'});
+  `);
+  await app.tick();
+  return app;
+}
+
+test('No photo write offline. A lost response is checked by reading the pair, without replaying the like', async t => {
+  const methods = [];
+  let liked = false;
+  const app = await likeApp(t, method => {
+    methods.push(method);
+    if (method === 'POST') { liked = true; throw Error('Offline'); }
+    if (method === 'DELETE') { liked = false; return Response.json([]); }
+    return Response.json(liked ? [{ profile_id: uid(6) }] : []);
+  });
+  const { like } = app.fixtures;
+  network(app, false);
+  like.click();
+  assert.deepEqual(methods, ['GET']);
+  network(app, true);
+  await app.tick();
+  assert.deepEqual(methods, ['GET', 'GET']);
+  like.click();
+  like.click();
+  await app.tick();
+  assert.deepEqual(methods, ['GET', 'GET', 'POST', 'GET']);
+  assert.equal(like['aria-pressed'], 'true');
+  like.click();
+  await app.tick();
+  assert.equal(methods.at(-1), 'DELETE');
+  assert.equal(like['aria-pressed'], 'false');
+  assert.match(app.byId('quotaSummary').textContent, /Foto-Likes: 0 von 5/);
+});
+
+test('The sixth like is rejected without changing its state. Reconnect does not repeat the write', async t => {
+  let writes = 0;
+  const app = await likeApp(t, method => {
+    if (method === 'POST') { ++writes; return quotaError('photo like'); }
+    return Response.json([]);
+  });
+  const { like, note } = app.fixtures;
+  like.click();
+  await app.tick();
+  assert.match(note.textContent, /5 Foto-Likes.*24 Stunden/);
+  assert.equal(like['aria-pressed'], 'false');
+  assert.match(app.byId('quotaSummary').textContent, /Foto-Likes: 0 von 5/);
+  network(app, false);
+  network(app, true);
+  await app.tick();
+  assert.equal(writes, 1);
+});
+
+test('A slow entitlement refresh on reopen preserves the active Premium city filter', async t => {
+  const expiry = new Date(Date.now() + 3600000).toISOString();
+  const premium = () => Response.json([{ valid_until: expiry }]);
+  let delayed;
+  const { byId, fixtures, tick, names } = await openDirectory(t, (url, opts) => {
+    if (url.includes('/premium_entitlements?')) return delayed?.promise ?? premium();
+    if (url.endsWith('search_members_advanced') && JSON.parse(opts.body).premium_city === 'Rome') {
+      return Response.json([{...profile(10, 'Roma'), city:'Rome'}]);
+    }
+  });
+  assert.equal(byId('premiumCity').disabled, false);
+  byId('premiumCity').value = 'Rome';
+  byId('premiumCity').dispatchEvent(new Event('input'));
+  await tick(400);
+  assert.deepEqual(names(), ['Roma']);
+  byId('peopleClose').click();
+  delayed = Promise.withResolvers();
+  byId('peopleOpen').click();
+  await tick(400);
+  assert.equal(fixtures.searches.at(-1).premium_city, 'Rome');
+  assert.deepEqual(names(), ['Roma']);
+  delayed.resolve(premium());
+  await tick();
+  await tick(400);
+  assert.deepEqual(names(), ['Roma']);
+});
+
+test('Switching from Premium to Free clears rich filters and the restricted radius', async t => {
+  const app = await openDirectory(t, url => {
+    if (url.includes('/premium_entitlements?')) return Response.json([{ valid_until:'2099-01-01T00:00:00Z' }]);
+  });
+  const { run, byId } = app;
+  byId('premiumShared').checked = true;
+  byId('nearbyRadius').value = '10';
+  await run('setSession(fixtures.session(2))');
+  assert.equal(byId('premiumShared').checked, false);
+  assert.equal(byId('premiumCity').disabled, true);
+  assert.equal(byId('nearbyRadius').value, '25');
+  assert.equal(byId('nearbyRadius').options.find(option => option.value === '10').disabled, true);
+  assert.equal(run('memberSearchFilters().premium_shared'), false);
+});
+
+test('Paging counts raw results and filters invalid names before deduplication', async t => {
+  const app = await openDirectory(t, (url, options) => {
+    if (!url.endsWith('search_members_advanced')) return;
+    if (JSON.parse(options.body).page_offset === 0) {
+      return Response.json([...Array(29).fill(profile(8, ' ')), profile(9, 'First')]);
+    }
+    return Response.json([profile(8, 'Second'), profile(9, 'Duplicate')]);
+  });
+  assert.deepEqual(app.names(), ['First']);
+  await app.run('runMemberSearch(true)');
+  assert.equal(app.fixtures.searches.at(-1).page_offset, 30);
+  assert.deepEqual(app.names(), ['First', 'Second']);
+});
