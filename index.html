@@ -1123,7 +1123,19 @@ document.getElementById("messagesOpen").addEventListener("click",()=>{
 });
 let messageDraftRecipient="";const messageDrafts=new Map();document.getElementById("messageBody").addEventListener("input",()=>{const recipient=document.getElementById("messageRecipient").value;if(!recipient)return;
 if(messageSendPending?.recipient===recipient)messageSendPending.edited=true;
-messageDraftRecipient=recipient;const draft=document.getElementById("messageBody").value;if(draft)messageDrafts.set(recipient,draft);else messageDrafts.delete(recipient);});document.getElementById("messageRecipient").addEventListener("change",event=>{stopChatReads();messageLoadGeneration++;const nextRecipient=document.getElementById("messageRecipient").value;const field=document.getElementById("messageBody");if(messageDraftRecipient)messageDrafts.set(messageDraftRecipient,field.value);else if(nextRecipient&&field.value)messageDrafts.set(nextRecipient,field.value);field.value=messageDrafts.get(nextRecipient)||"";messageDraftRecipient=nextRecipient;document.getElementById("messageStatus").textContent="";const thread=document.getElementById("messageThread");for(const button of thread.querySelectorAll("button[data-live-share]"))button._closeLocation?.();document.getElementById("messageLoadStatus").textContent="";thread.textContent="Konversation wird geladen…";lastRenderedConversation="";lastRenderedMessagesSignature="";updateBlockButton();if(!event.detail?.deferLoad)loadMessages();});
+messageDraftRecipient=recipient;const draft=document.getElementById("messageBody").value;if(draft)messageDrafts.set(recipient,draft);else messageDrafts.delete(recipient);});document.getElementById("messageRecipient").addEventListener("change",event=>{stopChatReads();messageLoadGeneration++;const nextRecipient=document.getElementById("messageRecipient").value;const field=document.getElementById("messageBody");
+// Don't restore a previously selected location as an unsent message after a contact change.
+// Match only the app's complete pin format so ordinary text drafts are preserved.
+const isPin=value=>/^📍 Standort: -?\d{1,2}\.\d{5}, -?\d{1,3}\.\d{5}$/.test(value);
+if(nextRecipient!==messageDraftRecipient){
+  const previous=messageDraftRecipient || nextRecipient;
+  if(previous && isPin(field.value))messageDrafts.delete(previous);
+  else if(previous && field.value)messageDrafts.set(previous,field.value);
+  else if(messageDraftRecipient)messageDrafts.delete(messageDraftRecipient);
+  if(isPin(messageDrafts.get(nextRecipient)))messageDrafts.delete(nextRecipient);
+  field.value=messageDrafts.get(nextRecipient)||"";
+}
+messageDraftRecipient=nextRecipient;document.getElementById("messageStatus").textContent="";const thread=document.getElementById("messageThread");for(const button of thread.querySelectorAll("button[data-live-share]"))button._closeLocation?.();document.getElementById("messageLoadStatus").textContent="";thread.textContent="Konversation wird geladen…";lastRenderedConversation="";lastRenderedMessagesSignature="";updateBlockButton();if(!event.detail?.deferLoad)loadMessages();});
 let messageLocationGeneration=0;
 function invalidateMessageLocation(){
  ++messageLocationGeneration;
