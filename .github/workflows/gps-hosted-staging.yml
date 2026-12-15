@@ -29,7 +29,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     needs: offline-guards
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     environment: gps-staging
     concurrency:
       group: gps-exclusive-hosted-staging
