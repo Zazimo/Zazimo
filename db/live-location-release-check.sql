@@ -31,7 +31,7 @@ with expected_rpc(signature,security_definer) as (
  ('private.my_active_live_locations()','72e0e5aaba46f5c32d7c82c54ff69189'),
  ('private.revoke_gps_on_block()','51b9631ddbfe9ff76eb7e531eb5fd046'),
  ('private.purge_expired_live_locations()','1d79d7dff4b2d7cbe8f1ee1c2b0cd808'),
- ('private.read_live_location(uuid)','da02ddc2debb75e20ed0681c8f414c97'),
+ ('private.read_live_location(uuid)','45612745db651a48811fe39175fe9594'),
  ('private.stop_live_location(uuid)','dfd4487023ab6e8e035ca734d436b3a3'),
  ('private.update_live_location(uuid,double precision,double precision,double precision)','0b56ed96ee6fa78de28cc04bb50b646c'),
  ('public.my_active_live_locations()','127828d8b6f6576a17fef5df4d331885'),
