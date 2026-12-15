@@ -236,6 +236,31 @@ def main():
     verify_share_cleared(share)
     verify_revoked()
     print("GPS concurrent rollback of start and block passed")
+    # Cron's invoker-only purge can race an explicit stop of an expired grant.
+    # A committed delete must not resurrect the row, while an aborted purge
+    # must allow the waiting stop to clear the coordinates. Preserve a live
+    # control grant across both races.
+    control = new_share()
+    for rollback_purge in (False, True):
+        expired = new_share()
+        sql("update public.live_location_shares set expires_at=now()-interval '1 second', "
+            f"latitude=1,longitude=2,accuracy_m=3 where id='{expired}'")
+        race("select private.purge_expired_live_locations();\n",
+             mutate(expired, "stop"), row_lock=True,
+             rollback_first=rollback_purge, second_result="t" if rollback_purge else "f")
+        if rollback_purge:
+            verify_share_cleared(expired)
+        else:
+            require(sql(f"select not exists(select 1 from public.live_location_shares where id='{expired}')") == "t",
+                    "Concurrent stop resurrected a purged grant")
+        require(sql(f"select stopped_at is null and expires_at>now() from public.live_location_shares where id='{control}'") == "t",
+                "Purge removed or stopped a live control grant")
+    require(sql("begin; set local role authenticated; "
+                f"set local request.jwt.claim.sub='{A}'; "
+                f"select public.stop_live_location('{control}'); commit;") == "t",
+            "Live control grant could not be stopped")
+    verify_share_cleared(control)
+    print("GPS concurrent cron purge/stop commit and rollback passed")
     migration_lock_timeout()
     print("GPS concurrent start/block, block/start, stop/update, update/stop and block/update passed (real PostgreSQL sessions)")
 
