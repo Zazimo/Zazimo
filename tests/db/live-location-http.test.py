@@ -140,6 +140,18 @@ def run_cases():
         rows = read(share, jwt)
         require(len(rows) == 1 and rows[0]["latitude"] == 1 and rows[0]["longitude"] == 2,
                 "Participants can read fresh GPS")
+    # A grant can be active while its last coordinate fix is no longer live.
+    for offset in ("-120 seconds", "-121 seconds", "60 seconds"):
+        sql(f"update public.live_location_shares set updated_at=now()+interval '{offset}' where id='{share}'")
+        for jwt in (a, b):
+            rows = read(share, jwt)
+            require(len(rows) == 1 and all(rows[0][key] is None for key in
+                    ("latitude", "longitude", "accuracy_m")),
+                    "Stale/future fix must not expose coordinates through RPC")
+        require(share in recovery(a), "Stale fix does not revoke active grant")
+    require(rpc("update_live_location", {"share": share, "lat": 1, "lon": 2, "accuracy": 3}, a) is True,
+            "Fresh sender update after stale fix")
+    require(read(share, b)[0]["latitude"] == 1, "Fresh fix restores recipient access")
     require(read(share, c) == [], "Third party cannot read GPS")
     for jwt in (b, c):
         require(rpc("update_live_location", {"share": share, "lat": 4, "lon": 5}, jwt) is False,
