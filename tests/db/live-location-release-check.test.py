@@ -65,7 +65,7 @@ grant execute on function public.my_active_live_locations() to authenticated;
 """, {"gps_rpc_acl"}),
     ("unreviewed_public_overload", """
 create function public.stop_live_location(share text) returns boolean
-language sql as $select false$;
+language sql as $overload$select false$overload$;
 grant execute on function public.stop_live_location(text) to authenticated;
 """, {"gps_rpc_acl"}),
     ("extra_rpc_configuration", "alter function private.read_live_location(uuid) set timezone to 'UTC';", {"gps_rpc_acl"}),
