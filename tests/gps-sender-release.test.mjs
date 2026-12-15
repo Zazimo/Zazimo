@@ -547,7 +547,7 @@ async function runGpsReceiverTests(html){
   const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
-  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],lastRenderedConversation='alice:bob';\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],lastRenderedConversation='alice:bob';\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
   return {hooks,document,navigator,handlers,recipient,calls,timers,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
@@ -564,6 +564,15 @@ async function runGpsReceiverTests(html){
  }
  {
   const h=harness();await h.hooks.read();h.respond(async()=>[]);await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Server revocation removes displayed location");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  h.hooks.renewToken();
+  check(h.calls[0].canSend(),"Same-account token renewal does not invalidate authorized GPS read");
+  d.resolve(h.row());await request;
+  check(h.hooks.state().children.length===3&&h.hooks.state().opened,"Receiver retains fresh location across token rotation");
+  h.hooks.renewToken();h.respond(async()=>h.row());await h.hooks.chooseMap();
+  check(h.hooks.state().map&&h.mapLoads()===1,"Explicit map consent works after another same-account token rotation");
  }
  for(const patch of [{latitude:91},{longitude:181},{latitude:"48"},{expires_at:"invalid"},{expires_at:"2025-12-31T23:59:59Z"}]){
   const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().children.length,"Invalid or expired location never remains visible");
@@ -660,7 +669,7 @@ async function runGpsTransportTests(html){
    if(url.includes("/auth/v1/token"))return {ok:true,json:()=>gate.promise};
    return {ok:true,json:async()=>true};
   };
-  const make=new Function("fetch","initial","const API='https://invalid.test';const navigator={onLine:true};const headers=token=>({Authorization:'Bearer '+token});let session=initial;const sessionKey='auth',localStorage={setItem(){}};async function setSession(s){session=s;}\n"+source+"\nreturn {api,switchAccount(s){session=s;},setLogout(){logoutInProgress=true;},cleanup(){logoutInProgress=true;logoutCleanupSession=session;},session:()=>session};");
+  const make=new Function("fetch","initial","const API='https://invalid.test';const navigator={onLine:true};const headers=token=>({Authorization:'Bearer '+token});let session=initial;const sessionKey='auth';let uiResets=0,persisted=null;const localStorage={setItem(k,v){persisted=JSON.parse(v);}};async function setSession(s){uiResets++;session=s;}\n"+source+"\nreturn {api,switchAccount(s){session=s;},setLogout(){logoutInProgress=true;},cleanup(){logoutInProgress=true;logoutCleanupSession=session;},session:()=>session,uiResets:()=>uiResets,persisted:()=>persisted};");
   return {app:make(fetch,old),gate,calls};
  }
  const path="/rest/v1/rpc/update_live_location";
@@ -679,6 +688,8 @@ async function runGpsTransportTests(html){
   check(await stale&&await valid===true,"Concurrent refresh distinguishes stale and valid requests");
   check(h.calls.length===2&&h.calls[1].url.endsWith("/stop_live_location"),"One refresh and one valid RPC only");
   check(h.calls[1].options.headers.Authorization==="Bearer new","Valid request uses refreshed token");
+  check(h.app.uiResets()===0,"Same-account credential refresh does not reset chat or other signed-in UI");
+  check(h.app.persisted()?.access_token==="new"&&h.app.persisted()?.refresh_token==="refresh2","Rotated credentials are persisted without full UI initialization");
  }
  {
   const h=harness();const pending=h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true);

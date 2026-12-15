@@ -205,7 +205,12 @@ async function api(path,options={},canSend=null,onHeaders=null){
      if(logoutCleanupSession!==original)throw Error("Session changed during refresh");
      session=logoutCleanupSession=refreshed;
      persistSessionCredentials(refreshed);
-    }else await setSession(refreshed);
+    }else{
+     // Token rotation for the same verified account must not close the chat,
+     // reset its viewers or launch another round of authenticated requests.
+     session=refreshed;
+     persistSessionCredentials(refreshed);
+    }
    })();
    sessionRefreshPromise=pending;
    pending.finally(()=>{if(sessionRefreshPromise===pending)sessionRefreshPromise=null;}).catch(()=>{});
@@ -1373,8 +1378,10 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   open.onclick=async()=>{
     if(open.disabled)return;
     if(!visible()){closeLocation();return;}
-    const current=++request, token=session.access_token;
-    const active=()=>current===request && visible() && session?.access_token===token;
+    const current=++request;
+    // The session epoch and visible() reject account switches and closed chats.
+    // A verified same-account token rotation alone is not a new viewer context.
+    const active=()=>current===request && visible();
     controller=new AbortController();
     hideLocation.hidden=false;
     open.dataset.liveOpened="yes";
