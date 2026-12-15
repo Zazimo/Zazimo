@@ -307,6 +307,29 @@ async function runGpsSenderTests(html){
  }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  const lateFix=h.watch().success;
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(!h.watch()&&!h.api.state().share,"Conflicting recovered recipient revokes running GPS");
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!root.querySelector(".card"),"Conflicting grant is removed after confirmed revocation");
+  await lateFix(h.pos());
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Late fix cannot transmit after recipient mismatch");
+ }
+ {
+  const h=harness(),d=deferred();
+  h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before conflicting recovery");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(!invite.canSend()&&!h.watch(),"Recipient mismatch invalidates pending invitation");
+  d.resolve(null);await pending;
+  check(!h.api.state().share&&!h.watch(),"Late invitation response cannot collect GPS after recipient mismatch");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   h.navigator.onLine=false;await h.api.recover();
   check(!h.calls.length&&!root.querySelector(".card"),"Offline recovery must not start a network read");
  }
