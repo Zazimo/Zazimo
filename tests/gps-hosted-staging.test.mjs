@@ -1,0 +1,148 @@
+// Manual hosted Supabase acceptance: use ONLY existing, dedicated GPS QA accounts.
+// No signup, administrator key, coordinate history, or production endpoint.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {stagingConfig} from './integration/staging-config.mjs';
+
+const durations=[15,60,240,480,720,1440];
+const labels=['FREE','PREMIUM','OBSERVER'];
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function gpsConfig(env){
+ const {url,key}=stagingConfig(env);
+ assert.equal(env.ZAZIMO_GPS_FIXTURES_EXCLUSIVE,'true','Dedicated exclusive GPS fixtures required');
+ const fixtures=labels.map(label=>{
+  const prefix='ZAZIMO_GPS_'+label+'_';
+  const email=env[prefix+'EMAIL'],password=env[prefix+'PASSWORD'],id=env[prefix+'ID'];
+  assert(email&&password&&uuid.test(id||''),'Missing pre-provisioned GPS fixture');
+  return {email,password,id:id.toLowerCase()};
+ });
+ assert.equal(new Set(fixtures.map(x=>x.id)).size,3);
+ assert.equal(new Set(fixtures.map(x=>x.email.toLowerCase())).size,3);
+ return {url,key,fixtures};
+}
+export async function runGps(config,transport=fetch){
+ const {url,key,fixtures}=config;
+ const sessions=[],created=[];
+ const call=async(path,token,body,method='POST')=>{
+  const response=await transport(url+path,{method,headers:{apikey:key,Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(10000)});
+  const raw=await response.text();
+  let data=null;
+  try{if(raw)data=JSON.parse(raw);}catch{throw Error('Non-JSON response from staging');}
+  return {status:response.status,data};
+ };
+ const rpc=(s,name,body={},query='')=>call('/rest/v1/rpc/'+name+query,s?.token,body);
+ const success=async(p,label)=>{const r=await p;assert.equal(r.status,200,label);return r.data;};
+ const recovery=s=>success(rpc(s,'my_active_live_locations',{},'?order=share_id.asc&limit=1'),'Recovery');
+ const read=(s,id)=>success(rpc(s,'read_live_location',{share:id}),'Read');
+ const stop=(s,id)=>success(rpc(s,'stop_live_location',{share:id}),'Stop');
+ const fix=(s,id,lat=0,lon=0)=>success(rpc(s,'update_live_location',{share:id,lat,lon,accuracy:3}),'Update');
+ const start=async(s,target,duration)=>{
+  const before=Date.now();
+  const id=await success(rpc(s,'start_live_location',{target:target.id,duration_minutes:duration}),'Start');
+  assert.equal(typeof id,'string');assert(uuid.test(id),'Expected scalar share UUID');
+  created.push({s,id});
+  const rows=await recovery(s);
+  assert.equal(rows.length,1,'Expected one exclusive active grant');
+  const row=rows[0];
+  assert.equal(row.share_id,id);assert.equal(row.recipient_id,target.id);
+  assert.deepEqual(Object.keys(row).sort(),['expires_at','recipient_id','share_id','updated_at']);
+  const expires=Date.parse(row.expires_at);
+  assert(expires>=before+duration*60000-10000&&expires<=Date.now()+duration*60000+10000,'Incorrect duration');
+  return id;
+ };
+ const reject=async(s,target,duration,message)=>{
+  const r=await rpc(s,'start_live_location',{target:target.id,duration_minutes:duration});
+  if(r.status===200&&typeof r.data==='string'&&uuid.test(r.data))created.push({s,id:r.data});
+  assert.equal(r.status,400,'Expected server-side rejection');
+  assert.equal(r.data?.message,message,'Expected specific server rejection');
+ };
+ const failures=[];
+ let original;
+ try{
+  for(const f of fixtures){
+   const login=await success(call('/auth/v1/token?grant_type=password',null,{email:f.email,password:f.password}),'Fixture login');
+   assert(typeof login?.access_token==='string'&&login.access_token.length>0,'Missing token');
+   const session={id:login.user?.id,token:login.access_token};sessions.push(session);
+   assert.equal(session.id,f.id,'Wrong authenticated fixture identity');
+  }
+  const [a,b,c]=sessions;
+  for(const s of sessions)assert.equal((await recovery(s)).length,0,'Fixture has a pre-existing active share; no writes permitted');
+  for(const [s,premium] of [[a,false],[b,true]]){
+   const quotas=await success(rpc(s,'my_daily_quotas'),'Entitlement lookup');
+   assert.equal(quotas.premium,premium,'Incorrect fixture entitlement');
+  }
+  for(const s of [null,a]){
+   const r=await call('/rest/v1/live_location_shares?select=id&limit=1',s?.token,undefined,'GET');
+   assert([401,403,404].includes(r.status),'Direct GPS table access allowed');
+  }
+  for(const duration of durations.slice(1))await reject(a,b,duration,'Premium required');
+  for(const duration of [0,16,1441])await reject(b,a,duration,'Invalid duration');
+  for(const duration of durations){
+   const id=await start(b,a,duration);
+   assert.equal(await stop(b,id),true);
+   assert.deepEqual(await read(a,id),[]);
+  }
+  const id=await start(a,b,15);
+  assert.equal(await fix(a,id),true);
+  for(const s of [a,b]){
+   const rows=await read(s,id);
+   assert.equal(rows.length,1);assert.equal(rows[0].latitude,0);assert.equal(rows[0].longitude,0);
+  }
+  assert.deepEqual(await read(c,id),[]);
+  const anonymous=await rpc(null,'read_live_location',{share:id});
+  assert([401,403,404].includes(anonymous.status),'Anonymous GPS access allowed');
+  for(const s of [b,c]){
+   assert.equal(await fix(s,id,1,1),false);
+   assert.equal(await stop(s,id),false);
+   assert.deepEqual(await recovery(s),[]);
+  }
+  assert.equal((await recovery(a))[0].share_id,id);
+  assert.equal(await stop(a,id),true);
+  assert.deepEqual(await read(b,id),[]);
+  assert.deepEqual(await recovery(a),[]);
+  assert.equal(await fix(a,id),false);
+ }catch(e){original=e;}
+ finally{
+  // Stop only IDs returned by this invocation, never pre-existing grants.
+  for(const {s,id} of created){
+   try{
+    await stop(s,id);
+    assert.deepEqual(await read(s,id),[],'Grant remains accessible after cleanup');
+   }catch{failures.push('GPS cleanup failed');}
+  }
+  for(const s of sessions){
+   try{const r=await call('/auth/v1/logout?scope=local',s.token,{});assert([200,204].includes(r.status));}
+   catch{failures.push('Fixture logout failed');}
+  }
+ }
+ if(original||failures.length)throw new AggregateError([...(original?[original]:[]),...failures.map(x=>Error(x))],'Hosted GPS acceptance failed');
+}
+
+const envFixture=()=>{
+ const env={ZAZIMO_STAGING_URL:'https://abcdefghijklmnopqrst.supabase.co',ZAZIMO_STAGING_PROJECT_REF:'abcdefghijklmnopqrst',ZAZIMO_ALLOW_STAGING_TESTS:'true',ZAZIMO_STAGING_ANON_KEY:'offline-only',ZAZIMO_GPS_FIXTURES_EXCLUSIVE:'true'};
+ labels.forEach((label,i)=>Object.assign(env,{['ZAZIMO_GPS_'+label+'_EMAIL']:label+'@example.invalid',['ZAZIMO_GPS_'+label+'_PASSWORD']:'offline-only',['ZAZIMO_GPS_'+label+'_ID']:'00000000-0000-4000-8000-00000000000'+(i+1)}));
+ return env;
+};
+test('GPS configuration rejects production, missing opt-in, or duplicate fixtures',()=>{
+ const env=envFixture();assert.equal(gpsConfig(env).fixtures.length,3);
+ for(const patch of [
+  {ZAZIMO_STAGING_URL:'https://yurqbwylqbzuvpgdcyvv.supabase.co',ZAZIMO_STAGING_PROJECT_REF:'yurqbwylqbzuvpgdcyvv'},
+  {ZAZIMO_ALLOW_STAGING_TESTS:'false'},
+  {ZAZIMO_GPS_FIXTURES_EXCLUSIVE:'false'},
+  {ZAZIMO_GPS_FREE_ID:env.ZAZIMO_GPS_PREMIUM_ID},
+  {ZAZIMO_GPS_FREE_EMAIL:env.ZAZIMO_GPS_PREMIUM_EMAIL},
+  {ZAZIMO_GPS_OBSERVER_PASSWORD:''}
+ ])assert.throws(()=>gpsConfig({...env,...patch}));
+});
+test('wrong authenticated identity fails before GPS writes and logs out',async()=>{
+ const paths=[];
+ await assert.rejects(runGps(gpsConfig(envFixture()),async(url,options)=>{
+  const path=new URL(url).pathname;paths.push(path);
+  if(path==='/auth/v1/token')return new Response(JSON.stringify({access_token:'offline',user:{id:'wrong'}}),{status:200});
+  if(path==='/auth/v1/logout')return new Response(null,{status:204});
+  throw Error('Unexpected request');
+ }));
+ assert.deepEqual(paths,['/auth/v1/token','/auth/v1/logout']);
+});
+test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>runGps(gpsConfig(process.env)));
