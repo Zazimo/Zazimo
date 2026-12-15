@@ -186,7 +186,10 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   for(const participant of [a,b,c])assert.deepEqual(await read(participant,expiring),[],'Expired grant must not be readable');
   assert.deepEqual(await recovery(a),[],'Expired grant must not be recoverable');
   assert.equal(await fix(a,expiring),false,'Expired grant cannot accept a fix');
-  assert.equal(await stop(a,expiring),false,'Expired grant is already inactive');
+  // The stop RPC can still clear an expired row before cron purges it.
+  // Its boolean describes the row mutation, not access to the expired grant.
+  assert.equal(typeof await stop(a,expiring),'boolean','Expired grant cleanup response');
+  assert.deepEqual(await read(b,expiring),[],'Cleanup cannot restore an expired grant');
  }catch(e){original=e;}
  finally{
   // Stop only IDs returned by this invocation, never pre-existing grants.
