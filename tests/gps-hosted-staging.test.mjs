@@ -127,7 +127,13 @@ export async function runGps(config,transport=fetch){
     assert.deepEqual(await read(s,id),[],'Grant remains accessible after cleanup');
    }catch{failures.push('GPS cleanup failed');}
   }
-  if(blockAttempted){try{await unblock(sessions[1],sessions[0]);}catch{failures.push('Fixture block cleanup failed');}}
+  if(blockAttempted){
+   try{
+    await unblock(sessions[1],sessions[0]);
+    // Even if the draft trigger is missing, verify cleanup again after unblock.
+    for(const {s,id} of created){await stop(s,id);assert.deepEqual(await read(s,id),[]);}
+   }catch{failures.push('Fixture block cleanup or post-unblock verification failed');}
+  }
   for(const s of sessions){
    try{const r=await call('/auth/v1/logout?scope=local',s.token,{});assert([200,204].includes(r.status));}
    catch{failures.push('Fixture logout failed');}
