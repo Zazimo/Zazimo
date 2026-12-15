@@ -224,6 +224,16 @@ function linkedActivityNotice(mode){
 function linkedActivityBlocked(){
  return document.getElementById("eventDialog").open||document.getElementById("resetDialog").open;
 }
+async function fetchLinkedActivity(id,current){
+ const controller=new AbortController();
+ let timer;
+ const deadline=new Promise((_,reject)=>{
+  timer=setTimeout(()=>{controller.abort();reject(Error("Activity lookup timed out"));},20000);
+ });
+ try{
+  return await Promise.race([api("/rest/v1/events?select="+eventListColumns+"&id=eq."+encodeURIComponent(id)+"&limit=1",{signal:controller.signal},()=>current()&&!controller.signal.aborted),deadline]);
+ }finally{clearTimeout(timer);}
+}
 async function resolveLinkedActivity(attendance){
  const user=session?.user?.id,id=linkedActivityId();
  if(!user||!id||linkedActivityBlocked())return;
@@ -234,7 +244,7 @@ async function resolveLinkedActivity(attendance){
  linkedActivityRequest=request;
  const current=()=>linkedActivityRequest===request&&session?.user?.id===user&&linkedActivityId()===id&&!linkedActivityBlocked();
  try{
-  const rows=/^[a-z0-9_-]{1,80}$/i.test(id)?await api("/rest/v1/events?select="+eventListColumns+"&id=eq."+encodeURIComponent(id)+"&limit=1",{},current):[];
+  const rows=/^[a-z0-9_-]{1,80}$/i.test(id)?await fetchLinkedActivity(id,current):[];
   if(!current())return;
   if(!Array.isArray(rows))throw Error("Invalid activity response");
   const row=rows.find(x=>x?.id!=null&&String(x.id).toLowerCase()===id.toLowerCase());
@@ -261,7 +271,7 @@ function openGuestLinkedActivity(rows){
 function closeLinkedActivity(){
  if(document.getElementById("eventDialog").open)return;
  const url=new URL(location.href),id=url.searchParams.get("event");
- if(!id||currentEventId==null||String(currentEventId)!==id)return;
+ if(!id||currentEventId==null||String(currentEventId).toLowerCase()!==id.toLowerCase())return;
  // Closing a guest preview must not consume the invitation before sign-in.
  if(!session?.user&&guestInvite===id){linkedActivityNotice("guest");return;}
  url.searchParams.delete("event");
