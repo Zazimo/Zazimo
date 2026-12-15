@@ -1,19 +1,183 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
+const { setImmediate: settle } = require('node:timers/promises');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+// Exercise the application's dialog, message loader and receipt writer together.
+const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
+const start = html.indexOf('function openEventChat(');
+const end = html.indexOf('function showEventMembers(', start);
+assert.ok(start >= 0 && end > start);
+const openChat = html.slice(start, end);
+const stamp = n => '2026-12-15T12:15:00.12300' + n + '+00:00';
+const message = n => ({id: n, author_id: 'friend', body: 'Message ' + n, created_at: stamp(n)});
 
-test('chat read receipt uses an authenticated user and event identifier', () => {
-  assert.match(html, /\/rest\/v1\/event_chat_reads/);
-  assert.match(html, /user_id\s*:\s*user\s*,\s*event_id\s*:\s*a\.id/);
+class Element extends EventTarget {
+  childNodes = [];
+  style = {};
+  textContent = '';
+  clientHeight = 100;
+  scrollHeight = 500;
+  scrollTop = 0;
+  setAttribute(name, value) { this[name] = value; }
+  append(...children) { this.childNodes.push(...children); }
+  replaceChildren(...children) { this.childNodes = children; }
+  showModal() { this.open = true; }
+  close() { this.open = false; this.dispatchEvent(new Event('close')); }
+  remove() {}
+}
+
+function chat({write, messages, hidden = false} = {}) {
+  const document = Object.assign(new EventTarget(), {
+    hidden, body: new Element(), createElement: () => new Element()
+  });
+  const session = {user: {id: 'viewer'}};
+  const state = {writes: [], notifications: 0, rows: [message(2), message(1)], document, session};
+  const context = {
+    document, session, URLSearchParams, queueMicrotask, currentLanguage: "sk",
+    console: {warn() {}}, recentChatReports: [], pendingChatReports: new Map(),
+    publicProfiles: [], presenceAvatar: () => new Element(),
+    setInterval(fn) { state.poll = fn; }, clearInterval() {},
+    refreshNotifications() { state.notifications++; },
+    async api(path, options = {}, canSend) {
+      const url = new URL(path, 'https://zazimo.test');
+      if (url.pathname === '/rest/v1/event_chat_messages') return messages ? messages() : [...state.rows];
+      if (url.pathname !== '/rest/v1/event_chat_reads') return [];
+      if (canSend && !canSend()) throw Error('Context changed');
+      const body = JSON.parse(options.body);
+      const request = {url, body, method: options.method, prefer: options.headers?.Prefer, canSend};
+      state.writes.push(request);
+      return write ? write(request, state) : [body];
+    }
+  };
+  runInNewContext(openChat + '\nopenEventChat({id:"trip",name:"Trip",organizer_id:"host"});', context);
+  state.dialog = document.body.childNodes[0];
+  state.list = state.dialog.childNodes.find(node => node.role === 'log');
+  state.status = state.dialog.childNodes.find(node => node.role === 'status');
+  state.bodies = () => state.list.childNodes.map(item => item.childNodes[2].textContent);
+  return state;
+}
+
+test('receipt failure leaves the chat readable and a later refresh retries once', async () => {
+  const c = chat({write({body}, state) {
+    if (state.writes.length === 1) throw Error('network down');
+    return [body];
+  }});
+  await settle();
+  assert.deepEqual(c.bodies(), ['Message 1', 'Message 2']);
+  assert.equal(c.status.textContent, '');
+  assert.equal(c.notifications, 0);
+  assert.equal(c.writes.length, 1);
+  assert.deepEqual(c.writes[0].body, {user_id:'viewer', event_id:'trip', read_at:stamp(2)});
+  c.poll();
+  await settle();
+  assert.equal(c.notifications, 1);
+  c.poll();
+  await settle();
+  assert.equal(c.writes.length, 2);
 });
 
-test('chat loading stops when dialog closes or account changes', () => {
-  assert.match(html, /if\(!d\.open\|\|session\?\.user\?\.id!==user\)return/);
+for (const scenario of ['close', 'switch']) {
+  test('ignore late messages after ' + scenario, async () => {
+    const pending = Promise.withResolvers();
+    const c = chat({messages: () => pending.promise});
+    if (scenario === 'close') c.dialog.close();
+    else c.session.user.id = 'other';
+    pending.resolve([message(3)]);
+    await settle();
+    assert.deepEqual(c.bodies(), []);
+    assert.equal(c.writes.length, 0);
+  });
+}
+
+test('a refresh keeps the reader above the bottom until they actually scroll down', async () => {
+  const c = chat({hidden:true});
+  await settle();
+  assert.equal(c.writes.length, 0);
+  c.list.scrollTop = 360; // 40px above the bottom
+  c.document.hidden = false;
+  c.document.dispatchEvent(new Event('visibilitychange'));
+  c.rows.unshift(message(3));
+  c.poll();
+  await settle();
+  assert.equal(c.list.scrollTop, 360);
+  assert.equal(c.writes.length, 0);
+  c.list.scrollTop = 400;
+  c.list.dispatchEvent(new Event('scroll'));
+  await settle();
+  assert.deepEqual(c.writes.map(w => w.body.read_at), [stamp(3)]);
 });
 
-test('chat read receipt failures do not prevent message rendering', () => {
-  assert.match(html, /event_chat_reads[\s\S]{0,350}\.catch\(\(\)=>\{\}\)/);
+test('one pending write coalesces later messages and never rewinds after deletion', async () => {
+  const pending = Promise.withResolvers();
+  const c = chat({write: () => pending.promise});
+  await settle();
+  for (const n of [3, 4]) {
+    c.rows.unshift(message(n));
+    c.poll();
+    await settle();
+  }
+  assert.equal(c.writes.length, 1);
+  assert.equal(c.bodies().at(-1), 'Message 4');
+  pending.resolve([{read_at:stamp(2)}]);
+  await settle();
+  assert.deepEqual(c.writes.map(w => w.body.read_at), [stamp(2), stamp(4)]);
+  c.rows.shift();
+  c.poll();
+  await settle();
+  assert.equal(c.bodies().at(-1), 'Message 3');
+  assert.equal(c.writes.length, 2);
+});
+
+test('a receipt created by another tab can only be advanced for this user and event', async () => {
+  const c = chat({write: () => []});
+  await settle();
+  assert.equal(c.writes.length, 2);
+  const [insert, update] = c.writes;
+  assert.equal(insert.method, 'POST');
+  assert.match(insert.prefer, /resolution=ignore-duplicates/);
+  assert.match(insert.prefer, /return=representation/);
+  assert.equal(update.method, 'PATCH');
+  assert.deepEqual(Object.fromEntries(update.url.searchParams), {
+    user_id:'eq.viewer', event_id:'eq.trip', read_at:'lt.' + stamp(2)
+  });
+  assert.deepEqual(update.body, {read_at:stamp(2)});
+  assert.equal(update.canSend(), true);
+  c.session.user.id = 'other';
+  assert.equal(update.canSend(), false);
+});
+
+test('closing during a pending insert prevents a follow-up write and notification refresh', async () => {
+  const pending = Promise.withResolvers();
+  const c = chat({write: () => pending.promise});
+  await settle();
+  c.dialog.close();
+  pending.resolve([]);
+  await settle();
+  assert.equal(c.writes.length, 1);
+  assert.equal(c.notifications, 0);
+});
+
+test('failed polling preserves messages and position, then clears the warning on recovery', async () => {
+  let offline = false;
+  const c = chat({messages: () => {
+    if (offline) throw Error('unavailable');
+    return [message(2), message(1)];
+  }});
+  await settle();
+  c.list.scrollTop = 320;
+  offline = true;
+  c.poll();
+  await settle();
+  assert.ok(c.status.textContent);
+  assert.deepEqual(c.bodies(), ['Message 1', 'Message 2']);
+  assert.equal(c.list.scrollTop, 320);
+  offline = false;
+  c.poll();
+  await settle();
+  assert.equal(c.status.textContent, '');
+  assert.equal(c.list.scrollTop, 320);
+  assert.equal(c.writes.length, 1);
 });

@@ -28,6 +28,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
   resetMemberDirectory:noop,resetNotificationView:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
+  syncUserState:noop,syncMessageCount:noop,
   stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
   api:async(p,opts,active)=>{
    if(p.startsWith("/auth/")){calls.push(p);return account;}
@@ -236,10 +237,11 @@ test("manual login loads the online list immediately and logout clears cards and
  assert.equal(h.feedCalls.length,1);
  assert.match(h.feedCalls[0],/^\/rest\/v1\/events\?select=/);
  assert.equal(h.rendered.at(-1)[0],"synthetic");
- h.el("detailCopy").onclick=()=>{};
+ const actions=["detailCopy","detailCalendar","detailShare","detailWhatsApp","detailDirections","eventMembersOpen","eventChatOpen"];
+ for(const id of actions)h.el(id).onclick=()=>{};
  await h.setSession(null);
  assert.equal(h.rendered.at(-1).length,0);
- assert.equal(h.el("detailCopy").onclick,null);
+ for(const id of actions)assert.equal(h.el(id).onclick,null,id);
  assert.equal(h.context.remoteActivities.length,0);
 });
 test("a late list response cannot repopulate a guest view",async()=>{

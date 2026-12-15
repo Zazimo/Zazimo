@@ -12,9 +12,36 @@ const handler = html.slice(start, end);
 assert.match(handler, /if\(reconnectRefreshPending\)return/, 'Duplicate online events must be coalesced');
 assert.match(handler, /reconnectRefreshPending=true/, 'Reconnect refresh must acquire lock');
 assert.match(handler, /finally\{reconnectRefreshPending=false;\}/, 'Lock must release after failure');
-assert.match(handler, /if\(!navigator\.onLine\)return;await refreshRemote\(\)/, 'Do not refresh while offline');
+assert.match(handler, /if\(!navigator\.onLine\)return;[\s\S]*?await refreshRemote\(\)/, 'Do not refresh while offline');
 assert.match(handler, /if\(!session\?\.user&&!logoutInProgress\)await restoreSession\(\)/, 'Restore session before refresh');
 assert.match(handler, /if\(session\?\.user\?\.id!==viewer\)return/, 'Account changes must invalidate refresh');
 assert.match(handler, /if\(!document\.getElementById\("messagesPanel"\)\.classList\.contains\("hidden"\)\)/, 'Do not refresh closed chat');
 assert.match(handler, /Promise\.allSettled/, 'One failed secondary refresh must not cancel the others');
-console.log('Reconnect regression checks passed');
+
+
+require('node:test')('one reconnect refreshes the open thread without waiting for the feed or overview',async()=>{
+  let online;
+  const calls=[];
+  const gate=Promise.withResolvers();
+  const context={
+    session:{user:{id:'viewer'}},navigator:{onLine:false},
+    window:{addEventListener:(name,fn)=>{if(name==='online')online=fn;}},
+    document:{hidden:false,getElementById:()=>({classList:{contains:()=>false}})},
+    refreshRemote:()=>{calls.push('feed');return gate.promise;},
+    loadConversationOverview:()=>{calls.push('overview');return gate.promise;},
+    loadMessages:()=>calls.push('thread'),
+    refreshUnreadBadge(){},refreshSocialFeed(){},refreshMemberRecommendations(){}
+  };
+  require('node:vm').runInNewContext(handler,context);
+  await online();
+  assert.deepEqual(calls,[]);
+  context.navigator.onLine=true;
+  const first=online(), duplicate=online();
+  assert.deepEqual(calls,['overview','thread','feed']);
+  gate.resolve();
+  await Promise.all([first,duplicate]);
+  assert.deepEqual(calls,['overview','thread','feed']);
+  context.document.hidden=true;
+  await online();
+  assert.deepEqual(calls,['overview','thread','feed','feed']);
+});

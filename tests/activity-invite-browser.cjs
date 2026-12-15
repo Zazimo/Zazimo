@@ -42,18 +42,29 @@ async function inviteFlow(browser, variant) {
   }, variant);
   const target = 'https://app.invalid/?keep=yes' + (variant === 'ordinary' ? '' : '&event=fixture-2');
   await page.goto(target);
+  const language = page.locator('#languageSelect');
+  const notice = page.locator('#linkedActivityStatus');
+  const action = page.locator('#linkedActivityAction');
   if (variant === 'ordinary') {
     await page.locator('#activityCount').filter({ hasText: 'Sign in to see online activities.' }).waitFor();
+    await language.selectOption('sk');
+    assert.match(await page.locator('#activityCount').innerText(), /Prihlás sa/);
+    await language.selectOption('en');
     await page.locator('#authOpen').click();
   } else {
-    await page.locator('#linkedActivityAction').waitFor();
+    await action.waitFor();
+    await language.selectOption('sk');
+    assert.match(await notice.innerText(), /Prihlás sa.*aktivitu/);
+    assert.equal(await action.innerText(), 'Prihlásiť sa');
+    await language.selectOption('en');
+    assert.equal(await action.innerText(), 'Sign in');
     assert.equal(await page.locator('#eventDialog').isVisible(), false);
     await page.context().setOffline(true);
     await page.waitForFunction(() => !navigator.onLine);
     await page.context().setOffline(false);
     await page.waitForFunction(() => navigator.onLine);
     assert.equal(new URL(page.url()).searchParams.get('event'), 'fixture-2');
-    await page.locator('#linkedActivityAction').click();
+    await action.click();
   }
   assert.deepEqual(await page.evaluate(() => activityTest.guestReads), []);
   assert.doesNotMatch(await page.locator('#activityCount').innerText(),/permission denied/i);
@@ -68,7 +79,12 @@ async function inviteFlow(browser, variant) {
     await page.waitForFunction(() => !new URL(location.href).searchParams.has('event'));
     assert.equal(new URL(page.url()).searchParams.get('keep'), 'yes');
   } else if (variant === 'unavailable') {
-    await page.locator('#linkedActivityStatus').filter({ hasText:'This activity is unavailable.' }).waitFor();
+    await notice.filter({ hasText:'This activity is unavailable.' }).waitFor();
+    await language.selectOption('sk');
+    assert.equal(await notice.innerText(), 'Táto aktivita nie je dostupná.');
+    assert.equal(await action.innerText(), 'Skúsiť znova');
+    await language.selectOption('en');
+    assert.equal(await action.innerText(), 'Try again');
     assert.equal(await page.locator('#eventDialog').isVisible(), false);
   }
   assert.equal(await page.evaluate(() => activityTest.lookups), variant === 'ordinary' ? 0 : 1);
