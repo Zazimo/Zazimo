@@ -1,0 +1,377 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const source=fs.readFileSync(path.join(__dirname,"..","beta","index.html"),"utf8");
+
+const vm=require("node:vm");
+const script=new vm.Script(source.match(/<script>([\s\S]*?)<\/script>/)[1]);
+
+function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCount=false,rows=[],beforeList=async()=>{},
+ beforeWrite=async()=>{},failVerification=false,restored=false}={}){
+ class Node{
+  constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";}
+  set textContent(text){this.text=text;this.children=[];}
+  get textContent(){return this.text+this.children.map(n=>n.textContent).join("");}
+  append(n){this.children.push(n);}
+ }
+ const els=new Map([...source.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Node()]));
+ const el=k=>els.get(k);
+ const document={getElementById:el,createElement:()=>new Node()};
+ const queries=[];
+ let uid=restored?"alice":null,authChanged=()=>{},checks=0;
+ const session=()=>uid?{user:{id:uid}}:null;
+ const auth={
+  async getUser(){
+   if(beforeUser)await beforeUser();
+   if(++checks===2&&failVerification)return {data:{user:null},error:Error("offline")};
+   return {data:{user:session()?.user}};
+  },
+  async getSession(){return {data:{session:session()}};},
+  async signInWithPassword({email}){
+   uid=email.split("@")[0];
+   authChanged("SIGNED_IN",session());
+   return {data:{session:session()}};
+  },
+  async signOut(){
+   if(signOut){const result=await signOut();if(result?.error)return result;}
+   uid=null;
+   authChanged("SIGNED_OUT",null);
+   return {error:null};
+  },
+  onAuthStateChange(fn){authChanged=fn;}
+ };
+ const calls=[];
+ const db={auth,rpc(name,args){
+  const request={name,args};calls.push(request);
+  return {
+   select(columns){request.columns=columns;return this;},
+   abortSignal(signal){request.signal=signal;return rpc(request);}
+  };
+ },from(table){
+  const q={table,columns:"",filters:{},sort:[],max:Infinity};
+  queries.push(q);
+  const chain={
+   insert(values){return insertEvent(values);},
+   select(columns,opts){q.columns=columns;q.opts=opts;return this;},
+   eq(k,v){q.filters[k]=v;return this;},
+   is(k,v){q.filters[k]=v;return this;},
+   gt(){return this;},
+   order(k,opts={}){q.sort.push([k,opts.ascending]);return this;},
+   limit(n){q.max=n;return this;},
+   update(values){q.update=values;return this;},
+   upsert(values){disabled=!values.event_changes;return Promise.resolve({error:null});},
+   async maybeSingle(){
+    if(table==="notification_preferences")return {data:{event_changes:!disabled}};
+    assert.equal(table,"event_change_notifications");
+    await beforeWrite();
+    const row=rows.find(x=>Object.entries(q.filters).every(([k,v])=>x[k]===v));
+    if(row)Object.assign(row,q.update);
+    return {data:row?{id:row.id}:null};
+   },
+   then(resolve,reject){
+    const run=async()=>{
+     if(table==="events"||table==="event_participants")return {data:[]};
+     assert.equal(table,"event_change_notifications");
+     const found=rows.filter(x=>Object.entries(q.filters).every(([k,v])=>x[k]===v));
+     if(q.opts?.head)return failCount?{error:{message:"timeout"}}:{count:found.length};
+     await beforeList();
+     return {data:found.sort((a,b)=>{for(const [k,asc] of q.sort){const diff=String(a[k]).localeCompare(String(b[k]));if(diff)return asc?diff:-diff;}return 0;}).slice(0,q.max)};
+    };
+    return run().then(resolve,reject);
+   }
+  };
+  return chain;
+ }};
+ const context=vm.createContext({document,AbortController,setTimeout,clearTimeout,...clock,window:{supabase:{createClient:()=>db}}});
+ const ready=script.runInContext(context);
+ const login=async(name="alice")=>{
+  await ready;
+  el("email").value=name+"@example.invalid";
+  el("password").value="test";
+  await el("signin").onclick();
+ };
+ const load=async()=>{
+  await ready;
+  if(!uid){uid="alice";context.showSession(session());}
+  await el("reloadNotifications").onclick();
+ };
+ const switchTo=newId=>{uid=newId;authChanged(uid?"SIGNED_IN":"SIGNED_OUT",session());};
+ return {el,queries,calls,load,login,ready,switchTo,messages:()=>el("notifications").children.map(n=>n.textContent)};
+}
+
+const fixture=(onlyOldest=true)=>Array.from({length:31},(_,i)=>({id:String(i).padStart(2,"0"),user_id:"alice",title:"Notice "+i,created_at:new Date(Date.UTC(2026,0,i+1)).toISOString(),read_at:onlyOldest&&i>0?"read":null}));
+
+test("the total includes the oldest notification and the filter reaches it",async()=>{
+ const rows=fixture();
+ rows.push({...rows[0],id:"other",user_id:"bob"});
+ const h=inbox({rows});
+ await h.load();
+ assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 1");
+ assert.ok(!h.messages().some(x=>x.startsWith("●")));
+ h.el("unreadNotificationsOnly").checked=true;
+ await h.el("unreadNotificationsOnly").onchange();
+ assert.ok(h.messages().some(x=>x.includes("● Notice 0")));
+ await h.el("notifications").children.find(n=>n.textContent==="Označiť ako prečítané").onclick();
+ assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 0");
+ assert.equal(rows[31].read_at,null);
+});
+
+test("31 unread counts as 31 but the oldest-first list remains bounded to 30",async()=>{
+ const h=inbox({rows:fixture(false)});
+ await h.load();
+ assert.ok(h.messages()[1].includes("Notice 30"));
+ h.el("unreadNotificationsOnly").checked=true;
+ await h.el("unreadNotificationsOnly").onchange();
+ assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 31");
+ assert.equal(h.messages().filter(x=>x.startsWith("●")).length,30);
+ assert.ok(h.messages()[1].includes("Notice 0"));
+ assert.ok(h.queries.some(q=>q.opts?.count==="exact"&&q.opts.head&&q.max===Infinity));
+});
+
+test("disabled preferences do not read notification rows or counts",async()=>{
+ const h=inbox({disabled:true,rows:fixture()});
+ await h.load();
+ assert.ok(h.el("unreadNotificationFilter").hidden);
+ assert.ok(h.el("notifications").textContent.includes("vypnuté"));
+ assert.equal(h.queries.length,1);
+});
+
+test("count failure is not displayed as zero and the latest notices remain readable",async()=>{
+ const h=inbox({failCount:true,rows:fixture()});
+ await h.load();
+ assert.ok(h.messages()[0].includes("nepodarilo"));
+ assert.ok(h.messages().some(x=>x.includes("Notice 30")));
+});
+
+test("an account switch while a list loads discards the old results",async()=>{
+ const g=gate();
+ const h=inbox({rows:fixture(),beforeList:g.pause});
+ const pending=h.load();
+ await g.entered;
+ h.switchTo("bob");
+ g.release();
+ await pending;
+ assert.equal(h.messages().length,0);
+ assert.equal(h.el("notifyEventChanges").checked,false);
+});
+
+for(const restored of [false,true]){
+ test((restored?"restored session":"manual sign-in")+" loads preferences and all unread automatically",async()=>{
+  const h=inbox({rows:fixture(),restored});
+  if(restored)await h.ready;else await h.login();
+  assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 1");
+  assert.equal(h.el("notifyEventChanges").checked,true);
+  assert.equal(h.queries.filter(q=>q.table==="notification_preferences").length,1);
+ });
+}
+
+for(const disabled of [true,false]){
+ test("failed final user verification leaves a retryable view, disabled="+disabled,async()=>{
+  const h=inbox({rows:fixture(),disabled,failVerification:true});
+  await h.load();
+  assert.match(h.el("notifications").textContent,/Skús obnoviť/);
+  assert.equal(h.messages().length,0);
+  await h.load();
+  assert.match(h.el("notifications").textContent,disabled?/vypnuté/:/celkom: 1/);
+ });
+}
+
+function gate(){
+ let enter,release;
+ const entered=new Promise(resolve=>enter=resolve);
+ const wait=new Promise(resolve=>release=resolve);
+ return {entered,release,pause(){enter();return wait;}};
+}
+
+test("a delayed read refreshes the current filter and total without a second write",async()=>{
+ const rows=fixture(),g=gate();
+ const h=inbox({rows,beforeWrite:g.pause});
+ await h.load();
+ const filter=h.el("unreadNotificationsOnly");
+ filter.checked=true;
+ await filter.onchange();
+ const button=h.el("notifications").children.find(n=>n.textContent==="Označiť ako prečítané");
+ const pending=button.onclick();
+ await g.entered;
+ await button.onclick();
+ filter.checked=false;
+ await filter.onchange();
+ assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 1");
+ g.release();
+ await pending;
+ assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 0");
+ assert.equal(filter.checked,false);
+ assert.ok(h.messages().some(x=>x.includes("Notice 30")));
+ assert.equal(h.queries.filter(q=>q.update).length,1);
+});
+
+test("signing back into the same user cannot resurrect a delayed write error",async()=>{
+ const g=gate();
+ const h=inbox({rows:fixture(false),beforeWrite:async()=>{await g.pause();throw Error("old error");}});
+ await h.load();
+ const pending=h.el("notifications").children.find(n=>n.textContent==="Označiť ako prečítané").onclick();
+ await g.entered;
+ h.switchTo(null);
+ assert.equal(h.el("notifications").textContent,"");
+ assert.equal(h.el("unreadNotificationFilter").hidden,true);
+ await h.login();
+ const status=h.el("message").textContent;
+ g.release();
+ await pending;
+ assert.equal(h.el("message").textContent,status);
+ assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 31");
+});
+
+test("saving disabled preferences clears the filter and skips fetching the inbox",async()=>{
+ const h=inbox({rows:fixture()});
+ await h.load();
+ const filter=h.el("unreadNotificationsOnly");
+ filter.checked=true;
+ await filter.onchange();
+ const reads=()=>h.queries.filter(q=>q.table==="event_change_notifications").length;
+ const count=reads();
+ h.el("notifyEventChanges").checked=false;
+ await h.el("saveNotificationPreferences").onclick();
+ assert.equal(reads(),count);
+ assert.equal(filter.checked,false);
+ assert.equal(h.el("unreadNotificationFilter").hidden,true);
+ assert.match(h.el("notifications").textContent,/vypnuté/);
+ h.el("notifyEventChanges").checked=true;
+ await h.el("saveNotificationPreferences").onclick();
+ assert.equal(h.messages()[0],"Neprečítané upozornenia celkom: 1");
+});
+
+const share=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const listShares="my_active_live_locations";
+const revoke="stop_live_location";
+
+test("the public beta never reads coordinates or uses the legacy GPS table",async()=>{
+ assert.doesNotMatch(source,/live_location_shares|navigator\.geolocation|read_live_location|start_live_location|update_live_location/);
+ let exits=0;
+ const h=inbox({restored:true,rpc:()=>({data:[]}),signOut:()=>{exits++;}});
+ await h.ready;
+ assert.equal(h.calls.length,0);
+ await h.el("logout").onclick();
+ assert.deepEqual(h.calls.map(x=>[x.name,x.columns]),[[listShares,"share_id"]]);
+ assert.equal(exits,1);
+ assert.equal(h.el("app").hidden,true);
+ assert.equal(h.el("login").hidden,false);
+ assert.equal(h.el("notifications").textContent,"");
+ assert.equal(h.el("message").textContent,"Odhlásenie úspešné.");
+});
+
+test("logout drains multiple batches and verifies zero before sign-out",async()=>{
+ const active=Array.from({length:31},(_,i)=>share(i));
+ const stopped=[];
+ let remaining;
+ const h=inbox({restored:true,rpc:({name,args})=>{
+  if(name===listShares)return {data:active.slice(0,30).map(share_id=>({share_id}))};
+  assert.equal(name,revoke);
+  assert.equal(args.share,active.shift());
+  stopped.push(args.share);
+  return {data:stopped.length!==1}; // One ended concurrently.
+ },signOut:()=>{remaining=active.length;}});
+ await h.ready;
+ await h.el("logout").onclick();
+ assert.equal(remaining,0);
+ assert.equal(stopped.length,31);
+ assert.equal(h.calls.filter(x=>x.name===listShares).length,3);
+ assert.equal(h.calls.at(-1).name,listShares);
+});
+
+test("manual revocation stays signed in and double clicks do not duplicate requests",async()=>{
+ const g=gate();
+ let active=true;
+ const h=inbox({restored:true,rpc:async({name})=>{
+  if(name===listShares)return {data:active?[{share_id:share(1)}]:[]};
+  await g.pause();active=false;return {data:true};
+ }});
+ await h.ready;
+ const pending=h.el("stopLocation").onclick();
+ await g.entered;
+ await h.el("logout").onclick();await h.el("stopLocation").onclick();
+ g.release();await pending;
+ assert.equal(h.el("app").hidden,false);
+ assert.equal(h.el("logout").disabled,false);
+ assert.deepEqual(h.calls.map(x=>x.name),[listShares,revoke,listShares]);
+ assert.match(h.el("locationStatus").textContent,/ukončené/);
+});
+
+for(const mode of ["offline","invalid id","invalid list","missing confirmation","unchanged list","logout error"]){
+ test("retry after "+mode+" never reports false success",async()=>{
+  let failed=true,exits=0;
+  const h=inbox({restored:true,rpc:({name})=>{
+   if(!failed||mode==="logout error")return {data:[]};
+   if(mode==="offline")throw Error("offline");
+   if(mode==="invalid list")return {data:null};
+   if(name===listShares)return {data:[{share_id:mode==="invalid id"?"invalid":share(3)}]};
+   return {data:mode==="missing confirmation"?null:true};
+  },signOut:()=>{if(failed)return {error:Error("network")};exits++;}});
+  await h.ready;
+  await h.el("logout").onclick();
+  assert.equal(exits,0);
+  assert.equal(h.el("app").hidden,false);
+  assert.equal(h.el("logout").disabled,false);
+  assert.match(h.el("locationStatus").textContent,/nepodarilo/);
+  assert.equal(h.calls.filter(c=>c.name===revoke).length,["missing confirmation","unchanged list"].includes(mode)?1:0);
+  failed=false;
+  await h.el("logout").onclick();
+  assert.equal(exits,1);
+ });
+}
+
+test("a stalled RPC times out and a late response cannot sign out",async()=>{
+ const g=gate();let timer;
+ const clock={setTimeout(fn,ms){assert.equal(ms,15000);timer=fn;return fn;},clearTimeout(fn){if(fn===timer)timer=null;}};
+ const h=inbox({restored:true,clock,rpc:async()=>{await g.pause();return {data:[]};}});
+ await h.ready;
+ const pending=h.el("logout").onclick();
+ await g.entered;timer();
+ await pending;
+ assert.equal(h.calls[0].signal.aborted,true);
+ assert.equal(h.el("app").hidden,false);
+ assert.equal(h.el("logout").disabled,false);
+ g.release();await new Promise(r=>setImmediate(r));
+ assert.equal(h.el("app").hidden,false);
+});
+
+for(const phase of ["list","stop"]){
+ test("a delayed GPS "+phase+" cannot sign out a replacement session",async()=>{
+  const g=gate();let exits=0;
+  const h=inbox({restored:true,signOut:()=>{exits++;},rpc:async({name})=>{
+   if((phase==="list")===(name===listShares))await g.pause();
+   if(name===listShares)return {data:[{share_id:share(4)}]};
+   return {data:true};
+  }});
+  await h.ready;
+  const pending=h.el("logout").onclick();
+  await g.entered;
+  h.switchTo(null);await h.login("alice");
+  const status=h.el("message").textContent;
+  g.release();await pending;
+  assert.equal(exits,0);
+  assert.equal(h.el("app").hidden,false);
+  assert.equal(h.el("locationStatus").textContent,"");
+  assert.equal(h.el("message").textContent,status);
+  assert.equal(h.calls.length,phase==="list"?1:2);
+ });
+}
+
+for(const phase of ["verification","insert"]){
+ test("switching accounts during activity "+phase+" protects both drafts",async()=>{
+  let armed=false;const g=gate(),writes=[];
+  const h=inbox({restored:true,beforeUser:async()=>{if(armed&&phase==="verification"){armed=false;await g.pause();}},
+   insertEvent:async values=>{writes.push(values);await g.pause();return {error:null};}});
+  await h.ready;
+  h.el("title").value="Alice draft";h.el("date").value="2099-01-01T10:00";armed=true;
+  const pending=h.el("create").onclick();await g.entered;
+  h.switchTo("bob");await h.login("bob");
+  assert.equal(h.el("title").value,"");
+  h.el("title").value="Bob draft";
+  g.release();await pending;
+  assert.deepEqual(writes.map(r=>r.organizer_id),phase==="insert"?["alice"]:[]);
+  assert.equal(h.el("title").value,"Bob draft");
+  assert.equal(h.el("create").disabled,false);
+ });
+}
