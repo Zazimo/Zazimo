@@ -30,6 +30,9 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   const remove=(path,token)=>call('/storage/v1/object/'+bucket,token,{method:'DELETE',body:JSON.stringify({prefixes:[path]})});
   const verifySign=async(path,token)=>{const r=await sign(path,token);assert.equal(r.ok,true,'Eligible viewer must sign published cover');const {signedURL}=await r.json();assert.ok(signedURL?.startsWith('/object/sign/'+bucket+'/'));const image=await fetch(url+'/storage/v1'+signedURL,{signal:AbortSignal.timeout(15000),redirect:'error'});assert.equal(image.ok,true);assert.deepEqual(Buffer.from(await image.arrayBuffer()),jpeg);};
   assert.equal((await upload(foreign,b.access_token)).ok,false,'Non-owner upload denied');
+  const missing=await call('/rest/v1/event_cover_photos',a.access_token,write('POST',{event_id:eventId,object_path:first}));
+  assert.equal(missing.ok,false,'Metadata cannot publish a nonexistent object');
+  assert.equal((await rows(await call(base,a.access_token),'Read missing cover metadata')).length,0);
   assert.equal((await upload(first,a.access_token)).ok,true,'Owner uploads JPEG');
   assert.equal((await sign(first,b.access_token)).ok,false,'Unpublished photo must remain private');
   assert.equal((await sign(first,null)).ok,false,'Anonymous signed URL denied');
@@ -42,6 +45,9 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   await remove(first,b.access_token);await verifySign(first,a.access_token);
   await remove(first,a.access_token);await verifySign(first,a.access_token); // linked files cannot be removed
   assert.equal((await upload(first,a.access_token,true)).ok,false,'Existing object cannot be overwritten');
+  const missingReplacement=await call(base+'&object_path=eq.'+encodeURIComponent(first),a.access_token,write('PATCH',{object_path:second}));
+  assert.equal(missingReplacement.ok,false,'Metadata cannot replace cover with a nonexistent object');
+  assert.equal((await rows(await call(base,a.access_token),'Verify original cover'))[0]?.object_path,first);
   assert.equal((await upload(second,a.access_token)).ok,true,'Owner uploads replacement');
   assert.equal((await rows(await call(base+'&object_path=eq.'+encodeURIComponent(first),a.access_token,write('PATCH',{object_path:second})),'Publish replacement'))[0]?.object_path,second);
   await denied(await call(base+'&object_path=eq.'+encodeURIComponent(first),a.access_token,write('DELETE')),'Stale deletion must affect zero rows');
