@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'tests/member-directory.cjs', 'tests/member-browser.cjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'tests/member-directory.cjs', 'tests/member-browser.cjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: node --test tests/member-directory.cjs
       - run: npm install --no-save --ignore-scripts playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - name: Run offline-safe browser smoke checks
@@ -69,3 +70,5 @@ jobs:
             }
           } finally {await browser.close();}
           JS
+      - name: Check members on desktop and mobile in Chromium
+        run: node tests/member-browser.cjs
