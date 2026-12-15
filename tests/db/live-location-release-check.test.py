@@ -21,10 +21,10 @@ begin
 end $$;
 create schema cron;
 create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text,database text,username text);
-create table cron.job_run_details(jobid bigint,status text,start_time timestamptz,database text,username text,command text);
+create table cron.job_run_details(jobid bigint,status text,start_time timestamptz,end_time timestamptz,database text,username text,command text);
 insert into cron.job values(1,'zazimo-purge-live-location','*/5 * * * *',true,'select private.purge_expired_live_locations();',current_database(),current_user);
 insert into cron.job_run_details
- select jobid,'succeeded',now()-make_interval(mins=>5*n),database,username,command from cron.job cross join generate_series(0,7) n;
+ select jobid,'succeeded',now()-make_interval(mins=>5*n),now()-make_interval(mins=>5*n),database,username,command from cron.job cross join generate_series(0,7) n;
 """
 cases = [
     ("baseline", "", set()),
@@ -96,6 +96,18 @@ update cron.job_run_details set status=null where start_time=(select max(start_t
 """, {"cron_recent_runs"}),
     ("missing_cron_start", """
 update cron.job_run_details set start_time=null where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("missing_cron_end", """
+update cron.job_run_details set end_time=null where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("cron_end_before_start", """
+update cron.job_run_details set end_time=start_time-interval '1 second' where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("future_cron_end", """
+update cron.job_run_details set end_time=now()+interval '2 minutes' where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("infinite_cron_end", """
+update cron.job_run_details set end_time='infinity' where start_time=(select max(start_time) from cron.job_run_details);
 """, {"cron_recent_runs"}),
     ("missing_cron_interval", """
 update cron.job_run_details set start_time=start_time-interval '5 minutes'
