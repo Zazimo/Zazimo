@@ -156,6 +156,21 @@ def test_drift_rollback():
     finally:
         sql("alter table public.direct_messages enable row level security")
 
+    for mutation, restore in (
+        ("alter column created_at drop default", "alter column created_at set default now()"),
+        ("alter column created_at set default '2000-01-01'::timestamptz", "alter column created_at set default now()"),
+        ("alter column read_at set default now()", "alter column read_at drop default"),
+        ("alter column read_at set not null", "alter column read_at drop not null"),
+    ):
+        sql("alter table public.direct_messages " + mutation)
+        try:
+            result = apply_draft()
+            require(result.returncode != 0 and
+                    "Unexpected direct message timestamp defaults" in result.stderr,
+                    "Unexpected timestamp schema blocks migration: " + mutation)
+        finally:
+            sql("alter table public.direct_messages " + restore)
+
     result = apply_draft()
     require(result.returncode == 0, "Restored fixture permits idempotent migration")
 
