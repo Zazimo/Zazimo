@@ -18,7 +18,7 @@ test('panel starts its timer and thread even if overview stalls, and stops when 
   const panel={classList:{remove(){},contains:()=>hidden},scrollIntoView(){}};
   const document={hidden:false,getElementById:()=>panel},session={user:{id:"viewer"}};
   const open=vm.runInNewContext(html.slice(start,end)+'\nopenMessagePanel',{
-    document,session,messagePanelGeneration:1,stopMessageRefresh(){},refreshProfiles(){},loadBlocks(){},
+    document,session,messagePanelGeneration:1,stopMessageRefresh(){},refreshProfiles(){},loadBlocks(){},refreshVisibleQuotas(){},
     setInterval(fn,ms){assert.equal(ms,15000);tick=fn;},
     loadConversationOverview(periodic=false){calls.push(["overview",periodic]);return gate.promise;},
     loadMessages(periodic=false){calls.push(["thread",periodic]);},
@@ -44,7 +44,7 @@ test('a later contact choice wins while a profile shortcut is loading',async()=>
   let tick;
   const open=vm.runInNewContext(html.slice(start,end)+'\nopenMessagePanel',{
     document,session:{user:{id:'viewer'}},CustomEvent,stopMessageRefresh(){},messagePanelGeneration:1,
-    refreshProfiles:()=>gate.promise,loadBlocks(){},setInterval(fn){tick=fn;},
+    refreshProfiles:()=>gate.promise,loadBlocks(){},refreshVisibleQuotas(){},setInterval(fn){tick=fn;},
     loadConversationOverview(){},loadMessages(){loads.push(select.value);},refreshOpenedLocations(){}
   });
   const pending=open('A');
@@ -64,7 +64,7 @@ test('a failed contact list refresh does not empty a conversation in the same se
   const end=html.indexOf('function updateRecipients()',start);
   const select={value:'A'};
   const context={
-    session:{user:{id:'viewer'},access_token:'token'},publicProfiles:[{id:'A'}],
+    session:{user:{id:'viewer'},access_token:'token'},publicProfiles:[{id:'A'}],navigator:{onLine:true},
     api:async()=>{throw Error('offline');},refreshLikeProfiles(){},
     updateRecipients(){select.value=context.publicProfiles[0]?.id||'';}
   };

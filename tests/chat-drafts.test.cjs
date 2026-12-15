@@ -22,8 +22,9 @@ function setup(confirmation, refresh = () => {}, transport = {}) {
   const session = {user:{id:'me'}};
   const noop = () => {};
   vm.runInNewContext(section('let messageDraftRecipient=', 'let messageLocationGeneration=') +
+    section('const memberNotices=', 'const likeQuotaSelector=') +
     section('let messageSendPending=', 'document.getElementById("authOpen")'), {
-    document: {getElementById}, session, blockedIds: [], messageLoadGeneration:0,
+    document: {getElementById}, session, blockedIds: [], messageLoadGeneration:0, currentLanguage:'sk',
     lastRenderedConversation:'',lastRenderedMessagesSignature:'',stopChatReads:noop,
     chatPhoto:null,chatPhotoFailed:false,preparingChatPhoto:false,invalidateMessageLocation:noop,
     navigator: {onLine:true},AbortController,

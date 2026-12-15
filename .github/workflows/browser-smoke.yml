@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/event-chat-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/event-chat-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,8 +19,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: node --test tests/member-directory.cjs
       - run: npm install --no-save --ignore-scripts playwright@1.51.1
       - run: npx playwright install --with-deps chromium
+      - name: Test guest access and activity invitations
+        run: |
+          node --test tests/activity-invite.cjs
+          node tests/activity-invite-browser.cjs
       - name: Verify activity filters and legacy sport categories
         run: node tests/activity-categories.cjs
       - name: Verify activity chat scrolling, read receipts and connection recovery
@@ -73,3 +78,5 @@ jobs:
             }
           } finally {await browser.close();}
           JS
+      - name: Check members on desktop and mobile in Chromium
+        run: node tests/member-browser.cjs
