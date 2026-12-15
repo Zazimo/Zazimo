@@ -14,10 +14,18 @@ module.exports = async function checkHomeLocale(browser, width) {
     id: 'guest-test', title: 'Heute', description: 'Morgen', location: 'München',
     category: 'Sport', starts_at: '2099-01-02T18:00:00Z', capacity: 10, organizer_id: 'host'
   };
+  let recommendationRequests = 0;
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin === 'https://zazimo.test' && ['/', '/activity-share.js', '/data/interest-catalog.json'].includes(url.pathname)) {
       return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
+    }
+    if (url.pathname === '/rest/v1/rpc/recommend_members') {
+      recommendationRequests++;
+      return route.fulfill({ json: [{
+        user_id: '00000000-0000-4000-8000-000000000002', display_name: 'Anzeigen',
+        common_interests: ['Heute', 'Beziehung'], distance_km: 8.6
+      }] });
     }
     if (url.pathname.startsWith('/rest/v1/')) {
       return route.fulfill({ json: url.pathname === '/rest/v1/events' ? [event] : [] });
@@ -76,6 +84,33 @@ module.exports = async function checkHomeLocale(browser, width) {
   const hike = cards.filter({ hasText: 'Gemeinsame Wanderung' });
   assert.equal(await hike.locator('button.favorite').getAttribute('aria-pressed'), 'true');
   assert.equal(await hike.getByRole('button', { name: 'Details ansehen' }).count(), 1);
+  // Simulate an organizer. All requests are intercepted above, including the RPC.
+  await page.evaluate(async () => {
+    session = { user: { id: 'host', email: 'host@example.invalid' } };
+    await refreshMemberRecommendations();
+  });
+  const member = page.locator('#recommendationsResults');
+  const details = cards.filter({ hasText: event.title });
+  assert.equal(await member.locator('button').innerText(), 'Profil ansehen');
+  await details.getByRole('button', {name: 'Details ansehen'}).click();
+  assert.equal(await page.innerText('#eventMembersOpen'), 'Teilnehmende ansehen');
+  assert.equal(await page.innerText('#eventChatOpen'), 'Aktivitätschat');
+  await page.click('#closeDetail');
+  await language.selectOption('sk');
+  assert.equal(await member.locator('h3').innerText(), 'Anzeigen');
+  assert.equal(await member.locator('button').innerText(), 'Zobraziť profil');
+  assert.deepEqual(await member.locator('p').allTextContents(),
+    ['Spoločné záujmy: Heute', 'Vzdialenosť: 5–10 km']);
+  assert.equal(await page.innerText('#recommendationsStatus'), 'Počet odporúčaných členov: 1');
+  await details.getByRole('button', {name: 'Zobraziť podrobnosti'}).click();
+  assert.equal(await page.innerText('#detailTitle'), event.title);
+  assert.equal(await page.innerText('#detailDescription'), event.description);
+  assert.equal(await page.innerText('#eventMembersOpen'), 'Zobraziť účastníkov');
+  assert.equal(await page.innerText('#eventChatOpen'), 'Chat aktivity');
+  await page.click('#closeDetail');
+  await language.selectOption('de');
+  assert.equal(await member.locator('button').innerText(), 'Profil ansehen');
+  assert.equal(recommendationRequests, 1, 'Switching languages should reuse the member list');
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Home language checks passed at ' + width + 'px');
