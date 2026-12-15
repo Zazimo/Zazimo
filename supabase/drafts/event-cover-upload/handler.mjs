@@ -56,15 +56,15 @@ async function boundedBody(req,timeoutMs){
  if(length!==null&&Number(length)>MAX_BYTES)throw new RequestError(413,'image_too_large');
  if(!req.body)throw new RequestError(400,'image_required');
  const reader=req.body.getReader(),out=new Uint8Array(MAX_BYTES);
- let used=0, timer, rejectDeadline;
+ let used=0, timer, rejectDeadline, stopped=false;
  const deadline=new Promise((_,reject)=>{rejectDeadline=reject;});
  const abort=()=>rejectDeadline(new RequestError(400,'upload_interrupted'));
  timer=setTimeout(()=>rejectDeadline(new RequestError(408,'upload_timeout')),timeoutMs);
  req.signal.addEventListener('abort',abort,{once:true});
- try{
-  if(req.signal.aborted)abort();
-  while(true){
-   const {done,value}=await Promise.race([reader.read(),deadline]);
+ const readAll=async()=>{
+  while(!stopped){
+   const {done,value}=await reader.read();
+   if(stopped)throw new RequestError(400,'upload_interrupted');
    if(done)break;
    if(!(value instanceof Uint8Array)||value.length>MAX_BYTES-used)throw new RequestError(413,'image_too_large');
    if(length!==null&&value.length>Number(length)-used)throw new RequestError(400,'invalid_length');
@@ -72,8 +72,15 @@ async function boundedBody(req,timeoutMs){
   }
   if(!used||(length!==null&&Number(length)!==used))throw new RequestError(400,'invalid_length');
   return out.subarray(0,used);
+ };
+ try{
+  if(req.signal.aborted)abort();
+  // One race per upload, not per chunk: tiny chunks cannot accumulate
+  // a separate listener on the deadline promise for every read.
+  return await Promise.race([deadline,readAll()]);
  }catch(e){
   // Do not await underlying cancel: a hostile stream could stall cleanup too.
+  stopped=true;
   void reader.cancel().catch(()=>{});
   if(e instanceof RequestError)throw e;
   throw new RequestError(400,'upload_interrupted');
