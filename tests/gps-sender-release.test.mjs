@@ -32,7 +32,7 @@ async function runGpsSenderTests(html){
   responses.set("update_live_location",async()=>true);
   responses.set("recover",async()=>[]);
   responses.set("premium",async()=>[]);
-  return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({coords:{latitude:48,longitude:11,accuracy:4}})};
+  return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({timestamp:now,coords:{latitude:48,longitude:11,accuracy:4}})};
  }
  {
   const h=harness();await h.api.refreshPlan();
@@ -168,6 +168,29 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(x=>x.key==="stop_live_location").length===1,"Recovered stop deduplicates");
   d.reject(Error("offline"));await Promise.allSettled([a,b]);check(h.api.state().recovered===1,"Failed recovered stop retained for retry");
   h.responses.set("stop_live_location",async()=>false);check(await h.api.retryRecoveredLiveStops(),"Recovery stop retry succeeds");check(h.api.state().recovered===0,"Confirmed recovery stop clears retry");
+ }
+ {
+  const h=harness();await h.api.start();
+  for(const fix of [{...h.pos(),timestamp:undefined},{...h.pos(),timestamp:84999},{...h.pos(),timestamp:100001},{...h.pos(),coords:{latitude:91,longitude:11,accuracy:4}},{...h.pos(),coords:{latitude:48,longitude:181,accuracy:4}},{...h.pos(),coords:{latitude:48,longitude:11,accuracy:NaN}}]){
+   await h.watch().success(fix);
+  }
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Invalid or stale browser fixes never reach server");
+  await h.watch().success({...h.pos(),timestamp:85000});
+  check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Fresh cached fix at 15-second boundary accepted");
+ }
+ {
+  const h=harness(),d=deferred();await h.api.start();
+  h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();
+  const call=h.calls.find(x=>x.key==="update_live_location");
+  check(call.canSend(),"Fresh GPS fix allowed before transport refresh");
+  h.advance(15001);
+  check(!call.canSend(),"GPS fix that ages during token refresh cannot be sent");
+  d.resolve(true);await pending;
+  check(!!h.watch(),"Stale fix does not revoke the active grant");
+  h.responses.set("update_live_location",async()=>true);
+  await h.watch().success(h.pos());
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after delayed transport can be sent");
  }
  return checks;
 }
