@@ -35,6 +35,13 @@ cases = [
     ("invalid_active_accuracy", "update public.live_location_shares set accuracy_m=-1 where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
     ("self_active_grant", "update public.live_location_shares set recipient_id=sender_id where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
     ("valid_waiting_for_fix", "update public.live_location_shares set latitude=null,longitude=null,accuracy_m=null where id='00000000-0000-4000-8000-000000000013';", set()),
+    ("immutable_public_read", "alter function public.read_live_location(uuid) immutable;", {"gps_rpc_acl"}),
+    ("immutable_private_recovery", "alter function private.my_active_live_locations() immutable;", {"gps_rpc_acl"}),
+    ("strict_nullable_update", "alter function private.update_live_location(uuid,double precision,double precision,double precision) strict;", {"gps_rpc_acl"}),
+    ("parallel_safe_read", "alter function public.read_live_location(uuid) parallel safe;", {"gps_rpc_acl"}),
+    ("extra_rpc_configuration", "alter function private.read_live_location(uuid) set timezone to 'UTC';", {"gps_rpc_acl"}),
+    ("stable_purge", "alter function private.purge_expired_live_locations() stable;", {"purge_rpc_acl"}),
+    ("stable_block_trigger", "alter function private.revoke_gps_on_block() stable;", {"block_trigger"}),
     ("missing_rpc_schema_usage", "revoke usage on schema private from authenticated;", {"gps_rpc_acl"}),
     ("wrong_rpc_owner", """
 create role gps_fixture_owner nologin;
