@@ -34,6 +34,8 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   assert.equal(missing.ok,false,'Metadata cannot publish a nonexistent object');
   assert.equal((await rows(await call(base,a.access_token),'Read missing cover metadata')).length,0);
   assert.equal((await upload(first,a.access_token)).ok,true,'Owner uploads JPEG');
+  await remove(first,a.access_token);
+  assert.equal((await sign(first,a.access_token)).ok,true,'Unclaimed upload must survive owner deletion until lifecycle retirement');
   assert.equal((await sign(first,b.access_token)).ok,false,'Unpublished photo must remain private');
   assert.equal((await sign(first,null)).ok,false,'Anonymous signed URL denied');
   assert.equal((await call('/rest/v1/event_cover_photos',b.access_token,write('POST',{event_id:eventId,object_path:foreign}))).ok,false,'Non-owner metadata denied');
@@ -54,11 +56,13 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   assert.equal((await sign(first,b.access_token)).ok,false,'Previous cover no longer signable by viewer');
   assert.equal((await remove(first,a.access_token)).ok,true,'Owner removes obsolete object');
   assert.equal((await sign(first,a.access_token)).ok,false,'Obsolete object deleted');
+  assert.equal((await upload(first,a.access_token)).ok,false,'Retired path cannot be uploaded again');
   await verifySign(second,b.access_token);
   assert.equal((await rows(await call(base,a.access_token,write('DELETE')),'Unpublish current cover')).length,1);
   assert.equal((await sign(second,b.access_token)).ok,false,'Removed cover no longer signable by viewer');
   assert.equal((await remove(second,a.access_token)).ok,true,'Owner removes unpublished object');
   assert.equal((await sign(second,a.access_token)).ok,false,'Removed object deleted');
+  assert.equal((await upload(second,a.access_token)).ok,false,'Removed path is terminal');
  }finally{
   try{
    if(eventId&&sessions[0]){
