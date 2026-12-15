@@ -757,7 +757,12 @@ function coverObjectPath(path){return path.split("/").map(encodeURIComponent).jo
 function coverContext(user,epoch){return session?.user?.id===user&&avatarAccountEpoch===epoch;}
 function coverRead(eventId,user,epoch){
  const key=user+"|"+epoch+"|"+eventId;
- if(!eventCoverReads.has(key))eventCoverReads.set(key,api("/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId)+"&select=object_path&limit=1",{},()=>coverContext(user,epoch)).then(rows=>rows?.[0]?.object_path||""));
+ if(!eventCoverReads.has(key)){
+  // Coalesce only concurrent reads: a completed signed URL must not be cached.
+  const pending=api("/functions/v1/event-cover-read",{method:"POST",headers:{"x-event-id":eventId},body:"{}"},()=>coverContext(user,epoch));
+  eventCoverReads.set(key,pending);
+  pending.finally(()=>{if(eventCoverReads.get(key)===pending)eventCoverReads.delete(key);}).catch(()=>{});
+ }
  return eventCoverReads.get(key);
 }
 async function coverJpeg(file){
@@ -805,11 +810,14 @@ function appendEventCover(card,a,manage=false){
  if(!user||!a.id||a.group_id)return;
  const active=()=>card.isConnected&&coverContext(user,epoch);
  const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto");img.referrerPolicy="no-referrer";img.decoding="async";img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
- const load=()=>coverRead(a.id,user,epoch).then(async path=>{
-  if(!path||!active()||!path.startsWith(a.id+"/"))return;
-  const signed=await api("/storage/v1/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path),{method:"POST",body:JSON.stringify({expiresIn:60})},active);
-  if(!active()||typeof signed?.signedURL!=="string"||!signed.signedURL.startsWith("/object/sign/"+eventCoverBucket+"/"))return;
-  img.onerror=()=>{img.hidden=true;img.removeAttribute("src");};img.src=API+"/storage/v1"+signed.signedURL;img.hidden=false;
+ const load=()=>coverRead(a.id,user,epoch).then(signed=>{
+  const path=signed?.object_path;
+  if(!active()||typeof path!=="string"||!path.startsWith(a.id+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(a.id.length+1)))return;
+  const prefix="/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path)+"?token=";
+  if(typeof signed?.signedURL!=="string"||!signed.signedURL.startsWith(prefix)||!/^[A-Za-z0-9._~-]{1,8192}$/.test(signed.signedURL.slice(prefix.length)))return;
+  const clear=()=>{img.hidden=true;img.removeAttribute("src");};
+  img.onerror=clear;img.onload=()=>{if(active()&&img.naturalWidth>0)img.hidden=false;else clear();};
+  img.src=API+"/storage/v1"+signed.signedURL;
  }).catch(()=>{});
  if(typeof IntersectionObserver==="function"){
   if(!eventCoverObserver)eventCoverObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){eventCoverObserver?.unobserve(entry.target);entry.target.zazimoCoverLoad?.();delete entry.target.zazimoCoverLoad;}}},{rootMargin:"200px"});

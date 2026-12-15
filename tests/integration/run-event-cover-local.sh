@@ -18,6 +18,7 @@ mkdir -p supabase/migrations
 cp "$repo/tests/integration/event-cover-local-fixture.sql" supabase/migrations/20261215000000_fixture.sql
 cp "$repo/supabase/drafts/event_cover_photos.sql" supabase/migrations/20261215000001_cover.sql
 cp "$repo/supabase/drafts/event_cover_upload_gateway.sql" supabase/migrations/20261215000002_gateway.sql
+cp "$repo/supabase/drafts/event_cover_read_gateway.sql" supabase/migrations/20261215000003_read_gateway.sql
 if ! supabase start -x studio,postgres-meta,edge-runtime,realtime,logflare,vector,supavisor >"$tmp/start.log" 2>&1; then
   echo 'Disposable Supabase startup failed; sanitized log tail:'
   tail -n 40 "$tmp/start.log" | sed -E 's/eyJ[A-Za-z0-9._-]+/[redacted-local-jwt]/g; s/sb_(secret|publishable)_[A-Za-z0-9_-]+/[redacted-local-key]/g'

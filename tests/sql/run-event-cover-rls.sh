@@ -17,3 +17,6 @@ bash tests/sql/event-cover-races.sh "$cid"
 
 cat tests/sql/event-cover-gateway-fixture.sql supabase/drafts/event_cover_upload_gateway.sql tests/sql/event-cover-gateway.sql |
   docker exec -i "$cid" psql -X -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1
+
+cat supabase/drafts/event_cover_read_gateway.sql tests/sql/event-cover-read-gateway.sql |
+  docker exec -i "$cid" psql -X -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1
