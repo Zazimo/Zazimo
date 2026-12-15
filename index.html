@@ -757,7 +757,12 @@ function coverObjectPath(path){return path.split("/").map(encodeURIComponent).jo
 function coverContext(user,epoch){return session?.user?.id===user&&avatarAccountEpoch===epoch;}
 function coverRead(eventId,user,epoch){
  const key=user+"|"+epoch+"|"+eventId;
- if(!eventCoverReads.has(key))eventCoverReads.set(key,api("/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId)+"&select=object_path&limit=1",{},()=>coverContext(user,epoch)).then(rows=>rows?.[0]?.object_path||""));
+ if(!eventCoverReads.has(key)){
+  const request=api("/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId)+"&select=object_path&limit=1",{},()=>coverContext(user,epoch))
+   .then(rows=>rows?.[0]?.object_path||"")
+   .catch(error=>{if(eventCoverReads.get(key)===request)eventCoverReads.delete(key);throw error;});
+  eventCoverReads.set(key,request);
+ }
  return eventCoverReads.get(key);
 }
 async function coverJpeg(file){
@@ -801,8 +806,11 @@ function appendEventCover(card,a,manage=false){
  const load=()=>coverRead(a.id,user,epoch).then(async path=>{
   if(!path||!active()||!path.startsWith(a.id+"/"))return;
   const signed=await api("/storage/v1/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path),{method:"POST",body:JSON.stringify({expiresIn:60})},active);
-  if(!active()||typeof signed?.signedURL!=="string"||!signed.signedURL.startsWith("/object/sign/"+eventCoverBucket+"/"))return;
-  img.onerror=()=>{img.hidden=true;img.removeAttribute("src");};img.src=API+"/storage/v1"+signed.signedURL;img.hidden=false;
+  const expected="/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path)+"?";
+  if(!active()||typeof signed?.signedURL!=="string"||!signed.signedURL.startsWith(expected))return;
+  const clear=()=>{img.hidden=true;img.removeAttribute("src");};
+  img.onload=()=>{if(active())img.hidden=false;else clear();};
+  img.onerror=clear;img.src=API+"/storage/v1"+signed.signedURL;
  }).catch(()=>{});
  if(typeof IntersectionObserver==="function"){
   if(!eventCoverObserver)eventCoverObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){eventCoverObserver?.unobserve(entry.target);entry.target.zazimoCoverLoad?.();delete entry.target.zazimoCoverLoad;}}},{rootMargin:"200px"});
