@@ -7,6 +7,7 @@ do $$ begin
 end $$;
 create role anon nologin;
 create role authenticated nologin;
+create role service_role nologin bypassrls;
 create schema auth;
 create schema storage;
 create function auth.uid() returns uuid language sql stable as $$
@@ -32,6 +33,7 @@ create table storage.objects(
   id bigint generated always as identity primary key,
   bucket_id text not null references storage.buckets(id),
   name text not null,
+  created_at timestamptz not null default now(),
   unique(bucket_id,name)
 );
 alter table storage.objects enable row level security;

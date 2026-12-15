@@ -790,8 +790,12 @@ async function coverSave(eventId,file,user,epoch){
   const rows=await api(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==path)throw Error("Cover changed; refresh and retry");
  }
- // Only delete the previous object after metadata changed. On ambiguous failure keep private data for cleanup.
- if(old&&active())await api("/storage/v1/object/"+eventCoverBucket,{method:"DELETE",body:JSON.stringify({prefixes:[old]})},active).catch(()=>{});
+ // Retire the obsolete path atomically before Storage deletion. Never delete on an
+ // ambiguous claim response, account switch or lost response; staging cleanup retries safely.
+ if(old&&active())try{
+  const retired=await api("/rest/v1/rpc/retire_event_cover",{method:"POST",body:JSON.stringify({p_path:old})},active);
+  if(retired===true&&active())await api("/storage/v1/object/"+eventCoverBucket,{method:"DELETE",body:JSON.stringify({prefixes:[old]})},active);
+ }catch{}
 }
 function appendEventCover(card,a,manage=false){
  const user=session?.user?.id,epoch=avatarAccountEpoch;

@@ -12,3 +12,5 @@ done
 if [[ "$ready" != true ]]; then echo "Disposable PostgreSQL failed to start" >&2; exit 1; fi
 cat tests/sql/event-cover-fixture.sql supabase/drafts/event_cover_photos.sql tests/sql/event-cover-rls.sql |
   docker exec -i "$cid" psql -X -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1
+
+bash tests/sql/event-cover-races.sh "$cid"
