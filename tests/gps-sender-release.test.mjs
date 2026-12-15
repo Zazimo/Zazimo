@@ -25,7 +25,7 @@ async function runGpsSenderTests(html){
    api:async(path,options,canSend)=>{const key=path.includes("premium_entitlements")?"premium":path.includes("my_active_live_locations")?"recover":path.split("/").pop();
     const item={key,path,options,canSend};calls.push(item);const answer=responses.get(key);if(!answer)throw Error("Unexpected request "+path);return await answer(item);},
    loadMessages:async()=>{},refreshDailyQuotas:async()=>{},livePlanText:i=>"plan:"+i};
-  const api=new Function("env", "const {document,window,navigator,confirm,AbortController,setTimeout,clearTimeout,api,loadMessages,refreshDailyQuotas,livePlanText}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},logoutInProgress=false,blockedIds=[],publicProfiles=[],currentLanguage='en';\n"+source+"\nreturn {start:()=>liveStart.onclick(),stop:endLiveShare,recover:recoverLiveShares,refreshPlan:refreshLiveDurationOptions,fetchRecovery:fetchAllLiveRecovery,reset(user){resetLiveSession();session=user?{user:{id:user}}:null;},state:()=>({share:liveShare,watch:liveWatch,start:liveStartPending,stop:liveStopPending,epoch:liveSessionEpoch,recovered:recoveredLiveStops.size,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled}),requestRecoveredLiveStop,retryRecoveredLiveStops};")(env);
+  const api=new Function("env", "const {document,window,navigator,confirm,AbortController,setTimeout,clearTimeout,api,loadMessages,refreshDailyQuotas,livePlanText}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},logoutInProgress=false,blockedIds=[],publicProfiles=[],currentLanguage='en';\n"+source+"\nreturn {start:()=>liveStart.onclick(),stop:endLiveShare,recover:recoverLiveShares,refreshPlan:refreshLiveDurationOptions,fetchRecovery:fetchAllLiveRecovery,reset(user){resetLiveSession();session=user?{user:{id:user}}:null;},state:()=>({share:liveShare,watch:liveWatch,start:liveStartPending,stop:liveStopPending,epoch:liveSessionEpoch,recovered:recoveredLiveStops.size,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled}),requestRecoveredLiveStop,retryRecoveredLiveStops,block(id){blockedIds=[id];observeLiveBlock(id);},unblock(){blockedIds=[];},setBlocked(id){blockedIds=[id];},setLogout(){logoutInProgress=true;}};")(env);
   responses.set("start_live_location",async()=>uuid);
   responses.set("direct_messages",async()=>null);
   responses.set("stop_live_location",async()=>true);
@@ -242,6 +242,35 @@ async function runGpsSenderTests(html){
   check(h.fixes.length===1,"Stale heartbeat timer cannot clobber new share timer");
   await h.api.stop();check(![...h.timers.values()].some(t=>t.ms===30000),"New heartbeat timer remains cancellable");
  }
+
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();h.api.block(peer);h.api.unblock();d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share,"Block during pending start permanently invalidates that consent even after unblock");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Confirmed grant after block is revoked");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Blocked start sends no invitation or GPS");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  h.api.block(peer);check(!h.watch()&&!call.canSend(),"Confirmed block immediately clears watch and invalidates queued coordinates");
+  await flush();h.api.unblock();d.resolve(true);await pending;
+  check(!h.api.state().share&&!h.watch()&&h.calls.some(x=>x.key==="stop_live_location"),"Unblock and late GPS response cannot revive old share");
+ }
+ {
+  const h=harness();await h.api.start();h.api.block("other");await flush();
+  check(h.watch()&&h.api.state().share,"Unrelated block does not stop GPS");
+  h.api.setBlocked(peer);await h.watch().success(h.pos());
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Watch independently rejects a known blocked recipient");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  h.api.setLogout();check(!call.canSend(),"Watch transport rejects during logout");
+  d.resolve(true);await pending;
+ }
+ check(html.includes('observeLiveBlock(id);if(document.getElementById("messageRecipient").value===id)closeChatLocations();'),"Confirmed block immediately invalidates GPS and closes recipient map before reload");
+ check(html.includes('for(const id of blockedIds)observeLiveBlock(id);'),"Block reload also invalidates active and pending shares");
  return checks;
 }
 
