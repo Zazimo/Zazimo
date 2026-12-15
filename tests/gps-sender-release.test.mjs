@@ -42,6 +42,29 @@ async function runGpsSenderTests(html){
   h.document.getElementById("liveLocationDuration").value="30";await h.api.start();check(!h.calls.some(x=>x.key==="start_live_location"),"Invalid duration must not reach RPC");
  }
  {
+  const h=harness(),d=deferred();h.responses.set("premium",()=>d.promise);
+  const pending=h.api.refreshPlan();await flush();
+  const old=h.calls.find(x=>x.key==="premium");
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!old.canSend(),"Offline invalidates the entitlement read before dispatch");
+  h.navigator.onLine=true;
+  h.responses.set("premium",async()=>[]);
+  h.handlers.online();await flush();
+  d.resolve([{valid_until:"2099-01-01T00:00:00Z"}]);await pending;await flush();
+  check(h.calls.filter(x=>x.key==="premium").length===2,"Reconnect refreshes the entitlement in the visible chat");
+  check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Pre-outage Premium result cannot override current Free access");
+  check(!h.calls.some(x=>x.key==="start_live_location"||x.key==="update_live_location"),"Plan refresh never creates a grant or transmits location");
+ }
+ {
+  const h=harness();h.responses.set("premium",async()=>[{valid_until:"2099-01-01T00:00:00Z"}]);
+  await h.api.refreshPlan();
+  h.navigator.onLine=false;h.handlers.offline();await flush();
+  check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Offline invalidates previously displayed Premium duration options");
+  check(h.calls.filter(x=>x.key==="premium").length===1,"Offline does not request entitlements");
+  h.navigator.onLine=true;h.handlers.online();await flush();
+  check(h.document.getElementById("liveLocationDuration").options.every(x=>!x.disabled),"Reconnect restores confirmed Premium options");
+ }
+ {
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
   const a=h.api.start(),b=h.api.start();await flush();
   check(h.calls.filter(x=>x.key==="start_live_location").length===1,"Double start deduplicated");
