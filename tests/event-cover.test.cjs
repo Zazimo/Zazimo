@@ -8,14 +8,16 @@ const start=html.indexOf('async function coverSave(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/old.jpg',failMetadata=false,active=true}={}){
+function fixture({old='event/old.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false}={}){
  const calls=[];
  const api=async(path,opt={},guard=()=>true)=>{
   if(!guard())throw Error('context');
   calls.push({path,method:opt.method||'GET',body:opt.body});
-  if(!opt.method)return old?[{object_path:old}]:[];
-  if(path.includes('on_conflict')){
+  if(!opt.method){if(switchAfterRead)active=false;return old?[{object_path:old}]:[];}
+  if(path.startsWith('/rest/v1/event_cover_photos')){
    if(failMetadata)throw Error('metadata');
+   if(stale)return [];
+   if(opt.method==='DELETE')return [{object_path:old}];
    return [JSON.parse(opt.body)];
   }
   return [];
@@ -36,12 +38,15 @@ test('new cover: upload then metadata, no deletion',async()=>{
 });
 test('replace: upload, publish metadata, then clean old object',async()=>{
  const {calls,save}=fixture();await save('event',{},'user',1);
- assert.deepEqual(calls.map(c=>c.method),['GET','POST','POST','DELETE']);
+ assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','DELETE']);
+ assert.match(calls[2].path,/object_path=eq\.event%2Fold\.jpg/);
+ assert.deepEqual(JSON.parse(calls[2].body),{object_path:'event/new.jpg'});
  assert.deepEqual(JSON.parse(calls.at(-1).body),{prefixes:['event/old.jpg']});
 });
 test('remove: clear metadata before cleaning old object',async()=>{
  const {calls,save}=fixture();await save('event',null,'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','DELETE','DELETE']);
+ assert.match(calls[1].path,/object_path=eq\.event%2Fold\.jpg/);
 });
 test('ambiguous metadata error does not delete previous or uploaded object',async()=>{
  const {calls,save}=fixture({failMetadata:true});await assert.rejects(save('event',{},'user',1));
@@ -55,6 +60,24 @@ test('draft migration uses private dedicated bucket, authenticated RLS and no ob
  assert.match(sql,/values \('event-cover-photos','event-cover-photos',false,5242880/);
  assert.match(sql,/enable row level security/i);
  assert.match(sql,/for insert to authenticated/);
+ assert.match(sql,/grant update \(object_path\)/i);
  assert.doesNotMatch(sql,/on storage\.objects for update/i);
  assert.doesNotMatch(sql,/update storage\.buckets/i);
+});
+
+test('remove without a cover is a no-op',async()=>{
+ const {calls,save}=fixture({old:null});await save('event',null,'user',1);
+ assert.deepEqual(calls.map(c=>c.method),['GET']);
+});
+test('stale replacement does not delete previous or uploaded object',async()=>{
+ const {calls,save}=fixture({stale:true});await assert.rejects(save('event',{},'user',1),/refresh and retry/);
+ assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH']);
+});
+test('stale or unauthorized removal cannot delete storage object',async()=>{
+ const {calls,save}=fixture({stale:true});await assert.rejects(save('event',null,'user',1),/refresh and retry/);
+ assert.deepEqual(calls.map(c=>c.method),['GET','DELETE']);
+});
+test('account switch while reading prevents any write',async()=>{
+ const {calls,save}=fixture({switchAfterRead:true});await assert.rejects(save('event',{},'user',1),/context changed/);
+ assert.deepEqual(calls.map(c=>c.method),['GET']);
 });

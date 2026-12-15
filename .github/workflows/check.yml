@@ -4,11 +4,17 @@ on:
     paths:
       - 'index.html'
       - 'tests/check-html.mjs'
+      - 'tests/event-cover.test.cjs'
+      - 'supabase/drafts/event_cover_photos.sql'
+      - 'activity-photo-preview.js'
       - '.github/workflows/check.yml'
   pull_request:
     paths:
       - 'index.html'
       - 'tests/check-html.mjs'
+      - 'tests/event-cover.test.cjs'
+      - 'supabase/drafts/event_cover_photos.sql'
+      - 'activity-photo-preview.js'
       - '.github/workflows/check.yml'
   workflow_dispatch:
 permissions:
@@ -26,3 +32,4 @@ jobs:
         with:
           node-version: '22'
       - run: node tests/check-html.mjs
+      - run: node --test tests/event-cover.test.cjs

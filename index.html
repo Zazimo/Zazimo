@@ -768,7 +768,7 @@ async function coverJpeg(file){
   const scale=Math.min(1,1600/Math.max(image.width,image.height));
   const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
   const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
-  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.85));if(!blob||blob.size>5242880)throw Error("Invalid encoded image");
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.85));if(!blob||blob.type!=="image/jpeg"||blob.size<1||blob.size>5242880)throw Error("Invalid encoded image");
   return blob;
  }finally{image.close();}
 }
@@ -776,13 +776,19 @@ async function coverSave(eventId,file,user,epoch){
  const active=()=>coverContext(user,epoch);
  const base="/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId);
  const old=(await api(base+"&select=object_path&limit=1",{},active))?.[0]?.object_path;
+ if(!active())throw Error("Request context changed");
+ // Compare-and-set: a stale editor must not overwrite or remove a newer cover from another device.
+ const previous=old?base+"&object_path=eq."+encodeURIComponent(old):null;
  if(!file){
-  await api(base,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
+  if(!old)return;
+  const rows=await api(previous,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
+  if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==old)throw Error("Cover changed; refresh and retry");
  }else{
   const blob=await coverJpeg(file),path=eventId+"/"+crypto.randomUUID()+".jpg";
+  if(!active())throw Error("Request context changed");
   await api("/storage/v1/object/"+eventCoverBucket+"/"+coverObjectPath(path),{method:"POST",headers:{"Content-Type":"image/jpeg","x-upsert":"false"},body:blob},active);
-  const rows=await api("/rest/v1/event_cover_photos?on_conflict=event_id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=representation"},body:JSON.stringify({event_id:eventId,object_path:path})},active);
-  if(!Array.isArray(rows)||rows[0]?.object_path!==path)throw Error("Cover metadata not confirmed");
+  const rows=await api(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
+  if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==path)throw Error("Cover changed; refresh and retry");
  }
  // Only delete the previous object after metadata changed. On ambiguous failure keep private data for cleanup.
  if(old&&active())await api("/storage/v1/object/"+eventCoverBucket,{method:"DELETE",body:JSON.stringify({prefixes:[old]})},active).catch(()=>{});
@@ -791,7 +797,7 @@ function appendEventCover(card,a,manage=false){
  const user=session?.user?.id,epoch=avatarAccountEpoch;
  if(!user||!a.id||a.group_id)return;
  const active=()=>card.isConnected&&coverContext(user,epoch);
- const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto");img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
+ const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto");img.referrerPolicy="no-referrer";img.decoding="async";img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
  const load=()=>coverRead(a.id,user,epoch).then(async path=>{
   if(!path||!active()||!path.startsWith(a.id+"/"))return;
   const signed=await api("/storage/v1/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path),{method:"POST",body:JSON.stringify({expiresIn:60})},active);

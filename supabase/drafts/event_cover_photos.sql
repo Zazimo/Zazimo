@@ -18,7 +18,9 @@ create table public.event_cover_photos (
 );
 alter table public.event_cover_photos enable row level security;
 revoke all on public.event_cover_photos from public, anon, authenticated;
-grant select,insert,update,delete on public.event_cover_photos to authenticated;
+grant select,insert,delete on public.event_cover_photos to authenticated;
+-- Cover identity is immutable; only its object pointer can be replaced.
+grant update (object_path) on public.event_cover_photos to authenticated;
 create policy event_cover_read on public.event_cover_photos for select to authenticated using (
   exists (select 1 from public.events e where e.id=event_id and e.group_id is null)
 );
