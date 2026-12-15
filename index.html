@@ -255,8 +255,8 @@ function openGuestLinkedActivity(rows){
  if(!id||session?.user||linkedActivityBlocked()||guestInvite===id)return;
  guestInvite=id;
  const found=rows.find(a=>a?.id!=null&&String(a.id)===id);
+ linkedActivityNotice("guest");
  if(found)showDetails(found);
- else linkedActivityNotice("guest");
 }
 function closeLinkedActivity(){
  if(document.getElementById("eventDialog").open)return;

@@ -107,6 +107,7 @@ test("guest preview closes without consuming the invitation and opens once after
  const preview={id:row.id,name:"Guest preview"};
  h.openGuestLinkedActivity([preview]);
  assert.equal(h.dialog.open,true);
+ assert.equal(h.action.hidden,false,"sign-in action is ready before the asynchronous close event");
  h.close();
  assert.equal(h.location.searchParams.get("event"),row.id);
  h.openGuestLinkedActivity([preview]);
