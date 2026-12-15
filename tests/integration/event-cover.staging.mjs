@@ -43,6 +43,25 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   assert.equal((await call('/rest/v1/event_cover_photos',b.access_token,write('POST',{event_id:eventId,object_path:foreign}))).ok,false,'Non-owner metadata denied');
   assert.equal((await rows(await call('/rest/v1/event_cover_photos',a.access_token,write('POST',{event_id:eventId,object_path:first})),'Publish first cover'))[0]?.object_path,first);
   await verifySign(first,b.access_token);
+  // Actual staging user_blocks policies, not the local synthetic visibility fixture.
+  for(const [blocker,blocked] of [[a,b],[b,a]]){
+   const filter='/rest/v1/user_blocks?blocker_id=eq.'+encodeURIComponent(blocker.user.id)+'&blocked_id=eq.'+encodeURIComponent(blocked.user.id);
+   assert.equal((await rows(await call(filter,blocker.access_token),'Synthetic block preflight')).length,0,'Pre-existing synthetic block: stop without modifying it');
+   try{
+    const inserted=await rows(await call('/rest/v1/user_blocks',blocker.access_token,write('POST',{blocker_id:blocker.user.id,blocked_id:blocked.user.id})),'Create synthetic block');
+    assert.equal(inserted.length,1);
+    assert.equal((await rows(await call(base,b.access_token),'Blocked viewer cover metadata')).length,0,'Blocked viewer must not read cover metadata');
+    const blockedSign=await sign(first,b.access_token);
+    assert.ok([400,401,403,404].includes(blockedSign.status),'Blocked viewer cannot obtain a new signed URL (HTTP '+blockedSign.status+')');
+    await blockedSign.body?.cancel();
+    await verifySign(first,a.access_token);
+   }finally{
+    const removed=await call(filter,blocker.access_token,write('DELETE'));
+    assert.equal(removed.ok,true,'Synthetic block cleanup failed');
+    assert.equal((await rows(await call(filter,blocker.access_token),'Verify synthetic unblock')).length,0);
+   }
+   await verifySign(first,b.access_token);
+  }
   const guest=await call(base,null);await denied(guest,'Guest metadata visibility denied');
   await denied(await call(base,b.access_token,write('PATCH',{object_path:foreign})),'Non-owner replacement denied');
   await denied(await call(base,b.access_token,write('DELETE')),'Non-owner removal denied');
