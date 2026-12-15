@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,"..","index.html"),"utf8");
 
 function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  const begin=source.indexOf('const eventListColumns=');
- const end=source.indexOf('let remoteRefreshGeneration=',begin);
+ const end=source.indexOf('const avatarSignedCache=',begin);
  assert.ok(begin>=0&&end>begin);
  const line=prefix=>source.split("\n").find(x=>x.startsWith(prefix));
  const fields={};
@@ -19,7 +19,10 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  const noop=()=>{};
  const context={
   document:{getElementById:el,querySelectorAll:()=>[]},URLSearchParams,URL,location,history,navigator:{onLine:true},
-  currentLanguage:"en",session:null,participants:[],participantRefreshGeneration:0,remoteRefreshGeneration:0,
+  currentLanguage:"en",session:null,remoteActivities:[],participants:[],participantRefreshGeneration:0,
+  feedCalls:[],rendered:[],refreshProfiles:noop,
+  fetchAllRestRows:async path=>{context.feedCalls.push(path);return [];},
+  render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,memberWarningsRequest:0,receivedLikesRequest:0,
   historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop},sessionKey:"dummy",
   AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
@@ -101,21 +104,21 @@ test("changed link drops an old response and transient failures can retry",async
  assert.deepEqual(h.shown.map(row=>row.id),["fixture-3"]);
 });
 
-test("guest preview closes without consuming the invitation and opens once after login",async()=>{
+test("a guest cannot open cached data, keeps the invitation and sees it once after login",async()=>{
  const row={id:"fixture-2",title:"Signed in"};
  const h=harness(async()=>[row],"?keep=yes&event=fixture-2#details");
  const preview={id:row.id,name:"Guest preview"};
  h.openGuestLinkedActivity([preview]);
- assert.equal(h.dialog.open,true);
- assert.equal(h.action.hidden,false,"sign-in action is ready before the asynchronous close event");
- h.close();
+ assert.equal(h.dialog.open,false);
+ assert.equal(h.action.hidden,false);
+ assert.equal(h.shown.length,0);
  assert.equal(h.location.searchParams.get("event"),row.id);
  h.openGuestLinkedActivity([preview]);
  assert.equal(h.dialog.open,false);
  h.action.onclick();
  assert.equal(h.el("email").focused,true);
  await h.authenticate("login");await tick();
- assert.deepEqual(h.shown.map(item=>item.name),["Guest preview","Signed in"]);
+ assert.deepEqual(h.shown.map(item=>item.name),["Signed in"]);
  h.close();
  assert.equal(h.location.search,"?keep=yes");
  assert.equal(h.location.hash,"#details");
@@ -198,3 +201,60 @@ test("malformed links and unrelated responses cannot open any event",async()=>{
  await h.setSession(h.account);await tick();assert.equal(h.shown.length,1);h.close();
  assert.equal(h.location.search,"?keep=yes");assert.equal(h.location.hash,"#details");
  });
+
+test("initial guest load and reconnect do not query private lists or consume the invite",async()=>{
+ const h=harness(async()=>{throw Error("unexpected lookup");},"?x=1&event=fixture-2#details");
+ h.context.remoteActivities=[{id:"fixture-2",name:"Previous session"}];
+ h.context.participants=[{event_id:"fixture-2"}];
+ await h.refreshRemote();
+ await h.refreshRemote();
+ assert.equal(h.feedCalls.length,0);
+ assert.equal(h.calls.length,0);
+ assert.equal(h.context.remoteActivities.length,0);
+ assert.equal(h.context.participants.length,0);
+ assert.equal(h.dialog.open,false);
+ assert.equal(h.action.textContent,"Sign in");
+ assert.equal(h.location.search,"?x=1&event=fixture-2");
+ assert.equal(h.location.hash,"#details");
+ assert.doesNotMatch(h.el("activityCount").textContent,/permission denied/);
+});
+test("guest browsing without an invite makes no event reads and offers a localized sign-in hint",async()=>{
+ const h=harness(async()=>[],"");
+ h.context.currentLanguage="sk";
+ await h.refreshRemote();
+ assert.equal(h.feedCalls.length,0);
+ assert.equal(h.calls.length,0);
+ assert.equal(h.action.hidden,true);
+ assert.match(h.activityFeedHint(true),/Prihlás/);
+});
+test("manual login loads the online list immediately and logout clears cards and old actions",async()=>{
+ const h=harness(async()=>[],"");
+ h.context.fetchAllRestRows=async path=>{h.feedCalls.push(path);return [{id:"synthetic",title:"Signed in only"}];};
+ await h.authenticate("login");await tick();
+ assert.equal(h.feedCalls.length,1);
+ assert.match(h.feedCalls[0],/^\/rest\/v1\/events\?select=/);
+ assert.equal(h.rendered.at(-1)[0],"synthetic");
+ h.el("detailCopy").onclick=()=>{};
+ await h.setSession(null);
+ assert.equal(h.rendered.at(-1).length,0);
+ assert.equal(h.el("detailCopy").onclick,null);
+ assert.equal(h.context.remoteActivities.length,0);
+});
+test("a late list response cannot repopulate a guest view",async()=>{
+ const h=harness(async()=>[],"");
+ await h.setSession(h.account);
+ let finish;
+ h.context.fetchAllRestRows=()=>new Promise(resolve=>{finish=resolve;});
+ const pending=h.refreshRemote();
+ await h.setSession(null);
+ finish([{id:"late",title:"Private"}]);await pending;
+ assert.equal(h.context.remoteActivities.length,0);
+ assert.equal(h.rendered.at(-1).length,0);
+});
+test("authenticated feed errors never print raw database or request details",async()=>{
+ const h=harness(async()=>[],"");
+ await h.setSession(h.account);
+ h.context.fetchAllRestRows=async()=>{throw Error("permission denied for table events");};
+ await h.refreshRemote();
+ assert.equal(h.el("activityCount").textContent,"Could not load activities. Please try again.");
+});
