@@ -3,11 +3,13 @@ on:
   push:
     paths:
       - 'supabase/drafts/event-cover-upload/**'
+      - 'supabase/drafts/event-cover-read/**'
       - 'tests/integration/event-cover-fixture.mjs'
       - '.github/workflows/event-cover-gateway.yml'
   pull_request:
     paths:
       - 'supabase/drafts/event-cover-upload/**'
+      - 'supabase/drafts/event-cover-read/**'
       - 'tests/integration/event-cover-fixture.mjs'
       - '.github/workflows/event-cover-gateway.yml'
   workflow_dispatch:
@@ -24,3 +26,5 @@ jobs:
           deno-version: v2.x
       - run: deno check supabase/drafts/event-cover-upload/index.ts
       - run: deno test supabase/drafts/event-cover-upload/handler_test.mjs
+      - run: deno check supabase/drafts/event-cover-read/index.ts
+      - run: deno test supabase/drafts/event-cover-read/handler_test.mjs
