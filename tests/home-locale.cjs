@@ -95,6 +95,8 @@ module.exports = async function checkHomeLocale(browser, width) {
   await details.getByRole('button', {name: 'Details ansehen'}).click();
   assert.equal(await page.innerText('#eventMembersOpen'), 'Teilnehmende ansehen');
   assert.equal(await page.innerText('#eventChatOpen'), 'Aktivitätschat');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'aria-label'), 'Aktivität über WhatsApp teilen');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'title'), 'Aktivität über WhatsApp teilen');
   await page.click('#closeDetail');
   await language.selectOption('sk');
   assert.equal(await member.locator('h3').innerText(), 'Anzeigen');
@@ -107,6 +109,8 @@ module.exports = async function checkHomeLocale(browser, width) {
   assert.equal(await page.innerText('#detailDescription'), event.description);
   assert.equal(await page.innerText('#eventMembersOpen'), 'Zobraziť účastníkov');
   assert.equal(await page.innerText('#eventChatOpen'), 'Chat aktivity');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'aria-label'), 'Zdieľať aktivitu cez WhatsApp');
+  assert.equal(await page.getAttribute('#detailWhatsApp', 'title'), 'Zdieľať aktivitu cez WhatsApp');
   await page.click('#closeDetail');
   await language.selectOption('de');
   assert.equal(await member.locator('button').innerText(), 'Profil ansehen');
