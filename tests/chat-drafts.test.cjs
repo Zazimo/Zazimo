@@ -197,3 +197,21 @@ for(const stage of ['before dispatch','after dispatch','lookup']){
   assert.deepEqual(posts.map(m=>m.id),stage==='before dispatch'?['2']:['1','1']);
  });
 }
+
+test('changing contacts forgets an unsent location pin, but preserves ordinary drafts',async()=>{
+  const c=setup([]);
+  c.post.resolve();
+  await c.done;
+  const pin='📍 Standort: 48.13714, -11.57540';
+  c.type(pin);
+  c.switchTo('A');
+  assert.equal(c.field.value,pin);
+  c.switchTo('B');
+  assert.equal(c.field.value,'');
+  c.type('📍 Standort: Hauptbahnhof');
+  c.switchTo('A');
+  assert.equal(c.field.value,'');
+  c.switchTo('B');
+  assert.equal(c.field.value,'📍 Standort: Hauptbahnhof');
+  assert.equal(c.sent.length,1);
+});
