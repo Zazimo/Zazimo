@@ -53,12 +53,12 @@ with expected_rpc(signature,security_definer) as (
  select jobid,active,schedule,command,database,username from cron.job
  where jobname='zazimo-purge-live-location'
 ), latest_runs as (
- select d.status,d.start_time,
+ select d.status,d.start_time,d.end_time,
   coalesce(d.database=j.database and d.username=j.username and trim(d.command)=trim(j.command),false) as identity_matches
  from cron.job_run_details d join gps_job j on j.jobid=d.jobid
  order by d.start_time desc limit 8
 ), run_gaps as (
- select status,start_time,identity_matches,start_time-lag(start_time) over(order by start_time) as gap
+ select status,start_time,end_time,identity_matches,start_time-lag(start_time) over(order by start_time) as gap
  from latest_runs
 ), checks as (
  select 'table_rls' as check_name,
@@ -114,14 +114,14 @@ with expected_rpc(signature,security_definer) as (
    and (r.rolsuper or r.rolbypassrls or (not c.relforcerowsecurity and pg_has_role(r.oid,c.relowner,'USAGE')))
   )),false),
   'Exactly one expected five-minute purge job in this database with an RLS-capable maintenance role' from gps_job
- union all select 'cron_recent_runs',count(*)=8 and count(start_time)=8 and coalesce(bool_and(coalesce(status='succeeded' and identity_matches,false)),false)
+ union all select 'cron_recent_runs',count(*)=8 and count(start_time)=8 and coalesce(bool_and(coalesce(status='succeeded' and identity_matches and isfinite(start_time) and isfinite(end_time) and end_time>=start_time and end_time<=now()+interval '1 minute',false)),false)
   and coalesce(max(start_time)>now()-interval '10 minutes',false)
   and coalesce(max(start_time)<=now()+interval '1 minute',false)
   and coalesce(min(start_time)>now()-interval '45 minutes',false)
   -- Reject duplicate/clustered runs that could mask a missed scheduled purge.
   and coalesce(min(gap)>=interval '3 minutes' and max(gap)<interval '10 minutes',false)
   and coalesce(max(start_time)-min(start_time)>=interval '30 minutes',false),
-  'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; matching job identity: '||count(*) filter(where identity_matches)||'; latest: '||coalesce(max(start_time)::text,'none')
+  'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; valid completion times: '||count(*) filter(where isfinite(start_time) and isfinite(end_time) and end_time>=start_time and end_time<=now()+interval '1 minute')||'; matching job identity: '||count(*) filter(where identity_matches)||'; latest: '||coalesce(max(start_time)::text,'none')
   from run_gaps
  union all select 'cleanup_backlog',count(*)=0,
   'Expired or stopped more than ten minutes ago: '||count(*) from public.live_location_shares
