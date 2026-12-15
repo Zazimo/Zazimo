@@ -750,7 +750,7 @@ function sportInterestTerms(activity) {
 function renderRecommendations(){const root=document.getElementById("recommendations");root.replaceChildren();const profile=publicProfiles.find(p=>p.id===session?.user?.id);const norm=x=>String(x||"").normalize("NFKD").replace(/\p{M}/gu,"").toLocaleLowerCase("de-DE").trim();const interests=[...new Set((Array.isArray(profile?.interests)?profile.interests:[]).map(norm).filter(Boolean))];const interestAliases={"Diskothek":["Disco"],"Club":["Clubs"],"Restaurantbesuch":["Restaurants"],"Spaziergang":["Spaziergänge"],"Vegetarisch & Vegan":["Vegetarisch"]};const activityHay=a=>norm([a.name,a.description,a.category,a.subcategory,activityLabelsSk[a.category],activityLabelsSk[a.subcategory],sportInterestTerms(a),...(interestAliases[a.subcategory]||[])].filter(Boolean).join(" "));const city=norm(profile?.city||"");const score=a=>{const hay=activityHay(a);return interests.filter(x=>hay.includes(x)).length*3+(city&&norm(a.place||"").includes(city)?2:0);};const attendeeCounts=new Map(),joinedEventIds=new Set(),uniqueAttendance=new Set();for(const p of participants){if(p.event_id==null||p.user_id==null)continue;const id=String(p.event_id),memberId=String(p.user_id),key=JSON.stringify([id,memberId]);if(uniqueAttendance.has(key))continue;uniqueAttendance.add(key);attendeeCounts.set(id,(attendeeCounts.get(id)||0)+1);if(session?.user&&memberId===String(session.user.id))joinedEventIds.add(id);}const upcoming=remoteActivities.filter(a=>a.date&&Number.isFinite(new Date(a.date).getTime())&&new Date(a.date).getTime()>=Date.now()&&(!Number.isFinite(Number(a.capacity))||Number(a.capacity)<=0||(attendeeCounts.get(String(a.id))||0)<Number(a.capacity))&&(!session?.user||a.organizer_id!==session.user.id)&&(!session?.user||!joinedEventIds.has(String(a.id)))).sort((a,b)=>score(b)-score(a)||new Date(a.date)-new Date(b.date)).slice(0,3);document.getElementById("recommendationHint").textContent=interests.length||city?uiText("Nach deinen Interessen und deinem Wohnort sortiert."):uiText("Kommende Aktivitäten aus der Community.");if(!upcoming.length){const p=document.createElement("p");p.className="empty";p.textContent=uiText("Noch keine kommenden Online-Aktivitäten. Starte dein eigenes Treffen!");root.append(p);}for(const a of upcoming){const card=document.createElement("article");card.className="card";const label=document.createElement("span");label.className="pill";const reasons=[];const hay=activityHay(a);if(interests.some(x=>hay.includes(x)))reasons.push(uiText("Deine Interessen"));if(city&&norm(a.place||"").includes(city))reasons.push(uiText("Dein Wohnort"));label.textContent=reasons.join(" · ")||uiText("Demnächst");const title=document.createElement("h3");title.textContent=a.name;const info=document.createElement("p");info.className="small";info.textContent=a.place+" · "+new Date(a.date).toLocaleDateString(activityLocale());const btn=document.createElement("button");btn.type="button";btn.textContent=uiText("Ansehen");btn.onclick=()=>showDetails(a);card.append(label,title,info,btn);root.append(card);}const quick=document.getElementById("quickCategories");quick.replaceChildren();const select=document.getElementById("categoryFilter");for(const option of select.options){const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=option.textContent;b.setAttribute("aria-pressed",String(select.value===option.value));b.onclick=()=>{select.value=option.value;document.getElementById("subcategoryFilter").value="";render();document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});};quick.append(b);}}
 
 /* Private event covers: only non-group online activities; no persistent signed URLs. */
-var eventCoverReads=new Map();
+var eventCoverReads=new Map(),eventCoverObserver=null;
 const eventCoverBucket="event-cover-photos";
 function coverText(sk,de){return currentLanguage==="sk"?sk:de;}
 function coverObjectPath(path){return path.split("/").map(encodeURIComponent).join("/");}
@@ -791,13 +791,17 @@ function appendEventCover(card,a,manage=false){
  const user=session?.user?.id,epoch=avatarAccountEpoch;
  if(!user||!a.id||a.group_id)return;
  const active=()=>card.isConnected&&coverContext(user,epoch);
- const img=document.createElement("img");img.hidden=true;img.loading="lazy";img.alt=coverText("Fotografia aktivity","Aktivitätsfoto");img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
- coverRead(a.id,user,epoch).then(async path=>{
+ const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto");img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
+ const load=()=>coverRead(a.id,user,epoch).then(async path=>{
   if(!path||!active()||!path.startsWith(a.id+"/"))return;
   const signed=await api("/storage/v1/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path),{method:"POST",body:JSON.stringify({expiresIn:60})},active);
   if(!active()||typeof signed?.signedURL!=="string"||!signed.signedURL.startsWith("/object/sign/"+eventCoverBucket+"/"))return;
   img.onerror=()=>{img.hidden=true;img.removeAttribute("src");};img.src=API+"/storage/v1"+signed.signedURL;img.hidden=false;
  }).catch(()=>{});
+ if(typeof IntersectionObserver==="function"){
+  if(!eventCoverObserver)eventCoverObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){eventCoverObserver?.unobserve(entry.target);entry.target.zazimoCoverLoad?.();delete entry.target.zazimoCoverLoad;}}},{rootMargin:"200px"});
+  card.zazimoCoverLoad=()=>{if(active())load();};eventCoverObserver.observe(card);
+ }else queueMicrotask(()=>{if(active())load();});
  if(!manage||a.organizer_id!==user)return;
  const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=coverText("Spravovať fotku","Foto verwalten");card.append(b);
  b.onclick=()=>{
@@ -813,6 +817,7 @@ function appendEventCover(card,a,manage=false){
 
 function render(){
  eventCoverReads.clear();
+ if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
 syncCategoryLabels();renderRecommendations();
 const container=document.getElementById("activities");
 container.replaceChildren();
@@ -906,9 +911,9 @@ const next=[activity,...savedActivities];
 const status=document.getElementById("saveStatus");
 activity.name=activity.name.trim();activity.place=activity.place.trim();activity.description=activity.description.trim();
 if(!activity.name||!activity.place||!activity.description||!Number.isFinite(new Date(activity.date).getTime())||!Number.isInteger(activity.capacity)||activity.capacity<1){status.textContent="Bitte Titel, Ort, Beschreibung, einen gültigen Termin und eine positive Teilnehmerzahl eingeben.";status.hidden=false;return;}
-const selectedCover=document.getElementById("activityPhoto").files[0]||null;const coverEpoch=avatarAccountEpoch;let coverFailed=false;
-const saveUser=session?.user?.id;const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(id=>document.getElementById(id).value));const savedSnapshot=snapshot();const sameEditor=()=>session?.user?.id===saveUser&&snapshot()===savedSnapshot;
-activitySavePending=true;
+const coverInput=document.getElementById("activityPhoto");const selectedCover=coverInput.files[0]||null;const coverEpoch=avatarAccountEpoch;let coverFailed=false;
+const saveUser=session?.user?.id;const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(id=>document.getElementById(id).value));const savedSnapshot=snapshot();const sameEditor=()=>session?.user?.id===saveUser&&snapshot()===savedSnapshot&&(!selectedCover||coverInput.files[0]===selectedCover);
+activitySavePending=true;coverInput.disabled=true;
 const submitButton=e.target.querySelector('button[type="submit"],input[type="submit"]');if(submitButton)submitButton.disabled=true;
 try {
   if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity,category:activity.category||"Sonstiges",subcategory:activity.subcategory||null};if(!editId){payload.organizer_id=session.user.id;const groupId=document.getElementById("eventGroupId").value;if(groupId){const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id&limit=1");if(!sameEditor()||!Array.isArray(owned)||owned.length!==1)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");payload.group_id=groupId;}}if(editId){const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id");if(!sameEditor()||allowed.length!==1)throw Error("Aktivität konnte nicht überprüft werden.");if(allowed[0].organizer_id!==saveUser){const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=user_id&limit=1");if(!sameEditor()||!coordinator.length)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");}}const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)});if(!Array.isArray(written)||written.length!==1)throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");if(selectedCover){try{if(!sameEditor()||!coverContext(saveUser,coverEpoch)||written[0].organizer_id!==saveUser||written[0].group_id)throw Error("Cover unavailable");await coverSave(written[0].id,selectedCover,saveUser,coverEpoch);}catch{coverFailed=true;}}await refreshRemote();}
@@ -918,7 +923,7 @@ try {
   status.textContent="Speichern nicht möglich: "+error.message;
   status.hidden=false;
   return;
-} finally {activitySavePending=false;if(submitButton)submitButton.disabled=false;}
+} finally {activitySavePending=false;coverInput.disabled=false;if(submitButton)submitButton.disabled=false;}
 if(!saveUser)savedActivities=next;
 if(!sameEditor())return;
 if(coverFailed)alert(coverText("Aktivita bola uložená bez fotografie. Pri online aktivite ju môžeš pridať cez Spravovať fotku.","Die Aktivität wurde ohne Foto gespeichert. Bei Online-Aktivitäten kannst du es über Foto verwalten hinzufügen."));
