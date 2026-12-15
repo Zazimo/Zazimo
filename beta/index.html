@@ -33,6 +33,7 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <p>Táto beta je zatiaľ určená pre existujúce účty.</p>
 </section>
 <section id="app" hidden>
+<div class="card"><h2>Nastavenia upozornení</h2><label><input id="notifyEventChanges" type="checkbox" style="width:auto"> Upozornenia na zmeny aktivít</label><button id="saveNotificationPreferences" class="secondary">Uložiť nastavenie</button></div><div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><label id="unreadNotificationFilter" hidden><input id="unreadNotificationsOnly" type="checkbox" style="width:auto"> Len neprečítané</label><div id="notifications" aria-live="polite"></div></div>
 <div class="card">
 <h2>Aktivity</h2>
 <div id="events"></div>
@@ -47,7 +48,14 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <button id="create">Vytvoriť aktivitu</button>
 <button id="cancelEdit" class="secondary" hidden>Zrušiť úpravy</button>
 </div>
-<button id="logout" class="secondary">Odhlásiť sa</button>
+<div class="card">
+<h2>Zdieľanie polohy</h2>
+<p>V tejto bete môžeš ukončiť všetky svoje aktívne zdieľania polohy vrátane tých z iných zariadení. Spustenie nového zdieľania a zobrazenie súradníc zatiaľ nie sú dostupné.</p>
+<button id="stopLocation" class="secondary" type="button">Ukončiť všetky moje zdieľania polohy</button>
+<p id="locationStatus" role="status"></p>
+</div>
+<p id="logoutInfo">Pred odhlásením aplikácia ukončí všetky tvoje aktívne zdieľania polohy.</p>
+<button id="logout" class="secondary" type="button" aria-describedby="logoutInfo">Odhlásiť sa</button>
 </section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -56,30 +64,54 @@ const db=window.supabase.createClient("https://yurqbwylqbzuvpgdcyvv.supabase.co"
 const el=id=>document.getElementById(id);
 const say=text=>el("message").textContent=text;
 
+let notificationSession=null,notificationVersion=0;
 function showSession(session){
- const signedIn=Boolean(session?.user);
+ const previous=notificationSession;
+ const userId=session?.user?.id;
+ const signedIn=Boolean(userId);
  el("login").hidden=signedIn;
  el("app").hidden=!signedIn;
- if(!signedIn){
+ if(!signedIn||notificationSession?.userId!==userId){
+  // Object identity distinguishes a new session even after signing back into the same account.
+  notificationSession=signedIn?{userId,preferencesLoaded:false}:null;
+  ++notificationVersion;
+  el("unreadNotificationsOnly").checked=false;
+  el("unreadNotificationFilter").hidden=true;
+  el("notifications").textContent="";
+  el("notifyEventChanges").checked=false;
+  el("notifyEventChanges").disabled=true;
+  el("saveNotificationPreferences").disabled=true;
+ }
+ if(!signedIn||previous!==notificationSession){
+  el("locationStatus").textContent="";
+  el("stopLocation").disabled=el("logout").disabled=false;
+  if(previous){el("password").value="";el("email").value="";}
+  saving=false;
+  el("create").disabled=el("cancelEdit").disabled=false;
   clearEditor();
   ++loadVersion;
-  el("events").replaceChildren();
+  el("events").textContent="";
  }
+}
+async function loadSignedIn(){
+ await Promise.all([loadNotifications(),load()]);
 }
 async function refresh(){
  const {data,error}=await db.auth.getSession();
  showSession(data?.session);
  if(error){say(error.message);return;}
- if(data?.session)await load();
+ if(notificationSession)await loadSignedIn();
 }
 let loadVersion=0;
 async function load(){
+ const account=notificationSession;
+ if(!activeNotificationSession(account))return;
  const version=++loadVersion;
  const {data:sessionData,error:sessionError}=await db.auth.getSession();
  if(version!==loadVersion || el("app").hidden)return;
  if(sessionError){say(sessionError.message);return;}
  const user=sessionData?.session?.user;
- if(!user)return;
+ if(user?.id!==account.userId||!activeNotificationSession(account))return;
  const [eventResult,joinResult]=await Promise.all([
   db.from("events").select("id,title,description,location,starts_at,organizer_id").order("starts_at"),
   db.from("event_participants").select("event_id").eq("user_id",user.id)
@@ -88,7 +120,7 @@ async function load(){
  const {data:events,error}=eventResult;
  if(error){say(error.message);return;}
  const list=el("events");
- list.replaceChildren();
+ list.textContent="";
  if(!events.length){
   list.textContent="Zatiaľ žiadne aktivity.";
   return;
@@ -116,20 +148,23 @@ async function load(){
   renderParticipation();
   button.disabled=Boolean(joinResult.error);
   button.onclick=async()=>{
-   if(button.disabled || el("app").hidden)return;
+   if(button.disabled || !activeNotificationSession(account))return;
    button.disabled=true;
    try{
+    const {data:authData,error:authError}=await db.auth.getUser();
+    if(authError || authData?.user?.id!==user.id || !activeNotificationSession(account))throw new Error("Prihlásenie sa zmenilo. Obnov zoznam.");
     const participants=db.from("event_participants");
     const result=joined
-     ?await participants.delete().eq("event_id",event.id).eq("user_id",user.id)
-     :await participants.insert({event_id:event.id,user_id:user.id});
-    if(el("app").hidden)return;
-    if(result.error){say(result.error.message);return;}
+     ?await participants.delete().eq("event_id",event.id).eq("user_id",user.id).select("event_id")
+     :await participants.insert({event_id:event.id,user_id:user.id}).select("event_id");
+    if(!activeNotificationSession(account))return;
+    if(result.error)throw result.error;
+    if(!result.data?.length)throw new Error("Zmena účasti sa nepotvrdila. Obnov zoznam.");
     joined=!joined;
     renderParticipation();
     say(joined?"Účasť zaznamenaná.":"Účasť zrušená.");
-   }catch{
-    if(!el("app").hidden)say("Zmenu účasti sa nepodarilo uložiť. Obnov zoznam a skús to znova.");
+   }catch(error){
+    if(activeNotificationSession(account))say(error.message||"Zmenu účasti sa nepodarilo uložiť. Obnov zoznam a skús to znova.");
    }finally{
     button.disabled=Boolean(joinResult.error);
    }
@@ -139,29 +174,232 @@ async function load(){
    const edit=document.createElement("button");
    edit.className="secondary";
    edit.textContent="Upraviť aktivitu";
-   edit.onclick=()=>beginEdit(event);
+   edit.onclick=()=>{if(activeNotificationSession(account))beginEdit(event);};
    card.append(edit);
   }
   list.append(card);
  });
 }
+function activeNotificationSession(account){
+ return !!account&&notificationSession===account&&!el("app").hidden;
+}
+async function verifyNotificationUser(account){
+ const {data,error}=await db.auth.getUser();
+ if(error||data?.user?.id!==account.userId)throw new Error("Nepodarilo sa overiť prihlásenie. Skús to znova.");
+}
+el("saveNotificationPreferences").onclick=async()=>{
+ const account=notificationSession,button=el("saveNotificationPreferences"),toggle=el("notifyEventChanges");
+ if(button.disabled||!activeNotificationSession(account))return;
+ const value=toggle.checked;
+ button.disabled=toggle.disabled=true;
+ try{
+  await verifyNotificationUser(account);
+  if(!activeNotificationSession(account))return;
+  const {error}=await db.from("notification_preferences").upsert({user_id:account.userId,event_changes:value},{onConflict:"user_id"});
+  if(error)throw error;
+  if(!activeNotificationSession(account))return;
+  say("Nastavenie upozornení uložené.");
+  await loadNotifications();
+ }catch(error){if(activeNotificationSession(account))say("Uloženie nastavenia zlyhalo: "+(error.message||"chyba"));}
+ finally{if(activeNotificationSession(account))button.disabled=toggle.disabled=false;}
+};
+async function loadNotifications(){
+ const account=notificationSession;
+ if(!activeNotificationSession(account))return;
+ const version=++notificationVersion;
+ const target=el("notifications"),filter=el("unreadNotificationFilter");
+ const currentView=()=>version===notificationVersion&&activeNotificationSession(account);
+ const unreadOnly=el("unreadNotificationsOnly").checked;
+ target.textContent="Načítavam upozornenia…";
+ try{
+  await verifyNotificationUser(account);
+  if(!currentView())return;
+  const {data:preferences,error:prefError}=await db.from("notification_preferences")
+   .select("event_changes").eq("user_id",account.userId).maybeSingle();
+  if(prefError)throw prefError;
+  if(!currentView())return;
+  const enabled=preferences?.event_changes!==false;
+  const showPreference=()=>{
+   if(account.preferencesLoaded)return;
+   el("notifyEventChanges").checked=enabled;
+   el("notifyEventChanges").disabled=el("saveNotificationPreferences").disabled=false;
+   account.preferencesLoaded=true;
+  };
+  if(!enabled){
+   await verifyNotificationUser(account);
+   if(!currentView())return;
+   showPreference();
+   filter.hidden=true;
+   el("unreadNotificationsOnly").checked=false;
+   target.textContent="Upozornenia na zmeny aktivít máš vypnuté v nastaveniach.";
+   return;
+  }
+  let rows=db.from("event_change_notifications")
+   .select("id,title,kind,time_changed,location_changed,created_at,read_at").eq("user_id",account.userId);
+  if(unreadOnly)rows=rows.is("read_at",null);
+  const [listResult,totalResult]=await Promise.allSettled([
+   rows.order("created_at",{ascending:unreadOnly}).order("id",{ascending:unreadOnly}).limit(30),
+   db.from("event_change_notifications").select("id",{count:"exact",head:true})
+    .eq("user_id",account.userId).is("read_at",null)
+  ]);
+  if(!currentView())return;
+  await verifyNotificationUser(account);
+  if(!currentView())return;
+  showPreference();
+  filter.hidden=false;
+  if(listResult.status!=="fulfilled"||listResult.value.error||!Array.isArray(listResult.value.data))throw new Error("Zoznam nie je dostupný.");
+  const data=listResult.value.data;
+  const unread=totalResult.status==="fulfilled"&&!totalResult.value.error?totalResult.value.count:null;
+  target.textContent="";
+  const summary=document.createElement("p");
+  summary.textContent=Number.isInteger(unread)&&unread>=0?"Neprečítané upozornenia celkom: "+unread:"Celkový počet neprečítaných sa nepodarilo zistiť.";
+  target.append(summary);
+  if(!data.length){
+   const empty=document.createElement("p");
+   empty.textContent=unreadOnly?"Nemáš neprečítané upozornenia.":"Nemáš upozornenia na zmeny aktivít.";
+   target.append(empty);
+   return;
+  }
+  for(const notice of data){
+   const item=document.createElement("p");
+   const changes=[notice.time_changed?"čas":null,notice.location_changed?"miesto":null].filter(Boolean).join(" a ");
+   item.textContent=(notice.read_at?"":"● ")+(notice.title||"Aktivita")+" – "+(changes?"Zmenené: "+changes:"Zmena aktivity")+" · "+new Date(notice.created_at).toLocaleString("sk-SK");
+   target.append(item);
+   if(!notice.read_at){
+    const mark=document.createElement("button");
+    mark.className="secondary";
+    mark.textContent="Označiť ako prečítané";
+    mark.onclick=async()=>{
+     if(mark.disabled||!currentView())return;
+     mark.disabled=true;
+     try{
+      await verifyNotificationUser(account);
+      if(!activeNotificationSession(account))return;
+      const {data:updated,error:updateError}=await db.from("event_change_notifications")
+       .update({read_at:new Date().toISOString()})
+       .eq("id",notice.id).eq("user_id",account.userId).is("read_at",null)
+       .select("id").maybeSingle();
+      if(updateError)throw updateError;
+      if(!activeNotificationSession(account))return;
+      if(!updated)say("Upozornenie už bolo zmenené. Obnovujem zoznam.");
+      // Refresh whichever filter is now visible, even if it changed during the write.
+      await loadNotifications();
+     }catch(error){if(activeNotificationSession(account))say(error.message||"Označenie sa nepodarilo.");}
+     finally{mark.disabled=false;}
+    };
+    target.append(mark);
+   }
+  }
+ }catch(error){
+  if(currentView())target.textContent="Upozornenia sa nepodarilo načítať. Skús obnoviť zoznam.";
+ }
+}
+el("reloadNotifications").onclick=loadNotifications;
+el("unreadNotificationsOnly").onchange=loadNotifications;
+let signingIn=false;
 el("signin").onclick=async()=>{
- const {data,error}=await db.auth.signInWithPassword({
-  email:el("email").value.trim(),
-  password:el("password").value
- });
- if(error){say(error.message);return;}
- showSession(data?.session);
- if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
- say("Prihlásenie úspešné.");
- await load();
+ if(signingIn)return;
+ const email=el("email").value.trim();
+ const password=el("password").value;
+ if(!email||!password){say("Vyplň e-mail a heslo.");return;}
+ signingIn=true;
+ el("signin").disabled=true;
+ try{
+  const {data,error}=await db.auth.signInWithPassword({email,password});
+  if(error)throw error;
+  if(!data?.session){say("Prihlásenie sa nedokončilo.");return;}
+  showSession(data.session);
+  el("password").value="";
+  say("Prihlásenie úspešné.");
+  await loadSignedIn();
+ }catch(error){
+  say("Prihlásenie sa nepodarilo. Skontroluj údaje a pripojenie.");
+ }finally{
+  signingIn=false;
+  el("signin").disabled=false;
+ }
 };
-el("logout").onclick=async()=>{
- const {error}=await db.auth.signOut();
- if(error){say(error.message);return;}
- showSession(null);
- say("Odhlásenie úspešné.");
-};
+// A stalled check must not strand the user on a blank screen. RPCs are
+// abortable. A late auth event still takes precedence over a local timeout.
+async function locationStep(operation){
+ const controller=new AbortController();
+ let timer;
+ try{
+  return await Promise.race([
+   operation(controller.signal),
+   new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Timeout"));},15000);})
+  ]);
+ }finally{clearTimeout(timer);}
+}
+// The server lists at most 30 owned shares. Re-read until empty and
+// require progress. An old response must never sign out the next account.
+async function stopOwnedLocations(signOut){
+ const account=notificationSession;
+ if(!activeNotificationSession(account)||account.stopping)return;
+ account.stopping=true;
+ const status=el("locationStatus");
+ const current=()=>notificationSession===account;
+ const message=text=>{status.textContent=text;if(signOut)say(text);};
+ el("stopLocation").disabled=el("logout").disabled=true;
+ if(signOut){
+  el("app").hidden=true;
+  ++notificationVersion;
+  ++loadVersion;
+ }
+ message("Kontrolujem aktívne zdieľania polohy…");
+ const seen=new Set();
+ let verified=false;
+ try{
+  for(;;){
+   const auth=await locationStep(()=>db.auth.getUser());
+   if(!current())return;
+   if(auth.error||auth.data?.user?.id!==account.userId)throw Error("Account unavailable");
+   const list=await locationStep(signal=>db.rpc("my_active_live_locations").select("share_id").abortSignal(signal));
+   if(!current())return;
+   if(list.error||!Array.isArray(list.data))throw Error("Invalid share list");
+   if(!list.data.length)break;
+   for(const row of list.data){
+    const id=row?.share_id;
+    if(typeof id!=="string"||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)||seen.has(id)||seen.size>=300)throw Error("Incomplete verification");
+    seen.add(id);
+    const check=await locationStep(()=>db.auth.getSession());
+    if(!current())return;
+    if(check.error||check.data?.session?.user?.id!==account.userId)throw Error("Session changed");
+    const stopped=await locationStep(signal=>db.rpc("stop_live_location",{share:id}).abortSignal(signal));
+    if(!current())return;
+    if(stopped.error||typeof stopped.data!=="boolean")throw Error("Unconfirmed stop");
+   }
+  }
+  verified=true;
+  if(!signOut){
+   message(seen.size?"Zdieľanie polohy je ukončené.":"Nemáš žiadne aktívne zdieľania polohy.");
+   return;
+  }
+  const auth=await locationStep(()=>db.auth.getSession());
+  if(!current())return;
+  if(auth.error||auth.data?.session?.user?.id!==account.userId)throw Error("Session changed");
+  account.signingOut=true;
+  const {error}=await locationStep(()=>db.auth.signOut());
+  if(!current())return;
+  if(error)throw error;
+  showSession(null);
+  say("Odhlásenie úspešné.");
+ }catch{
+  if(current())message(verified?"Odhlásenie sa nepodarilo potvrdiť. Skús to znova.":"Ukončenie zdieľania sa nepodarilo overiť. Skús to znova. Ak je zdieľanie aktívne, môže pokračovať až do vypršania platnosti.");
+ }finally{
+  if(current()){
+   account.stopping=account.signingOut=false;
+   el("stopLocation").disabled=el("logout").disabled=false;
+   if(signOut){
+    el("app").hidden=false;
+    account.preferencesLoaded=false;
+    void loadSignedIn().catch(()=>{});
+   }
+  }
+ }
+}
+el("stopLocation").onclick=()=>stopOwnedLocations(false);
+el("logout").onclick=()=>stopOwnedLocations(true);
 el("reload").onclick=load;
 let editingId=null;
 let saving=false;
@@ -189,10 +427,13 @@ function beginEdit(event){
 }
 el("cancelEdit").onclick=()=>{if(!saving)clearEditor();};
 el("create").onclick=async()=>{
- if(saving)return;
+ const account=notificationSession;
+ if(saving||!activeNotificationSession(account))return;
  const title=el("title").value.trim();
  const startsAt=new Date(el("date").value);
  if(!title||!Number.isFinite(startsAt.getTime())){say("Vyplň názov a platný dátum.");return;}
+ if(title.length>120){say("Názov aktivity môže mať najviac 120 znakov.");return;}
+ if(startsAt.getTime()<=Date.now()){say("Vyber dátum a čas v budúcnosti.");return;}
  const eventId=editingId;
  const values={title,description:el("description").value.trim(),location:el("location").value.trim(),starts_at:startsAt.toISOString()};
  saving=true;
@@ -200,27 +441,37 @@ el("create").onclick=async()=>{
  el("cancelEdit").disabled=true;
  try{
   const {data,error:authError}=await db.auth.getUser();
-  if(authError||!data?.user){say("Prihlás sa znova.");return;}
-  if(el("app").hidden)return;
+  if(!activeNotificationSession(account))return;
+  if(authError||data?.user?.id!==account.userId){say("Prihlás sa znova.");return;}
   const user=data.user;
   const events=db.from("events");
   const result=eventId
    ?await events.update(values).eq("id",eventId).eq("organizer_id",user.id).select("id").maybeSingle()
    :await events.insert({...values,organizer_id:user.id});
-  if(el("app").hidden)return;
+  if(!activeNotificationSession(account))return;
   if(result.error){say(result.error.message);return;}
   if(eventId&&!result.data){say("Aktivitu už nemôžeš upraviť. Obnov zoznam.");return;}
   clearEditor();
   say(eventId?"Zmeny uložené.":"Aktivita vytvorená.");
   await load();
  }catch{
-  if(!el("app").hidden)say("Uloženie sa nepodarilo. Skús to znova.");
+  if(activeNotificationSession(account))say("Uloženie sa nepodarilo. Skús to znova.");
  }finally{
-  saving=false;
-  el("create").disabled=false;
-  el("cancelEdit").disabled=false;
+  if(account===notificationSession){
+   saving=false;
+   el("create").disabled=el("cancelEdit").disabled=false;
+  }
  }
 };
+
+db.auth.onAuthStateChange((event,session)=>{
+ // Invalidate a previous account immediately on a sign-out or switch in another tab.
+ if(notificationSession&&(event==="SIGNED_OUT"||event==="SIGNED_IN"&&session?.user?.id!==notificationSession.userId)){
+  const signedOut=event==="SIGNED_OUT"&&notificationSession.signingOut;
+  showSession(null);
+  say(signedOut?"Odhlásenie úspešné.":"Prihlásenie sa zmenilo. Obnov stránku.");
+ }
+});
 refresh();
 </script>
 </body>

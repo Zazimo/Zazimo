@@ -4,11 +4,13 @@ on:
     paths:
       - 'index.html'
       - 'tests/chat-*.cjs'
+      - 'tests/chat-*.mjs'
       - '.github/workflows/chat-offline.yml'
   pull_request:
     paths:
       - 'index.html'
       - 'tests/chat-*.cjs'
+      - 'tests/chat-*.mjs'
       - '.github/workflows/chat-offline.yml'
   workflow_dispatch:
 permissions:
@@ -28,4 +30,4 @@ jobs:
         with:
           node-version: '24'
       - name: Check application syntax and simulated chat requests
-        run: node --test tests/chat-*.cjs
+        run: node --test tests/chat-*.cjs tests/chat-*.test.mjs

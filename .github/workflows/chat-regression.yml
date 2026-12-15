@@ -1,0 +1,24 @@
+name: Chat regression tests
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/chat-race.test.cjs'
+      - '.github/workflows/chat-regression.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tests/chat-race.test.cjs'
+      - '.github/workflows/chat-regression.yml'
+  workflow_dispatch:
+jobs:
+  chat-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run chat race regression checks
+        run: node tests/chat-race.test.cjs

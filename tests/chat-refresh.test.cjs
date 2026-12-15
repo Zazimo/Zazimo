@@ -2,13 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../index.html'), 'utf8');
-const start = html.indexOf('let messageLoadGeneration');
-const end = html.indexOf('document.getElementById("messagesOpen")', start);
+const start = html.indexOf('let chatReadObserver=');
+const end = html.indexOf('document.addEventListener("visibilitychange"', start);
 assert.ok(start >= 0 && end > start);
 
 function element() {
   return {
-    children: [], text: '',
+    children: [], text: '', dataset:{}, scrollTop:0,scrollHeight:100,clientHeight:100,
+    contains(card){return this.children.includes(card);},
+    getBoundingClientRect:()=>({left:0,right:240,top:0,bottom:50,width:240,height:50}),
     append(...items) { this.children.push(...items); },
     replaceChildren() { this.children = []; this.text = ''; },
     querySelectorAll() { return []; },
@@ -17,14 +19,17 @@ function element() {
   };
 }
 function chat(clock = Date) {
-  const calls = [];
+  const calls = [];let observe;
   const nodes = {
     messageThread: element(), messageLoadStatus: element(),
     messageRecipient: { value: 'A' }, messagesPanel: { classList: { contains: () => false } }
   };
   const session = { user: { id: 'me' }, access_token: 'one' };
   const load = vm.runInNewContext(html.slice(start, end) + '\nloadMessages', {
-    Date: clock, session, publicProfiles: [], presenceAvatar: element,
+    Date: class extends Date {static now(){return clock.now();}}, session, publicProfiles: [], presenceAvatar: element,
+    blockedIds:[],messageCache:[],chatText:()=>"retry",currentLanguage:"sk",refreshUnreadBadge:()=>{},
+    window:{innerHeight:500,innerWidth:500},
+    IntersectionObserver:class {constructor(cb){observe=cb;}observe(){}unobserve(){}disconnect(){}},
     document: { getElementById: id => nodes[id], createElement: element, createTextNode: textContent => ({textContent}) },
     api(url, options) {
       const request = Promise.withResolvers();
@@ -32,7 +37,10 @@ function chat(clock = Date) {
       return request.promise;
     }
   });
-  return { ...nodes, session, load, calls };
+  return { ...nodes, session, load, calls, visible(){
+    const card=nodes.messageThread.children[0];
+    return observe([{target:card,isIntersecting:true,intersectionRect:{width:230,height:50},boundingClientRect:{height:50}}]);
+  } };
 }
 const row = (sender_id, body, read_at = 'read') => ({ id: body, sender_id, recipient_id: 'me', body, read_at });
 test('refresh failure followed by identical data keeps the conversation', async () => {
@@ -72,10 +80,11 @@ test('failed read receipt preserves rendered messages', async () => {
   const c = chat();
   const pending = c.load();
   c.calls[0].resolve([row('A', 'incoming', null)]);
-  await new Promise(resolve => setImmediate(resolve));
+  await pending;
+  const receipt=c.visible();
   assert.equal(c.calls[1].options.method, 'PATCH');
   c.calls[1].reject(Error('offline'));
-  await pending;
+  await receipt;
   assert.match(c.messageThread.textContent, /incoming/);
 });
 test('older poll failure cannot hide a newer result', async () => {
@@ -129,4 +138,32 @@ test('stalled request can be retried after 45 seconds without losing the new req
   c.calls[1].resolve([row('A', 'recovered')]);
   await Promise.all([tick, retry]);
   assert.match(c.messageThread.textContent, /recovered/);
+});
+
+test('polling does not replace a slow first fetch until retry time',async()=>{
+  let t=0;
+  const c=chat({now:()=>t});
+  const first=c.load();
+  for(t of [15000,30000,44999]){
+    const tick=c.load(true);
+    assert.equal(c.calls.length,1);
+    await tick;
+  }
+  assert.equal(c.calls.length,1);
+  c.calls[0].resolve([row('A','first visible')]);
+  await first;
+  assert.match(c.messageThread.textContent,/first visible/);
+});
+
+test('same contact can recover after a failed first load',async()=>{
+  const c=chat();
+  const first=c.load();
+  c.calls[0].reject(Error('offline'));
+  await first;
+  assert.ok(c.messageLoadStatus.textContent);
+  const retry=c.load(true);
+  c.calls[1].resolve([row('A','back')]);
+  await retry;
+  assert.equal(c.messageLoadStatus.textContent,'');
+  assert.match(c.messageThread.textContent,/back/);
 });

@@ -1,0 +1,20 @@
+name: Beta account and notification checks
+on:
+  pull_request:
+    paths:
+      - beta/index.html
+      - tests/beta-notification-unread.cjs
+      - .github/workflows/beta-regression.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  beta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/beta-notification-unread.cjs

@@ -1,0 +1,19 @@
+{
+  "name": "ZAZIMO – Gemeinsam mehr erleben",
+  "short_name": "ZAZIMO",
+  "description": "Gemeinsame Aktivitäten, Gruppen und neue Kontakte entdecken.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f6f8",
+  "theme_color": "#075d59",
+  "lang": "de",
+  "icons": [
+    {
+      "src": "./zazimo-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
