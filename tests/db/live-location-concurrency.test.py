@@ -177,6 +177,43 @@ def migration_lock_timeout():
     print("GPS migration lock timeout and safe reapply passed")
 
 
+def verify_pair_isolation_guard():
+    """Stale transaction snapshots cannot safely serialize GPS start and block."""
+    pair = f"((sender_id='{A}' and recipient_id='{B}') or (sender_id='{B}' and recipient_id='{A}'))"
+    before = sql("select count(*) from public.live_location_shares where " + pair)
+    share = new_share()
+    require(sql("begin; set local role authenticated; "
+                f"set local request.jwt.claim.sub='{A}'; "
+                f"select public.update_live_location('{share}',7,8,9); commit;") == "t",
+            "Could not set control GPS fix")
+    for isolation in ("repeatable read", "serializable"):
+        for statement in (
+            "set local role authenticated; "
+            f"set local request.jwt.claim.sub='{A}'; "
+            f"select public.start_live_location('{B}',15);",
+            block(B, A),
+        ):
+            result = subprocess.run(
+                PSQL + ["-c", f"begin isolation level {isolation}; " + statement + " commit;"],
+                capture_output=True, text=True, timeout=15)
+            require(result.returncode != 0 and
+                    "GPS pair changes require READ COMMITTED semantics" in result.stderr,
+                    f"{isolation}: unsafe pair operation not rejected: " + result.stdout + result.stderr)
+            require(sql("select count(*) from public.live_location_shares where " + pair) == str(int(before) + 1),
+                    "Rejected transaction created a GPS grant")
+            require(sql(f"select not exists(select 1 from public.user_blocks where blocker_id='{B}' and blocked_id='{A}')") == "t",
+                    "Rejected block transaction left a block")
+            require(sql("select stopped_at is null and latitude=7 and longitude=8 and accuracy_m=9 "
+                        f"from public.live_location_shares where id='{share}'") == "t",
+                    "Rejected transaction mutated the control GPS fix")
+    # PostgreSQL treats READ UNCOMMITTED as READ COMMITTED. Exercise the
+    # supported alternative as well as the normal READ COMMITTED race suite.
+    sql("begin isolation level read uncommitted; " + block(B, A) + " commit;")
+    verify_share_cleared(share)
+    verify_revoked()
+    print("GPS pair isolation guard passed: unsupported snapshots rejected atomically")
+
+
 def main():
     require(os.environ.get("PGHOST") == "127.0.0.1"
             and os.environ.get("PGDATABASE") == "zazimo_gps_test"
@@ -261,6 +298,7 @@ def main():
             "Live control grant could not be stopped")
     verify_share_cleared(control)
     print("GPS concurrent cron purge/stop commit and rollback passed")
+    verify_pair_isolation_guard()
     migration_lock_timeout()
     print("GPS concurrent start/block, block/start, stop/update, update/stop and block/update passed (real PostgreSQL sessions)")
 

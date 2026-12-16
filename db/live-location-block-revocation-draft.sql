@@ -1,8 +1,12 @@
 -- Draft: apply to dedicated staging and verify integration tests before production.
 -- A block permanently revokes existing GPS grants in both directions. Unblocking
 -- must not restore old coordinates or allow an old sender watch to resume.
--- Run at READ COMMITTED (PostgREST default); pair lock serializes start and block.
-begin;
+-- Pair locks serialize start and block only when statements take fresh snapshots
+-- (READ COMMITTED, or PostgreSQL's equivalent READ UNCOMMITTED). Reject stronger
+-- snapshot isolation explicitly: a waiting writer could otherwise miss the other
+-- transaction's committed block/grant and later revive an old location.
+-- PostgREST normally uses READ COMMITTED; verify it in isolated staging.
+begin isolation level read committed;
 -- Bound lock waits and individual statements; failure rolls back the migration.
 set local lock_timeout = '3s';
 set local statement_timeout = '15s';
@@ -13,6 +17,9 @@ declare sender uuid := auth.uid(); share_id uuid; premium boolean;
 begin
  if sender is null or target is null or sender=target then raise exception 'Invalid participants'; end if;
  if duration_minutes is null or duration_minutes not in (15,60,240,480,720,1440) then raise exception 'Invalid duration'; end if;
+ if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted') then
+  raise exception 'GPS pair changes require READ COMMITTED semantics' using errcode='0A000';
+ end if;
  -- A shared canonical key for the unordered pair, independent of direction.
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
    'zazimo:gps:' || least(sender,target)::text || ':' || greatest(sender,target)::text,0));
@@ -57,6 +64,9 @@ $function$;
 create or replace function private.revoke_gps_on_block()
 returns trigger language plpgsql security definer set search_path = '' as $function$
 begin
+ if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted') then
+  raise exception 'GPS pair changes require READ COMMITTED semantics' using errcode='0A000';
+ end if;
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
    'zazimo:gps:' || least(new.blocker_id,new.blocked_id)::text || ':' || greatest(new.blocker_id,new.blocked_id)::text,0));
  update public.live_location_shares s

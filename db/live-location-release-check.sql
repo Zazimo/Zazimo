@@ -59,9 +59,9 @@ with expected_rpc(signature,security_definer) as (
  -- Exact reviewed migration and deployed fixture bodies: drift check, not a cryptographic signature.
  -- Update with the reviewed migration and rerun disposable PostgreSQL CI.
  values
- ('private.start_live_location(uuid,integer)','051c58cf33a36db4c7299db347c185bb'),
+ ('private.start_live_location(uuid,integer)','53edf12f26ab30a89a2276f0f3fc67c7'),
  ('private.my_active_live_locations()','72e0e5aaba46f5c32d7c82c54ff69189'),
- ('private.revoke_gps_on_block()','51b9631ddbfe9ff76eb7e531eb5fd046'),
+ ('private.revoke_gps_on_block()','cda899517472e48d9766cccf2e651b40'),
  ('private.purge_expired_live_locations()','1d79d7dff4b2d7cbe8f1ee1c2b0cd808'),
  ('private.read_live_location(uuid)','45612745db651a48811fe39175fe9594'),
  ('private.stop_live_location(uuid)','dfd4487023ab6e8e035ca734d436b3a3'),
