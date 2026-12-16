@@ -2,9 +2,9 @@ name: Unified contact acceptance candidate
 on:
   push:
     branches: ['feature/unified-contact-quota-55']
-    paths: ['supabase/drafts/unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
+    paths: ['supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
   pull_request:
-    paths: ['supabase/drafts/unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
+    paths: ['supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
 permissions:
   contents: read
 jobs:
