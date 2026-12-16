@@ -116,7 +116,7 @@ assert(queueStart>=0&&queueEnd>queueStart);
 function queueFixture(){
  const calls=[];
  const api=(path,options,active)=>new Promise((resolve,reject)=>{
-  assert(active());const call={id:options.headers['x-event-id'],signal:options.signal,resolve,reject};calls.push(call);
+  assert(active());const call={id:options.headers['x-event-id'],signal:options.signal,active,resolve,reject};calls.push(call);
   options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
  });
  const make=new Function('api','AbortController','setTimeout','clearTimeout',
@@ -410,3 +410,26 @@ test('inactive account never starts local processing',async()=>{
  test('disabled picker does not start preview work or create a URL',async()=>{
   const f=previewLifecycleFixture();f.input.disabled=true;await f.select();assert.equal(f.inspections.length,0);assert.equal(f.created(),0);assert(!f.hasTimer());
  });
+
+test('cover read scheduled for a detached card is canceled before gateway invocation',async()=>{
+ const q=queueFixture();let attached=true;
+ const pending=q.read('event','owner',1,()=>attached);
+ const rejected=assert.rejects(pending,/canceled/);attached=false;
+ await rejected;await tick();assert.equal(q.calls.length,0);
+ assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+});
+test('all detached consumers invalidate a pending gateway guard and late result',async()=>{
+ const q=queueFixture();let attached=true;
+ const pending=q.read('event','owner',1,()=>attached);
+ const rejected=assert.rejects(pending,/canceled/);
+ await tick();assert(q.calls[0].active());attached=false;
+ assert.equal(q.calls[0].active(),false);q.calls[0].resolve('late');
+ await rejected;await tick();assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+});
+test('new attached coalesced consumer keeps a pending cover request valid',async()=>{
+ const q=queueFixture();let oldAttached=true;
+ const old=q.read('event','owner',1,()=>oldAttached);await tick();
+ const fresh=q.read('event','owner',1,()=>true);oldAttached=false;
+ assert.equal(fresh,old);assert(q.calls[0].active());q.calls[0].resolve('fresh');
+ assert.equal(await fresh,'fresh');await tick();assert.equal(q.state().entries,0);
+});
