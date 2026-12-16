@@ -88,7 +88,34 @@ async function run(browser,viewport,engine,validateJpeg){
   await page.locator('form').evaluate(f=>f.reset());assert.equal(await img.isVisible(),false);
   await picker.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('not an image')});
   assert.equal(await img.isVisible(),false);
-  assert.match(await page.locator('#activityPhotoStatus').innerText(),/JPG/);
+  await page.waitForFunction(()=>document.querySelector('#activityPhotoStatus').textContent.includes('JPG'));
+  const oversized=Buffer.from(png);oversized.writeUInt32BE(10000,16);oversized.writeUInt32BE(10000,20);
+  await picker.setInputFiles({name:'oversized.png',mimeType:'image/png',buffer:oversized});
+  await page.waitForFunction(()=>document.querySelector('#activityPhotoStatus').textContent.includes('40 megapixelov'));
+  assert.equal(await picker.evaluate(p=>p.files.length),0);assert.equal(await img.getAttribute('src'),null);
+  const rejectedBeforeDecode=await page.evaluate(async data=>{
+   const original=window.createImageBitmap;let calls=0;
+   window.createImageBitmap=()=>{calls++;throw Error('unexpected decode');};
+   try{
+    await coverJpeg(new File([Uint8Array.from(data)],'oversized.png',{type:'image/png'}));
+    return {rejected:false,calls};
+   }catch{return {rejected:true,calls};}
+   finally{window.createImageBitmap=original;}
+  },Array.from(oversized));
+  assert.deepEqual(rejectedBeforeDecode,{rejected:true,calls:0});
+  // Reset during the asynchronous preflight must not resurrect a previous image.
+  await page.evaluate(()=>{
+   const input=document.querySelector('#activityPhoto'),dt=new DataTransfer();
+   dt.items.add(new File([Uint8Array.from([1,2,3])],'delayed.png',{type:'image/png'}));input.files=dt.files;
+   const file=input.files[0];
+   window.finishPhotoHeader=null;
+   Object.defineProperty(file,'arrayBuffer',{value:()=>new Promise(resolve=>{window.finishPhotoHeader=resolve;})});
+   input.dispatchEvent(new Event('change'));
+   input.form.reset();
+  });
+  await page.evaluate(async data=>{window.finishPhotoHeader(Uint8Array.from(data).buffer);await new Promise(requestAnimationFrame);},Array.from(png));
+  assert.equal(await img.getAttribute('src'),null);assert.equal(await picker.evaluate(p=>p.files.length),0);
+  assert.equal(await page.locator('#activityPhotoStatus').innerText(),'');
   const converted=await page.evaluate(async()=>{
    const canvas=document.createElement('canvas');canvas.width=2000;canvas.height=1000;
    const ctx=canvas.getContext('2d'),gradient=ctx.createLinearGradient(0,0,2000,1000);
