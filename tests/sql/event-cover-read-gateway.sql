@@ -30,6 +30,44 @@ end $$;
 reset role;
 select 'Activity cover read gateway restrictive policy assertions passed' as result;
 
+-- Even a broad permissive DELETE policy must not permit cross-account or
+-- guest removal. Use unqualified DELETE so SELECT-policy filtering cannot
+-- accidentally mask a missing DELETE guard. All test writes roll back.
+begin;
+create policy fixture_broad_delete on storage.objects for delete to authenticated,anon using(true);
+insert into storage.objects(bucket_id,name) values
+ ('event-cover-photos','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg'),
+ ('event-cover-photos','10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg');
+insert into private.event_cover_path_state(object_path,state) values
+ ('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg','retired'),
+ ('10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg','retired');
+set local role anon;
+select set_config('request.jwt.claim.sub','',true);
+delete from storage.objects;
+reset role;
+do $ begin
+ if (select count(*) from storage.objects where bucket_id='event-cover-photos' and name like '%/aaaaaaaa-%')<>2 then
+  raise exception 'Guest deleted a retired cover'; end if;
+ if not exists(select 1 from storage.objects where name like '%/33333333-%' and bucket_id='event-cover-photos') then
+  raise exception 'Guest deleted a published cover'; end if;
+ if exists(select 1 from storage.objects where bucket_id='event-attachments' and name='synthetic-file.pdf') then
+  raise exception 'Unrelated bucket DELETE unexpectedly restricted'; end if;
+end $;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+delete from storage.objects;
+reset role;
+do $ begin
+ if not exists(select 1 from storage.objects where name='10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg') then
+  raise exception 'Foreign organizer deleted retired cover'; end if;
+ if exists(select 1 from storage.objects where name='10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg') then
+  raise exception 'Organizer could not delete own retired cover'; end if;
+ if not exists(select 1 from storage.objects where name like '%/33333333-%' and bucket_id='event-cover-photos') then
+  raise exception 'Published cover was deleted'; end if;
+end $;
+rollback;
+select 'Activity cover broad DELETE isolation assertions passed' as result;
+
 -- Reservation is not a public API, and is shared across authenticated requests.
 -- The preceding upload quota fixture deliberately deleted the organizer's auth row.
 -- Recreate synthetic identities only in this disposable database.
