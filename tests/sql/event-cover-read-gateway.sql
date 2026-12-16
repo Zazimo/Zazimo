@@ -45,26 +45,26 @@ set local role anon;
 select set_config('request.jwt.claim.sub','',true);
 delete from storage.objects;
 reset role;
-do $ begin
+do $cover_delete_assert$ begin
  if (select count(*) from storage.objects where bucket_id='event-cover-photos' and name in ('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg','10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg'))<>2 then
   raise exception 'Guest deleted a retired cover'; end if;
  if not exists(select 1 from storage.objects where name like '%/33333333-%' and bucket_id='event-cover-photos') then
   raise exception 'Guest deleted a published cover'; end if;
  if exists(select 1 from storage.objects where bucket_id='event-attachments' and name='synthetic-file.pdf') then
   raise exception 'Unrelated bucket DELETE unexpectedly restricted'; end if;
-end $;
+end $cover_delete_assert$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
 delete from storage.objects;
 reset role;
-do $ begin
+do $cover_delete_assert$ begin
  if not exists(select 1 from storage.objects where name='10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg') then
   raise exception 'Foreign organizer deleted retired cover'; end if;
  if exists(select 1 from storage.objects where name='10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg') then
   raise exception 'Organizer could not delete own retired cover'; end if;
  if not exists(select 1 from storage.objects where name like '%/33333333-%' and bucket_id='event-cover-photos') then
   raise exception 'Published cover was deleted'; end if;
-end $;
+end $cover_delete_assert$;
 rollback;
 select 'Activity cover broad DELETE isolation assertions passed' as result;
 
