@@ -1,6 +1,9 @@
 -- Staging-only add-on to event_cover_photos.sql; never apply to production until the
 -- validated Edge gateway, client, real Storage API and resource benchmarks pass.
 begin;
+-- Fail atomically rather than wait indefinitely on a busy staging schema.
+set local lock_timeout = '3s';
+set local statement_timeout = '30s';
 -- Only the server gateway may write bytes. The base draft's owner INSERT policy
 -- is deliberately overridden by these restrictive policies for this bucket only.
 create policy event_cover_gateway_upload_only on storage.objects as restrictive
