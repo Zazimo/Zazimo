@@ -340,3 +340,73 @@ test('inactive account never starts local processing',async()=>{
  let calls=0;const f=localPhotoFixture({active:()=>false,preflight:()=>{calls++;return Promise.resolve();}});
  await assert.rejects(f.run(),/processing canceled/);assert.equal(calls,0);assert.equal(f.hasTimer(),false);
 });
+
+
+ // Preview lifetime is independent of the save operation. Simulate browser
+ // decode, cancellation and timer expiry without wall-clock sleeps.
+ function previewLifecycleFixture({fallback=false,objectUrlFailure=false}={}){
+  const handlers={},formHandlers={},windowHandlers={},imageHandlers=new Map();
+  const inspections=[],decodes=[],revoked=[];
+  let timer=null,created=0;
+  const input={files:[],disabled:false,addEventListener:(k,fn)=>handlers[k]=fn,form:{addEventListener:(k,fn)=>formHandlers[k]=fn},set value(v){if(v==='')this.files=[];}};
+  const preview={hidden:true,naturalWidth:8,naturalHeight:4,src:'',removeAttribute(k){if(k==='src')this.src='';},addEventListener(k,fn){imageHandlers.set(k,fn);},removeEventListener(k,fn){if(imageHandlers.get(k)===fn)imageHandlers.delete(k);}};
+  if(!fallback)preview.decode=()=>new Promise((resolve,reject)=>decodes.push({resolve,reject}));
+  const status={textContent:''};
+  const inspect=()=>new Promise((resolve,reject)=>inspections.push({resolve,reject}));
+  const url={createObjectURL:()=>{if(objectUrlFailure)throw Error('URL unavailable');return 'blob:'+ ++created;},revokeObjectURL:x=>revoked.push(x)};
+  const source=photoPreview.slice(photoPreview.indexOf('const activityPhotoPreviewTimeout='));
+  const attach=new Function('document','window','URL','setTimeout','clearTimeout','inspectActivityPhoto','activityPhotoMaxSide','activityPhotoMaxPixels',source+';return attachActivityPhotoPreview;')(
+   {addEventListener(){}},{addEventListener:(k,fn)=>windowHandlers[k]=fn},url,
+   (fn,ms)=>{assert.equal(ms,15000);timer=fn;return fn;},fn=>{if(timer===fn)timer=null;},inspect,16384,40000000
+  );
+  attach(input,preview,status);
+  return {input,preview,status,revoked,inspections,decodes,imageHandlers,select(){input.files=[{}];return handlers.change();},expire:()=>{assert(timer);timer();},reset:()=>formHandlers.reset(),hide:()=>windowHandlers.pagehide(),created:()=>created,hasTimer:()=>Boolean(timer)};
+ }
+ test('preview stays hidden until successful decode and revokes URL on reset',async()=>{
+  const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
+  assert(f.preview.hidden);assert.match(f.status.textContent,/Checking photo/);
+  f.decodes[0].resolve();await pending;assert(!f.preview.hidden);assert.match(f.status.textContent,/Preview ready/);assert(!f.hasTimer());
+  f.reset();assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);
+ });
+ test('preview timeout during inspection ignores late completion and clears input',async()=>{
+  const f=previewLifecycleFixture();const pending=f.select();f.expire();await pending;
+  f.inspections[0].resolve();await tick();assert.equal(f.created(),0);assert(f.preview.hidden);assert.equal(f.input.files.length,0);assert.match(f.status.textContent,/timed out/);
+ });
+ test('preview timeout during decode revokes object URL and ignores late result',async()=>{
+  const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
+  f.expire();await pending;f.decodes[0].resolve();await tick();
+  assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
+ });
+ test('new selection is not cleared or made visible by a stale decode failure',async()=>{
+  const f=previewLifecycleFixture();const old=f.select();f.inspections[0].resolve();await tick();
+  const fresh=f.select();await old;f.inspections[1].resolve();await tick();
+  f.decodes[0].reject(Error('stale'));await tick();assert(f.preview.hidden);assert.equal(f.input.files.length,1);assert(f.hasTimer());
+  f.decodes[1].resolve();await fresh;assert(!f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
+ });
+ test('reset and pagehide cancel pending preview immediately',async()=>{
+  for(const action of ['reset','hide']){
+   const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
+   f[action]();await pending;f.decodes[0].resolve();await tick();
+   assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
+  }
+ });
+ test('decode and object URL failures clear selection without advertising readiness',async()=>{
+  for(const objectUrlFailure of [false,true]){
+   const f=previewLifecycleFixture({objectUrlFailure});const pending=f.select();f.inspections[0].resolve();await tick();
+   if(!objectUrlFailure)f.decodes[0].reject(Error('decode failed'));await pending;
+   assert(f.preview.hidden);assert.equal(f.input.files.length,0);assert.match(f.status.textContent,/could not be loaded/);assert(!f.hasTimer());
+  }
+ });
+ test('load-event fallback removes handlers on timeout',async()=>{
+  const f=previewLifecycleFixture({fallback:true});const pending=f.select();f.inspections[0].resolve();await tick();
+  assert.equal(f.imageHandlers.size,2);f.expire();await pending;
+  assert.equal(f.imageHandlers.size,0);assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);
+ });
+ test('load-event fallback accepts only actual loaded nonzero dimensions',async()=>{
+  const f=previewLifecycleFixture({fallback:true});const pending=f.select();f.inspections[0].resolve();await tick();
+  f.preview.naturalWidth=0;f.imageHandlers.get('load')();await pending;
+  assert(f.preview.hidden);assert.equal(f.imageHandlers.size,0);assert.equal(f.input.files.length,0);
+ });
+ test('disabled picker does not start preview work or create a URL',async()=>{
+  const f=previewLifecycleFixture();f.input.disabled=true;await f.select();assert.equal(f.inspections.length,0);assert.equal(f.created(),0);assert(!f.hasTimer());
+ });
