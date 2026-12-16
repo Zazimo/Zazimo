@@ -225,6 +225,18 @@ def test_drift_rollback():
     finally:
         sql("revoke update(read_at) on public.direct_messages from anon")
 
+    # The deployed chat has no anonymous read/delete access. Even if RLS
+    # currently filters those rows, the migration must not bless ACL drift.
+    for privilege in ("select", "delete", "select(body)"):
+        sql("grant " + privilege + " on public.direct_messages to anon")
+        try:
+            result = apply_draft()
+            require(result.returncode != 0 and
+                    "Unexpected effective direct message write privileges" in result.stderr,
+                    "Unexpected anonymous chat privilege blocks migration: " + privilege)
+        finally:
+            sql("revoke " + privilege + " on public.direct_messages from anon")
+
     sql("alter table public.direct_messages disable row level security")
     try:
         result = apply_draft()
