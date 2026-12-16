@@ -132,8 +132,16 @@ with expected_rpc(signature,security_definer) as (
     and c.confdeltype='c' and c.convalidated and not c.condeferrable
     and exists(select 1 from pg_trigger t where t.tgconstraint=c.oid
      and t.tgrelid=c.confrelid and t.tgisinternal and t.tgtype=9 and t.tgenabled in ('O','A'))
+    -- A validated constraint can still be bypassed if its internal INSERT
+    -- or UPDATE triggers are disabled. Require every FK enforcement event.
+    and not exists(
+     select 1 from (values (c.conrelid,5),(c.conrelid,17),(c.confrelid,17)) required_event(relid,trigger_type)
+     where not exists(select 1 from pg_trigger t where t.tgconstraint=c.oid
+      and t.tgrelid=required_event.relid and t.tgisinternal
+      and t.tgtype=required_event.trigger_type and t.tgenabled in ('O','A'))
+    )
   )
- ),'Expected GPS columns, defaults, immediate primary ID and validated account deletion cascades; mismatched columns: '||
+ ),'Expected GPS columns, defaults, immediate primary ID and validated account foreign keys with enabled insert/update/delete enforcement; mismatched columns: '||
  coalesce(string_agg(name,', ' order by name) filter(where not ok),'none') from column_contract
  union all select 'table_acl',
   not has_table_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
