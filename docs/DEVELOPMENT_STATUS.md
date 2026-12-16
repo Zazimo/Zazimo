@@ -21,3 +21,9 @@ This file records verified facts, draft work and open tasks. Always re-check mai
 
 ## Coordination
 One active hourly ZAZIMO development automation; duplicate paused. Check newest commits and open PRs before every write, avoid overlapping changes. Keep accurate commit/test/blocker evidence. Do not alter production user data unnecessarily or deploy risky changes without testing/approval.
+
+## Testing policy agreed with project owner (2026-12-16)
+- Defer **manual/practical end-to-end user tests** until the final pre-beta testing phase. Do not repeatedly ask the owner to test during feature development.
+- Continue safe automated/static/SQL verification for each change; do not confuse deferring manual tests with permission to ship unverified security changes.
+- Track every deferred practical test in a final acceptance checklist, and clearly distinguish verified code/DB behavior from untested user flows.
+- Security fix applied in Supabase: revoked TRUNCATE on public.direct_messages from PUBLIC, anon and authenticated; subsequently verified both anon and authenticated lack TRUNCATE while authenticated SELECT remains available. Still requires final practical regression testing.
