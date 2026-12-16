@@ -98,3 +98,11 @@ assert sum(x.returncode==0 for x in outcomes)==1, [(x.returncode,x.stderr) for x
 assert all('Free: daily new contact limit reached' in x.stderr for x in outcomes if x.returncode)
 assert count(600)==5
 print('PASS: four simultaneous DMs cannot oversubscribe the final Free slot')
+
+# Retry the losing recipient after the rolling quota window expires.
+# Keep this fixture isolated from production and do not change clock globally.
+psql(f"update private.new_contact_log set created_at=now()-interval '25 hours' where user_id='{uid(600)}' and recipient_id='{uid(610)}'")
+psql("begin;" + actor(600) + dm(600,618) + "commit;")
+assert count(600)==6
+assert psql(f"select count(*) from private.new_contact_log where user_id='{uid(600)}' and created_at>now()-interval '24 hours'").stdout.strip()=="5"
+print('PASS: expired contact slot is reusable without erasing historical ledger')
