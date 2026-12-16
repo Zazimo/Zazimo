@@ -433,3 +433,43 @@ test('new attached coalesced consumer keeps a pending cover request valid',async
  assert.equal(fresh,old);assert(q.calls[0].active());q.calls[0].resolve('fresh');
  assert.equal(await fresh,'fresh');await tick();assert.equal(q.state().entries,0);
 });
+
+function coverImageFixture(){
+ let attached=true,timer=null,ms=null;const removed=[];
+ const img={hidden:true,naturalWidth:8,src:'',onload:null,onerror:null,removeAttribute(k){removed.push(k);if(k==='src')this.src='';}};
+ const start=html.indexOf('const COVER_IMAGE_TIMEOUT='),end=html.indexOf('function clearRenderedEventCovers(',start);
+ assert(start>=0&&end>start);
+ const create=new Function('setTimeout','clearTimeout',html.slice(start,end)+';return createCoverImageLifecycle;')(
+  (fn,delay)=>{timer=fn;ms=delay;return fn;},id=>{if(timer===id)timer=null;});
+ const lifecycle=create(img,()=>attached);
+ return {img,removed,...lifecycle,detach:()=>{attached=false;},expire:()=>{assert(timer);timer();},hasTimer:()=>Boolean(timer),delay:()=>ms};
+}
+test('cover image is hidden until a successful load and disposed on rerender',()=>{
+ const f=coverImageFixture();f.show('signed');
+ assert(f.img.hidden);assert.equal(f.delay(),15000);
+ f.img.onload();assert(!f.img.hidden);assert(!f.hasTimer());
+ f.dispose();assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.active());assert.equal(f.img.onload,null);
+});
+test('stalled image drops signed source and ignores stale load callback',()=>{
+ const f=coverImageFixture();f.show('signed');const late=f.img.onload;
+ f.expire();late();assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.hasTimer());
+ f.show('second');assert.equal(f.img.src,'');
+});
+test('detached or failed image never becomes visible',()=>{
+ for(const mode of ['detach','error','empty']){
+  const f=coverImageFixture();f.show('signed');
+  if(mode==='detach')f.detach();if(mode==='empty')f.img.naturalWidth=0;
+  if(mode==='error')f.img.onerror();else f.img.onload();
+  assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.hasTimer());
+ }
+});
+test('dispose before gateway response prevents image request; dispose during load suppresses late callback',()=>{
+ const a=coverImageFixture();a.dispose();a.show('signed');assert(!a.img.src);assert(!a.hasTimer());
+ const b=coverImageFixture();b.show('signed');const late=b.img.onload;b.dispose();late();
+ assert(b.img.hidden);assert(!b.img.src);assert(!b.hasTimer());
+});
+test('cover image lifecycle is wired into render and uses validated same-origin signed path',()=>{
+ assert.match(html,/function render\(\)\{\s*clearRenderedEventCovers\(\)/);
+ assert.match(html,/renderedEventCoverDisposers\.add\(image\.dispose\)/);
+ assert.match(html,/image\.show\(API\+"\/storage\/v1"\+signed\.signedURL\)/);
+});
