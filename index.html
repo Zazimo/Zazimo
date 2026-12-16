@@ -777,7 +777,7 @@ function drainCoverReads(){
  while(coverReadRunning<COVER_READ_CONCURRENCY&&coverReadQueue.length){
   const entry=coverReadQueue.shift();coverReadRunning++;
   const controller=entry.controller=new AbortController();
-  const current=()=>eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted;
+  const current=()=>eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted&&entry.consumers.some(f=>f());
   void(async()=>{
    let timer;
    try{
