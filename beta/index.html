@@ -9,12 +9,16 @@
 body{margin:0;background:#f3f6fb;color:#1c2940;font-family:system-ui}
 header{background:#1762ac;color:white;padding:25px 18px}
 main{max-width:760px;margin:auto;padding:16px}
-.card{background:white;padding:20px;margin:15px 0;border-radius:16px;box-shadow:0 3px 15px #0001}
+.card{background:white;padding:20px;margin:15px 0;border-radius:16px;box-shadow:0 3px 15px #0001;overflow-wrap:anywhere}
 input,textarea,button{width:100%;padding:13px;margin:7px 0;border:1px solid #ccd5e2;border-radius:9px;font:inherit}
 button{background:#1762ac;color:white;border:0;font-weight:bold;cursor:pointer}
 button[hidden]{display:none}
 button.secondary{background:#e8eef6;color:#1762ac}
-#message{white-space:pre-wrap}
+.favorite-filter{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600;cursor:pointer}
+.favorite-filter input{width:20px;height:20px;accent-color:#1762ac}
+button.favorite[aria-pressed="true"]{background:#d9f4ed;color:#135848}
+#favoriteStatus:empty{display:none}
+#message{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <meta name="robots" content="noindex, nofollow">
 </head>
@@ -36,6 +40,9 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <div class="card"><h2>Nastavenia upozornení</h2><label><input id="notifyEventChanges" type="checkbox" style="width:auto"> Upozornenia na zmeny aktivít</label><button id="saveNotificationPreferences" class="secondary">Uložiť nastavenie</button></div><div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><label id="unreadNotificationFilter" hidden><input id="unreadNotificationsOnly" type="checkbox" style="width:auto"> Len neprečítané</label><div id="notifications" aria-live="polite"></div></div>
 <div class="card">
 <h2>Aktivity</h2>
+<label class="favorite-filter"><input id="favoritesOnly" type="checkbox" aria-controls="events"> Len obľúbené</label>
+<small>Obľúbené aktivity sa ukladajú pre tvoj účet iba v tomto prehliadači.</small>
+<p id="favoriteStatus" role="status"></p>
 <div id="events"></div>
 <button id="reload" class="secondary">Obnoviť</button>
 </div>
@@ -73,7 +80,7 @@ function showSession(session){
  el("app").hidden=!signedIn;
  if(!signedIn||notificationSession?.userId!==userId){
   // Object identity distinguishes a new session even after signing back into the same account.
-  notificationSession=signedIn?{userId,preferencesLoaded:false}:null;
+  notificationSession=signedIn?{userId,preferencesLoaded:false,participationChanges:new Map()}:null;
   ++notificationVersion;
   el("unreadNotificationsOnly").checked=false;
   el("unreadNotificationFilter").hidden=true;
@@ -86,11 +93,11 @@ function showSession(session){
   el("locationStatus").textContent="";
   el("stopLocation").disabled=el("logout").disabled=false;
   if(previous){el("password").value="";el("email").value="";}
-  saving=false;
-  el("create").disabled=el("cancelEdit").disabled=false;
   clearEditor();
   ++loadVersion;
   el("events").textContent="";
+  el("favoritesOnly").checked=false;
+  el("favoriteStatus").textContent="";
  }
 }
 async function loadSignedIn(){
@@ -102,6 +109,71 @@ async function refresh(){
  if(error){say(error.message);return;}
  if(notificationSession)await loadSignedIn();
 }
+// Match the main app's account key and stable event IDs. Preserve local entries
+// without importing the old shared list or saving server-provided descriptions.
+function favoriteKey(account){
+ return "zazimo.favorites.v2:user:"+encodeURIComponent(account.userId);
+}
+function favoriteIds(account){
+ const raw=localStorage.getItem(favoriteKey(account));
+ const ids=raw===null?[]:JSON.parse(raw);
+ if(!Array.isArray(ids)||!ids.every(id=>typeof id==="string"&&(id.startsWith("event:")||id.startsWith("local:")))){
+  throw new Error("Invalid favorite list");
+ }
+ return new Set(ids);
+}
+function updateFavorites(account){
+ if(!activeNotificationSession(account)||!account.favoriteCards)return;
+ const filter=el("favoritesOnly"),status=el("favoriteStatus");
+ let ids;
+ try{ids=favoriteIds(account);}catch{
+  filter.checked=false;
+  status.textContent="Obľúbené sa nepodarilo načítať. Skús obnoviť zoznam.";
+ }
+ let count=0,focusHidden=false;
+ for(const {card,button,id} of account.favoriteCards){
+  const saved=ids?.has(id)===true;
+  if(saved)count++;
+  button.disabled=!ids;
+  button.setAttribute("aria-pressed",String(saved));
+  button.textContent=saved?"♥ V obľúbených":"♡ Pridať k obľúbeným";
+  const hide=filter.checked&&!saved;
+  if(hide&&card.contains(document.activeElement))focusHidden=true;
+  card.hidden=hide;
+ }
+ if(focusHidden)filter.focus();
+ if(ids)status.textContent=filter.checked&&account.favoriteCards.length&&!count
+  ?"Medzi načítanými aktivitami nemáš žiadne obľúbené. Zruš filter a vyber si aktivitu.":"";
+}
+function addFavoriteButton(account,event,card){
+ const button=document.createElement("button"),id="event:"+event.id;
+ button.type="button";
+ button.className="secondary favorite";
+ button.setAttribute("aria-label","Obľúbená aktivita – "+event.title);
+ button.onclick=()=>{
+  if(!activeNotificationSession(account)||button.disabled||!button.isConnected)return;
+  const selected=button.getAttribute("aria-pressed")!=="true";
+  try{
+   const ids=favoriteIds(account);
+   if(ids.has(id)!==selected){
+    if(selected)ids.add(id);else ids.delete(id);
+    localStorage.setItem(favoriteKey(account),JSON.stringify([...ids]));
+   }
+  }catch{
+   el("favoriteStatus").textContent="Obľúbené sa nepodarilo uložiť. Skontroluj úložisko prehliadača.";
+   return;
+  }
+  updateFavorites(account);
+ };
+ account.favoriteCards.push({card,button,id});
+ card.append(button);
+}
+el("favoritesOnly").onchange=()=>updateFavorites(notificationSession);
+window.addEventListener("storage",event=>{
+ const account=notificationSession;
+ if(!activeNotificationSession(account)||(event.key!==null&&event.key!==favoriteKey(account)))return;
+ if(event.storageArea===localStorage)updateFavorites(account);
+});
 let loadVersion=0;
 async function load(){
  const account=notificationSession;
@@ -121,12 +193,22 @@ async function load(){
  if(error){say(error.message);return;}
  const list=el("events");
  list.textContent="";
+ account.favoriteCards=[];
+ el("favoriteStatus").textContent="";
+ // A refresh can finish on either side of a join/leave confirmation. Only
+ // a read started after that confirmation can replace it for this account.
+ const changes=account.participationChanges;
+ for(const [id,state] of changes){
+  if(!state.pending&&state.finishedDuring!==version)changes.delete(id);
+  else state.render=null;
+ }
  if(!events.length){
   list.textContent="Zatiaľ žiadne aktivity.";
   return;
  }
- if(joinResult.error)say("Účasť sa nepodarilo načítať. Skús obnoviť zoznam.");
- const joinedIds=new Set((joinResult.data||[]).map(item=>item.event_id));
+ const unavailable=!!joinResult.error||!Array.isArray(joinResult.data);
+ if(unavailable)say("Účasť sa nepodarilo načítať. Skús obnoviť zoznam.");
+ const joinedIds=new Set(unavailable?[]:joinResult.data.map(item=>item.event_id));
  events.forEach(event=>{
   const card=document.createElement("div");
   card.className="card";
@@ -139,37 +221,45 @@ async function load(){
   const participation=document.createElement("p");
   participation.setAttribute("role","status");
   const button=document.createElement("button");
-  let joined=joinedIds.has(event.id);
-  function renderParticipation(){
-   participation.textContent=joinResult.error?"Stav účasti nie je dostupný.":joined?"Tvoja účasť je potvrdená.":"Na túto aktivitu nie si prihlásený.";
-   button.textContent=joined?"Odhlásiť sa z aktivity":"Pridať sa";
+  const state=changes.get(event.id)??{joined:joinedIds.has(event.id),unavailable,pending:false};
+  state.render=()=>{
+   const {joined,pending,unavailable}=state;
+   participation.textContent=pending?"Ukladám zmenu účasti…":unavailable?"Stav účasti nie je dostupný. Obnov zoznam.":joined?"Tvoja účasť je potvrdená.":"Na túto aktivitu nie si prihlásený.";
+   button.textContent=pending?"Ukladám…":unavailable?"Účasť neoverená":joined?"Odhlásiť sa z aktivity":"Pridať sa";
    button.className=joined?"secondary":"";
-  }
-  renderParticipation();
-  button.disabled=Boolean(joinResult.error);
+   button.disabled=pending||unavailable;
+  };
+  state.render();
   button.onclick=async()=>{
-   if(button.disabled || !activeNotificationSession(account))return;
-   button.disabled=true;
+   if(button.disabled||state.pending||!button.isConnected||!activeNotificationSession(account))return;
+   changes.set(event.id,state);
+   state.pending=true;
+   state.render();
+   let sent=false;
    try{
     const {data:authData,error:authError}=await db.auth.getUser();
     if(authError || authData?.user?.id!==user.id || !activeNotificationSession(account))throw new Error("Prihlásenie sa zmenilo. Obnov zoznam.");
     const participants=db.from("event_participants");
-    const result=joined
+    sent=true;
+    const result=state.joined
      ?await participants.delete().eq("event_id",event.id).eq("user_id",user.id).select("event_id")
      :await participants.insert({event_id:event.id,user_id:user.id}).select("event_id");
     if(!activeNotificationSession(account))return;
     if(result.error)throw result.error;
-    if(!result.data?.length)throw new Error("Zmena účasti sa nepotvrdila. Obnov zoznam.");
-    joined=!joined;
-    renderParticipation();
-    say(joined?"Účasť zaznamenaná.":"Účasť zrušená.");
+    if(result.data?.length!==1||result.data[0]?.event_id!==event.id)throw new Error("Zmena účasti sa nepotvrdila. Obnov zoznam.");
+    state.joined=!state.joined;
+    say(state.joined?"Účasť zaznamenaná.":"Účasť zrušená.");
    }catch(error){
+    if(sent)state.unavailable=true;
     if(activeNotificationSession(account))say(error.message||"Zmenu účasti sa nepodarilo uložiť. Obnov zoznam a skús to znova.");
    }finally{
-    button.disabled=Boolean(joinResult.error);
+    state.pending=false;
+    state.finishedDuring=loadVersion;
+    if(activeNotificationSession(account))state.render?.();
    }
   };
   card.append(heading,info,description,participation,button);
+  if(event.id!=null)addFavoriteButton(account,event,card);
   if(event.organizer_id===user.id){
    const edit=document.createElement("button");
    edit.className="secondary";
@@ -179,6 +269,7 @@ async function load(){
   }
   list.append(card);
  });
+ updateFavorites(account);
 }
 function activeNotificationSession(account){
  return !!account&&notificationSession===account&&!el("app").hidden;
@@ -403,18 +494,25 @@ el("logout").onclick=()=>stopOwnedLocations(true);
 el("reload").onclick=load;
 let editingId=null;
 let saving=false;
+const editorFields=["title","date","description","location"];
+function setEditorSaving(busy){
+ saving=busy;
+ for(const id of editorFields)el(id).readOnly=busy;
+ el("create").disabled=el("cancelEdit").disabled=busy;
+ el("create").textContent=busy?"Ukladám…":editingId!==null?"Uložiť zmeny":"Vytvoriť aktivitu";
+}
 function clearEditor(){
  editingId=null;
- for(const id of ["title","date","description","location"])el(id).value="";
+ for(const id of editorFields)el(id).value="";
  el("editorHeading").textContent="Vytvoriť aktivitu";
- el("create").textContent="Vytvoriť aktivitu";
+ setEditorSaving(false);
  el("cancelEdit").hidden=true;
 }
 function beginEdit(event){
  if(saving)return;
  editingId=event.id;
  el("editorHeading").textContent="Upraviť aktivitu";
- el("create").textContent="Uložiť zmeny";
+ setEditorSaving(false);
  el("cancelEdit").hidden=false;
  el("title").value=event.title;
  el("description").value=event.description||"";
@@ -436,9 +534,8 @@ el("create").onclick=async()=>{
  if(startsAt.getTime()<=Date.now()){say("Vyber dátum a čas v budúcnosti.");return;}
  const eventId=editingId;
  const values={title,description:el("description").value.trim(),location:el("location").value.trim(),starts_at:startsAt.toISOString()};
- saving=true;
- el("create").disabled=true;
- el("cancelEdit").disabled=true;
+ // Keep the submitted values visible and prevent late edits being cleared.
+ setEditorSaving(true);
  try{
   const {data,error:authError}=await db.auth.getUser();
   if(!activeNotificationSession(account))return;
@@ -451,16 +548,17 @@ el("create").onclick=async()=>{
   if(!activeNotificationSession(account))return;
   if(result.error){say(result.error.message);return;}
   if(eventId&&!result.data){say("Aktivitu už nemôžeš upraviť. Obnov zoznam.");return;}
-  clearEditor();
-  say(eventId?"Zmeny uložené.":"Aktivita vytvorená.");
-  await load();
  }catch{
   if(activeNotificationSession(account))say("Uloženie sa nepodarilo. Skús to znova.");
+  return;
  }finally{
-  if(account===notificationSession){
-   saving=false;
-   el("create").disabled=el("cancelEdit").disabled=false;
-  }
+  if(account===notificationSession)setEditorSaving(false);
+ }
+ clearEditor();
+ say(eventId?"Zmeny uložené.":"Aktivita vytvorená.");
+ // A slow or failed refresh must not lock the next draft or imply a failed save.
+ try{await load();}catch{
+  if(activeNotificationSession(account))say("Aktivita je uložená. Zoznam sa nepodarilo obnoviť.");
  }
 };
 
