@@ -6,6 +6,20 @@ import {stagingConfig} from './integration/staging-config.mjs';
 
 const durations=[15,60,240,480,720,1440];
 const labels=['FREE','PREMIUM','OBSERVER'];
+// Expected canonical grid, independent of hosted response. Not a GPS uncertainty.
+function grid(lat,lon){
+ const bands=20038,band=Math.min(bands-1,Math.floor((lat+90)*bands/180));
+ const center=-90+(band+0.5)*180/bands;
+ const cells=Math.max(1,Math.round(40075*Math.cos(center*Math.PI/180)));
+ const cell=Math.abs(lat)===90?0:Math.min(cells-1,Math.floor(((lon===180?-180:lon)+180)*cells/360));
+ return [center,-180+(cell+0.5)*360/cells,1000];
+}
+function assertApprox(row,lat,lon,revision=0){
+ assert.equal(row.precision_mode,'approximate','Approximate mode required');
+ assert.equal(row.precision_revision,revision,'Approximate consent epoch');
+ const expected=grid(lat,lon);
+ assert(Math.abs(row.latitude-expected[0])<1e-8&&Math.abs(row.longitude-expected[1])<1e-8&&row.accuracy_m===1000,'Approximate location must use canonical grid');
+}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Restrict this acceptance runner to client keys, never elevated credentials.
@@ -47,7 +61,9 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
  const rpc=(s,name,body={},query='')=>call('/rest/v1/rpc/'+name+query,s?.token,body);
  const success=async(p,label)=>{const r=await p;assert.equal(r.status,200,label);return r.data;};
  const recovery=s=>success(rpc(s,'my_active_live_locations',{},'?order=share_id.asc&limit=2'),'Recovery');
- const read=(s,id)=>success(rpc(s,'read_live_location',{share:id}),'Read');
+ const read=(s,id)=>success(rpc(s,'read_live_location_v2',{share:id}),'Read');
+ const precision=(s,id,precise,expected_revision)=>success(rpc(s,'set_live_location_precision',{share:id,precise,expected_revision}),'Precision consent');
+ const fixV2=(s,id,lat,lon,expected_revision)=>success(rpc(s,'update_live_location_v2',{share:id,lat,lon,accuracy:3,expected_revision}),'Versioned fix');
  const stop=(s,id)=>success(rpc(s,'stop_live_location',{share:id}),'Stop');
  const fix=(s,id,lat=0,lon=0)=>success(rpc(s,'update_live_location',{share:id,lat,lon,accuracy:3}),'Update');
  const rememberAttempt=(s,target)=>{attempted.set(s.id,{s,target});};
@@ -106,6 +122,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   const id=await start(a,b,15);
   const unreadFix=await read(b,id);
   assert.equal(unreadFix.length,1,'New grant metadata must be visible to recipient');
+  assert.equal(unreadFix[0].precision_mode,'approximate');assert.equal(unreadFix[0].precision_revision,0);
   assert.deepEqual([unreadFix[0].latitude,unreadFix[0].longitude,unreadFix[0].accuracy_m],[null,null,null],'No coordinates before first fix');
   for(const [lat,lon,accuracy] of [[91,0,3],[-91,0,3],[0,181,3],[0,-181,3],[0,0,-1],[0,0,100001],[null,0,3]]){
    const invalid=await rpc(a,'update_live_location',{share:id,lat,lon,accuracy});
@@ -116,7 +133,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.equal(await fix(a,id),true);
   for(const s of [a,b]){
    const rows=await read(s,id);
-   assert.equal(rows.length,1);assert.equal(rows[0].latitude,0);assert.equal(rows[0].longitude,0);
+   assert.equal(rows.length,1);assertApprox(rows[0],0,0);
   }
   assert.deepEqual(await read(c,id),[]);
   // Probe the actual fixture row, not just an empty table query. Even the
@@ -134,10 +151,13 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
     assert([401,403,404].includes(direct.status),'Direct GPS table '+method+' allowed or not denied by ACL');
    }
   }
-  assert.deepEqual((await read(b,id)).map(row=>[row.latitude,row.longitude]),[[0,0]],'Direct table probes cannot alter the grant');
+  assertApprox((await read(b,id))[0],0,0);
   for(const [name,body] of [
    ['start_live_location',{target:b.id,duration_minutes:15}],
    ['read_live_location',{share:id}],
+   ['read_live_location_v2',{share:id}],
+   ['set_live_location_precision',{share:id,precise:true,expected_revision:0}],
+   ['update_live_location_v2',{share:id,lat:3,lon:4,accuracy:3,expected_revision:0}],
    ['my_active_live_locations',{}],
    ['update_live_location',{share:id,lat:3,lon:4,accuracy:3}],
    ['stop_live_location',{share:id}]
@@ -145,13 +165,32 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    const anonymous=await rpc(null,name,body);
    assert([401,403,404].includes(anonymous.status),'Anonymous GPS RPC allowed: '+name);
   }
-  assert.deepEqual((await read(b,id)).map(row=>[row.latitude,row.longitude]),[[0,0]],'Anonymous calls cannot modify or revoke grant');
+  assertApprox((await read(b,id))[0],0,0);
   for(const s of [b,c]){
    assert.equal(await fix(s,id,1,1),false);
+   assert.equal(await precision(s,id,true,0),false,'Recipient or observer cannot change precision');
+   assert.equal(await fixV2(s,id,1,1,0),false,'Recipient or observer cannot write versioned fix');
    assert.equal(await stop(s,id),false);
    assert.deepEqual(await recovery(s),[]);
   }
   assert.equal((await recovery(a))[0].share_id,id);
+  assert.equal(await precision(a,id,true,0),true);
+  const optedIn=(await read(b,id))[0];
+  assert.deepEqual([optedIn.precision_mode,optedIn.precision_revision,optedIn.latitude,optedIn.longitude,optedIn.accuracy_m],['precise',1,null,null,null],'Opt-in clears earlier fix');
+  assert.equal(await fix(a,id,12.345,67.89),false,'Legacy writer cannot send precise fixes');
+  assert.equal(await fixV2(a,id,12.345,67.89,0),false,'Stale consent epoch cannot write');
+  assert.equal(await fixV2(a,id,12.345,67.89,1),true);
+  for(const s of [a,b]){
+   const exact=(await read(s,id))[0];
+   assert.deepEqual([exact.precision_mode,exact.precision_revision,exact.latitude,exact.longitude,exact.accuracy_m],['precise',1,12.345,67.89,3]);
+  }
+  assert.equal(await precision(a,id,false,1),true);
+  const downgraded=(await read(b,id))[0];
+  assert.deepEqual([downgraded.precision_mode,downgraded.precision_revision,downgraded.latitude,downgraded.longitude,downgraded.accuracy_m],['approximate',2,null,null,null],'Downgrade must erase the precise fix');
+  assert.equal(await precision(a,id,true,0),false,'Delayed opt-in cannot undo downgrade');
+  assert.equal(await fixV2(a,id,12.345,67.89,1),false,'Delayed precise sample cannot repopulate downgrade');
+  assert.equal(await fix(a,id,12.345,67.89),true);
+  assertApprox((await read(b,id))[0],12.345,67.89,2);
   // Wait past the 120-second server freshness window, not the 15-minute grant.
   // This is executed only in the manual, exclusive hosted acceptance job.
   const lastFix=(await read(b,id))[0];
@@ -166,13 +205,14 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.equal(await fix(a,id,1,2),true);
   const refreshed=await read(b,id);
   assert.equal(refreshed.length,1);
-  assert.deepEqual([refreshed[0].latitude,refreshed[0].longitude,refreshed[0].accuracy_m],[1,2,3]);
+  assertApprox(refreshed[0],1,2,2);
   assert(Date.parse(refreshed[0].updated_at)>Date.parse(lastFix.updated_at),'Fresh fix has a newer server timestamp');
   assert.equal(refreshed[0].expires_at,lastFix.expires_at);
   assert.equal(await stop(a,id),true);
   assert.deepEqual(await read(b,id),[]);
   assert.deepEqual(await recovery(a),[]);
   assert.equal(await fix(a,id),false);
+  assert.equal(await precision(a,id,true,2),false,'Stopped share cannot opt in');
   const forward=await start(a,b,15),reverse=await start(b,a,15);
   assert.equal(await fix(a,forward),true);assert.equal(await fix(b,reverse),true);
   blockAttempted=true;
@@ -203,6 +243,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   for(const participant of [a,b,c])assert.deepEqual(await read(participant,expiring),[],'Expired grant must not be readable');
   assert.deepEqual(await recovery(a),[],'Expired grant must not be recoverable');
   assert.equal(await fix(a,expiring),false,'Expired grant cannot accept a fix');
+  assert.equal(await precision(a,expiring,true,0),false,'Expired grant cannot opt in');
   // The stop RPC can still clear an expired row before cron purges it.
   // Its boolean describes the row mutation, not access to the expired grant.
   assert.equal(typeof await stop(a,expiring),'boolean','Expired grant cleanup response');
@@ -324,7 +365,7 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
     assert.equal(auth,'Bearer '+a.id);assert.equal(JSON.parse(options.body).share,id);
     stops++;active=false;return json(true);
    }
-   if(path==='/rest/v1/rpc/read_live_location')return json([]);
+   if(path==='/rest/v1/rpc/read_live_location_v2')return json([]);
    throw Error('Unexpected request');
   }),e=>e instanceof AggregateError&&e.errors.some(x=>x.message==='Response lost after commit')&&e.errors.length===(unexpected?2:1));
   assert.equal(stops,unexpected?0:1);assert.equal(active,unexpected);assert.equal(loggedOut,3);
@@ -333,7 +374,7 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
 // This tests the acceptance runner itself, not Supabase authorization. In
 // particular, the injected wait must detect a stale-coordinate leak and clean up.
 test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expiry, anonymous, duplicate and direct-table defects',async()=>{
- for(const mode of ['normal','stale','duplicate','expiry','anonymous','anonymous-start','direct-patch','direct-delete','direct-post','direct-recipient-read']){
+ for(const mode of ['normal','stale','duplicate','expiry','anonymous','anonymous-start','direct-patch','direct-delete','direct-post','direct-recipient-read','raw-approx','recipient-precision','stale-precision','downgrade-keeps-fix']){
   const leakStale=mode==='stale',duplicateGrant=mode==='duplicate',leakExpiry=mode==='expiry',allowAnonymous=mode==='anonymous',allowAnonymousStart=mode==='anonymous-start';
   const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
   const shares=new Map();let blocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
@@ -376,7 +417,7 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
     if(blocked)return json({message:'Sharing unavailable'},400);
     if(actor===a.id&&duration!==15)return json({message:'Premium required'},400);
     const id='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
-    shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(Date.now()+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,stale:false,stopped:false});
+    shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(Date.now()+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stale:false,stopped:false});
     if(duplicateGrant&&shares.size===1){
      const duplicate='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
      shares.set(duplicate,{...shares.get(id),share_id:duplicate});
@@ -384,18 +425,31 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
     return json(id);
    }
    const row=shares.get(payload.share);
-   if(path==='/rest/v1/rpc/read_live_location'){
+   if(path==='/rest/v1/rpc/read_live_location'||path==='/rest/v1/rpc/read_live_location_v2'){
     if(!actor)return json({},401);
     if(!row||row.stopped||row.expired||![row.sender,row.recipient_id].includes(actor))return json([]);
     const {latitude,longitude,accuracy_m,updated_at,expires_at}=row;
     const mask=row.stale&&!leakStale;
-    return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at}]);
+    return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at,...(path.endsWith('_v2')?{precision_mode:row.precision_mode,precision_revision:row.precision_revision}:{})}]);
    }
-   if(path==='/rest/v1/rpc/update_live_location'){
+   if(path==='/rest/v1/rpc/set_live_location_precision'){
+    if(!row||row.stopped||row.expired||row.sender!==actor)return json(mode==='recipient-precision'&&row?.recipient_id===actor);
+    if(payload.expected_revision!==row.precision_revision)return json(false);
+    const next=payload.precise?'precise':'approximate';
+    if(row.precision_mode!==next&&!(mode==='downgrade-keeps-fix'&&next==='approximate')){
+     Object.assign(row,{latitude:null,longitude:null,accuracy_m:null,updated_at:null});
+    }
+    row.precision_mode=next;row.precision_revision++;return json(true);
+   }
+   if(path==='/rest/v1/rpc/update_live_location'||path==='/rest/v1/rpc/update_live_location_v2'){
     const {lat,lon,accuracy}=payload;
     if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
-    Object.assign(row,{latitude:lat,longitude:lon,accuracy_m:accuracy,updated_at:timestamp(),stale:false});
+    const v2=path.endsWith('_v2');
+    if(v2&&payload.expected_revision!==row.precision_revision&&mode!=='stale-precision')return json(false);
+    if(!v2&&row.precision_mode==='precise')return json(false);
+    const [latitude,longitude,accuracy_m]=row.precision_mode==='precise'||mode==='raw-approx'?[lat,lon,accuracy]:grid(lat,lon);
+    Object.assign(row,{latitude,longitude,accuracy_m,updated_at:timestamp(),stale:false});
     return json(true);
    }
    if(path==='/rest/v1/rpc/stop_live_location'){
@@ -415,8 +469,11 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
   else if(leakExpiry)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Expired grant must not be readable')));
   else if(allowAnonymous||allowAnonymousStart)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Anonymous GPS RPC allowed: start_live_location')));
   else if(mode.startsWith('direct-'))await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Direct GPS table')));
-  else await run;
-  assert.equal(waited,duplicateGrant||allowAnonymous||allowAnonymousStart||mode.startsWith('direct-')?0:leakStale?1:2);
+  else if(['raw-approx','recipient-precision','stale-precision','downgrade-keeps-fix'].includes(mode)){
+   const message={'raw-approx':'Approximate location must use canonical grid','recipient-precision':'Recipient or observer cannot change precision','stale-precision':'Stale consent epoch cannot write','downgrade-keeps-fix':'Downgrade must erase the precise fix'}[mode];
+   await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes(message)));
+  }else await run;
+  assert.equal(waited,duplicateGrant||allowAnonymous||allowAnonymousStart||mode.startsWith('direct-')||['raw-approx','recipient-precision','stale-precision','downgrade-keeps-fix'].includes(mode)?0:leakStale?1:2);
   assert.equal(logout,3);
   assert.equal(blocked,false);
   assert([...shares.values()].every(row=>row.stopped||row.expired),'Every test grant stopped or expired');
