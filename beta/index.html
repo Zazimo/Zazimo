@@ -14,6 +14,10 @@ input,textarea,button{width:100%;padding:13px;margin:7px 0;border:1px solid #ccd
 button{background:#1762ac;color:white;border:0;font-weight:bold;cursor:pointer}
 button[hidden]{display:none}
 button.secondary{background:#e8eef6;color:#1762ac}
+.favorite-filter{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600;cursor:pointer}
+.favorite-filter input{width:20px;height:20px;accent-color:#1762ac}
+button.favorite[aria-pressed="true"]{background:#d9f4ed;color:#135848}
+#favoriteStatus:empty{display:none}
 #message{white-space:pre-wrap}
 </style>
 <meta name="robots" content="noindex, nofollow">
@@ -36,6 +40,9 @@ button.secondary{background:#e8eef6;color:#1762ac}
 <div class="card"><h2>Nastavenia upozornení</h2><label><input id="notifyEventChanges" type="checkbox" style="width:auto"> Upozornenia na zmeny aktivít</label><button id="saveNotificationPreferences" class="secondary">Uložiť nastavenie</button></div><div class="card"><h2>Upozornenia na zmeny aktivít</h2><button id="reloadNotifications" class="secondary">Obnoviť upozornenia</button><label id="unreadNotificationFilter" hidden><input id="unreadNotificationsOnly" type="checkbox" style="width:auto"> Len neprečítané</label><div id="notifications" aria-live="polite"></div></div>
 <div class="card">
 <h2>Aktivity</h2>
+<label class="favorite-filter"><input id="favoritesOnly" type="checkbox" aria-controls="events"> Len obľúbené</label>
+<small>Obľúbené aktivity sa ukladajú pre tvoj účet iba v tomto prehliadači.</small>
+<p id="favoriteStatus" role="status"></p>
 <div id="events"></div>
 <button id="reload" class="secondary">Obnoviť</button>
 </div>
@@ -91,6 +98,8 @@ function showSession(session){
   clearEditor();
   ++loadVersion;
   el("events").textContent="";
+  el("favoritesOnly").checked=false;
+  el("favoriteStatus").textContent="";
  }
 }
 async function loadSignedIn(){
@@ -102,6 +111,71 @@ async function refresh(){
  if(error){say(error.message);return;}
  if(notificationSession)await loadSignedIn();
 }
+// Match the main app's account key and stable event IDs. Preserve local entries
+// without importing the old shared list or saving server-provided descriptions.
+function favoriteKey(account){
+ return "zazimo.favorites.v2:user:"+encodeURIComponent(account.userId);
+}
+function favoriteIds(account){
+ const raw=localStorage.getItem(favoriteKey(account));
+ const ids=raw===null?[]:JSON.parse(raw);
+ if(!Array.isArray(ids)||!ids.every(id=>typeof id==="string"&&(id.startsWith("event:")||id.startsWith("local:")))){
+  throw new Error("Invalid favorite list");
+ }
+ return new Set(ids);
+}
+function updateFavorites(account){
+ if(!activeNotificationSession(account)||!account.favoriteCards)return;
+ const filter=el("favoritesOnly"),status=el("favoriteStatus");
+ let ids;
+ try{ids=favoriteIds(account);}catch{
+  filter.checked=false;
+  status.textContent="Obľúbené sa nepodarilo načítať. Skús obnoviť zoznam.";
+ }
+ let count=0,focusHidden=false;
+ for(const {card,button,id} of account.favoriteCards){
+  const saved=ids?.has(id)===true;
+  if(saved)count++;
+  button.disabled=!ids;
+  button.setAttribute("aria-pressed",String(saved));
+  button.textContent=saved?"♥ V obľúbených":"♡ Pridať k obľúbeným";
+  const hide=filter.checked&&!saved;
+  if(hide&&card.contains(document.activeElement))focusHidden=true;
+  card.hidden=hide;
+ }
+ if(focusHidden)filter.focus();
+ if(ids)status.textContent=filter.checked&&account.favoriteCards.length&&!count
+  ?"Medzi načítanými aktivitami nemáš žiadne obľúbené. Zruš filter a vyber si aktivitu.":"";
+}
+function addFavoriteButton(account,event,card){
+ const button=document.createElement("button"),id="event:"+event.id;
+ button.type="button";
+ button.className="secondary favorite";
+ button.setAttribute("aria-label","Obľúbená aktivita – "+event.title);
+ button.onclick=()=>{
+  if(!activeNotificationSession(account)||button.disabled||!button.isConnected)return;
+  const selected=button.getAttribute("aria-pressed")!=="true";
+  try{
+   const ids=favoriteIds(account);
+   if(ids.has(id)!==selected){
+    if(selected)ids.add(id);else ids.delete(id);
+    localStorage.setItem(favoriteKey(account),JSON.stringify([...ids]));
+   }
+  }catch{
+   el("favoriteStatus").textContent="Obľúbené sa nepodarilo uložiť. Skontroluj úložisko prehliadača.";
+   return;
+  }
+  updateFavorites(account);
+ };
+ account.favoriteCards.push({card,button,id});
+ card.append(button);
+}
+el("favoritesOnly").onchange=()=>updateFavorites(notificationSession);
+window.addEventListener("storage",event=>{
+ const account=notificationSession;
+ if(!activeNotificationSession(account)||(event.key!==null&&event.key!==favoriteKey(account)))return;
+ if(event.storageArea===localStorage)updateFavorites(account);
+});
 let loadVersion=0;
 async function load(){
  const account=notificationSession;
@@ -121,6 +195,8 @@ async function load(){
  if(error){say(error.message);return;}
  const list=el("events");
  list.textContent="";
+ account.favoriteCards=[];
+ el("favoriteStatus").textContent="";
  if(!events.length){
   list.textContent="Zatiaľ žiadne aktivity.";
   return;
@@ -170,6 +246,7 @@ async function load(){
    }
   };
   card.append(heading,info,description,participation,button);
+  if(event.id!=null)addFavoriteButton(account,event,card);
   if(event.organizer_id===user.id){
    const edit=document.createElement("button");
    edit.className="secondary";
@@ -179,6 +256,7 @@ async function load(){
   }
   list.append(card);
  });
+ updateFavorites(account);
 }
 function activeNotificationSession(account){
  return !!account&&notificationSession===account&&!el("app").hidden;

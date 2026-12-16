@@ -7,13 +7,18 @@ const source=fs.readFileSync(path.join(__dirname,"..","beta","index.html"),"utf8
 const vm=require("node:vm");
 const script=new vm.Script(source.match(/<script>([\s\S]*?)<\/script>/)[1]);
 
-function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCount=false,rows=[],beforeList=async()=>{},
+function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCount=false,rows=[],events=[],storage=new Map(),beforeList=async()=>{},
  beforeWrite=async()=>{},failVerification=false,restored=false}={}){
  class Node{
-  constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";}
-  set textContent(text){this.text=text;this.children=[];}
+  constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";this.attributes=new Map();}
+  set textContent(text){this.text=text;for(const child of this.children)child.parent=null;this.children=[];}
   get textContent(){return this.text+this.children.map(n=>n.textContent).join("");}
-  append(n){this.children.push(n);}
+  append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);}}
+  setAttribute(key,value){this.attributes.set(key,value);}
+  getAttribute(key){return this.attributes.get(key);}
+  get isConnected(){return this.parent?this.parent.isConnected:[...els.values()].includes(this);}
+  contains(node){return this===node||this.children.some(child=>child.contains(node));}
+  focus(){document.activeElement=this;}
  }
  const els=new Map([...source.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Node()]));
  const el=k=>els.get(k);
@@ -71,7 +76,8 @@ function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCoun
    },
    then(resolve,reject){
     const run=async()=>{
-     if(table==="events"||table==="event_participants")return {data:[]};
+     if(table==="events")return {data:events};
+     if(table==="event_participants")return {data:[]};
      assert.equal(table,"event_change_notifications");
      const found=rows.filter(x=>Object.entries(q.filters).every(([k,v])=>x[k]===v));
      if(q.opts?.head)return failCount?{error:{message:"timeout"}}:{count:found.length};
@@ -83,7 +89,10 @@ function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCoun
   };
   return chain;
  }};
- const context=vm.createContext({document,AbortController,setTimeout,clearTimeout,...clock,window:{supabase:{createClient:()=>db}}});
+ const handlers={};
+ const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
+ const context=vm.createContext({document,AbortController,setTimeout,clearTimeout,...clock,localStorage,
+  window:{supabase:{createClient:()=>db},addEventListener:(name,fn)=>{handlers[name]=fn;}}});
  const ready=script.runInContext(context);
  const login=async(name="alice")=>{
   await ready;
@@ -97,7 +106,8 @@ function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCoun
   await el("reloadNotifications").onclick();
  };
  const switchTo=newId=>{uid=newId;authChanged(uid?"SIGNED_IN":"SIGNED_OUT",session());};
- return {el,queries,calls,load,login,ready,switchTo,messages:()=>el("notifications").children.map(n=>n.textContent)};
+ return {el,queries,calls,load,login,ready,switchTo,document,storageChanged:key=>handlers.storage({key,storageArea:localStorage}),
+  messages:()=>el("notifications").children.map(n=>n.textContent)};
 }
 
 const fixture=(onlyOldest=true)=>Array.from({length:31},(_,i)=>({id:String(i).padStart(2,"0"),user_id:"alice",title:"Notice "+i,created_at:new Date(Date.UTC(2026,0,i+1)).toISOString(),read_at:onlyOldest&&i>0?"read":null}));
@@ -375,3 +385,91 @@ for(const phase of ["verification","insert"]){
   assert.equal(h.el("create").disabled,false);
  });
 }
+
+const favoriteEvents=()=>["first","second"].map(id=>({
+ id,title:"Activity "+id,description:"Private description",starts_at:"2027-01-03T11:00:00Z"
+}));
+const aliceFavorites="zazimo.favorites.v2:user:alice";
+const favoriteButton=(h,index=0)=>h.el("events").children[index].children.find(node=>node.className==="secondary favorite");
+
+test("favorites persist by event ID, preserve local entries and do not write to the server",async()=>{
+ const events=favoriteEvents(),storage=new Map([[aliceFavorites,'["local:demo"]']]);
+ const h=inbox({events,storage});
+ await h.login();
+ const queryCount=h.queries.length;
+ const original=favoriteButton(h);
+ original.onclick();
+ assert.equal(original.getAttribute("aria-pressed"),"true");
+ assert.equal(storage.get(aliceFavorites),'["local:demo","event:first"]');
+ assert.equal(h.queries.length,queryCount);
+ events[0].title="Renamed";
+ await h.el("reload").onclick();
+ assert.equal(favoriteButton(h).getAttribute("aria-pressed"),"true");
+ original.onclick();
+ assert.equal(storage.get(aliceFavorites),'["local:demo","event:first"]');
+});
+
+test("switching accounts resets favorites and rejects clicks from a previous session",async()=>{
+ const storage=new Map(),h=inbox({events:favoriteEvents(),storage});
+ await h.login();
+ const old=favoriteButton(h);
+ old.onclick();
+ h.el("favoritesOnly").checked=true;
+ h.el("favoritesOnly").onchange();
+ h.switchTo("bob");
+ assert.equal(h.el("events").children.length,0);
+ await h.login("bob");
+ assert.equal(h.el("favoritesOnly").checked,false);
+ assert.equal(favoriteButton(h).getAttribute("aria-pressed"),"false");
+ old.onclick();
+ assert.equal(storage.size,1);
+ favoriteButton(h,1).onclick();
+ assert.equal(storage.get("zazimo.favorites.v2:user:bob"),'["event:second"]');
+ await h.login("alice");
+ old.onclick();
+ assert.equal(storage.get(aliceFavorites),'["event:first"]');
+ assert.equal(favoriteButton(h,1).getAttribute("aria-pressed"),"false");
+});
+
+test("favorite filter follows storage changes and restores focus after removing the last heart",async()=>{
+ const storage=new Map(),h=inbox({events:favoriteEvents(),storage});
+ await h.login();
+ const filter=h.el("favoritesOnly");
+ filter.checked=true;filter.onchange();
+ assert.ok(h.el("events").children.every(card=>card.hidden));
+ assert.match(h.el("favoriteStatus").textContent,/žiadne/);
+ storage.set(aliceFavorites,'["event:second"]');
+ h.storageChanged("zazimo.favorites.v2:user:bob");
+ assert.ok(h.el("events").children.every(card=>card.hidden));
+ h.storageChanged(aliceFavorites);
+ assert.deepEqual(h.el("events").children.map(card=>card.hidden),[true,false]);
+ const selected=favoriteButton(h,1);
+ selected.focus();selected.onclick();
+ assert.equal(h.document.activeElement,filter);
+ assert.equal(storage.get(aliceFavorites),"[]");
+ storage.set(aliceFavorites,'["event:first"]');
+ h.storageChanged(aliceFavorites);
+ storage.clear();h.storageChanged(null);
+ assert.ok(h.el("events").children.every(card=>card.hidden));
+});
+
+test("a stale heart cannot undo a save in another tab or overwrite unreadable storage",async()=>{
+ const storage=new Map(),h=inbox({events:favoriteEvents(),storage});
+ await h.login();
+ storage.set(aliceFavorites,'["event:first","event:second"]');
+ favoriteButton(h).onclick();
+ assert.equal(storage.get(aliceFavorites),'["event:first","event:second"]');
+ storage.set(aliceFavorites,"broken");
+ favoriteButton(h).onclick();
+ assert.equal(storage.get(aliceFavorites),"broken");
+ assert.match(h.el("favoriteStatus").textContent,/nepodarilo uložiť/);
+ h.storageChanged(aliceFavorites);
+ assert.ok(favoriteButton(h).disabled);
+ assert.ok(h.el("events").children.every(card=>!card.hidden));
+ storage.delete(aliceFavorites);h.storageChanged(aliceFavorites);
+ assert.ok(!favoriteButton(h).disabled);
+ storage.set=()=>{throw Error("quota");};
+ favoriteButton(h).onclick();
+ assert.equal(favoriteButton(h).getAttribute("aria-pressed"),"false");
+ assert.match(h.el("favoriteStatus").textContent,/nepodarilo uložiť/);
+});
