@@ -237,6 +237,25 @@ def test_drift_rollback():
         finally:
             sql("revoke " + privilege + " on public.direct_messages from anon")
 
+    for mutation, restore in (
+        ("alter role authenticated bypassrls", "alter role authenticated nobypassrls"),
+        ("alter role anon createrole", "alter role anon nocreaterole"),
+        ("create role chat_fixture_elevated nologin bypassrls; "
+         "create role chat_fixture_nested nologin noinherit; "
+         "grant chat_fixture_elevated to chat_fixture_nested; "
+         "grant chat_fixture_nested to authenticated",
+         "revoke chat_fixture_nested from authenticated; "
+         "drop role chat_fixture_nested; drop role chat_fixture_elevated"),
+    ):
+        sql(mutation)
+        try:
+            result = apply_draft()
+            require(result.returncode != 0 and
+                    "Unexpected privileged direct message app role" in result.stderr,
+                    "Privileged app role blocks migration")
+        finally:
+            sql(restore)
+
     sql("alter table public.direct_messages disable row level security")
     try:
         result = apply_draft()

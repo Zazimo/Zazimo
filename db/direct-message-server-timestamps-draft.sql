@@ -49,6 +49,15 @@ DO $$
 BEGIN
  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.direct_messages'::regclass)
  THEN RAISE EXCEPTION 'Direct message RLS is not enabled'; END IF;
+ -- RLS and column ACLs do not establish a safe boundary if an app role
+ -- belongs to the owner or a role with elevated administrative privileges.
+ IF EXISTS (
+  SELECT 1 FROM pg_roles a CROSS JOIN pg_roles p CROSS JOIN pg_class c
+  WHERE a.rolname IN ('anon','authenticated')
+   AND c.oid='public.direct_messages'::regclass
+   AND (p.rolsuper OR p.rolbypassrls OR p.rolcreaterole OR p.oid=c.relowner)
+   AND pg_has_role(a.oid,p.oid,'MEMBER')
+ ) THEN RAISE EXCEPTION 'Unexpected privileged direct message app role'; END IF;
  IF has_table_privilege('authenticated','public.direct_messages','INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER')
  OR has_table_privilege('anon','public.direct_messages','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
  OR EXISTS (
