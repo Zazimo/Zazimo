@@ -1,5 +1,14 @@
 name: GPS precision draft regression
 on:
+  push:
+    branches: ['feature/gps-approximate-privacy-53']
+    paths:
+      - 'supabase/drafts/*location*precision*.sql'
+      - 'supabase/drafts/*approximate_location*.sql'
+      - 'db/live-location-block-revocation-draft.sql'
+      - 'tests/db/gps-precision.test.sql'
+      - 'tests/db/gps-precision-concurrency.test.py'
+      - '.github/workflows/gps-precision.yml'
   pull_request:
     paths:
       - 'supabase/drafts/*location*precision*.sql'
