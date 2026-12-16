@@ -1,0 +1,71 @@
+-- Synthetic database only, after the base and upload gateway assertions.
+do $$ begin
+  if current_database()<>'zazimo_cover_ci' then raise exception 'Disposable database required'; end if;
+end $$;
+-- Simulate an overly broad future permissive policy; the restrictive cover guard
+-- must still exclude all non-owner direct Storage reads without affecting other buckets.
+create policy fixture_broad_read on storage.objects for select to authenticated,anon using(true);
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+do $$ begin
+ if not exists(select 1 from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001') then raise exception 'Eligible viewer lost metadata access'; end if;
+ if exists(select 1 from storage.objects where bucket_id='event-cover-photos' and name like '10000000-0000-4000-8000-000000000001/%') then raise exception 'Viewer retained direct cover storage read'; end if;
+ if not exists(select 1 from storage.objects where bucket_id='event-attachments' and name='synthetic-file.pdf') then raise exception 'Unrelated read policy changed'; end if;
+end $$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $$ begin
+ if not exists(select 1 from storage.objects where bucket_id='event-cover-photos' and name like '%/33333333-%') then raise exception 'Organizer lost direct management access'; end if;
+end $$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',false);
+do $$ begin
+ if exists(select 1 from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001') then raise exception 'Blocked viewer retained metadata access'; end if;
+ if exists(select 1 from storage.objects where bucket_id='event-cover-photos') then raise exception 'Blocked viewer retained direct Storage access'; end if;
+end $$;
+set role anon;
+select set_config('request.jwt.claim.sub','',false);
+do $$ begin
+ if exists(select 1 from storage.objects where bucket_id='event-cover-photos') then raise exception 'Guest can read cover through broad policy'; end if;
+ if not exists(select 1 from storage.objects where bucket_id='event-attachments' and name='synthetic-file.pdf') then raise exception 'Unrelated guest read policy changed'; end if;
+end $$;
+reset role;
+select 'Activity cover read gateway restrictive policy assertions passed' as result;
+
+-- Reservation is not a public API, and is shared across authenticated requests.
+-- The preceding upload quota fixture deliberately deleted the organizer's auth row.
+-- Recreate synthetic identities only in this disposable database.
+insert into auth.users(id) values ('00000000-0000-4000-8000-000000000001'),('00000000-0000-4000-8000-000000000002') on conflict do nothing;
+do $$ begin
+  if has_function_privilege('authenticated','public.reserve_event_cover_read(uuid)','execute')
+    or has_function_privilege('anon','public.reserve_event_cover_read(uuid)','execute') then
+    raise exception 'Client can invoke cover read reservation';
+  end if;
+  if has_table_privilege('authenticated','private.event_cover_read_limits','select')
+    or has_table_privilege('service_role','private.event_cover_read_limits','update') then
+    raise exception 'Cover read counters accessible outside definer';
+  end if;
+end $$;
+set role service_role;
+do $$
+declare
+  a uuid:='00000000-0000-4000-8000-000000000001';
+  b uuid:='00000000-0000-4000-8000-000000000002';
+begin
+  if public.reserve_event_cover_read(null) is distinct from false then raise exception 'Null account accepted'; end if;
+  for i in 1..120 loop
+    if public.reserve_event_cover_read(a) is distinct from true then raise exception 'Early rejection at %',i; end if;
+  end loop;
+  if public.reserve_event_cover_read(a) is distinct from false then raise exception '121st attempt accepted'; end if;
+  if public.reserve_event_cover_read(b) is distinct from true then raise exception 'Other account shared quota'; end if;
+end $$;
+reset role;
+update private.event_cover_read_limits set window_started_at=clock_timestamp()-interval '61 seconds'
+  where user_id='00000000-0000-4000-8000-000000000001';
+set role service_role;
+do $$ begin
+  if public.reserve_event_cover_read('00000000-0000-4000-8000-000000000001') is distinct from true then raise exception 'Expired window did not reset'; end if;
+end $$;
+reset role;
+do $$ begin
+  if (select attempt_count from private.event_cover_read_limits where user_id='00000000-0000-4000-8000-000000000001') is distinct from 1 then raise exception 'Window count did not reset'; end if;
+end $$;
+select 'Activity cover read quota assertions passed' as result;

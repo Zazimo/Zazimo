@@ -1,0 +1,77 @@
+// Staging-only read gateway: viewers cannot choose the path or URL lifetime.
+export const COVER_TTL_SECONDS=60;
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SUFFIX=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
+const validPath=(path,id)=>typeof path==='string'&&path.startsWith(id+'/')&&SUFFIX.test(path.slice(id.length+1));
+const bucket='event-cover-photos';
+export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fetch}){
+ if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
+ if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
+ if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
+ const allowed=new Set(origins);
+ return async req=>{
+  const origin=req.headers.get('origin');
+  const headers={'Cache-Control':'private, no-store','Vary':'Origin'};
+  if(origin&&allowed.has(origin))Object.assign(headers,{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info, x-event-id'});
+  const reply=(status,message)=>Response.json({message},{status,headers});
+  if(origin&&!allowed.has(origin))return reply(403,'origin_not_allowed');
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+  if(req.method!=='POST')return reply(405,'method_not_allowed');
+  const authorization=req.headers.get('authorization')||'';
+  if(!/^Bearer [^\s]+$/.test(authorization)||authorization.length>8192)return reply(401,'authentication_required');
+  const eventId=req.headers.get('x-event-id')||'';
+  if(!UUID.test(eventId))return reply(400,'invalid_event');
+  // The request body is never used: no user-supplied path, TTL or identity.
+  try{
+   // One end-to-end upstream deadline, including both metadata checks. A
+   // disconnected caller must not keep the authorization/signing chain alive.
+   const signal=AbortSignal.any([req.signal,AbortSignal.timeout(10000)]);
+   const ensureActive=()=>{if(signal.aborted)throw Error('Read interrupted');};
+   const fetchInternal=async(path,options)=>{
+    ensureActive();
+    const response=await request(baseUrl+path,{...options,redirect:'error',signal});
+    ensureActive();
+    return response;
+   };
+   const readJson=async response=>{const value=await response.json();ensureActive();return value;};
+   const userHeaders={apikey:anonKey,Authorization:authorization};
+   const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:userHeaders});
+   if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
+   if(!auth.ok)return reply(503,'cover_unavailable');
+   const user=await readJson(auth);
+   if(!UUID.test(user?.id||'')||user.role!=='authenticated'||user.is_anonymous===true)return reply(401,'authentication_required');
+   // A global per-account reservation protects signing/metadata work across
+   // isolates. Count missing/blocked event attempts too, and fail closed.
+   const serviceHeaders={apikey:serviceKey,Authorization:'Bearer '+serviceKey,'Content-Type':'application/json'};
+   const reservation=await fetchInternal('/rest/v1/rpc/reserve_event_cover_read',{method:'POST',headers:serviceHeaders,body:JSON.stringify({p_user_id:user.id})});
+   if(!reservation.ok)return reply(503,'cover_unavailable');
+   const permitted=await readJson(reservation);
+   if(permitted===false){headers['Retry-After']='60';headers['Access-Control-Expose-Headers']='Retry-After';return reply(429,'cover_read_limit');}
+   if(permitted!==true)return reply(503,'cover_unavailable');
+   const metadata=async()=>{
+    // Use the caller JWT, not the service key. Existing event RLS checks blocks
+    // and the cover policy excludes group activities.
+    const result=await fetchInternal('/rest/v1/event_cover_photos?event_id=eq.'+eventId+'&select=object_path&limit=1',{method:'GET',headers:userHeaders});
+    if(result.status===401||result.status===403)return null;
+    if(!result.ok)throw Error('Metadata unavailable');
+    const rows=await readJson(result);
+    if(!Array.isArray(rows)||rows.length>1)throw Error('Invalid metadata response');
+    if(!rows.length)return null;
+    if(!validPath(rows[0]?.object_path,eventId))throw Error('Invalid object path');
+    return rows[0].object_path;
+   };
+   const path=await metadata();
+   if(!path)return reply(404,'cover_not_found');
+   const signed=await fetchInternal('/storage/v1/object/sign/'+bucket+'/'+path,{method:'POST',headers:serviceHeaders,body:JSON.stringify({expiresIn:COVER_TTL_SECONDS})});
+   if(!signed.ok)return reply(503,'cover_unavailable');
+   const {signedURL}=await readJson(signed);
+   const prefix='/object/sign/'+bucket+'/'+path+'?token=';
+   if(typeof signedURL!=='string'||!signedURL.startsWith(prefix)||!/^[A-Za-z0-9._~-]{1,8192}$/.test(signedURL.slice(prefix.length)))return reply(503,'cover_unavailable');
+   // Narrow the in-flight block/replacement race. A link already delivered
+   // remains valid until Storage expiry; this is not instant revocation.
+   if(await metadata()!==path)return reply(404,'cover_not_found');
+   ensureActive();
+   return Response.json({object_path:path,signedURL},{status:200,headers});
+  }catch{return reply(503,'cover_unavailable');}
+ };
+}
