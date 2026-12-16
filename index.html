@@ -138,7 +138,7 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 <div id="activities" class="activity-grid"></div>
 <section id="form" class="card hidden">
 <h2>Neue Aktivität</h2>
-<form id="activityForm"><div class="activity-photo-picker"><label for="activityPhoto">📷 Foto zur Aktivität (optional)</label><input id="activityPhoto" type="file" disabled accept="image/jpeg,image/png,image/webp" aria-describedby="activityPhotoHelp activityPhotoStatus"><p id="activityPhotoHelp" class="small">JPG, PNG oder WebP, maximal 5 MB. Fotos können beim Erstellen einer neuen Online-Aktivität außerhalb von Gruppen hinzugefügt werden. Bestehende Fotos über „Foto verwalten“ ändern. Bitte nur Bilder verwenden, die du veröffentlichen darfst.</p><p id="activityPhotoStatus" class="small" role="status"></p><img id="activityPhotoPreview" alt="Vorschau des ausgewählten Aktivitätsfotos" hidden></div><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><p id="eventGroupLabel" class="small"></p>
+<form id="activityForm"><div class="activity-photo-picker"><label id="activityPhotoLabel" for="activityPhoto">📷 Activity photo (optional)</label><input id="activityPhoto" type="file" disabled accept="image/jpeg,image/png,image/webp" aria-describedby="activityPhotoHelp activityPhotoStatus"><p id="activityPhotoHelp" class="small">JPG, PNG oder WebP, maximal 5 MB. Fotos können beim Erstellen einer neuen Online-Aktivität außerhalb von Gruppen hinzugefügt werden. Bestehende Fotos über „Foto verwalten“ ändern. Bitte nur Bilder verwenden, die du veröffentlichen darfst.</p><p id="activityPhotoStatus" class="small" role="status"></p><img id="activityPhotoPreview" alt="Vorschau des ausgewählten Aktivitätsfotos" hidden></div><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><p id="eventGroupLabel" class="small"></p>
 <input id="name" placeholder="Titel der Aktivität" required maxlength="100">
 <div class="activity-place">
   <input id="place" placeholder="Ort" aria-label="Ort" required maxlength="100">
@@ -753,7 +753,7 @@ function renderRecommendations(){const root=document.getElementById("recommendat
 var eventCoverReads=new Map(),eventCoverObserver=null,coverReadQueue=[],coverReadRunning=0;
 const eventCoverBucket="event-cover-photos";
 const COVER_READ_CONCURRENCY=4,COVER_READ_QUEUE_LIMIT=48,COVER_READ_CLIENT_TIMEOUT=15000;
-function coverText(sk,de){return currentLanguage==="sk"?sk:de;}
+function coverText(sk,de,en){return currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;}
 function coverObjectPath(path){return path.split("/").map(encodeURIComponent).join("/");}
 function coverContext(user,epoch){return session?.user?.id===user&&avatarAccountEpoch===epoch;}
 function cancelCoverRead(entry){
@@ -816,22 +816,24 @@ function activityPhotoCreateAllowed(mode=""){
  return Boolean(session?.user?.id)&&mode!=="edit"&&mode!=="group"&&!document.getElementById("editEventId")?.value&&!document.getElementById("eventGroupId")?.value;
 }
 function syncActivityPhotoPicker(mode="",busy=false){
- const input=document.getElementById("activityPhoto"),help=document.getElementById("activityPhotoHelp");
+ const input=document.getElementById("activityPhoto"),help=document.getElementById("activityPhotoHelp"),label=document.getElementById("activityPhotoLabel"),preview=document.getElementById("activityPhotoPreview");
  if(!input)return;
  const allowed=activityPhotoCreateAllowed(mode);
  if(!allowed&&input.files?.length){
   input.value="";input.dispatchEvent(new Event("change"));
  }
  input.disabled=busy||!allowed;
- if(help)help.textContent=allowed?coverText("JPG, PNG alebo WebP do 5 MB. Pridávaj len fotografie, ktoré smieš zverejniť.","JPG, PNG oder WebP bis 5 MB. Nur Bilder verwenden, die du veröffentlichen darfst."):coverText("Fotografiu môžeš pridať pri novej online aktivite mimo skupiny. Existujúcu fotografiu zmeníš cez Spravovať fotku.","Fotos sind beim Erstellen einer neuen Online-Aktivität außerhalb von Gruppen verfügbar. Bestehende Fotos über Foto verwalten ändern.");
+ if(label)label.textContent=coverText("📷 Fotografia aktivity (voliteľná)","📷 Foto zur Aktivität (optional)","📷 Activity photo (optional)");
+ if(preview)preview.alt=coverText("Náhľad vybranej fotografie","Vorschau des ausgewählten Aktivitätsfotos","Preview of the selected activity photo");
+ if(help)help.textContent=allowed?coverText("Neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov. Pridávaj len fotografie, ktoré smieš zverejniť.","Nicht animierte JPG-, PNG- oder WebP-Bilder bis 5 MB und 40 Megapixel. Nur Bilder verwenden, die du veröffentlichen darfst.","Non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels. Only use photos you have permission to publish."):coverText("Fotografiu môžeš pridať pri novej online aktivite mimo skupiny. Existujúcu fotografiu zmeníš cez Spravovať fotku.","Fotos sind beim Erstellen einer neuen Online-Aktivität außerhalb von Gruppen verfügbar. Bestehende Fotos über Foto verwalten ändern.","Add a photo when creating a new online activity outside a group. Use Manage photo to change an existing photo.");
 }
 async function coverJpeg(file){
- if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size<1||file.size>5242880)throw Error(coverText("Vyber JPG, PNG alebo WebP do 5 MB.","Bitte JPG, PNG oder WebP bis 5 MB auswählen."));
+ if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size<1||file.size>5242880)throw Error(coverText("Vyber JPG, PNG alebo WebP do 5 MB.","Bitte JPG, PNG oder WebP bis 5 MB auswählen.","Choose a JPG, PNG or WebP image up to 5 MB."));
  // Preflight the same bounded static formats used by the local preview before decode.
- try{await inspectActivityPhoto(file);}catch{throw Error(coverText("Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.","Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen."));}
+ try{await inspectActivityPhoto(file);}catch{throw Error(coverText("Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.","Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen.","Choose a non-animated JPG, PNG or WebP image up to 5 MB and 40 megapixels."));}
  const image=await createImageBitmap(file);
  try{
-  if(image.width>activityPhotoMaxSide||image.height>activityPhotoMaxSide||image.width*image.height>activityPhotoMaxPixels)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel."));
+  if(image.width>activityPhotoMaxSide||image.height>activityPhotoMaxSide||image.width*image.height>activityPhotoMaxPixels)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel.","The photo has too many pixels."));
   const scale=Math.min(1,1024/Math.max(image.width,image.height));
   const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
   const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
@@ -884,7 +886,7 @@ function appendEventCover(card,a,manage=false){
  const user=session?.user?.id,epoch=avatarAccountEpoch;
  if(!user||!a.id||a.group_id)return;
  const active=()=>card.isConnected&&coverContext(user,epoch);
- const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto");img.referrerPolicy="no-referrer";img.decoding="async";img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
+ const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto","Activity photo");img.referrerPolicy="no-referrer";img.decoding="async";img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
  const load=()=>coverRead(a.id,user,epoch,active).then(signed=>{
   const path=signed?.object_path;
   if(!active()||typeof path!=="string"||!path.startsWith(a.id+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(a.id.length+1)))return;
@@ -899,40 +901,41 @@ function appendEventCover(card,a,manage=false){
   card.zazimoCoverLoad=()=>{if(active())load();};eventCoverObserver.observe(card);
  }else queueMicrotask(()=>{if(active())load();});
  if(!manage||a.organizer_id!==user)return;
- const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=coverText("Spravovať fotku","Foto verwalten");card.append(b);
+ const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=coverText("Spravovať fotku","Foto verwalten","Manage photo");card.append(b);
  b.onclick=()=>{
   if(!active())return;
   const d=document.createElement("dialog");d.className="detail-dialog";d.dataset.eventFiles="true";
+  const heading=document.createElement("h3");heading.textContent=coverText("Spravovať fotku","Foto verwalten","Manage photo");d.setAttribute("aria-label",heading.textContent);
   const label=document.createElement("label"),file=document.createElement("input"),status=document.createElement("p"),save=document.createElement("button"),remove=document.createElement("button"),close=document.createElement("button");
-  label.textContent=coverText("JPG, PNG alebo WebP do 5 MB. Pridávaj len fotografie, ktoré smieš zverejniť.","JPG, PNG oder WebP bis 5 MB. Nur Bilder verwenden, die du veröffentlichen darfst.");
-  file.type="file";file.accept="image/jpeg,image/png,image/webp";label.append(file);status.setAttribute("role","status");save.textContent=coverText("Uložiť fotku","Foto speichern");remove.textContent=coverText("Odstrániť fotku","Foto entfernen");close.textContent=coverText("Zavrieť","Schließen");
+  label.textContent=coverText("Neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov. Pridávaj len fotografie, ktoré smieš zverejniť.","Nicht animierte JPG-, PNG- oder WebP-Bilder bis 5 MB und 40 Megapixel. Nur Bilder verwenden, die du veröffentlichen darfst.","Non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels. Only use photos you have permission to publish.");
+  file.type="file";file.accept="image/jpeg,image/png,image/webp";label.append(file);status.setAttribute("role","status");save.textContent=coverText("Uložiť fotku","Foto speichern","Save photo");remove.textContent=coverText("Odstrániť fotku","Foto entfernen","Remove photo");close.textContent=coverText("Zavrieť","Schließen","Close");
   let busy=false,ready=false,expected=null;
   const alive=()=>d.open&&coverContext(user,epoch);
   const sync=()=>{file.disabled=!ready||busy;save.disabled=!ready||busy||!file.files.length;remove.disabled=!ready||busy||!expected;close.disabled=busy;};
   const work=async chosen=>{
    if(busy||!ready||!alive()||(!chosen&&!expected))return;
-   busy=true;sync();status.textContent=coverText("Ukladám fotografiu…","Foto wird gespeichert…");
+   busy=true;sync();status.textContent=coverText("Ukladám fotografiu…","Foto wird gespeichert…","Saving photo…");
    try{
     await coverSave(a.id,chosen,user,epoch,expected);
     if(coverContext(user,epoch)){if(d.open)d.close();render();}
    }catch(error){
     if(alive()){
      if(error?.message==="Cover changed; refresh and retry"){
-      ready=false;status.textContent=coverText("Fotografia sa medzitým zmenila. Zavri a znovu otvor správu fotografie.","Das Foto wurde inzwischen geändert. Bitte die Fotoverwaltung schließen und erneut öffnen.");
-     }else status.textContent=error?.message==="upload_not_allowed_or_limit"?coverText("Nahrávanie nie je povolené alebo bol dosiahnutý limit. Skús neskôr.","Upload nicht erlaubt oder Limit erreicht. Bitte später erneut versuchen."):coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.");
+      ready=false;status.textContent=coverText("Fotografia sa medzitým zmenila. Zavri a znovu otvor správu fotografie.","Das Foto wurde inzwischen geändert. Bitte die Fotoverwaltung schließen und erneut öffnen.","The photo has changed. Close and reopen the photo manager.");
+     }else status.textContent=error?.message==="upload_not_allowed_or_limit"?coverText("Nahrávanie nie je povolené alebo bol dosiahnutý limit. Skús neskôr.","Upload nicht erlaubt oder Limit erreicht. Bitte später erneut versuchen.","Upload not allowed or limit reached. Try again later."):coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.","The photo could not be saved. Try again.");
     }
    }finally{busy=false;sync();}
   };
   file.addEventListener("change",sync);save.onclick=()=>{if(file.files[0])work(file.files[0]);};
-  remove.onclick=()=>{if(ready&&!busy&&expected&&confirm(coverText("Odstrániť fotku?","Foto entfernen?")))work(null);};
+  remove.onclick=()=>{if(ready&&!busy&&expected&&confirm(coverText("Odstrániť fotku?","Foto entfernen?","Remove photo?")))work(null);};
   close.onclick=()=>{if(!busy)d.close();};d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
-  d.addEventListener("close",()=>d.remove(),{once:true});d.append(label,status,save,remove,close);document.body.append(d);d.showModal();
-  sync();status.textContent=coverText("Načítavam stav fotografie…","Fotostatus wird geladen…");
+  d.addEventListener("close",()=>d.remove(),{once:true});d.append(heading,label,status,save,remove,close);document.body.append(d);d.showModal();
+  sync();status.textContent=coverText("Načítavam stav fotografie…","Fotostatus wird geladen…","Loading photo status…");
   void coverMetadata(a.id,alive).then(path=>{
    if(!alive())return;expected=path;ready=true;
-   status.textContent=path?coverText("Aktivita už má fotografiu.","Die Aktivität hat bereits ein Foto."):coverText("Aktivita zatiaľ nemá fotografiu.","Die Aktivität hat noch kein Foto.");
+   status.textContent=path?coverText("Aktivita už má fotografiu.","Die Aktivität hat bereits ein Foto.","This activity already has a photo."):coverText("Aktivita zatiaľ nemá fotografiu.","Die Aktivität hat noch kein Foto.","This activity has no photo yet.");
    sync();
-  }).catch(()=>{if(alive())status.textContent=coverText("Stav fotografie sa nepodarilo načítať. Zavri a skús znova.","Fotostatus konnte nicht geladen werden. Bitte schließen und erneut versuchen.");});
+  }).catch(()=>{if(alive())status.textContent=coverText("Stav fotografie sa nepodarilo načítať. Zavri a skús znova.","Fotostatus konnte nicht geladen werden. Bitte schließen und erneut versuchen.","Photo status could not be loaded. Close and try again.");});
  };
 }
 
@@ -1047,7 +1050,7 @@ try {
 } finally {activitySavePending=false;syncActivityPhotoPicker();if(submitButton)submitButton.disabled=false;}
 if(!saveUser)savedActivities=next;
 if(!sameEditor())return;
-if(coverFailed)alert(coverText("Aktivita bola uložená bez fotografie. Pri online aktivite ju môžeš pridať cez Spravovať fotku.","Die Aktivität wurde ohne Foto gespeichert. Bei Online-Aktivitäten kannst du es über Foto verwalten hinzufügen."));
+if(coverFailed)alert(coverText("Aktivita bola uložená bez fotografie. Pri online aktivite ju môžeš pridať cez Spravovať fotku.","Die Aktivität wurde ohne Foto gespeichert. Bei Online-Aktivitäten kannst du es über Foto verwalten hinzufügen.","The activity was saved without a photo. For an online activity, you can add one using Manage photo."));
 status.hidden=true;
 if(!document.getElementById("editEventId").value&&!document.getElementById("eventGroupId").value)clearActivityDraft();
 render();
