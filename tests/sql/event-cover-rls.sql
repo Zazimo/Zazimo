@@ -78,7 +78,7 @@ end $$;
 rollback;
 select 'Conflict-skipped and actual cover upsert lifecycle assertions passed' as result;
 
-do $ declare affected integer; begin
+do $$ declare affected integer; begin
   update storage.objects set name='10000000-0000-4000-8000-000000000001/bbbbbbbb-0000-4000-8000-000000000001.jpg';
   get diagnostics affected=row_count;
   if affected<>0 then raise exception 'Object overwrite unexpectedly permitted'; end if;
