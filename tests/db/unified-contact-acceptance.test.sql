@@ -102,4 +102,46 @@ BEGIN
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
+-- Exercise the client role through the real candidate triggers and fixture RLS.
+-- Never use hosted users; fixture IDs and all writes roll back.
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE u uuid:=private.fixture_id(1000); p uuid:=private.fixture_id(1001); i integer; n integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=p;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ PERFORM private.assert_ok(n=0,'authenticated requester cannot self-accept');
+ BEGIN
+   INSERT INTO public.friendships(requester_id,recipient_id,status)
+   VALUES(u,private.fixture_id(1002),'accepted');
+   RAISE EXCEPTION 'Unexpected directly accepted insert';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('request.jwt.claim.sub',p::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=p;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ PERFORM private.assert_ok(n=1,'authenticated recipient can accept');
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(p,u,'reply');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(1010)::text,true);
+ FOR i IN 1101..1130 LOOP
+   INSERT INTO public.friendships(requester_id,recipient_id)
+   VALUES(private.fixture_id(1010),private.fixture_id(i));
+ END LOOP;
+ DELETE FROM public.friendships WHERE requester_id=private.fixture_id(1010) AND recipient_id=private.fixture_id(1101);
+ BEGIN
+   INSERT INTO public.friendships(requester_id,recipient_id)
+   VALUES(private.fixture_id(1010),private.fixture_id(1131));
+   RAISE EXCEPTION 'Unexpected 31st request';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Friend request daily limit reached' THEN RAISE; END IF; END;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.new_contact_log WHERE user_id=private.fixture_id(1000) AND recipient_id=private.fixture_id(1001)),'authenticated acceptance charges the requester exactly once');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=private.fixture_id(1001)),'authenticated recipient reply remains exempt');
+ PERFORM private.assert_ok((SELECT count(*)=30 FROM private.friend_request_log WHERE user_id=private.fixture_id(1010)),'failed 31st request leaves 30 spam entries');
+ PERFORM private.assert_ok((SELECT count(*)=29 FROM public.friendships WHERE requester_id=private.fixture_id(1010)),'cancelled pending invitation stays removed');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=private.fixture_id(1010)),'30 pending requests and cancellation spend no established-contact quota');
+END $$;
 ROLLBACK;
