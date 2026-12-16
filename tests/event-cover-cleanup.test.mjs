@@ -19,7 +19,7 @@ test('production, mismatched token, redirects and missing apply opt-in are rejec
 test('default dry-run discovers candidates without retirement or delete',async()=>{
  const {request,calls}=fixture([[{object_path:path}]]);
  const result=await cleanup(cleanupConfig(env,[]),{request});
- assert.deepEqual(result,{dryRun:true,candidates:1,claimed:0,skipped:0,deleteRequestsSucceeded:0,errors:0});
+ assert.deepEqual(result,{dryRun:true,candidates:1,claimed:0,skipped:0,deleteRequestsSucceeded:0,errors:0,deferred:0});
  assert.equal(calls.length,1);assert.equal(calls[0].redirect,'error');
 });
 test('successful apply claims before requesting Storage deletion',async()=>{
@@ -47,4 +47,21 @@ test('failed Storage deletion is recorded without retrying unclaimed paths',asyn
  const {request,calls}=fixture([[{object_path:path}],true,new Error('lost delete response')]);
  const result=await cleanup(cleanupConfig({...env,ZAZIMO_ALLOW_EVENT_COVER_CLEANUP:'true'},['--apply']),{request});
  assert.equal(result.claimed,1);assert.equal(result.errors,1);assert.equal(result.deleteRequestsSucceeded,0);assert.equal(calls.length,3);
+});
+
+test('shared budget stops new claims and physical deletion after a slow claim response',async()=>{
+ const calls=[];
+ const second=path.replace('11111111','22222222');
+ const request=async(url,o)=>{
+  calls.push({url,method:o.method});
+  if(calls.length===1)return {ok:true,json:async()=>[{object_path:path},{object_path:second}]};
+  // Model an ambiguous committed retirement response after the total deadline.
+  await new Promise(resolve=>setTimeout(resolve,35));
+  return {ok:true,json:async()=>true};
+ };
+ const result=await cleanup(cleanupConfig({...env,ZAZIMO_ALLOW_EVENT_COVER_CLEANUP:'true'},['--apply']),{request,budgetMs:20});
+ assert.equal(result.deleteRequestsSucceeded,0);assert.equal(result.deferred,2);assert.equal(result.errors,1);assert.deepEqual(calls.map(x=>x.method),['POST','POST']);
+});
+test('invalid overall budget is rejected before contacting staging',async()=>{
+ for(const budgetMs of [0,120001,NaN])await assert.rejects(cleanup(cleanupConfig(env,[]),{budgetMs,request:()=>{throw Error('unexpected network');}}),/Invalid cleanup budget/);
 });
