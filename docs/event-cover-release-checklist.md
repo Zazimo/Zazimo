@@ -224,3 +224,25 @@ independent; do not merge parallel changes into this stack without checking
 the latest main and reconciling overlapping files. Continue to hold release
 until the independent hosted staging, mobile, privacy, cleanup and deployment
 order gates above are verified.
+
+## Mobile raster preflight follow-up (2026-12-16)
+
+The previous client checked the pixel count only after createImageBitmap, and
+its file picker assigned an uninspected blob to an image element. The follow-up
+uses bounded header inspection before both browser decodes; accepts static
+ordinary 8-bit sequential/progressive JPEG, PNG and WebP, capped at 5 MiB,
+40 million pixels and 16384 pixels per side. Animated PNG/WebP and unusual JPEG
+families are intentionally outside beta scope. The browser still verifies actual
+decoded dimensions before canvas conversion, and the server still verifies and
+re-encodes canonical JPEG independently. Header checks alone cannot certify
+full file integrity, decode memory use or malicious browser decoder behavior.
+
+The asynchronous picker invalidates pending checks on reset, selection change
+and pagehide, revokes old blob URLs and clears file selection on pagehide;
+non-Slovak/German preview status falls back to English. Tests cover synthetic
+oversized/truncated/mislabelled and animated headers, progressive JPEG and a
+static WebP header, no bitmap decode on bad headers, and Chromium/WebKit preview
+and reset behavior. Actual supported-device memory, real WebP/HEIC compatibility
+(HEIC remains unsupported), mobile camera photos and hosted staging remain
+release gates. No production changes. Do not fast-forward the consolidated draft
+until this follow-up's CI passes and its base is reconciled with current candidate.
