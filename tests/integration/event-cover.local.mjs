@@ -69,6 +69,7 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  for(const [id,token] of [[event,b.token],[group,a.token],[event,null]])await reject(await send(id,token),'Foreign, group or guest gateway');
  const bad=await send(event,a.token,new Uint8Array([1,2,3]));assert.equal(bad.status,422);await bad.body?.cancel();
  await reject(await call('/rest/v1/rpc/reserve_event_cover_upload',a.token,write('POST',{p_user_id:a.id,p_event_id:event})),'Client cannot invoke privileged reservation');
+ await reject(await call('/rest/v1/rpc/reserve_event_cover_read',a.token,write('POST',{p_user_id:b.id})),'Client cannot invoke privileged read reservation');
  const first=await upload();
  await reject(await sign(first,b.token),'Unpublished cover hidden');
  await reject(await read(event,b.token),'Unpublished cover gateway hidden');
