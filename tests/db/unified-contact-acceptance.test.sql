@@ -144,4 +144,134 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=29 FROM public.friendships WHERE requester_id=private.fixture_id(1010)),'cancelled pending invitation stays removed');
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=private.fixture_id(1010)),'30 pending requests and cancellation spend no established-contact quota');
 END $$;
+
+-- Production trigger interaction snapshot (catalog inspected 2026-12-16).
+-- Minimal synthetic dependency tables, all created inside this rollback-only
+-- transaction. No hosted subscriptions, push calls or accounts are involved.
+ALTER TABLE public.direct_messages ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
+CREATE TABLE public.event_chat_messages(author_id uuid,created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE private.push_delivery_config(singleton boolean,enabled boolean);
+CREATE TABLE public.push_subscriptions(id uuid PRIMARY KEY,user_id uuid NOT NULL);
+CREATE TABLE public.notification_preferences(user_id uuid PRIMARY KEY,messages boolean,friends boolean,event_changes boolean);
+CREATE TABLE private.push_delivery_queue(subscription_id uuid,source_key text,category text,PRIMARY KEY(subscription_id,source_key));
+INSERT INTO private.push_delivery_config VALUES(true,true);
+CREATE FUNCTION private.guard_chat_rate() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+DECLARE uid uuid; n bigint;
+BEGIN
+ uid:=auth.uid(); IF uid IS NULL THEN RETURN new; END IF;
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('chat-rate:'||uid::text,0));
+ SELECT (SELECT count(*) FROM public.direct_messages WHERE sender_id=uid AND created_at>now()-interval '1 minute')+
+        (SELECT count(*) FROM public.event_chat_messages WHERE author_id=uid AND created_at>now()-interval '1 minute') INTO n;
+ IF n>=30 THEN RAISE EXCEPTION 'Message rate limit reached. Try again shortly.' USING errcode='P0001'; END IF;
+ RETURN new;
+END $;
+CREATE FUNCTION private.guard_duplicate_direct_messages() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+DECLARE uid uuid:=auth.uid(); n bigint;
+BEGIN
+ IF uid IS NULL THEN RETURN new; END IF;
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('chat-rate:'||uid::text,0));
+ SELECT count(DISTINCT recipient_id) INTO n FROM public.direct_messages
+ WHERE sender_id=uid AND created_at>now()-interval '10 minutes'
+ AND lower(regexp_replace(trim(body),'[[:space:]]+',' ','g'))=lower(regexp_replace(trim(new.body),'[[:space:]]+',' ','g'))
+ AND recipient_id<>new.recipient_id;
+ IF n>=5 THEN RAISE EXCEPTION 'Repeated message limit reached. Try again later.'; END IF;
+ RETURN new;
+END $;
+CREATE FUNCTION private.enqueue_core_push() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+DECLARE recipient uuid; category_name text; source text;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM private.push_delivery_config WHERE singleton AND enabled) THEN RETURN new; END IF;
+ IF tg_table_name='direct_messages' THEN
+   recipient:=new.recipient_id; category_name:='message'; source:='message:'||new.id::text;
+ ELSIF tg_table_name='friendships' THEN
+   IF new.status<>'pending' THEN RETURN new; END IF;
+   recipient:=new.recipient_id; category_name:='friend_request'; source:='friend_request:'||new.id::text;
+ ELSIF tg_table_name='event_change_notifications' THEN
+   recipient:=new.user_id; category_name:='event_change'; source:='event_change:'||new.id::text;
+ ELSE RETURN new; END IF;
+ IF recipient IS NULL THEN RETURN new; END IF;
+ INSERT INTO private.push_delivery_queue(subscription_id,source_key,category)
+ SELECT s.id,source,category_name FROM public.push_subscriptions s
+ LEFT JOIN public.notification_preferences p ON p.user_id=s.user_id
+ WHERE s.user_id=recipient AND CASE category_name
+ WHEN 'message' THEN coalesce(p.messages,true)
+ WHEN 'friend_request' THEN coalesce(p.friends,true)
+ WHEN 'event_change' THEN coalesce(p.event_changes,true)
+ ELSE false END
+ ON CONFLICT(subscription_id,source_key) DO NOTHING;
+ RETURN new;
+END $;
+CREATE TRIGGER direct_chat_rate BEFORE INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.guard_chat_rate();
+CREATE TRIGGER direct_duplicate_spam_guard BEFORE INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.guard_duplicate_direct_messages();
+CREATE TRIGGER enqueue_message_push AFTER INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.enqueue_core_push();
+CREATE TRIGGER enqueue_friend_request_push AFTER INSERT ON public.friendships FOR EACH ROW EXECUTE FUNCTION private.enqueue_core_push();
+INSERT INTO public.push_subscriptions(id,user_id)
+ SELECT private.fixture_id(i+10000),private.fixture_id(i) FROM generate_series(2001,2007) i;
+INSERT INTO public.push_subscriptions(id,user_id)
+ SELECT private.fixture_id(i+10000),private.fixture_id(i) FROM generate_series(2011,2016) i;
+INSERT INTO public.push_subscriptions(id,user_id)
+ SELECT private.fixture_id(i+10000),private.fixture_id(i) FROM generate_series(2021,2026) i;
+INSERT INTO public.premium_entitlements VALUES(private.fixture_id(2020),now()+interval '1 hour');
+INSERT INTO public.notification_preferences(user_id,messages) VALUES(private.fixture_id(2005),false);
+SET LOCAL ROLE authenticated;
+DO $
+DECLARE u uuid:=private.fixture_id(2000); i integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ FOR i IN 2001..2005 LOOP
+   INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(private.fixture_id(i+20000),u,private.fixture_id(i),'first '||i);
+ END LOOP;
+ -- Row-level push enqueue runs before the statement-level quota check.
+ BEGIN
+   INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(private.fixture_id(22006),u,private.fixture_id(2006),'sixth');
+   RAISE EXCEPTION 'Unexpected sixth message';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(2007));
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(2007)::text,true);
+ BEGIN
+   UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=private.fixture_id(2007);
+   RAISE EXCEPTION 'Unexpected sixth acceptance';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ u:=private.fixture_id(2010);
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ FOR i IN 2011..2014 LOOP
+   INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(private.fixture_id(i+20000),u,private.fixture_id(i),'first '||i);
+ END LOOP;
+ BEGIN
+   INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES
+     (private.fixture_id(22015),u,private.fixture_id(2015),'would be fifth'),
+     (private.fixture_id(22016),u,private.fixture_id(2016),'would be sixth');
+   RAISE EXCEPTION 'Unexpected over-quota batch';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ u:=private.fixture_id(2020);
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ FOR i IN 2021..2025 LOOP
+   INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(private.fixture_id(i+20000),u,private.fixture_id(i),' repeated  text ');
+ END LOOP;
+ BEGIN
+   INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(private.fixture_id(22026),u,private.fixture_id(2026),'Repeated text');
+   RAISE EXCEPTION 'Unexpected duplicate spam';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Repeated message limit reached. Try again later.' THEN RAISE; END IF; END;
+ FOR i IN 1..25 LOOP
+   INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(2021),'unique '||i);
+ END LOOP;
+ BEGIN
+   INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(2026),'31st');
+   RAISE EXCEPTION 'Unexpected rate limit bypass';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Message rate limit reached. Try again shortly.' THEN RAISE; END IF; END;
+END $;
+RESET ROLE;
+DO $
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=private.fixture_id(2000)),'failed sixth DM and acceptance preserve five established contacts');
+ PERFORM private.assert_ok((SELECT count(*)=4 FROM private.push_delivery_queue WHERE subscription_id IN (SELECT id FROM public.push_subscriptions WHERE user_id BETWEEN private.fixture_id(2001) AND private.fixture_id(2006))),'only allowed messages enqueue push; opted-out user and rejected sixth do not');
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.push_delivery_queue WHERE subscription_id=private.fixture_id(12007) AND category='friend_request'),'pending invitation notification survives deferred acceptance');
+ PERFORM private.assert_ok((SELECT status='pending' FROM public.friendships WHERE requester_id=private.fixture_id(2000) AND recipient_id=private.fixture_id(2007)),'quota-denied acceptance still pending with push enabled');
+ PERFORM private.assert_ok((SELECT count(*)=4 FROM private.new_contact_log WHERE user_id=private.fixture_id(2010)),'over-quota batch preserves four ledger entries');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.push_delivery_queue WHERE source_key IN ('message:'||private.fixture_id(22015)::text,'message:'||private.fixture_id(22016)::text)),'over-quota batch rolls back both queued pushes');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM public.direct_messages WHERE id IN (private.fixture_id(22006),private.fixture_id(22015),private.fixture_id(22016),private.fixture_id(22026))),'all rejected messages absent');
+ PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=private.fixture_id(2020)),'premium remains subject to independent duplicate/rate guards; no phantom sixth contact');
+ PERFORM private.assert_ok((SELECT count(*)=30 FROM public.direct_messages WHERE sender_id=private.fixture_id(2020)),'premium message-rate guard remains effective');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.push_delivery_queue WHERE subscription_id=private.fixture_id(12026)),'duplicate and rate rejected attempts enqueue no push');
+END $;
 ROLLBACK;
