@@ -4,6 +4,9 @@
 -- Owners retain direct access to their own bytes for retirement/deletion;
 -- their ability to distribute their own original image is not revocable.
 begin;
+-- Fail atomically rather than wait indefinitely on a busy staging schema.
+set local lock_timeout = '3s';
+set local statement_timeout = '30s';
 create policy event_cover_viewer_read_gateway on storage.objects as restrictive
   for select to authenticated using (
     bucket_id <> 'event-cover-photos' or exists (
