@@ -34,8 +34,60 @@ DECLARE uid uuid:=auth.uid(); BEGIN
  INSERT INTO private.friend_request_log(user_id) VALUES(uid); RETURN new;
 END $$;
 CREATE TRIGGER friend_request_rate BEFORE INSERT ON public.friendships FOR EACH ROW EXECUTE FUNCTION private.guard_friend_request_rate();
-\ir ../../supabase/drafts/unified_contact_on_accept.sql
+-- Match the existing production BEFORE guard (catalog inspected 2026-12-16).
+-- Verify replacing it preserves its trigger binding and can roll back all DDL.
+CREATE FUNCTION private.guard_new_contacts() RETURNS trigger
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $old_quota$
+ DECLARE uid uuid:=auth.uid();
+ BEGIN
+  IF uid IS NULL THEN RETURN new; END IF;
+  IF new.sender_id<>uid THEN RAISE EXCEPTION 'Invalid sender'; END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('new-contact:'||uid::text,0));
+  IF EXISTS(SELECT 1 FROM public.direct_messages m WHERE
+   (m.sender_id=uid AND m.recipient_id=new.recipient_id) OR
+   (m.sender_id=new.recipient_id AND m.recipient_id=uid))
+   OR EXISTS(SELECT 1 FROM private.new_contact_log l WHERE l.user_id=uid AND l.recipient_id=new.recipient_id)
+   THEN RETURN new; END IF;
+  IF NOT EXISTS(SELECT 1 FROM public.premium_entitlements e WHERE e.user_id=uid AND e.valid_until>now())
+   AND (SELECT count(*) FROM private.new_contact_log l WHERE l.user_id=uid AND l.created_at>now()-interval '24 hours')>=5
+   THEN RAISE EXCEPTION 'Free: daily new contact limit reached'; END IF;
+  INSERT INTO private.new_contact_log(user_id,recipient_id) VALUES(uid,new.recipient_id) ON CONFLICT DO NOTHING;
+  RETURN new;
+ END $old_quota$;
 CREATE TRIGGER free_new_contact_guard BEFORE INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.guard_new_contacts();
+CREATE TEMP TABLE quota_original_guard AS
+ SELECT pg_get_functiondef('private.guard_new_contacts()'::regprocedure) AS definition,
+        oid AS trigger_oid FROM pg_trigger WHERE tgrelid='public.direct_messages'::regclass
+        AND tgname='free_new_contact_guard';
+BEGIN;
+\ir ../../supabase/drafts/unified_contact_on_accept.sql
+ROLLBACK;
+DO $quota_rollback$
+BEGIN
+ IF (SELECT definition FROM quota_original_guard) IS DISTINCT FROM
+    pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
+ OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert'))
+ OR to_regprocedure('private.record_established_contact(uuid,uuid)') IS NOT NULL THEN
+  RAISE EXCEPTION 'Candidate DDL rollback did not restore original guard';
+ END IF;
+END $quota_rollback$;
+BEGIN;
+\ir ../../supabase/drafts/unified_contact_on_accept.sql
+-- Applying the same candidate again must not duplicate triggers.
+\ir ../../supabase/drafts/unified_contact_on_accept.sql
+COMMIT;
+DO $quota_install$
+BEGIN
+ IF (SELECT trigger_oid FROM quota_original_guard) IS DISTINCT FROM
+    (SELECT oid FROM pg_trigger WHERE tgrelid='public.direct_messages'::regclass
+     AND tgname='free_new_contact_guard')
+ OR (SELECT count(*) FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert'))<>2
+ OR (SELECT definition FROM quota_original_guard)=pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
+ THEN RAISE EXCEPTION 'Candidate did not retain existing guard binding or duplicated triggers';
+ END IF;
+ RAISE NOTICE 'PASS: original trigger retained, candidate DDL rollback and repeat install';
+END $quota_install$;
+DROP TABLE quota_original_guard;
 ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.friendships ENABLE ROW LEVEL SECURITY;
 GRANT USAGE ON SCHEMA public,private,auth TO authenticated;

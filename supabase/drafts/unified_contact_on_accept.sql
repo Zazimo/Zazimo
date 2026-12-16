@@ -3,6 +3,24 @@
 -- No reservation triggers. A sixth acceptance is deferred (transaction fails),
 -- not charged to the recipient. Release gate: agree on retry UX vs soft cap.
 -- Apply in a disposable database only; existing production guards untouched.
+
+-- The AFTER statement trigger depends on the existing BEFORE row trigger
+-- acquiring the pair lock. Never install on a drifted/missing guard.
+-- Execute this entire candidate in ONE transaction (including preflight).
+do $quota_preflight$
+begin
+  if not exists (
+    select 1 from pg_catalog.pg_trigger t
+    where t.tgrelid='public.direct_messages'::pg_catalog.regclass
+      and t.tgname='free_new_contact_guard'
+      and t.tgfoid=pg_catalog.to_regprocedure('private.guard_new_contacts()')
+      and t.tgtype=7 and t.tgenabled in ('O','A')
+      and not t.tgisinternal and t.tgqual is null and t.tgnargs=0
+  ) then
+    raise exception 'Contact quota migration requires enabled original BEFORE INSERT row guard';
+  end if;
+end $quota_preflight$;
+
 create or replace function private.record_established_contact(owner_id uuid, peer_id uuid)
 returns void language plpgsql security definer set search_path=''
 as $$
