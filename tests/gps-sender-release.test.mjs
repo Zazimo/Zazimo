@@ -126,6 +126,36 @@ async function runGpsSenderTests(html){
  }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",async()=>[
+   {share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()},
+   {share_id:peer,recipient_id:uuid,expires_at:new Date(102000).toISOString()}
+  ].sort((a,b)=>a.share_id.localeCompare(b.share_id)));
+  await h.api.recover();
+  check(root.children.filter(x=>x.className==="card").length===2,"Both active recovery grants displayed");
+  h.advance(1000);h.fire(1000);
+  check(root.children.filter(x=>x.className==="card").length===1,"Expired recovery card removed without refreshing");
+  h.advance(1000);h.fire(1000);
+  check(!root.querySelector(".card")&&root.textContent==="No active shares.","Last expired card clears recovery list");
+  check(h.calls.length===1&&!h.watch(),"Display expiry never sends GPS, revokes or refetches grants");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()}]);
+  await h.api.recover();
+  const old=[...h.timers.values()].find(t=>t.ms===1000);
+  check(!!old,"Recovery schedules expiry");
+  h.api.reset("bob");h.api.reset("alice");
+  check(![...h.timers.values()].includes(old),"Account reset cancels recovery timer");
+  h.responses.set("recover",async()=>[{share_id:peer,recipient_id:uuid,expires_at:new Date(105000).toISOString()}]);
+  await h.api.recover();h.advance(1000);old.fn();
+  check(!!root.querySelector(".card"),"Old recovery timer cannot mutate replacement account view");
+  const timer=[...h.timers.values()].find(t=>t.ms===4000||t.ms===5000);
+  check(!!timer,"Replacement view has its own expiry timer");
+  await root.querySelector(".card").children[1].onclick();
+  check(!root.querySelector(".card")&&![...h.timers.values()].includes(timer),"Confirmed stop clears the card and expiry timer");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   h.responses.set("start_live_location",async()=>{throw Error("Connection reset after commit");});
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
   await h.api.start();await flush();
