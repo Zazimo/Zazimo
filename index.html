@@ -1588,7 +1588,13 @@ function friendControls(p){
     if(!current())return;
     await loadFriendships();
     if(current()){scheduleMemberSearch();renderPeople();renderNearbyPage();}
-   }catch(e){if(current())status.textContent=navigator.onLine?e.message:memberNotice("offlineWrite");}
+   }catch(e){if(current()){
+    // The quota is charged to the requester on acceptance, not to the
+    // accepting recipient. Do not retry or remove the pending request.
+    status.textContent=!navigator.onLine?memberNotice("offlineWrite"):
+      action==="accept"&&e?.message==="Free: daily new contact limit reached"
+      ?uiText("Die anfragende Person hat ihr tägliches Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen."):e.message;
+   }}
    finally{b.disabled=false;}
   };
   box.append(b);
@@ -3222,6 +3228,7 @@ Object.assign(translations, {
   "Standort nicht verfügbar.":["Poloha nie je dostupná.", "Poloha není dostupná.", "Location unavailable."],
   "Warte auf GPS-Signal.":["Čakám na signál GPS.", "Čekám na signál GPS.", "Waiting for GPS signal."],
   "Aktuellen Standort auf Karte öffnen":["Otvoriť aktuálnu polohu na mape", "Otevřít aktuální polohu na mapě", "Open current location on map"],
+  "Die anfragende Person hat ihr tägliches Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.":["Odosielateľ žiadosti dosiahol denný limit kontaktov. Žiadosť zostáva otvorená. Skús to neskôr.","Odesílatel žádosti dosáhl denního limitu kontaktů. Žádost zůstává otevřená. Zkus to později.","The requester has reached their daily contact limit. The request remains pending. Please try again later.","Osoba wysyłająca zaproszenie osiągnęła dzienny limit kontaktów. Zaproszenie pozostaje oczekujące. Spróbuj później.","A kérelmező elérte a napi kapcsolati korlátját. A kérés függőben marad. Próbáld újra később.","La personne qui a envoyé la demande a atteint sa limite quotidienne de contacts. La demande reste en attente. Réessayez plus tard.","La persona que envió la solicitud ha alcanzado su límite diario de contactos. La solicitud sigue pendiente. Inténtalo más tarde."],
   "Standort veraltet":["Neaktuálna poloha", "Neaktuální poloha", "Outdated location"],
   "Aktualisiert":["Aktualizované", "Aktualizováno", "Updated"],
   "unbekannt":["neznáme", "neznámé", "unknown"],
