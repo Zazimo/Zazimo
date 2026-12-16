@@ -1,0 +1,42 @@
+name: Unified contact acceptance candidate
+on:
+  push:
+    branches: ['feature/unified-contact-quota-55']
+    paths: ['supabase/drafts/unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
+  pull_request:
+    paths: ['supabase/drafts/unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  quota:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16','17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_unified_contact_test
+          POSTGRES_PASSWORD: local-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_unified_contact_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run disposable PostgreSQL candidate
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+          PGDATABASE: zazimo_unified_contact_test
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/unified-contact-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/unified-contact-acceptance.test.sql

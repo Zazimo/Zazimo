@@ -1,56 +1,89 @@
--- Draft for #55. Not deployed. Run in disposable DB before release.
--- Records accepted outgoing friendships in the same new-contact ledger as first DMs.
--- Acceptance is never rejected solely because the requester exhausted the quota.
--- Pending requests are excluded. Existing guard_new_contacts() continues handling DMs.
--- POLICY NOTE: hard maximum of five accepted contacts AND unconditional
--- acceptance of already-pending invitations are incompatible unless pending
--- invitations reserve quota at send time, or excess acceptances are deferred.
--- This draft chooses nonblocking acceptance and a soft 5/24h outbound cap;
--- do not describe it as enforcing a strict five-contact hard maximum.
-create or replace function private.guard_accepted_friend_contact()
+-- #55 strict acceptance-time candidate; NOT a deployment migration.
+-- Approved: pending requests consume only the independent 30/24h spam cap.
+-- No reservation triggers. A sixth acceptance is deferred (transaction fails),
+-- not charged to the recipient. Release gate: agree on retry UX vs soft cap.
+-- Apply in a disposable database only; existing production guards untouched.
+create or replace function private.record_established_contact(owner_id uuid, peer_id uuid)
+returns void language plpgsql security definer set search_path=''
+as $$
+begin
+  if owner_id is null or peer_id is null or owner_id=peer_id then
+    raise exception 'Invalid contact pair';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('new-contact:'||owner_id::text,0));
+  if exists(select 1 from private.new_contact_log l
+    where l.user_id=owner_id and l.recipient_id=peer_id) then return; end if;
+  if not exists(select 1 from public.premium_entitlements e
+    where e.user_id=owner_id and e.valid_until>now())
+    and (select count(*) from private.new_contact_log l
+      where l.user_id=owner_id and l.created_at>now()-interval '24 hours')>=5
+  then raise exception 'Free: daily new contact limit reached'; end if;
+  insert into private.new_contact_log(user_id,recipient_id)
+    values(owner_id,peer_id) on conflict do nothing;
+end $$;
+
+-- Existing DM reply exemption and lifetime directional ledger retained.
+-- An accepted friendship is already an established contact, including for
+-- the accepting recipient; do not charge again on their first message.
+create or replace function private.guard_new_contacts()
 returns trigger language plpgsql security definer set search_path=''
 as $$
-declare actor uuid := auth.uid();
+declare uid uuid:=auth.uid();
 begin
-  if old.status is distinct from 'pending' or new.status is distinct from 'accepted'
-     then return new; end if;
-  -- Only recipient may accept, as required by friendship_accept RLS.
-  if actor is null or actor <> new.recipient_id then
-    raise exception 'Only recipient can accept';
+  if uid is null or new.sender_id is distinct from uid then
+    raise exception 'Invalid sender';
   end if;
-  -- Accepting an incoming request does NOT charge the recipient.
-  -- Charge requester once for the newly established relationship.
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('new-contact:'||new.requester_id::text,0));
-  if exists(
-    select 1 from private.new_contact_log l
-    where l.user_id=new.requester_id and l.recipient_id=new.recipient_id
-  ) then return new; end if;
-  -- Do not skip based on existing DMs: an inbound-only conversation may
-  -- exist without charging the requester, because the DM guard logs the
-  -- sender's first outgoing contact only. The unique ledger is authoritative.
-  -- Serialize ledger inserts for this requester with first-message inserts.
-  -- Multiple accepted requests cannot create duplicate pair records; each
-  -- transaction rechecks the ledger after obtaining the same advisory lock.
-  -- This does NOT impose a hard cap of five on acceptance (see below).
-  -- No quota exception here: the recipient must be able to accept an already
-  -- pending invitation, even if requester has since exhausted their quota.
-  -- This accepted contact consumes requester's rolling quota for subsequent
-  -- outbound contacts. Strict hard cap across asynchronous acceptances requires
-  -- a separate reservation/product decision and is NOT guaranteed by this draft.
-  insert into private.new_contact_log(user_id,recipient_id)
-    values(new.requester_id,new.recipient_id) on conflict do nothing;
+  -- Same pair lock for reciprocal DMs and friendship acceptance.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'contact-pair:'||least(uid,new.recipient_id)::text||':'||greatest(uid,new.recipient_id)::text,0));
+  if exists(select 1 from public.direct_messages m where
+      (m.sender_id=uid and m.recipient_id=new.recipient_id) or
+      (m.sender_id=new.recipient_id and m.recipient_id=uid))
+    or exists(select 1 from public.friendships f where f.status='accepted' and
+      ((f.requester_id=uid and f.recipient_id=new.recipient_id) or
+       (f.requester_id=new.recipient_id and f.recipient_id=uid)))
+    then return new; end if;
+  perform private.record_established_contact(uid,new.recipient_id);
   return new;
 end $$;
 
-drop trigger if exists unified_contact_on_accept on public.friendships;
-create trigger unified_contact_on_accept
-after update of status on public.friendships
-for each row execute function private.guard_accepted_friend_contact();
+create or replace function private.guard_accepted_friend_contact()
+returns trigger language plpgsql security definer set search_path=''
+as $$
+declare actor uuid:=auth.uid();
+begin
+  if old.status is distinct from 'pending' or new.status is distinct from 'accepted'
+    then return new; end if;
+  if actor is null or actor is distinct from old.recipient_id or
+    new.requester_id is distinct from old.requester_id or
+    new.recipient_id is distinct from old.recipient_id or new.id is distinct from old.id
+    then raise exception 'Only recipient can accept'; end if;
+  if not private.message_allowed(new.requester_id,new.recipient_id)
+    or exists(select 1 from private.account_suspensions s
+      where s.user_id in (new.requester_id,new.recipient_id)
+        and s.revoked_at is null and s.expires_at>now())
+    then raise exception 'Contact not permitted'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'contact-pair:'||least(new.requester_id,new.recipient_id)::text||':'||
+    greatest(new.requester_id,new.recipient_id)::text,0));
+  -- Directional accounting: previous inbound-only DM does not spend the
+  -- requester's own quota; same requester's prior log is always idempotent.
+  -- A pre-existing reverse accepted friendship is already established.
+  if exists(select 1 from public.friendships f where f.id<>new.id and f.status='accepted' and
+    ((f.requester_id=new.requester_id and f.recipient_id=new.recipient_id) or
+     (f.requester_id=new.recipient_id and f.recipient_id=new.requester_id)))
+    then return new; end if;
+  perform private.record_established_contact(new.requester_id,new.recipient_id);
+  return new;
+end $$;
 
--- REQUIRED before deployment:
--- Acceptance cannot be blocked by requester quota, but concurrent accepted
--- pending requests can take the requester above 5/24h. Decide whether this
--- soft cap is acceptable or reservation at request creation is needed.
--- Check existing DM logging semantics, race conditions, old log entries,
--- suspended/blocked users, and grants. Add SQL tests and migration rollback.
+revoke all on function private.record_established_contact(uuid,uuid) from public,anon,authenticated;
+revoke all on function private.guard_new_contacts() from public,anon,authenticated;
+revoke all on function private.guard_accepted_friend_contact() from public,anon,authenticated;
+drop trigger if exists unified_contact_on_accept on public.friendships;
+create trigger unified_contact_on_accept after update of status on public.friendships
+for each row execute function private.guard_accepted_friend_contact();
+-- Existing free_new_contact_guard BEFORE INSERT and friend_request_rate are
+-- intentionally retained. Before release, verify trusted-writer compatibility,
+-- INSERT ON CONFLICT behavior, higher isolation levels and RLS/HTTP integration.

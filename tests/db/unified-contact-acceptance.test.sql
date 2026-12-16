@@ -1,0 +1,84 @@
+\set ON_ERROR_STOP on
+BEGIN;
+DO $$
+DECLARE u uuid:=private.fixture_id(1); p uuid; i integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ FOR i IN 10..16 LOOP
+   INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(i));
+ END LOOP;
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log),'pending requests do not spend contact quota');
+ PERFORM private.assert_ok((SELECT count(*)=7 FROM private.friend_request_log WHERE user_id=u),'pending requests still spend spam quota');
+ FOR i IN 10..13 LOOP
+   PERFORM set_config('request.jwt.claim.sub',private.fixture_id(i)::text,true);
+   UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=private.fixture_id(i);
+ END LOOP;
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(14),'first');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(14)::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=private.fixture_id(14);
+ PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=u),'four acceptances and one DM; accepting same pair is free');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id<>u),'recipients not charged');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(15)::text,true);
+ BEGIN
+  UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=private.fixture_id(15);
+  RAISE EXCEPTION 'Unexpected acceptance';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ PERFORM private.assert_ok((SELECT status='pending' FROM public.friendships WHERE requester_id=u AND recipient_id=private.fixture_id(15)),'sixth acceptance rolled back, invitation remains pending');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(10)::text,true);
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(private.fixture_id(10),u,'accepted friend');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=private.fixture_id(10)),'accepted recipient first DM does not charge');
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ BEGIN
+  INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(16),'sixth');
+  RAISE EXCEPTION 'Unexpected DM';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ UPDATE private.new_contact_log SET created_at=now()-interval '24 hours' WHERE user_id=u AND recipient_id=private.fixture_id(10);
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(15)::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=private.fixture_id(15);
+ PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=u AND created_at>now()-interval '24 hours'),'rolling boundary permits deferred acceptance');
+ INSERT INTO public.premium_entitlements VALUES(u,now()+interval '1 hour');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(16)::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=private.fixture_id(16);
+ PERFORM private.assert_ok((SELECT count(*)=6 FROM private.new_contact_log WHERE user_id=u AND created_at>now()-interval '24 hours'),'premium requester exempt');
+ UPDATE public.premium_entitlements SET valid_until=now() WHERE user_id=u;
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(17));
+ DELETE FROM public.friendships WHERE requester_id=u AND recipient_id=private.fixture_id(17);
+ PERFORM private.assert_ok((SELECT count(*)=7 FROM private.new_contact_log WHERE user_id=u),'cancellation does not spend or refund contact quota');
+ -- independent actor: block and suspend after pending request.
+ u:=private.fixture_id(2); p:=private.fixture_id(20);
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+ INSERT INTO public.user_blocks VALUES(p,u);
+ PERFORM set_config('request.jwt.claim.sub',p::text,true);
+ BEGIN UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=p;
+  RAISE EXCEPTION 'Unexpected blocked acceptance';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF; END;
+ DELETE FROM public.user_blocks WHERE blocker_id=p AND blocked_id=u;
+ INSERT INTO private.account_suspensions VALUES(u,NULL,now()+interval '1 hour');
+ BEGIN UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=p;
+  RAISE EXCEPTION 'Unexpected suspended acceptance';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF; END;
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=u),'blocked and suspended acceptance leave no ledger');
+ PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.record_established_contact(uuid,uuid)','EXECUTE') AND NOT has_function_privilege('anon','private.record_established_contact(uuid,uuid)','EXECUTE'),'shared ledger function not publicly callable');
+END $$;
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE n integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(99)::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=private.fixture_id(2);
+ GET DIAGNOSTICS n=ROW_COUNT;
+ PERFORM private.assert_ok(n=0,'unrelated authenticated user cannot accept');
+ BEGIN
+   INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(private.fixture_id(2),private.fixture_id(99),'spoof');
+   RAISE EXCEPTION 'Unexpected sender spoof';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Invalid sender' THEN RAISE; END IF; END;
+ BEGIN
+   PERFORM private.record_established_contact(private.fixture_id(99),private.fixture_id(2));
+   RAISE EXCEPTION 'Unexpected direct call';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+ROLLBACK;
