@@ -31,6 +31,15 @@ insert into cron.job_run_details
 """
 cases = [
     ("baseline", "", set()),
+    ("missing_grant_id_default", "alter table public.live_location_shares alter column id drop default;", {"table_contract"}),
+    ("constant_grant_id_default", "alter table public.live_location_shares alter column id set default '00000000-0000-4000-8000-000000000099'::uuid;", {"table_contract"}),
+    ("wrong_grant_start_default", "alter table public.live_location_shares alter column started_at set default '2000-01-01'::timestamptz;", {"table_contract"}),
+    ("new_grants_stopped_by_default", "alter table public.live_location_shares alter column stopped_at set default now();", {"table_contract"}),
+    ("new_grants_fixed_by_default", "alter table public.live_location_shares alter column updated_at set default now();", {"table_contract"}),
+    ("new_grants_coordinate_default", "alter table public.live_location_shares alter column latitude set default 0;", {"table_contract"}),
+    ("missing_immediate_primary_id", "alter table public.live_location_shares drop constraint live_location_shares_pkey;", {"table_contract"}),
+    ("deferred_primary_id", "alter table public.live_location_shares drop constraint live_location_shares_pkey, add primary key(id) deferrable initially deferred;", {"table_contract"}),
+    ("nullable_sender", "alter table public.live_location_shares alter column sender_id drop not null;", {"table_contract"}),
     ("invalid_active_duration", "update public.live_location_shares set expires_at=started_at+interval '16 minutes' where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
     ("unbounded_active_duration", "update public.live_location_shares set expires_at='infinity' where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
     ("invalid_active_coordinates", "update public.live_location_shares set latitude='NaN' where id='00000000-0000-4000-8000-000000000013';", {"active_grant_shape"}),
@@ -182,7 +191,7 @@ for name, mutation, expected in cases:
     if result.returncode:
         raise AssertionError(f"{name}: psql failed: {result.stderr}")
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
-    if len(rows) != 12 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+    if len(rows) != 13 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
     failed = {row[0] for row in rows if row[1] == "f"}
     if failed != expected:
