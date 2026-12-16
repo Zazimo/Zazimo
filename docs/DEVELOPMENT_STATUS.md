@@ -1,0 +1,23 @@
+# ZAZIMO — development status (2026-12-16)
+
+This file records verified facts, draft work and open tasks. Always re-check main, open PRs/issues and Supabase before coding. Do not infer that a feature is production-ready from its existence in code.
+
+## Verified by inspection, NOT full end-to-end testing
+- GPS: private.read_live_location checks participants, expiry, revocation and blocked users. private.update_live_location checks sender and active sharing.
+- GPS cleanup: cron job zazimo-purge-live-location runs every 5 minutes; inspection on 2026-12-16 found 288 successful executions in the prior 24 hours. Cleanup removes expired or stopped shares.
+- Map: Leaflet/OpenStreetMap plus manual coordinate fallback exists in index.html.
+- Live sharing: Free 15 minutes, Premium up to 24 hours; user confirmation before sharing.
+- Direct messages: authenticated role has column-level UPDATE privilege for read_at, not message body or sender.
+
+## Draft / not deployed
+- GPS privacy issue #53 and draft PR #54: approximate location by default (~1 km), precise only with explicit opt-in. SQL helper, smoke-test draft and server-enforcement draft exist on feature/gps-approximate-privacy-53. These are NOT tested or deployed.
+- Do not merge until authenticated permission tests, atomic precise-to-approximate downgrade, UI consent switch, concurrency tests and safe migration/rollback are verified.
+
+## Open tasks
+- Issue #5: check recipient-only read receipts, RLS and DELETE/TRUNCATE permissions, run negative authorization tests. Do not repeat completed column-level UPDATE inspection.
+- Issue #4: server-side Free quota boundary audit.
+- Finish GPS UI and server integration; run mobile, functional and security regression tests before public beta.
+- Home, profiles, groups, chats and notifications: inventory actual implementation before declaring complete.
+
+## Coordination
+One active hourly ZAZIMO development automation; duplicate paused. Check newest commits and open PRs before every write, avoid overlapping changes. Keep accurate commit/test/blocker evidence. Do not alter production user data unnecessarily or deploy risky changes without testing/approval.
