@@ -208,3 +208,42 @@ test('activity submit selects a photo only in create mode and requires an empty 
  assert.match(html,/await coverSave\(written\[0\]\.id,selectedCover,saveUser,coverEpoch,null\)/);
  assert.doesNotMatch(html,/editId\?undefined:null/);
 });
+
+
+// Header preflight is intentionally independent from the image decoder.
+const photoPreview=readFileSync('activity-photo-preview.js','utf8');
+const preflight=new Function('document',photoPreview+';return {dimensions:activityPhotoDimensions,inspect:inspectActivityPhoto};')({addEventListener(){}});
+const pngHeaderFixture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFUlEQVR4nGPUiKpoYMADmPBJUkcBAME4AYKzkDyVAAAAAElFTkSuQmCC','base64');
+const jpegHeader=(w,h,marker=192)=>Buffer.from([255,216,255,marker,0,11,8,h>>8,h&255,w>>8,w&255,1,1,17,0,255,217]);
+function webpHeader(w,h){
+ const b=Buffer.alloc(26);
+ b.write('RIFF',0);b.writeUInt32LE(18,4);b.write('WEBPVP8L',8);b.writeUInt32LE(5,16);b[20]=47;
+ b.writeUInt32LE((w-1)|((h-1)<<14),21);return b;
+}
+test('image headers support common static formats and progressive JPEG',async()=>{
+ assert.deepEqual(preflight.dimensions(pngHeaderFixture,'image/png'),{width:8,height:4});
+ for(const marker of [192,193,194])assert.deepEqual(preflight.dimensions(jpegHeader(2000,1000,marker),'image/jpeg'),{width:2000,height:1000});
+ assert.deepEqual(preflight.dimensions(webpHeader(400,200),'image/webp'),{width:400,height:200});
+ assert.deepEqual(await preflight.inspect(new Blob([pngHeaderFixture],{type:'image/png'})),{width:8,height:4});
+});
+test('preflight rejects huge dimensions, malformed and mislabelled images before decoding',async()=>{
+ const huge=Buffer.from(pngHeaderFixture);huge.writeUInt32BE(10000,16);huge.writeUInt32BE(10000,20);
+ for(const [bytes,type] of [[huge,'image/png'],[jpegHeader(20000,1),'image/jpeg'],[webpHeader(10000,10000),'image/webp'],[pngHeaderFixture,'image/jpeg'],[pngHeaderFixture.subarray(0,30),'image/png'],[jpegHeader(0,100),'image/jpeg'],[jpegHeader(100,100,195),'image/jpeg'],[webpHeader(100,100).subarray(0,24),'image/webp']]){
+  assert.throws(()=>preflight.dimensions(bytes,type));
+ }
+ await assert.rejects(preflight.inspect(new Blob([Buffer.alloc(5242881)],{type:'image/png'})));
+});
+test('animated PNG and WebP are refused rather than allocating multiple decoded frames',()=>{
+ const animated=Buffer.from(pngHeaderFixture);animated.write('acTL',37);
+ assert.throws(()=>preflight.dimensions(animated,'image/png'));
+ const animation=Buffer.alloc(18);animation.write('VP8X',0);animation.writeUInt32LE(10,4);animation[8]=2;
+ const animatedWebp=Buffer.concat([webpHeader(10,10).subarray(0,12),animation,webpHeader(10,10).subarray(12)]);animatedWebp.writeUInt32LE(animatedWebp.length-8,4);
+ assert.throws(()=>preflight.dimensions(animatedWebp,'image/webp'));
+});
+test('cover conversion preflights before createImageBitmap, including manager inputs',async()=>{
+ let decodes=0;
+ const source=html.slice(html.indexOf('async function coverJpeg('),html.indexOf('async function coverMetadata('));
+ const convert=new Function('inspectActivityPhoto','createImageBitmap','coverText',source+';return coverJpeg;')(preflight.inspect,()=>{decodes++;throw Error('unexpected decode');},(sk)=>sk);
+ await assert.rejects(convert(new Blob([jpegHeader(10000,10000)],{type:'image/jpeg'})),/40 megapixelov/);
+ assert.equal(decodes,0);
+});
