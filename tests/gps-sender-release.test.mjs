@@ -746,6 +746,32 @@ async function runGpsReceiverTests(html){
   h.advance(1000);h.fire(1000);d.resolve();await pending;
   check(!h.hooks.state().map&&!h.hooks.state().children.length,"Fix becoming stale while map assets load cannot render coordinates");
  }
+ {
+  const h=harness();await h.hooks.read();
+  h.advance(10000);h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));await h.hooks.read();
+  check([...h.timers.values()].some(t=>t.ms===50000),"Receiver cannot extend an already observed grant deadline");
+  h.hooks.close();await h.hooks.read();
+  check([...h.timers.values()].some(t=>t.ms===50000),"Manual reopen cannot extend the grant deadline");
+  h.advance(50000);h.fire(50000);
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Original deadline still clears displayed coordinates");
+  await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"An extended response cannot reopen an expired observed grant");
+ }
+ {
+  const h=harness();await h.hooks.read();
+  h.respond(async()=>h.row({expires_at:"2026-01-01T00:00:20Z"}));await h.hooks.read();
+  check([...h.timers.values()].some(t=>t.ms===20000),"Earlier server deadline shortens receiver consent");
+  h.advance(20000);h.fire(20000);
+  check(!h.hooks.state().children.length,"Earlier deadline clears coordinates");
+ }
+ {
+  const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-03T00:00:00Z"}));await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Receiver rejects a deadline beyond the maximum grant duration");
+ }
+ {
+  const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-02T00:00:00Z"}));await h.hooks.read();
+  check(h.hooks.state().children.length===3&&[...h.timers.values()].some(t=>t.ms===86400000),"Valid 1440-minute grant remains supported");
+ }
  check(html.includes('if(document.hidden){stopChatReads();closeChatLocations();return;}'),"Tab hide event closes all viewers");
  return checks;
 }
