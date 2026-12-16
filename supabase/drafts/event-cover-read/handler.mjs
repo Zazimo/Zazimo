@@ -33,6 +33,14 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    if(!auth.ok)return reply(503,'cover_unavailable');
    const user=await auth.json();
    if(!UUID.test(user?.id||'')||user.role!=='authenticated'||user.is_anonymous===true)return reply(401,'authentication_required');
+   // A global per-account reservation protects signing/metadata work across
+   // isolates. Count missing/blocked event attempts too, and fail closed.
+   const serviceHeaders={apikey:serviceKey,Authorization:'Bearer '+serviceKey,'Content-Type':'application/json'};
+   const reservation=await fetchInternal('/rest/v1/rpc/reserve_event_cover_read',{method:'POST',headers:serviceHeaders,body:JSON.stringify({p_user_id:user.id})});
+   if(!reservation.ok)return reply(503,'cover_unavailable');
+   const permitted=await reservation.json();
+   if(permitted===false){headers['Retry-After']='60';headers['Access-Control-Expose-Headers']='Retry-After';return reply(429,'cover_read_limit');}
+   if(permitted!==true)return reply(503,'cover_unavailable');
    const metadata=async()=>{
     // Use the caller JWT, not the service key. Existing event RLS checks blocks
     // and the cover policy excludes group activities.
@@ -47,7 +55,7 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    };
    const path=await metadata();
    if(!path)return reply(404,'cover_not_found');
-   const signed=await fetchInternal('/storage/v1/object/sign/'+bucket+'/'+path,{method:'POST',headers:{apikey:serviceKey,Authorization:'Bearer '+serviceKey,'Content-Type':'application/json'},body:JSON.stringify({expiresIn:COVER_TTL_SECONDS})});
+   const signed=await fetchInternal('/storage/v1/object/sign/'+bucket+'/'+path,{method:'POST',headers:serviceHeaders,body:JSON.stringify({expiresIn:COVER_TTL_SECONDS})});
    if(!signed.ok)return reply(503,'cover_unavailable');
    const {signedURL}=await signed.json();
    const prefix='/object/sign/'+bucket+'/'+path+'?token=';
