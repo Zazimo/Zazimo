@@ -130,6 +130,26 @@ async function runGpsSenderTests(html){
   check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hide during invitation revokes grant without GPS");
  }
  {
+  // Browser visibility state can change before visibilitychange is dispatched.
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.document.hidden=true;
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Hidden state alone prevents invitation and GPS after grant response");
+  check(!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hidden grant response revokes the exact grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before visibility state changes");
+  h.document.hidden=true;
+  check(!invite.canSend(),"Hidden state alone invalidates invitation dispatch after token renewal");
+  d.resolve(null);await pending;
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location"),"Hidden invitation response cannot start GPS before visibilitychange");
+  check(!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hidden invitation response revokes the grant");
+ }
+ {
   const h=harness();await h.api.start();
   h.document.hidden=true;h.handlers.visibilitychange();
   check(h.watch()&&h.api.state().share?.recipient===peer,"Hiding the app does not cancel an already confirmed share");
