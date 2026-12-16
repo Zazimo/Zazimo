@@ -21,11 +21,9 @@ begin
     select 1 from private.new_contact_log l
     where l.user_id=new.requester_id and l.recipient_id=new.recipient_id
   ) then return new; end if;
-  -- Existing conversation with this person may already have established the contact.
-  if exists(select 1 from public.direct_messages m
-    where (m.sender_id=new.requester_id and m.recipient_id=new.recipient_id)
-       or (m.sender_id=new.recipient_id and m.recipient_id=new.requester_id))
-  then return new; end if;
+  -- Do not skip based on existing DMs: an inbound-only conversation may
+  -- exist without charging the requester, because the DM guard logs the
+  -- sender's first outgoing contact only. The unique ledger is authoritative.
   -- No quota exception here: the recipient must be able to accept an already
   -- pending invitation, even if requester has since exhausted their quota.
   -- This accepted contact consumes requester's rolling quota for subsequent
