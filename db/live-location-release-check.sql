@@ -74,6 +74,28 @@ with expected_rpc(signature,security_definer) as (
 ), revision as (
  select e.signature,coalesce(md5(p.prosrc)=e.body_md5,false) as ok
  from reviewed_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
+), expected_columns(name,type_name,required,default_expr) as (
+ values
+ ('id','uuid',true,'gen_random_uuid()'),
+ ('sender_id','uuid',true,null),
+ ('recipient_id','uuid',true,null),
+ ('latitude','double precision',false,null),
+ ('longitude','double precision',false,null),
+ ('accuracy_m','double precision',false,null),
+ ('started_at','timestamp with time zone',true,'now()'),
+ ('expires_at','timestamp with time zone',true,null),
+ ('updated_at','timestamp with time zone',false,null),
+ ('stopped_at','timestamp with time zone',false,null)
+), column_contract as (
+ select e.name,coalesce(
+   format_type(a.atttypid,a.atttypmod)=e.type_name
+   and a.attnotnull=e.required
+   and a.attgenerated='' and a.attidentity=''
+   and pg_get_expr(d.adbin,d.adrelid) is not distinct from e.default_expr,false) as ok
+ from expected_columns e
+ left join pg_attribute a on a.attrelid=to_regclass('public.live_location_shares')
+  and a.attname=e.name and a.attnum>0 and not a.attisdropped
+ left join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
 ), gps_job as (
  select jobid,active,schedule,command,database,username from cron.job
  where jobname='zazimo-purge-live-location'
@@ -89,6 +111,14 @@ with expected_rpc(signature,security_definer) as (
  select 'table_rls' as check_name,
   coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.live_location_shares')),false) as passed,
   'RLS enabled' as detail
+ union all select 'table_contract',coalesce(bool_and(ok),false) and exists(
+  select 1 from pg_constraint c join pg_index i on i.indexrelid=c.conindid
+  join pg_attribute a on a.attrelid=c.conrelid and a.attname='id' and not a.attisdropped
+  where c.conrelid=to_regclass('public.live_location_shares') and c.contype='p'
+   and c.conkey=array[a.attnum] and c.convalidated and not c.condeferrable
+   and i.indisvalid and i.indisready and i.indisunique
+ ),'Expected GPS column types, nullability, defaults and immediate unique primary ID; mismatched columns: '||
+ coalesce(string_agg(name,', ' order by name) filter(where not ok),'none') from column_contract
  union all select 'table_acl',
   not has_table_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
   and not has_table_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
