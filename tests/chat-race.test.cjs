@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const source = fs.readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8');
 assert.match(source, /let messageLoadGeneration=0/);
-assert.match(source, /addEventListener\("change",event=>\{stopChatReads\(\);messageLoadGeneration\+\+;const nextRecipient=/);
+assert.match(source, /getElementById\("messageRecipient"\)\.addEventListener\("change",event=>\{stopChatReads\(\);messageLoadGeneration\+\+;const nextRecipient=/);
 assert.match(source, /const generation=\+\+messageLoadGeneration/);
 assert.match(source, /generation!==messageLoadGeneration/);
 assert.match(source, /session\?\.user\?\.id!==viewer/);

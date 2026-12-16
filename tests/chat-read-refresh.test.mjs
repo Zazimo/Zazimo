@@ -9,7 +9,7 @@ for(const scenario of ['switch','unchanged','hidden','blocked']){
   let release,notify;
   const sent=[],card={dataset:{chatId:'42'}};
   const context={
-   API:'',session:{user:{id:'A'},access_token:'first',refresh_token:'refresh',expires_at:1},
+   API:'',logoutInProgress:false,session:{user:{id:'A'},access_token:'first',refresh_token:'refresh',expires_at:1},
    sessionRefreshPromise:new Promise(resolve=>release=resolve),
    document:{hidden:false,getElementById:()=>({value:'friend',classList:{contains:()=>false}})},
    IntersectionObserver:class{constructor(cb){notify=cb} observe(){} unobserve(){} disconnect(){}},
