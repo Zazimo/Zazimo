@@ -10,6 +10,8 @@ function installFixture(){
  events[1].title="Š".repeat(120);
  events[1].location="A".repeat(100);
  events[1].description="https://example.test/"+("x".repeat(160));
+ let participants=[];
+ window.writes=[];
  const client={
   auth:{
    getSession:async()=>({data:{session:{user}}}),
@@ -17,12 +19,24 @@ function installFixture(){
    onAuthStateChange(fn){window.switchUser=id=>fn("SIGNED_IN",{user:{id}});}
   },
   from(table){
+   let operation,eventId;
    return {
     select(){return this;},
-    eq(){return this;},
+    insert(row){operation="insert";eventId=row.event_id;return this;},
+    delete(){operation="delete";return this;},
+    eq(key,value){if(key==="event_id")eventId=value;return this;},
     order(){return this;},
     async maybeSingle(){return {data:{event_changes:false}};},
-    then(resolve){resolve({data:table==="events"?events:[]});}
+    then(resolve){
+     if(!operation)return resolve({data:table==="events"?events:table==="event_participants"?participants:[]});
+     window.writes.push([operation,eventId]);
+     window.confirmParticipation=()=>{
+      window.confirmParticipation=null;
+      const data=[{event_id:eventId}];
+      participants=operation==="insert"?data:[];
+      resolve({data});
+     };
+    }
    };
   }
  };
@@ -61,10 +75,34 @@ async function check(browser,width){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),
    "Page overflows at "+width+"px");
  }
+ async function checkParticipation(page){
+  const cards=page.locator("#events .card"),trip=cards.filter({hasText:"Výlet"});
+  const button=trip.locator("button:not(.favorite)"),expected=[];
+  for(const [operation,next,status] of [
+   ["insert","Odhlásiť sa z aktivity","Tvoja účasť je potvrdená."],
+   ["delete","Pridať sa","Na túto aktivitu nie si prihlásený."]
+  ]){
+   await button.click();
+   await page.waitForFunction(()=>!!window.confirmParticipation);
+   const previous=await button.elementHandle();
+   await page.locator("#reload").click();
+   await previous.waitForElementState("hidden");
+   assert.ok(await button.isDisabled(),"Reload must keep the pending "+operation+" disabled");
+   assert.ok(await cards.nth(1).getByRole("button",{name:"Pridať sa",exact:true}).isEnabled());
+   await button.dispatchEvent("click");
+   expected.push([operation,"0"]);
+   assert.deepEqual(await page.evaluate(()=>window.writes),expected);
+   await page.evaluate(()=>window.confirmParticipation());
+   await trip.getByRole("button",{name:next,exact:true}).waitFor();
+   assert.ok(await button.isEnabled());
+   assert.equal(await trip.getByRole("status").textContent(),status);
+  }
+ }
  try{
   const a=await open("alice"),b=await open("alice"),c=await open("bob");
   const first=page=>page.getByRole("button",{name:"Obľúbená aktivita – Výlet",exact:true});
   await checkLongCard(c);
+  await checkParticipation(c);
   await c.locator("#events .favorite").nth(1).click();
   await c.getByLabel("Len obľúbené").check();
   assert.equal(await c.locator("#events .card:visible").count(),1);
@@ -88,7 +126,7 @@ async function check(browser,width){
   assert.equal(await c.locator("#app").isVisible(),false);
   assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
-  console.log("Beta favorites, account isolation and cross-tab filter passed at "+width+"px");
+  console.log("Beta favorites, account isolation, cross-tab filter and participation refresh passed at "+width+"px");
  }finally{await context.close();}
 }
 (async()=>{

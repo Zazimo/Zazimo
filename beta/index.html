@@ -80,7 +80,7 @@ function showSession(session){
  el("app").hidden=!signedIn;
  if(!signedIn||notificationSession?.userId!==userId){
   // Object identity distinguishes a new session even after signing back into the same account.
-  notificationSession=signedIn?{userId,preferencesLoaded:false}:null;
+  notificationSession=signedIn?{userId,preferencesLoaded:false,participationChanges:new Map()}:null;
   ++notificationVersion;
   el("unreadNotificationsOnly").checked=false;
   el("unreadNotificationFilter").hidden=true;
@@ -197,12 +197,20 @@ async function load(){
  list.textContent="";
  account.favoriteCards=[];
  el("favoriteStatus").textContent="";
+ // A refresh can finish on either side of a join/leave confirmation. Only
+ // a read started after that confirmation can replace it for this account.
+ const changes=account.participationChanges;
+ for(const [id,state] of changes){
+  if(!state.pending&&state.finishedDuring!==version)changes.delete(id);
+  else state.render=null;
+ }
  if(!events.length){
   list.textContent="Zatiaľ žiadne aktivity.";
   return;
  }
- if(joinResult.error)say("Účasť sa nepodarilo načítať. Skús obnoviť zoznam.");
- const joinedIds=new Set((joinResult.data||[]).map(item=>item.event_id));
+ const unavailable=!!joinResult.error||!Array.isArray(joinResult.data);
+ if(unavailable)say("Účasť sa nepodarilo načítať. Skús obnoviť zoznam.");
+ const joinedIds=new Set(unavailable?[]:joinResult.data.map(item=>item.event_id));
  events.forEach(event=>{
   const card=document.createElement("div");
   card.className="card";
@@ -215,34 +223,41 @@ async function load(){
   const participation=document.createElement("p");
   participation.setAttribute("role","status");
   const button=document.createElement("button");
-  let joined=joinedIds.has(event.id);
-  function renderParticipation(){
-   participation.textContent=joinResult.error?"Stav účasti nie je dostupný.":joined?"Tvoja účasť je potvrdená.":"Na túto aktivitu nie si prihlásený.";
-   button.textContent=joined?"Odhlásiť sa z aktivity":"Pridať sa";
+  const state=changes.get(event.id)??{joined:joinedIds.has(event.id),unavailable,pending:false};
+  state.render=()=>{
+   const {joined,pending,unavailable}=state;
+   participation.textContent=pending?"Ukladám zmenu účasti…":unavailable?"Stav účasti nie je dostupný. Obnov zoznam.":joined?"Tvoja účasť je potvrdená.":"Na túto aktivitu nie si prihlásený.";
+   button.textContent=pending?"Ukladám…":unavailable?"Účasť neoverená":joined?"Odhlásiť sa z aktivity":"Pridať sa";
    button.className=joined?"secondary":"";
-  }
-  renderParticipation();
-  button.disabled=Boolean(joinResult.error);
+   button.disabled=pending||unavailable;
+  };
+  state.render();
   button.onclick=async()=>{
-   if(button.disabled || !activeNotificationSession(account))return;
-   button.disabled=true;
+   if(button.disabled||state.pending||!button.isConnected||!activeNotificationSession(account))return;
+   changes.set(event.id,state);
+   state.pending=true;
+   state.render();
+   let sent=false;
    try{
     const {data:authData,error:authError}=await db.auth.getUser();
     if(authError || authData?.user?.id!==user.id || !activeNotificationSession(account))throw new Error("Prihlásenie sa zmenilo. Obnov zoznam.");
     const participants=db.from("event_participants");
-    const result=joined
+    sent=true;
+    const result=state.joined
      ?await participants.delete().eq("event_id",event.id).eq("user_id",user.id).select("event_id")
      :await participants.insert({event_id:event.id,user_id:user.id}).select("event_id");
     if(!activeNotificationSession(account))return;
     if(result.error)throw result.error;
-    if(!result.data?.length)throw new Error("Zmena účasti sa nepotvrdila. Obnov zoznam.");
-    joined=!joined;
-    renderParticipation();
-    say(joined?"Účasť zaznamenaná.":"Účasť zrušená.");
+    if(result.data?.length!==1||result.data[0]?.event_id!==event.id)throw new Error("Zmena účasti sa nepotvrdila. Obnov zoznam.");
+    state.joined=!state.joined;
+    say(state.joined?"Účasť zaznamenaná.":"Účasť zrušená.");
    }catch(error){
+    if(sent)state.unavailable=true;
     if(activeNotificationSession(account))say(error.message||"Zmenu účasti sa nepodarilo uložiť. Obnov zoznam a skús to znova.");
    }finally{
-    button.disabled=Boolean(joinResult.error);
+    state.pending=false;
+    state.finishedDuring=loadVersion;
+    if(activeNotificationSession(account))state.render?.();
    }
   };
   card.append(heading,info,description,participation,button);
