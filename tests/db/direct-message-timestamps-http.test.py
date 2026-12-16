@@ -250,6 +250,35 @@ def test_drift_rollback():
         sql("revoke truncate on public.direct_messages from chat_fixture_aux; "
             "revoke chat_fixture_aux from authenticated; drop role chat_fixture_aux")
 
+    # Non-inherited membership does not appear in the effective ACL, but a
+    # SET ROLE path can access message data or change protected timestamps.
+    for app_role, privilege, acl_check in (
+        ("authenticated", "truncate", "has_table_privilege('authenticated','public.direct_messages','TRUNCATE')"),
+        ("authenticated", "insert(created_at)", "has_column_privilege('authenticated','public.direct_messages','created_at','INSERT')"),
+        ("anon", "select(body)", "has_column_privilege('anon','public.direct_messages','body','SELECT')"),
+    ):
+        sql("create role chat_fixture_alternate nologin; "
+            "grant " + privilege + " on public.direct_messages to chat_fixture_alternate; "
+            "grant chat_fixture_alternate to " + app_role + " with inherit false, set true")
+        try:
+            require(sql("select " + acl_check) == "f", "Fixture must not inherit alternate ACL")
+            result = apply_draft()
+            require(result.returncode != 0 and
+                    "Unexpected alternate direct message role privileges" in result.stderr,
+                    "Alternate message role blocks migration: " + privilege)
+            require(sql("select " + acl_check) == "f", "Migration does not grant alternate ACL")
+        finally:
+            sql("revoke chat_fixture_alternate from " + app_role + "; "
+                "revoke " + privilege + " on public.direct_messages from chat_fixture_alternate; "
+                "drop role chat_fixture_alternate")
+
+    sql("create role chat_fixture_ordinary nologin; "
+        "grant chat_fixture_ordinary to authenticated with inherit false, set true")
+    try:
+        require(apply_draft().returncode == 0, "Unprivileged alternate role does not block migration")
+    finally:
+        sql("revoke chat_fixture_ordinary from authenticated; drop role chat_fixture_ordinary")
+
     sql("grant update(read_at) on public.direct_messages to anon")
     try:
         result = apply_draft()

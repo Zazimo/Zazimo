@@ -82,5 +82,16 @@ BEGIN
   )
  )
  THEN RAISE EXCEPTION 'Unexpected effective direct message write privileges'; END IF;
-END $$;
+ -- A role that is not inherited can still be selected with SET ROLE. Reject
+ -- alternate message-table privilege paths conservatively, since a different
+ -- role may also select a different set of RLS policies.
+ IF EXISTS (
+  SELECT 1 FROM pg_roles a CROSS JOIN pg_roles p CROSS JOIN pg_class c
+  WHERE a.rolname IN ('anon','authenticated')
+   AND c.oid='public.direct_messages'::regclass
+   AND p.oid<>a.oid AND pg_has_role(a.oid,p.oid,'MEMBER')
+   AND (has_table_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_any_column_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+ ) THEN RAISE EXCEPTION 'Unexpected alternate direct message role privileges'; END IF;
+END $;
 COMMIT;
