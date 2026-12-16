@@ -189,3 +189,38 @@ not inferred from a green intermediate stack. Production inspection confirmed
 that event UPDATE uses restrictive group guards and column privileges exclude
 event ID, organizer and group identity; no change was required there. Hosted
 staging, deployment-order rehearsal, rate and privacy gates remain open.
+
+
+## End-to-end upload cancellation and migration contention (2026-12-16)
+
+Full candidate head `396f472fb4ca7d9249abe2dd3c571958015e63fe` on PR #34
+passed all ten PR workflows, including the browser suite, isolated PostgreSQL,
+gateway checks and disposable local Supabase integration. Live catalog inspection
+confirmed the new cover metadata/bucket are not deployed; existing private
+attachments remain unchanged. The separate hosted staging environment remains
+unavailable.
+
+This follow-up propagates the caller's abort signal into authentication,
+reservation and Storage requests with a shared 30-second request deadline and
+the existing shorter 10-second body deadline. Explicit cancellation checks
+before and after upstream requests and after image re-encoding prevent starting
+later work on a known disconnected request. An in-flight Storage write may still
+commit after a client disconnect; cleanup remains necessary. The timer is not a
+preemptive CPU bound on synchronous JPEG decoding; real hosted Edge resource
+limits and latency remain release gates. Quota reservations are not refunded.
+New tests cover pre-abort, abort during Auth/reservation and encoding, total
+upstream timeout and total timeout during body streaming.
+
+All three draft migrations now use transaction-local 3-second lock and
+30-second per-statement limits to fail atomically instead of indefinitely
+waiting on busy tables. A disposable PostgreSQL test holds an exclusive lock
+in a separate synthetic session, verifies timeout/rollback and then applies
+each migration normally. This is not a bound on total migration runtime nor
+proof that hosted staging has adequate lock availability. New head CI must
+pass; no production migration, hosted deploy, real accounts or paid resources.
+
+The existing favorites draft #33 and separate group photo draft #28 are
+independent; do not merge parallel changes into this stack without checking
+the latest main and reconciling overlapping files. Continue to hold release
+until the independent hosted staging, mobile, privacy, cleanup and deployment
+order gates above are verified.
