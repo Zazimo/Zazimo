@@ -40,6 +40,13 @@ $$;
 revoke all on function private.read_live_location(uuid) from public,anon,authenticated;
 \ir ../../supabase/drafts/approximate_location_1km.sql
 \ir ../../supabase/drafts/enforce_live_location_precision.sql
+-- Mimic the existing public invoker RPC and its actual client grants.
+create function public.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
+returns boolean language sql set search_path='' as $$select private.update_live_location(share,lat,lon,accuracy)$$;
+revoke all on function private.update_live_location(uuid,double precision,double precision,double precision),
+ public.update_live_location(uuid,double precision,double precision,double precision) from public,anon,authenticated;
+grant execute on function private.update_live_location(uuid,double precision,double precision,double precision),
+ public.update_live_location(uuid,double precision,double precision,double precision) to authenticated;
 \ir ../../supabase/drafts/test_approximate_location_1km.sql
 begin;
 set local plpgsql.check_asserts=on;
@@ -114,8 +121,10 @@ begin
  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
  assert (select precision_mode='precise' from public.read_live_location_v2(x));
  assert not public.set_live_location_precision(x,false);
+ assert not public.update_live_location(x,0,0,1);
  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
  assert not exists(select 1 from public.read_live_location_v2(x));
+ assert not public.update_live_location(x,0,0,1);
  perform set_config('request.jwt.claim.sub','',true);
  assert not exists(select 1 from public.read_live_location_v2(x));
 end$$;

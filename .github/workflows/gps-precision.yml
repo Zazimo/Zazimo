@@ -5,6 +5,7 @@ on:
       - 'supabase/drafts/*location*precision*.sql'
       - 'supabase/drafts/*approximate_location*.sql'
       - 'tests/db/gps-precision.test.sql'
+      - 'tests/db/gps-precision-concurrency.test.py'
       - '.github/workflows/gps-precision.yml'
 permissions:
   contents: read
@@ -38,4 +39,6 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: local-only
           PGDATABASE: zazimo_precision_test
-        run: psql -X -v ON_ERROR_STOP=1 -f tests/db/gps-precision.test.sql
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/gps-precision.test.sql
+          python3 tests/db/gps-precision-concurrency.test.py
