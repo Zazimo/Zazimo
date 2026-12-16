@@ -50,7 +50,8 @@ class RequestError extends Error{constructor(status,code){super(code);this.statu
 // Bound both bytes and total read time: a trickle upload must not keep an
 // authenticated worker and its quota reservation alive indefinitely.
 export const BODY_TIMEOUT_MS=10000;
-async function boundedBody(req,timeoutMs){
+export const REQUEST_TIMEOUT_MS=30000;
+async function boundedBody(req,timeoutMs,signal){
  const length=req.headers.get('content-length');
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)<1))throw new RequestError(400,'invalid_length');
  if(length!==null&&Number(length)>MAX_BYTES)throw new RequestError(413,'image_too_large');
@@ -58,9 +59,9 @@ async function boundedBody(req,timeoutMs){
  const reader=req.body.getReader(),out=new Uint8Array(MAX_BYTES);
  let used=0, timer, rejectDeadline, stopped=false;
  const deadline=new Promise((_,reject)=>{rejectDeadline=reject;});
- const abort=()=>rejectDeadline(new RequestError(400,'upload_interrupted'));
+ const abort=()=>rejectDeadline(req.signal.aborted?new RequestError(400,'upload_interrupted'):new RequestError(408,'upload_timeout'));
  timer=setTimeout(()=>rejectDeadline(new RequestError(408,'upload_timeout')),timeoutMs);
- req.signal.addEventListener('abort',abort,{once:true});
+ signal.addEventListener('abort',abort,{once:true});
  const readAll=async()=>{
   while(!stopped){
    const {done,value}=await reader.read();
@@ -74,7 +75,7 @@ async function boundedBody(req,timeoutMs){
   return out.subarray(0,used);
  };
  try{
-  if(req.signal.aborted)abort();
+  if(signal.aborted)abort();
   // One race per upload, not per chunk: tiny chunks cannot accumulate
   // a separate listener on the deadline promise for every read.
   return await Promise.race([deadline,readAll()]);
@@ -86,17 +87,17 @@ async function boundedBody(req,timeoutMs){
   throw new RequestError(400,'upload_interrupted');
  }finally{
   clearTimeout(timer);
-  req.signal.removeEventListener('abort',abort);
+  signal.removeEventListener('abort',abort);
   reader.releaseLock();
  }
 }
-export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS}){
+export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS,requestTimeoutMs=REQUEST_TIMEOUT_MS}){
  if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
  if(!Number.isInteger(bodyTimeoutMs)||bodyTimeoutMs<1||bodyTimeoutMs>BODY_TIMEOUT_MS)throw Error('Invalid upload timeout');
+ if(!Number.isInteger(requestTimeoutMs)||requestTimeoutMs<1||requestTimeoutMs>REQUEST_TIMEOUT_MS)throw Error('Invalid request timeout');
  const allowed=new Set(origins);
- const fetchInternal=(path,options)=>request(baseUrl+path,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
  const serviceHeaders={apikey:serviceKey,Authorization:'Bearer '+serviceKey};
  return async req=>{
   const origin=req.headers.get('origin');
@@ -114,6 +115,14 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
   const declared=req.headers.get('content-length');
   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)<1))return reply(400,'invalid_length');
   if(declared!==null&&Number(declared)>MAX_BYTES)return reply(413,'image_too_large');
+  const signal=AbortSignal.any([req.signal,AbortSignal.timeout(requestTimeoutMs)]);
+  const ensureActive=()=>{if(req.signal.aborted)throw new RequestError(400,'upload_interrupted');if(signal.aborted)throw new RequestError(408,'upload_timeout');};
+  const fetchInternal=async(path,options)=>{
+   ensureActive();
+   const response=await request(baseUrl+path,{...options,redirect:'error',signal});
+   ensureActive();
+   return response;
+  };
   try{
    // Supabase Auth verifies the bearer token. Ignore any identity in request data.
    const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:{apikey:anonKey,Authorization:authorization}});
@@ -128,15 +137,17 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    const path=await reserved.json();
    if(path===null)return reply(403,'upload_not_allowed_or_limit');
    if(!validPath(path,eventId))return reply(503,'upload_unavailable');
-   const bytes=await boundedBody(req,bodyTimeoutMs);
+   const bytes=await boundedBody(req,bodyTimeoutMs,signal);
+   ensureActive();
    let canonical;
    try{canonical=canonicalizeJpeg(bytes,codec);}catch{return reply(422,'invalid_jpeg');}
+   ensureActive();
    // No client Storage write rights, no upsert, no public bucket, no metadata.
    const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','x-upsert':'false'},body:canonical});
    if(!saved.ok)return reply(503,'upload_unavailable');
    // Publication remains a separate owner-checked compare-and-set operation;
    // an account/ownership change or lost response leaves only a private orphan.
    return Response.json({object_path:path},{status:201,headers});
-  }catch(e){if(e instanceof RequestError)return reply(e.status,e.message);return reply(503,'upload_unavailable');}
+  }catch(e){if(req.signal.aborted)return reply(400,'upload_interrupted');if(signal.aborted)return reply(408,'upload_timeout');if(e instanceof RequestError)return reply(e.status,e.message);return reply(503,'upload_unavailable');}
  };
 }
