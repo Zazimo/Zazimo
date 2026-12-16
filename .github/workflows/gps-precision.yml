@@ -3,8 +3,9 @@ on:
   push:
     branches: ['feature/gps-approximate-privacy-53']
     paths:
-      - 'supabase/drafts/*location*precision*.sql'
-      - 'supabase/drafts/*approximate_location*.sql'
+      - 'supabase/drafts/enforce_live_location_precision.sql'
+      - 'supabase/drafts/approximate_location_1km.sql'
+      - 'supabase/drafts/test_approximate_location_1km.sql'
       - 'db/live-location-block-revocation-draft.sql'
       - 'tests/db/gps-precision.test.sql'
       - 'tests/db/gps-precision-concurrency.test.py'
