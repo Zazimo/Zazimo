@@ -39,6 +39,7 @@ async function runGpsSenderTests(html){
   check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Free plan only 15");
   h.responses.set("premium",async()=>[{valid_until:"2099-01-01T00:00:00Z"}]);await h.api.refreshPlan();
   check(h.document.getElementById("liveLocationDuration").options.every(x=>!x.disabled),"Premium all six durations");
+  check(h.document.getElementById("liveLocationDuration").value==="15","Premium entitlement must not silently increase the default consent duration");
   h.document.getElementById("liveLocationDuration").value="30";await h.api.start();check(!h.calls.some(x=>x.key==="start_live_location"),"Invalid duration must not reach RPC");
  }
  {
@@ -63,6 +64,7 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(x=>x.key==="premium").length===1,"Offline does not request entitlements");
   h.navigator.onLine=true;h.handlers.online();await flush();
   check(h.document.getElementById("liveLocationDuration").options.every(x=>!x.disabled),"Reconnect restores confirmed Premium options");
+  check(h.document.getElementById("liveLocationDuration").value==="15","Reconnect must not silently select a longer consent duration");
  }
  {
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
