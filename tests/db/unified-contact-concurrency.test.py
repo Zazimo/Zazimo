@@ -115,3 +115,11 @@ assert count(700)==5
 assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(700)}' and recipient_id='{uid(715)}'").stdout.strip()=="0"
 assert psql(f"select count(*) from private.new_contact_log where user_id='{uid(700)}' and recipient_id='{uid(715)}'").stdout.strip()=="0"
 print('PASS: rejected sixth DM leaves no message or ledger side effects')
+
+# A rejected sixth acceptance must leave the friendship pending and ledger untouched.
+psql("begin;" + actor(800) + "".join(dm(800,n) for n in range(810,815)) + pending(800,815) + "commit;")
+rejected=psql(transaction(815,accept(800,815)),check=False)
+assert rejected.returncode != 0 and 'Free: daily new contact limit reached' in rejected.stderr
+assert count(800)==5 and count(815)==0
+assert psql(f"select status from public.friendships where requester_id='{uid(800)}' and recipient_id='{uid(815)}'").stdout.strip()=="pending"
+print('PASS: rejected sixth acceptance preserves pending invitation and ledger')
