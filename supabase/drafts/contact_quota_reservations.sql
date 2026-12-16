@@ -138,3 +138,32 @@ end $$;
 -- reservation via ON DELETE CASCADE FK; rejected status updates need a separate
 -- explicit release trigger after checking actual supported status values.
 -- No triggers installed here: integration and functional tests still pending.
+
+-- Lifecycle cleanup for rejected invitations. This function is intentionally
+-- not attached until the status vocabulary and UPDATE permissions are verified.
+create or replace function private.release_rejected_friend_reservation()
+returns trigger language plpgsql security definer set search_path=''
+as $$
+begin
+  if old.status='pending' and new.status in ('rejected','declined','cancelled','canceled') then
+    delete from private.pending_contact_reservations
+    where friendship_id=new.id and requester_id=new.requester_id
+      and recipient_id=new.recipient_id;
+  end if;
+  return new;
+end $$;
+
+-- SECURITY REVIEW: keep all three reservation lifecycle functions inaccessible
+-- to anon/authenticated via direct EXECUTE. Triggers execute with definer rights.
+revoke all on function private.record_pending_friend_reservation()
+  from public, anon, authenticated;
+revoke all on function private.release_accepted_friend_reservation()
+  from public, anon, authenticated;
+revoke all on function private.release_rejected_friend_reservation()
+  from public, anon, authenticated;
+revoke all on function private.reserve_outbound_friend_contact()
+  from public, anon, authenticated;
+
+-- The currently drafted accepted-friend guard inserts into the durable ledger.
+-- Integrate with the release function only after verifying firing order and
+-- updating the DM guard to include pending reservations. DO NOT DEPLOY YET.
