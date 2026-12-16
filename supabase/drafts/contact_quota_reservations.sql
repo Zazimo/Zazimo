@@ -31,3 +31,18 @@ revoke all on private.pending_contact_reservations from public, anon, authentica
 -- either reserve again at acceptance, or preserve a durable slot; the former
 -- can block the recipient, the latter is not a strict rolling-window cap.
 -- No triggers are installed here until these semantics are decided and tested.
+
+-- DECISION PROPOSAL for delayed acceptance (not yet approved):
+-- Treat the five-per-24h limit as a limit on INITIATING new contacts,
+-- not a hard limit on how many recipients can accept later.
+-- A pending invitation reserves one initiation slot at send time, but that
+-- reservation ages out of the rolling 24h count without deleting the invitation.
+-- Accepting it later is allowed and does not spend a new initiation slot.
+-- If a sender has five active reservations, a sixth new invitation or first DM
+-- to a different recipient must be rejected until a slot expires/releases.
+-- For duplicate pending requests to the same recipient, do not charge twice.
+-- Rejection or withdrawal releases an unaccepted reservation. Acceptance
+-- converts to established contact and must not double-charge initiation.
+-- This model preserves recipient autonomy and a strict initiation-rate limit;
+-- it does NOT guarantee at most five accepted contacts in any 24h window.
+-- Product wording must say 'five newly initiated contacts per 24 hours'.
