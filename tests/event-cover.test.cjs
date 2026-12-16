@@ -296,3 +296,47 @@ test('cover requests give upload more time than metadata and force a fresh manag
  assert.match(html,/if\(error\?\.message==="Cover request timed out; refresh and retry"\)\{\s*ready=false/);
  assert.match(html,/saving its photo could not be confirmed/);
 });
+
+ 
+// Local image decoding and canvas encoding have their own deadline, independent of fetch.
+const processStart=html.indexOf('const COVER_PROCESS_TIMEOUT=');
+const processEnd=html.indexOf('// Bound each cover request',processStart);
+assert(processStart>=0&&processEnd>processStart);
+function localPhotoFixture({preflight=()=>Promise.resolve(),decode,encode,active=()=>true}={}){
+ let closeCount=0,drawCount=0,decodeCount=0,timer=null;
+ const bitmap={width:8,height:4,close(){closeCount++;}};
+ const convert=new Function('coverText','inspectActivityPhoto','createImageBitmap','document','activityPhotoMaxSide','activityPhotoMaxPixels','setTimeout','clearTimeout',html.slice(processStart,processEnd)+';return coverJpeg;')(
+  (sk,de,en)=>en,preflight,()=>{decodeCount++;return decode?decode(bitmap):Promise.resolve(bitmap);},
+  {createElement:()=>({getContext:()=>({fillRect(){},drawImage(){drawCount++;}}),toBlob:cb=>encode?encode(cb):cb({type:'image/jpeg',size:5})})},
+  10000,40000000,(callback,ms)=>{assert.equal(ms,20000);timer=callback;return 1;},()=>{timer=null;}
+ );
+ return {run:()=>convert({type:'image/png',size:10},active),expire:()=>{assert(timer);timer();},stats:()=>({closeCount,drawCount,decodeCount}),hasTimer:()=>Boolean(timer)};
+}
+test('local cover conversion succeeds and releases bitmap and timer',async()=>{
+ const f=localPhotoFixture();assert.equal((await f.run()).size,5);
+ assert.deepEqual(f.stats(),{closeCount:1,drawCount:1,decodeCount:1});assert.equal(f.hasTimer(),false);
+});
+test('late preflight completion never starts decode',async()=>{
+ let release;const f=localPhotoFixture({preflight:()=>new Promise(r=>release=r)});
+ const promise=f.run();f.expire();await assert.rejects(promise,/processing timed out/);
+ release();await tick();assert.equal(f.stats().decodeCount,0);assert.equal(f.hasTimer(),false);
+});
+test('late decoded bitmap is closed without drawing after timeout',async()=>{
+ let release;const f=localPhotoFixture({decode:b=>new Promise(r=>release=()=>r(b))});
+ const promise=f.run();await tick();f.expire();await assert.rejects(promise,/processing timed out/);
+ release();await tick();assert.deepEqual(f.stats(),{closeCount:1,drawCount:0,decodeCount:1});
+});
+test('stalled canvas encoding releases bitmap before timeout and ignores late result',async()=>{
+ let callback;const f=localPhotoFixture({encode:cb=>callback=cb});
+ const promise=f.run();await tick();assert.equal(f.stats().closeCount,1);f.expire();
+ await assert.rejects(promise,/processing timed out/);callback({type:'image/jpeg',size:5});await tick();assert.equal(f.hasTimer(),false);
+});
+test('account switch during decode cannot draw or return a JPEG',async()=>{
+ let active=true,release;const f=localPhotoFixture({active:()=>active,decode:b=>new Promise(r=>release=()=>r(b))});
+ const promise=f.run();await tick();active=false;release();await assert.rejects(promise,/processing canceled/);
+ assert.deepEqual(f.stats(),{closeCount:1,drawCount:0,decodeCount:1});assert.equal(f.hasTimer(),false);
+});
+test('inactive account never starts local processing',async()=>{
+ let calls=0;const f=localPhotoFixture({active:()=>false,preflight:()=>{calls++;return Promise.resolve();}});
+ await assert.rejects(f.run(),/processing canceled/);assert.equal(calls,0);assert.equal(f.hasTimer(),false);
+});
