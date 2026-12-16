@@ -2,4 +2,4 @@
 import { createReadHandler } from "./handler.mjs";
 import { stagingCoverConfig } from "../_shared/event-cover-staging.mjs";
 
-Deno.serve(createReadHandler(stagingCoverConfig(name => Deno.env.get(name))));
+Deno.serve(createReadHandler(stagingCoverConfig((name: string) => Deno.env.get(name))));
