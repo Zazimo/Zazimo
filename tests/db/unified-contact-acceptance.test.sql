@@ -155,7 +155,7 @@ CREATE TABLE public.push_subscriptions(id uuid PRIMARY KEY,user_id uuid NOT NULL
 CREATE TABLE public.notification_preferences(user_id uuid PRIMARY KEY,messages boolean,friends boolean,event_changes boolean);
 CREATE TABLE private.push_delivery_queue(subscription_id uuid,source_key text,category text,PRIMARY KEY(subscription_id,source_key));
 INSERT INTO private.push_delivery_config VALUES(true,true);
-CREATE FUNCTION private.guard_chat_rate() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+CREATE FUNCTION private.guard_chat_rate() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $quota_test$
 DECLARE uid uuid; n bigint;
 BEGIN
  uid:=auth.uid(); IF uid IS NULL THEN RETURN new; END IF;
@@ -164,8 +164,8 @@ BEGIN
         (SELECT count(*) FROM public.event_chat_messages WHERE author_id=uid AND created_at>now()-interval '1 minute') INTO n;
  IF n>=30 THEN RAISE EXCEPTION 'Message rate limit reached. Try again shortly.' USING errcode='P0001'; END IF;
  RETURN new;
-END $;
-CREATE FUNCTION private.guard_duplicate_direct_messages() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+END $quota_test$;
+CREATE FUNCTION private.guard_duplicate_direct_messages() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $quota_test$
 DECLARE uid uuid:=auth.uid(); n bigint;
 BEGIN
  IF uid IS NULL THEN RETURN new; END IF;
@@ -176,8 +176,8 @@ BEGIN
  AND recipient_id<>new.recipient_id;
  IF n>=5 THEN RAISE EXCEPTION 'Repeated message limit reached. Try again later.'; END IF;
  RETURN new;
-END $;
-CREATE FUNCTION private.enqueue_core_push() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+END $quota_test$;
+CREATE FUNCTION private.enqueue_core_push() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $quota_test$
 DECLARE recipient uuid; category_name text; source text;
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM private.push_delivery_config WHERE singleton AND enabled) THEN RETURN new; END IF;
@@ -200,7 +200,7 @@ BEGIN
  ELSE false END
  ON CONFLICT(subscription_id,source_key) DO NOTHING;
  RETURN new;
-END $;
+END $quota_test$;
 CREATE TRIGGER direct_chat_rate BEFORE INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.guard_chat_rate();
 CREATE TRIGGER direct_duplicate_spam_guard BEFORE INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.guard_duplicate_direct_messages();
 CREATE TRIGGER enqueue_message_push AFTER INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.enqueue_core_push();
@@ -214,7 +214,7 @@ INSERT INTO public.push_subscriptions(id,user_id)
 INSERT INTO public.premium_entitlements VALUES(private.fixture_id(2020),now()+interval '1 hour');
 INSERT INTO public.notification_preferences(user_id,messages) VALUES(private.fixture_id(2005),false);
 SET LOCAL ROLE authenticated;
-DO $
+DO $quota_test$
 DECLARE u uuid:=private.fixture_id(2000); i integer;
 BEGIN
  PERFORM set_config('request.jwt.claim.sub',u::text,true);
@@ -259,9 +259,9 @@ BEGIN
    INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,private.fixture_id(2026),'31st');
    RAISE EXCEPTION 'Unexpected rate limit bypass';
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Message rate limit reached. Try again shortly.' THEN RAISE; END IF; END;
-END $;
+END $quota_test$;
 RESET ROLE;
-DO $
+DO $quota_test$
 BEGIN
  PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=private.fixture_id(2000)),'failed sixth DM and acceptance preserve five established contacts');
  PERFORM private.assert_ok((SELECT count(*)=4 FROM private.push_delivery_queue WHERE subscription_id IN (SELECT id FROM public.push_subscriptions WHERE user_id BETWEEN private.fixture_id(2001) AND private.fixture_id(2006))),'only allowed messages enqueue push; opted-out user and rejected sixth do not');
@@ -273,5 +273,5 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=private.fixture_id(2020)),'premium remains subject to independent duplicate/rate guards; no phantom sixth contact');
  PERFORM private.assert_ok((SELECT count(*)=30 FROM public.direct_messages WHERE sender_id=private.fixture_id(2020)),'premium message-rate guard remains effective');
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.push_delivery_queue WHERE subscription_id=private.fixture_id(12026)),'duplicate and rate rejected attempts enqueue no push');
-END $;
+END $quota_test$;
 ROLLBACK;
