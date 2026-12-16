@@ -269,3 +269,18 @@ configurations); equivalent Deno tests are wired into the gateway workflow.
 The new candidate's CI and independent hosted staging remain required.
 Read-only live catalog check confirmed the cover bucket and metadata are
 not deployed; no production writes, provisioning or credentials were used.
+
+
+## Integrated candidate verification (2026-12-16)
+PR #52 head `7789de304bf0e2aad5932dc6684868566a9d7dc6` passed all ten observed
+pull-request workflow runs, including desktop/mobile browser smoke, disposable
+local Supabase lifecycle, Deno gateway checks and PostgreSQL policy fixtures.
+This verifies that head only; it is not evidence of hosted staging approval.
+Production catalog inspection: no activity-cover bucket; existing community
+photos and event attachments remain private. Production data unchanged.
+
+Follow-up adds two-session upload quota boundary checks (burst and daily),
+both quota ledgers' account-deletion isolation, and tighter hosted-stage
+assertions for denied origins, expected denial statuses, private signed-response
+caching and actual baseline JPEG dimensions/metadata. New CI must pass before
+promotion; hosted tests remain unexecuted without dedicated staging.

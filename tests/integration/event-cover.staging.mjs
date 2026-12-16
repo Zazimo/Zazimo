@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {stagingConfig} from './staging-config.mjs';
 import {COVER_JPEG_BASE64} from './event-cover-fixture.mjs';
+import {inspectJpeg} from '../../supabase/drafts/event-cover-upload/handler.mjs';
 const bucket='event-cover-photos';
 const jpeg=Buffer.from(COVER_JPEG_BASE64,'base64');
 test('event cover ownership, visibility, replacement and removal on isolated staging',async()=>{
@@ -27,16 +28,23 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   const foreign=eventId+'/'+randomUUID()+'.jpg';
   const obj=path=>'/storage/v1/object/'+bucket+'/'+path;
   const directUpload=(path,token,upsert=false)=>call(obj(path),token,{method:'POST',headers:{'Content-Type':'image/jpeg','x-upsert':String(upsert)},body:jpeg});
-  const gateway=(token,bytes=jpeg)=>call('/functions/v1/event-cover-upload',token,{method:'POST',headers:{'Content-Type':'image/jpeg','x-event-id':eventId},body:bytes});
+  const gateway=(token,bytes=jpeg,origin)=>call('/functions/v1/event-cover-upload',token,{method:'POST',headers:{'Content-Type':'image/jpeg','x-event-id':eventId,...(origin?{Origin:origin}:{})},body:bytes});
   const upload=async token=>{const r=await gateway(token);assert.equal(r.status,201,'Gateway upload failed');const {object_path}=await r.json();assert.ok(object_path?.startsWith(eventId+'/'));paths.push(object_path);return object_path;};
   const sign=(path,token,expiresIn=60)=>call('/storage/v1/object/sign/'+bucket+'/'+path,token,{method:'POST',body:JSON.stringify({expiresIn})});
-  const read=token=>call('/functions/v1/event-cover-read',token,{method:'POST',headers:{'x-event-id':eventId},body:'{}'});
+  const read=(token,origin)=>call('/functions/v1/event-cover-read',token,{method:'POST',headers:{'x-event-id':eventId,...(origin?{Origin:origin}:{})},body:'{}'});
   const retire=async(path,token)=>{const r=await call('/rest/v1/rpc/retire_event_cover',token,{method:'POST',body:JSON.stringify({p_path:path})});assert.equal(r.ok,true,'Retirement RPC failed');return r.json();};
   const remove=(path,token)=>call('/storage/v1/object/'+bucket,token,{method:'DELETE',body:JSON.stringify({prefixes:[path]})});
-  const verifySign=async(path,token)=>{const r=await read(token);assert.equal(r.ok,true,'Eligible viewer must get gateway signed cover');const {signedURL,object_path}=await r.json();assert.equal(object_path,path);assert.ok(signedURL?.startsWith('/object/sign/'+bucket+'/'+path+'?token='));const jwt=new URL(url+'/storage/v1'+signedURL).searchParams.get('token');const claims=JSON.parse(Buffer.from(jwt.split('.')[1],'base64url').toString('utf8'));assert.ok(claims.exp>Math.floor(Date.now()/1000)-5&&claims.exp<=Math.floor(Date.now()/1000)+65,'Server-bounded signed URL lifetime');const image=await fetch(url+'/storage/v1'+signedURL,{signal:AbortSignal.timeout(15000),redirect:'error'});assert.equal(image.ok,true);const bytes=new Uint8Array(await image.arrayBuffer());assert.ok(bytes.length>10&&bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217,'Gateway delivered canonical JPEG');};
+  const verifySign=async(path,token)=>{const r=await read(token);assert.equal(r.ok,true,'Eligible viewer must get gateway signed cover');assert.match(r.headers.get('cache-control')||'',/\bno-store\b/i,'Signed response must not be cached');const {signedURL,object_path}=await r.json();assert.equal(object_path,path);assert.ok(signedURL?.startsWith('/object/sign/'+bucket+'/'+path+'?token='));const jwt=new URL(url+'/storage/v1'+signedURL).searchParams.get('token');const claims=JSON.parse(Buffer.from(jwt.split('.')[1],'base64url').toString('utf8'));assert.ok(claims.exp>Math.floor(Date.now()/1000)-5&&claims.exp<=Math.floor(Date.now()/1000)+65,'Server-bounded signed URL lifetime');const image=await fetch(url+'/storage/v1'+signedURL,{signal:AbortSignal.timeout(15000),redirect:'error'});assert.equal(image.ok,true);const bytes=new Uint8Array(await image.arrayBuffer());assert.deepEqual(inspectJpeg(bytes),{width:8,height:4,metadata:false},'Gateway delivers bounded baseline JPEG without APP1–APP15/comment metadata');};
   assert.equal((await directUpload(foreign,a.access_token)).ok,false,'Owner cannot bypass gateway');
-  assert.equal((await gateway(b.access_token)).ok,false,'Non-owner gateway upload denied');
-  assert.equal((await gateway(null)).ok,false,'Guest gateway upload denied');
+  assert.equal((await gateway(b.access_token)).status,403,'Non-owner gateway upload denied, not an outage');
+  assert.ok([401,403].includes((await gateway(null)).status),'Guest gateway upload denied, not an outage');
+  // Unknown HTTPS origin must fail before quota reservation or signing.
+  const untrustedOrigin='https://cover-untrusted.invalid';
+  for(const response of [await gateway(a.access_token,jpeg,untrustedOrigin),await read(a.access_token,untrustedOrigin)]){
+   assert.equal(response.status,403,'Unconfigured browser origin denied');
+   assert.equal(response.headers.get('access-control-allow-origin'),null,'Unconfigured origin not granted CORS access');
+   await response.body?.cancel();
+  }
   assert.equal((await gateway(a.access_token,new Uint8Array([1,2,3]))).status,422,'Invalid image rejected');
   const first=await upload(a.access_token);
   assert.equal((await sign(first,b.access_token)).ok,false,'Unpublished photo must remain private');

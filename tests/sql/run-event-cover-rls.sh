@@ -69,3 +69,37 @@ if [[ "$(sort "$quota_dir/a" "$quota_dir/b" | tr '\n' ' ')" != 'f t ' ]]; then
   exit 1
 fi
 echo 'Concurrent cover read quota assertion passed'
+
+# Upload quota has two independently binding windows. Race the final slot in
+# each window using distinct database sessions; the losing request must not
+# increment either counter or reserve an object path.
+upload_a='00000000-0000-4000-8000-000000000001'
+upload_b='00000000-0000-4000-8000-000000000002'
+event_a='10000000-0000-4000-8000-000000000001'
+event_b='10000000-0000-4000-8000-000000000003'
+reserve_upload() {
+  docker exec "$cid" psql -X -qAt -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 -c "set role service_role; select public.reserve_event_cover_upload('$upload_a','$event_a') is not null;"
+}
+check_upload_race() {
+  local burst="$1" daily="$2" label="$3" actual
+  sql "insert into private.event_cover_upload_limits(user_id,burst_started_at,burst_count,day_started_at,day_count) values('$upload_a',clock_timestamp(),$burst,clock_timestamp(),$daily) on conflict(user_id) do update set burst_started_at=excluded.burst_started_at,burst_count=excluded.burst_count,day_started_at=excluded.day_started_at,day_count=excluded.day_count;" >/dev/null
+  reserve_upload >"$quota_dir/upload-a" & pid_a=$!
+  reserve_upload >"$quota_dir/upload-b" & pid_b=$!
+  wait "$pid_a"
+  wait "$pid_b"
+  if [[ "$(sort "$quota_dir/upload-a" "$quota_dir/upload-b" | tr '\n' ' ')" != 'f t ' ]]; then
+    echo "Concurrent upload $label quota did not admit exactly one caller" >&2
+    exit 1
+  fi
+  actual="$(sql "select burst_count||':'||day_count from private.event_cover_upload_limits where user_id='$upload_a';")"
+  [[ "$actual" == "$((burst+1)):$((daily+1))" ]] || { echo "Incorrect upload counters after $label contention" >&2; exit 1; }
+  echo "Concurrent upload $label quota assertion passed"
+}
+check_upload_race 4 10 burst
+check_upload_race 1 19 daily
+[[ "$(sql "set role service_role; select public.reserve_event_cover_upload('$upload_b','$event_b') is not null;")" == t ]] || { echo 'Independent uploader denied by another account quota' >&2; exit 1; }
+
+# Both per-account ledgers must disappear when a synthetic account is deleted.
+sql "delete from auth.users where id='$upload_a';" >/dev/null
+[[ "$(sql "select not exists(select 1 from private.event_cover_read_limits where user_id='$upload_a') and not exists(select 1 from private.event_cover_upload_limits where user_id='$upload_a') and exists(select 1 from private.event_cover_read_limits where user_id='$upload_b') and exists(select 1 from private.event_cover_upload_limits where user_id='$upload_b');")" == t ]] || { echo 'Account quota cascade/isolation failed' >&2; exit 1; }
+echo 'Both quota ledgers cascade on account deletion without affecting other accounts'
