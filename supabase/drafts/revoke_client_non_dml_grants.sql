@@ -1,6 +1,7 @@
 -- Draft only. Review on an isolated project before applying.
 -- Catalog audit 2026-12-16: anon and authenticated have these non-DML
 -- table privileges on all three relations. RLS does not govern TRUNCATE.
+-- PostgreSQL 17 also grants MAINTAIN; older versions have no such privilege.
 -- Existing API DML/column grants and service-role permissions are untouched.
 begin;
 set local lock_timeout = '3s';
@@ -16,12 +17,17 @@ declare
   rel regclass;
   client_role name;
   privilege_name text;
+  checked_privileges text[] := array['TRUNCATE','TRIGGER','REFERENCES'];
 begin
+  if current_setting('server_version_num')::integer >= 170000 then
+    execute 'revoke maintain on table public.direct_messages, public.event_comments, public.user_blocks from anon, authenticated';
+    checked_privileges := array_append(checked_privileges, 'MAINTAIN');
+  end if;
   foreach rel in array array['public.direct_messages'::regclass,
                               'public.event_comments'::regclass,
                               'public.user_blocks'::regclass] loop
     foreach client_role in array array['anon'::name,'authenticated'::name] loop
-      foreach privilege_name in array array['TRUNCATE','TRIGGER','REFERENCES'] loop
+      foreach privilege_name in array checked_privileges loop
         if pg_catalog.has_table_privilege(client_role, rel, privilege_name) then
           raise exception 'Unexpected inherited table privilege: %, %, %',
             client_role, rel, privilege_name;
