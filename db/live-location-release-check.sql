@@ -125,6 +125,17 @@ with expected_rpc(signature,security_definer) as (
   and not has_any_column_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES')
   and not has_any_column_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES'),
   'No direct app role access'
+ -- Direct table ACL alone does not detect owner-executed views or WAL exports.
+ union all select 'no_gps_views',not exists(
+  select 1 from pg_depend d join pg_rewrite r on r.oid=d.objid
+  join pg_class v on v.oid=r.ev_class
+  where d.classid='pg_rewrite'::regclass and d.refclassid='pg_class'::regclass
+   and d.refobjid=to_regclass('public.live_location_shares') and v.relkind in ('v','m')
+ ),'No dependent views or materialized views; GPS is RPC-only'
+ union all select 'no_gps_publication',not exists(
+  select 1 from pg_publication_tables
+  where schemaname='public' and tablename='live_location_shares'
+ ),'GPS table excluded from logical replication publications, including all-table publications'
  union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present with reviewed HTTP contract, planner attributes, role ACL, schema USAGE, definer owner and exact search_path')
   from rpc

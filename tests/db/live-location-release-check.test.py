@@ -174,6 +174,16 @@ update cron.job_run_details set username='gps_fixture_purge';
     ("stale_cron_identity", """
 update cron.job_run_details set command='select 1;' where start_time=(select max(start_time) from cron.job_run_details);
 """, {"cron_recent_runs"}),
+    ("owner_view", """
+create view public.gps_fixture_view as select latitude from public.live_location_shares;
+grant select on public.gps_fixture_view to authenticated;
+""", {"no_gps_views"}),
+    ("materialized_view", """
+create materialized view public.gps_fixture_cache as select latitude from public.live_location_shares with no data;
+""", {"no_gps_views"}),
+    ("gps_publication", "create publication gps_fixture_publication for table public.live_location_shares;", {"no_gps_publication"}),
+    ("all_tables_publication", "create publication gps_fixture_publication for all tables;", {"no_gps_publication"}),
+    ("schema_publication", "create publication gps_fixture_publication for tables in schema public;", {"no_gps_publication"}),
     ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
     ("direct_table_drift", """
 grant select,insert,delete on public.live_location_shares to authenticated;
@@ -191,7 +201,7 @@ for name, mutation, expected in cases:
     if result.returncode:
         raise AssertionError(f"{name}: psql failed: {result.stderr}")
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
-    if len(rows) != 13 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+    if len(rows) != 15 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
     failed = {row[0] for row in rows if row[1] == "f"}
     if failed != expected:
