@@ -1,4 +1,4 @@
--- Issue #55: static, read-only deployment checks. Run only AFTER installing
+-- Issue #55: static, read-only candidate checks. Run only AFTER installing
 -- unified_contact_on_accept.sql in a disposable test database.
 -- Does not create or modify application users, messages, or friendships.
 do $$
@@ -26,7 +26,7 @@ begin
   if position('pg_advisory_xact_lock' in fn)=0 then
     raise exception 'Missing per-requester transaction lock';
   end if;
-  if position('new_contact_log' in fn)=0 then
+  if position('record_established_contact' in fn)=0 then
     raise exception 'Missing shared contact ledger';
   end if;
   if position('new.recipient_id' in fn)=0 then
@@ -37,13 +37,7 @@ begin
   end if;
 end $$;
 
--- Follow-up tests still REQUIRED in isolated DB with fixture accounts:
--- 1. Pending request does not charge quota.
--- 2. Acceptance charges requester, not accepting recipient.
--- 3. Existing inbound DM must not suppress requester's charge.
--- 4. Existing ledger pair must not be charged twice.
--- 5. Premium and Free, 5/6 boundary, rolling 24h cutoff.
--- 6. Concurrent acceptance/DM, blocking/suspension, ownership.
--- 7. Existing pending requests accepted after requester reaches quota:
---    acceptance succeeds, but soft cap can exceed five; decide reservation
---    policy before merging to production.
+-- Behavioral checks now live in tests/db/unified-contact-acceptance.test.sql and
+-- tests/db/unified-contact-concurrency.test.py; execute the dedicated CI workflow.
+-- This candidate enforces the hard cap at acceptance, never at pending request.
+-- Do not deploy before deciding recipient retry UX and verifying production RLS.

@@ -40,3 +40,4 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -f tests/db/unified-contact-fixture.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/db/unified-contact-acceptance.test.sql
+          python3 tests/db/unified-contact-concurrency.test.py

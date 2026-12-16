@@ -1,3 +1,6 @@
+-- SUPERSEDED EXPERIMENT: do not install this reservation draft alongside
+-- unified_contact_on_accept.sql. The approved pending-only-spam rule is retained
+-- in the acceptance-time candidate; no reservation triggers are installed.
 -- Issue #55 / EXPERIMENTAL DESIGN, NOT DEPLOYED.
 -- Reservation model for strict Free 5/24h outbound contact initiation.
 -- Must be tested in isolated database and integrated with DM guard before merge.

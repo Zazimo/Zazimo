@@ -1,0 +1,78 @@
+"""Run only against the dedicated CI fixture; no real user accounts."""
+from concurrent.futures import ThreadPoolExecutor
+import subprocess
+import threading
+
+def psql(sql, *, check=True):
+    result = subprocess.run(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        text=True, capture_output=True, timeout=15
+    )
+    if check and result.returncode:
+        raise AssertionError(result.stderr)
+    return result
+
+assert psql("select current_database()").stdout.strip() == "zazimo_unified_contact_test"
+
+def uid(n):
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+def actor(n):
+    return f"set local request.jwt.claim.sub='{uid(n)}';"
+
+def dm(a,b):
+    return f"insert into public.direct_messages(sender_id,recipient_id,body) values('{uid(a)}','{uid(b)}','fixture');"
+
+def accept(a,b):
+    return f"update public.friendships set status='accepted' where requester_id='{uid(a)}' and recipient_id='{uid(b)}';"
+
+def pending(a,b):
+    return f"insert into public.friendships(requester_id,recipient_id) values('{uid(a)}','{uid(b)}');"
+
+def transaction(n, sql):
+    return "begin isolation level read committed;" + actor(n) + sql + "select pg_sleep(0.25); commit;"
+
+def concurrent(a,b):
+    barrier = threading.Barrier(2)
+    def run(sql):
+        barrier.wait(timeout=5)
+        return psql(sql, check=False)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return list(pool.map(run, (a,b)))
+
+def success(results):
+    for result in results:
+        assert result.returncode == 0, result.stderr
+
+def count(a):
+    return int(psql(f"select count(*) from private.new_contact_log where user_id='{uid(a)}'").stdout.strip())
+
+# Four existing contacts and two competing actions for the last slot.
+psql("begin;" + actor(100) + "".join(dm(100,n) for n in range(110,114)) +
+     pending(100,114) + "commit;")
+results = concurrent(transaction(100,dm(100,115)),transaction(114,accept(100,114)))
+assert sum(x.returncode == 0 for x in results) == 1, [(x.returncode,x.stderr) for x in results]
+assert "Free: daily new contact limit reached" in next(x.stderr for x in results if x.returncode)
+assert count(100)==5 and count(114)==0
+print("PASS: DM and accepted friendship compete for one shared slot")
+
+# The same pair can accept and send a DM without double charging.
+psql("begin;" + actor(200) + pending(200,201) + "commit;")
+success(concurrent(transaction(200,dm(200,201)),transaction(201,accept(200,201))))
+assert count(200)==1 and count(201)==0
+print("PASS: same-pair DM and acceptance charge requester exactly once")
+
+# Reciprocal first DMs share a pair lock; only the initiating sender is charged.
+success(concurrent(transaction(300,dm(300,301)),transaction(301,dm(301,300))))
+assert count(300)+count(301)==1
+print("PASS: reciprocal first DMs do not double-charge the pair")
+
+# Two simultaneous recipients accept pending requests from a Free requester.
+psql("begin;" + actor(400) + "".join(dm(400,n) for n in range(410,414)) +
+     pending(400,414)+pending(400,415)+"commit;")
+results=concurrent(transaction(414,accept(400,414)),transaction(415,accept(400,415)))
+assert sum(x.returncode == 0 for x in results)==1
+assert "Free: daily new contact limit reached" in next(x.stderr for x in results if x.returncode)
+assert count(400)==5 and count(414)==0 and count(415)==0
+assert psql(f"select count(*) from public.friendships where requester_id='{uid(400)}' and status='pending'").stdout.strip()=="1"
+print("PASS: simultaneous acceptances preserve one pending invitation and hard cap")
