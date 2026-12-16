@@ -58,6 +58,12 @@ BEGIN
    AND (p.rolsuper OR p.rolbypassrls OR p.rolcreaterole OR p.oid=c.relowner)
    AND pg_has_role(a.oid,p.oid,'MEMBER')
  ) THEN RAISE EXCEPTION 'Unexpected privileged direct message app role'; END IF;
+ -- Do not certify a migration that leaves ordinary message reads or
+ -- sender deletion unavailable. Verify both privileges separately (the
+ -- comma-separated has_table_privilege form accepts any listed privilege).
+ IF NOT has_table_privilege('authenticated','public.direct_messages','SELECT')
+ OR NOT has_table_privilege('authenticated','public.direct_messages','DELETE')
+ THEN RAISE EXCEPTION 'Missing required direct message read/delete privileges'; END IF;
  IF has_table_privilege('authenticated','public.direct_messages','INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER')
  OR has_table_privilege('anon','public.direct_messages','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
  OR EXISTS (

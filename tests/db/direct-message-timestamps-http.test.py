@@ -241,6 +241,20 @@ def test_drift_rollback():
     finally:
         sql("revoke update(read_at) on public.direct_messages from anon")
 
+    # Missing required capabilities must also block deployment. An ACL-only
+    # repair must not silently certify chat that cannot read or delete messages.
+    for privilege in ("select", "delete"):
+        sql("revoke " + privilege + " on public.direct_messages from authenticated")
+        try:
+            result = apply_draft()
+            require(result.returncode != 0 and
+                    "Missing required direct message read/delete privileges" in result.stderr,
+                    "Missing authenticated chat privilege blocks migration: " + privilege)
+            require(sql("select has_table_privilege('authenticated','public.direct_messages','" + privilege + "')") == "f",
+                    "Failed migration does not silently grant missing privilege")
+        finally:
+            sql("grant " + privilege + " on public.direct_messages to authenticated")
+
     # The deployed chat has no anonymous read/delete access. Even if RLS
     # currently filters those rows, the migration must not bless ACL drift.
     for privilege in ("select", "delete", "select(body)"):
