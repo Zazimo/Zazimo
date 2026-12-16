@@ -93,5 +93,5 @@ BEGIN
    AND (has_table_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
         OR has_any_column_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
  ) THEN RAISE EXCEPTION 'Unexpected alternate direct message role privileges'; END IF;
-END $;
+END $$;
 COMMIT;
