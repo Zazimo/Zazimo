@@ -50,7 +50,7 @@ async function api(path,options={},active=()=>true){
  return [];
 }
 `;
-const markup='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px}article{width:min(300px,100%)}img[hidden]{display:none}dialog{max-width:90%}</style><form><input id="activityPhoto" type="file"><img id="activityPhotoPreview" hidden><p id="activityPhotoStatus"></p></form><main id="cards"></main><script>'+fixture+cover+'</script><script>'+preview+'</script>';
+const markup='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px}article{width:min(300px,100%)}img[hidden]{display:none}dialog{max-width:90%}</style><form><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><p id="activityPhotoHelp"></p><input id="activityPhoto" type="file"><img id="activityPhotoPreview" hidden><p id="activityPhotoStatus"></p></form><main id="cards"></main><script>'+fixture+cover+'</script><script>'+preview+'</script>';
 async function run(browser,viewport,engine,validateJpeg){
  const mobile=viewport.width<500;
  const page=await browser.newPage({viewport,serviceWorkers:'block',...(mobile?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{})});
@@ -80,6 +80,11 @@ async function run(browser,viewport,engine,validateJpeg){
    throw Error(engine+' preview failed: '+JSON.stringify(details)+'; '+error.message);
   }
   assert.match(await page.locator('#activityPhotoStatus').innerText(),/Náhľad/);
+  await page.evaluate(()=>{document.querySelector('#editEventId').value='existing';syncActivityPhotoPicker('edit');});
+  assert.equal(await picker.isDisabled(),true);assert.equal(await picker.evaluate(p=>p.files.length),0);assert.equal(await img.isVisible(),false);
+  await page.evaluate(()=>{document.querySelector('#editEventId').value='';syncActivityPhotoPicker('group');});assert.equal(await picker.isDisabled(),true);
+  await page.evaluate(()=>syncActivityPhotoPicker('new'));assert.equal(await picker.isDisabled(),false);
+  await picker.setInputFiles(file);await img.waitFor({state:'visible'});
   await page.locator('form').evaluate(f=>f.reset());assert.equal(await img.isVisible(),false);
   await picker.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('not an image')});
   assert.equal(await img.isVisible(),false);
