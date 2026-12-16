@@ -244,7 +244,7 @@ test('animated PNG and WebP are refused rather than allocating multiple decoded 
 });
 test('cover conversion preflights before createImageBitmap, including manager inputs',async()=>{
  let decodes=0;
- const source=html.slice(html.indexOf('async function coverJpeg('),html.indexOf('async function coverMetadata('));
+ const source=html.slice(html.indexOf('const COVER_PROCESS_TIMEOUT='),html.indexOf('// Bound each cover request'));
  const convert=new Function('inspectActivityPhoto','createImageBitmap','coverText',source+';return coverJpeg;')(preflight.inspect,()=>{decodes++;throw Error('unexpected decode');},(sk)=>sk);
  await assert.rejects(convert(new Blob([jpegHeader(10000,10000)],{type:'image/jpeg'})),/40 megapixelov/);
  assert.equal(decodes,0);
