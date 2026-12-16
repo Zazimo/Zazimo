@@ -4,15 +4,16 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const html=readFileSync('index.html','utf8');
 const sql=readFileSync('supabase/drafts/event_cover_photos.sql','utf8');
-const start=html.indexOf('async function coverMetadata(');
+const start=html.indexOf('async function coverRequest(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false}={}){
- const calls=[];let releaseClaim,releaseDelete;
+function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false,stallRequest=null}={}){
+ const calls=[];let releaseClaim,releaseDelete,releaseRequest;
  const api=async(path,opt={},guard=()=>true)=>{
   if(!guard())throw Error('context');
   calls.push({path,method:opt.method||'GET',body:opt.body,signal:opt.signal});
+  if(stallRequest===(opt.method||'GET')&&path!=='/rest/v1/rpc/retire_event_cover')return new Promise(resolve=>{releaseRequest=resolve;});
   if(!opt.method){if(switchAfterRead)active=false;return metadataResponse!==undefined?metadataResponse:old?[{object_path:old}]:[];}
   if(path==='/functions/v1/event-cover-upload'){if(switchAfterUpload)active=false;return {object_path:uploadPath};}
   if(path==='/rest/v1/rpc/retire_event_cover'){if(failClaim)throw Error('claim failed');if(switchAfterClaim)active=false;if(stallClaim)return new Promise(resolve=>{releaseClaim=resolve;});return claim;}
@@ -25,8 +26,8 @@ function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetad
   }
   return [];
  };
- const save=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads','setTimeout',fn+';return coverSave;')(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{},(fn,ms)=>setTimeout(fn,stallClaim||stallDelete?10:ms));
- return {calls,save,releaseClaim:()=>releaseClaim?.(true),releaseDelete:()=>releaseDelete?.([])};
+ const save=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads','setTimeout',fn+';return coverSave;')(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{},(fn,ms)=>setTimeout(fn,stallClaim||stallDelete||stallRequest?10:ms));
+ return {calls,save,releaseClaim:()=>releaseClaim?.(true),releaseDelete:()=>releaseDelete?.([]),releaseRequest:value=>releaseRequest?.(value)};
 }
 test('inline classic scripts parse',()=>{
  let count=0;
@@ -262,4 +263,36 @@ test('cleanup deadline releases remove even when storage deletion is unresolved'
  assert.equal(calls.at(-1).signal.aborted,true);
  assert.equal(calls[2].signal,calls[3].signal);
  releaseDelete();await tick();assert.equal(calls.length,4);
+});
+
+// Bound the pre-publication stages, including an API implementation that
+// waits on refresh or never settles despite AbortSignal.
+test('stalled metadata read cannot start upload or leave the manager waiting',async()=>{
+ const {calls,save,releaseRequest}=fixture({stallRequest:'GET'});
+ await assert.rejects(save('event',{},'user',1),/timed out/);
+ assert.deepEqual(calls.map(c=>c.method),['GET']);assert(calls[0].signal.aborted);
+ releaseRequest([]);await tick();assert.equal(calls.length,1);
+});
+test('stalled upload never publishes even after a late success',async()=>{
+ const {calls,save,releaseRequest}=fixture({stallRequest:'POST'});
+ await assert.rejects(save('event',{},'user',1),/timed out/);
+ assert.deepEqual(calls.map(c=>c.method),['GET','POST']);assert(calls[1].signal.aborted);
+ releaseRequest({object_path:'event/aaaaaaaa-0000-4000-8000-000000000001.jpg'});
+ await tick();assert.equal(calls.length,2);
+});
+test('ambiguous publication or removal timeout never retires old or new paths',async()=>{
+ for(const method of ['PATCH','DELETE']){
+  const {calls,save,releaseRequest}=fixture({stallRequest:method});
+  await assert.rejects(save('event',method==='DELETE'?null:{},'user',1),/timed out/);
+  const expected=method==='PATCH'?['GET','POST','PATCH']:['GET','DELETE'];
+  assert.deepEqual(calls.map(c=>c.method),expected);assert(calls.at(-1).signal.aborted);
+  releaseRequest([{object_path:'event/00000000-0000-4000-8000-000000000001.jpg'}]);
+  await tick();assert.deepEqual(calls.map(c=>c.method),expected);
+ }
+});
+test('cover requests give upload more time than metadata and force a fresh manager snapshot on timeout',()=>{
+ assert.match(html,/timeout=15000/);
+ assert.match(html,/body:blob\},active,45000\)/);
+ assert.match(html,/if\(error\?\.message==="Cover request timed out; refresh and retry"\)\{\s*ready=false/);
+ assert.match(html,/saving its photo could not be confirmed/);
 });
