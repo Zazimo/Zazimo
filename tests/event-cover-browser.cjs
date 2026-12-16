@@ -50,7 +50,7 @@ async function api(path,options={},active=()=>true){
  return [];
 }
 `;
-const markup='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px}article{width:min(300px,100%)}img[hidden]{display:none}dialog{max-width:90%}</style><form><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><p id="activityPhotoHelp"></p><input id="activityPhoto" type="file"><img id="activityPhotoPreview" hidden><p id="activityPhotoStatus"></p></form><main id="cards"></main><script>'+fixture+cover+'</script><script>'+preview+'</script>';
+const markup='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:8px}article{width:min(300px,100%)}img[hidden]{display:none}dialog{max-width:90%}</style><form><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><label id="activityPhotoLabel" for="activityPhoto">Photo</label><p id="activityPhotoHelp"></p><input id="activityPhoto" type="file"><img id="activityPhotoPreview" hidden><p id="activityPhotoStatus"></p></form><main id="cards"></main><script>'+fixture+cover+'</script><script>'+preview+'</script>';
 async function run(browser,viewport,engine,validateJpeg){
  const mobile=viewport.width<500;
  const page=await browser.newPage({viewport,serviceWorkers:'block',...(mobile?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{})});
@@ -133,6 +133,23 @@ async function run(browser,viewport,engine,validateJpeg){
   assert.equal(await coverImage.getAttribute('referrerpolicy'),'no-referrer');
   await page.getByRole('button',{name:'Spravovať fotku'}).click();
   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
+  assert.equal(await page.getByRole('dialog',{name:'Spravovať fotku'}).count(),1);
+  assert.match(await page.locator('dialog label').innerText(),/40 megapixelov/);
+  await page.getByRole('button',{name:'Zavrieť'}).click();
+  await page.waitForFunction(()=>!document.querySelector('dialog'));
+  for(const [language,label,manage,close,help] of [['de','Foto zur Aktivität','Foto verwalten','Schließen','40 Megapixel'],['en','Activity photo','Manage photo','Close','40 megapixels'],['pl','Activity photo','Manage photo','Close','40 megapixels']]){
+   await page.evaluate(lang=>{currentLanguage=lang;syncActivityPhotoPicker('new');showCard({id:'event',organizer_id:'owner'});},language);
+   assert((await page.locator('#activityPhotoLabel').innerText()).includes(label));
+   assert((await page.locator('#activityPhotoHelp').innerText()).includes(help));
+   await page.getByRole('button',{name:manage,exact:true}).click();
+   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
+   assert.equal(await page.getByRole('dialog',{name:manage,exact:true}).count(),1);
+   await page.getByRole('button',{name:close,exact:true}).click();
+   await page.waitForFunction(()=>!document.querySelector('dialog'));
+  }
+  await page.evaluate(()=>{currentLanguage='sk';syncActivityPhotoPicker('new');showCard({id:'event',organizer_id:'owner'});});
+  await page.getByRole('button',{name:'Spravovať fotku'}).click();
+  await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
   await page.locator('dialog input').setInputFiles(file);
   await page.getByRole('button',{name:'Uložiť fotku'}).click();
   await page.waitForFunction(()=>coverTest.renders===1);
@@ -161,11 +178,13 @@ async function run(browser,viewport,engine,validateJpeg){
   assert.equal(await coverImage.count(),0);
   await page.evaluate(()=>{setAccount('owner');showCard({id:'event',group_id:'group',organizer_id:'owner'});});
   assert.equal(await coverImage.count(),0);
+  const beforeForeign=await page.evaluate(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length);
   await page.evaluate(()=>{coverTest.signMode='foreign';showCard({id:'event',organizer_id:'owner'});});
-  await page.waitForFunction(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length>=3);
+  await page.waitForFunction(n=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length>n,beforeForeign);
   assert.equal(await coverImage.isVisible(),false);assert.equal(await coverImage.getAttribute('src'),null);
+  const beforeWrong=await page.evaluate(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length);
   await page.evaluate(()=>{coverTest.signMode='wrong-path';showCard({id:'event',organizer_id:'owner'});});
-  await page.waitForFunction(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length>=4);
+  await page.waitForFunction(n=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length>n,beforeWrong);
   assert.equal(await coverImage.isVisible(),false);assert.equal(await coverImage.getAttribute('src'),null);
   await page.evaluate(()=>{coverTest.signMode='delayed';showCard({id:'event',organizer_id:'owner'});});
   await page.waitForFunction(()=>typeof coverTest.resolveSign==='function');
