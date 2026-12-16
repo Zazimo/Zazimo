@@ -8,14 +8,15 @@ const start=html.indexOf('async function coverMetadata(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined}={}){
- const calls=[];
+function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false}={}){
+ const calls=[];let releaseClaim,releaseDelete;
  const api=async(path,opt={},guard=()=>true)=>{
   if(!guard())throw Error('context');
-  calls.push({path,method:opt.method||'GET',body:opt.body});
+  calls.push({path,method:opt.method||'GET',body:opt.body,signal:opt.signal});
   if(!opt.method){if(switchAfterRead)active=false;return metadataResponse!==undefined?metadataResponse:old?[{object_path:old}]:[];}
   if(path==='/functions/v1/event-cover-upload'){if(switchAfterUpload)active=false;return {object_path:uploadPath};}
-  if(path==='/rest/v1/rpc/retire_event_cover'){if(failClaim)throw Error('claim failed');if(switchAfterClaim)active=false;return claim;}
+  if(path==='/rest/v1/rpc/retire_event_cover'){if(failClaim)throw Error('claim failed');if(switchAfterClaim)active=false;if(stallClaim)return new Promise(resolve=>{releaseClaim=resolve;});return claim;}
+  if(path==='/storage/v1/object/event-cover-photos'&&stallDelete)return new Promise(resolve=>{releaseDelete=resolve;});
   if(path.startsWith('/rest/v1/event_cover_photos')){
    if(failMetadata)throw Error('metadata');
    if(stale)return [];
@@ -24,8 +25,8 @@ function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetad
   }
   return [];
  };
- const save=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads',fn+';return coverSave;')(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{});
- return {calls,save};
+ const save=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads','setTimeout',fn+';return coverSave;')(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{},(fn,ms)=>setTimeout(fn,stallClaim||stallDelete?10:ms));
+ return {calls,save,releaseClaim:()=>releaseClaim?.(true),releaseDelete:()=>releaseDelete?.([])};
 }
 test('inline classic scripts parse',()=>{
  let count=0;
@@ -246,4 +247,19 @@ test('cover conversion preflights before createImageBitmap, including manager in
  const convert=new Function('inspectActivityPhoto','createImageBitmap','coverText',source+';return coverJpeg;')(preflight.inspect,()=>{decodes++;throw Error('unexpected decode');},(sk)=>sk);
  await assert.rejects(convert(new Blob([jpegHeader(10000,10000)],{type:'image/jpeg'})),/40 megapixelov/);
  assert.equal(decodes,0);
+});
+
+// A lost retirement response or slow deletion must not block a committed save.
+test('cleanup deadline releases save and ignores late successful retirement',async()=>{
+ const {calls,save,releaseClaim}=fixture({stallClaim:true});await save('event',{},'user',1);
+ assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST']);
+ assert.equal(calls.at(-1).signal.aborted,true);
+ releaseClaim();await tick();assert.equal(calls.some(c=>c.method==='DELETE'),false);
+});
+test('cleanup deadline releases remove even when storage deletion is unresolved',async()=>{
+ const {calls,save,releaseDelete}=fixture({stallDelete:true});await save('event',null,'user',1);
+ assert.deepEqual(calls.map(c=>c.method),['GET','DELETE','POST','DELETE']);
+ assert.equal(calls.at(-1).signal.aborted,true);
+ assert.equal(calls[2].signal,calls[3].signal);
+ releaseDelete();await tick();assert.equal(calls.length,4);
 });

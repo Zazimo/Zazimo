@@ -877,10 +877,24 @@ async function coverSave(eventId,file,user,epoch,expectedOld=undefined){
  if(active())invalidateCoverReads(eventId);
  // Retire the obsolete path atomically before Storage deletion. Never delete on an
  // ambiguous claim response, account switch or lost response; staging cleanup retries safely.
- if(old&&active())try{
-  const retired=await api("/rest/v1/rpc/retire_event_cover",{method:"POST",body:JSON.stringify({p_path:old})},active);
-  if(retired===true&&active())await api("/storage/v1/object/"+eventCoverBucket,{method:"DELETE",body:JSON.stringify({prefixes:[old]})},active);
- }catch{}
+ if(old&&active())await coverCleanup(old,active);
+}
+// Publication already succeeded. Cleanup must not keep the editor locked on
+// a slow or disconnected network. A timed-out claim is ambiguous: leave it
+// for the privileged worker, and never start deletion after this deadline.
+async function coverCleanup(path,active){
+ const controller=new AbortController();
+ const current=()=>active()&&!controller.signal.aborted;
+ let timer;
+ try{
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Cover cleanup timed out"));},5000);});
+  const cleanup=(async()=>{
+   if(!current())return;
+   const retired=await api("/rest/v1/rpc/retire_event_cover",{method:"POST",body:JSON.stringify({p_path:path}),signal:controller.signal},current);
+   if(retired===true&&current())await api("/storage/v1/object/"+eventCoverBucket,{method:"DELETE",body:JSON.stringify({prefixes:[path]}),signal:controller.signal},current);
+  })();
+  await Promise.race([cleanup,deadline]);
+ }catch{}finally{clearTimeout(timer);controller.abort();}
 }
 function appendEventCover(card,a,manage=false){
  const user=session?.user?.id,epoch=avatarAccountEpoch;
