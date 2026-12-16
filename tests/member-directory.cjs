@@ -280,6 +280,36 @@ test('Accepting a request immediately removes it from nearby pending requests', 
   assert.deepEqual(nearbyNames(byId), []);
 });
 
+test('Requester contact cap preserves pending acceptance and offers explicit retry', async t => {
+  let status='pending',limited=true,writes=0;
+  const {byId,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){
+      writes++;
+      if(limited)return Response.json({code:'P0001',message:'Free: daily new contact limit reached'},{status:400});
+      status='accepted';
+    }
+    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+  });
+  byId('nearbyPanel').open=true;
+  byId('requestsOnly').checked=true;
+  byId('requestsOnly').dispatchEvent(new Event('change'));
+  await tick(400);
+  const accept=()=>byId('peopleResults').querySelectorAll('button').find(b=>b.textContent==='Annehmen');
+  accept().click();await tick();
+  assert.equal(status,'pending');
+  assert.equal(writes,1);
+  assert.match(byId('friendStatus').textContent,/anfragende Person.*Kontaktlimit.*Anfrage bleibt offen/);
+  assert.deepEqual(nearbyNames(byId),['Bravo']);
+  assert.ok(accept()&&!accept().disabled);
+  await tick(400);assert.equal(writes,1,'No automatic acceptance retry');
+  limited=false;accept().click();await tick();
+  assert.equal(writes,2);
+  assert.equal(status,'accepted');
+  assert.deepEqual(nearbyNames(byId),[]);
+  assert.equal(byId('friendStatus').textContent,'');
+});
+
 test('Closing nearby search, losing the connection or changing accounts discards delayed results', async t => {
   for (const reason of ['collapse', 'offline', 'switch']) {
     const delayed = Promise.withResolvers();
