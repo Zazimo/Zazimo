@@ -268,6 +268,22 @@ create role gps_fixture_intermediate nologin noinherit;
 grant gps_fixture_privileged to gps_fixture_intermediate;
 grant gps_fixture_intermediate to authenticated;
 """, {"app_role_boundary"}),
+    ("noninherited_gps_table_access", """
+create role gps_fixture_reader nologin;
+grant select on public.live_location_shares to gps_fixture_reader;
+grant gps_fixture_reader to authenticated with inherit false, set true;
+""", {"app_role_boundary"}),
+    ("noninherited_gps_column_access", """
+create role gps_fixture_reader nologin;
+grant select(latitude) on public.live_location_shares to gps_fixture_reader;
+grant gps_fixture_reader to anon with inherit false, set true;
+""", {"app_role_boundary"}),
+    ("noninherited_gps_purge_access", """
+create role gps_fixture_maintenance nologin;
+grant usage on schema private to gps_fixture_maintenance;
+grant execute on function private.purge_expired_live_locations() to gps_fixture_maintenance;
+grant gps_fixture_maintenance to authenticated with inherit false, set true;
+""", {"app_role_boundary"}),
     ("ordinary_role_membership", """
 create role gps_fixture_unprivileged nologin;
 grant gps_fixture_unprivileged to authenticated;
