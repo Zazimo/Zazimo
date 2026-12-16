@@ -28,7 +28,7 @@ alter table private.event_cover_read_limits enable row level security;
 revoke all on private.event_cover_read_limits from public,anon,authenticated,service_role;
 
 create function public.reserve_event_cover_read(p_user_id uuid)
-returns boolean language plpgsql security definer set search_path='' as $
+returns boolean language plpgsql security definer set search_path='' as $quota$
 declare
   t timestamptz:=clock_timestamp();
   accepted boolean;
@@ -44,7 +44,7 @@ begin
   where q.window_started_at<=t-interval '60 seconds' or q.attempt_count<120
   returning true into accepted;
   return coalesce(accepted,false);
-end $;
+end $quota$;
 revoke all on function public.reserve_event_cover_read(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.reserve_event_cover_read(uuid) to service_role;
 commit;
