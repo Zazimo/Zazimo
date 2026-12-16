@@ -352,6 +352,39 @@ async function runGpsSenderTests(html){
   check(!h.api.state().share&&!h.watch(),"Late invitation response cannot collect GPS after recipient mismatch");
  }
  {
+  const h=harness();await h.api.start();
+  const original=h.api.state().share.expires;
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(160000).toISOString()}]);
+  await h.api.recover();
+  check(h.watch()&&h.api.state().share.expires===160000,"Earlier server expiry shortens local GPS consent");
+  check(![...h.timers.values()].some(t=>t.ms===original-100000),"Original expiry timer replaced");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(h.api.state().share.expires===160000,"Later recovery cannot extend shortened consent");
+  const lateFix=h.watch().success;
+  h.advance(60000);h.fire(60000);await flush();
+  await lateFix(h.pos());
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location"),"Shortened deadline stops GPS and rejects late fixes");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  const lateFix=h.watch().success;
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(100000).toISOString()}]);
+  await h.api.recover();await lateFix(h.pos());
+  check(!h.watch()&&!h.api.state().share&&!root.querySelector(".card"),"Expired recovered grant stops GPS immediately");
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!h.calls.some(x=>x.key==="update_live_location"),"Expired recovery revokes local grant without another fix");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery"),d=deferred();
+  h.responses.set("recover",()=>d.promise);
+  const pending=h.api.recover();await flush();h.advance(1000);
+  d.resolve([{share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()}]);
+  await pending;
+  check(!root.querySelector(".card")&&root.textContent==="No active shares.","Expired snapshot cannot display an active recovery card");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="stop_live_location"),"Expired unrelated grant does not trigger automatic revocation");
+ }
+ {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   h.navigator.onLine=false;await h.api.recover();
   check(!h.calls.length&&!root.querySelector(".card"),"Offline recovery must not start a network read");
