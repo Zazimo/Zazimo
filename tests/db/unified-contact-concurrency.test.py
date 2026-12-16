@@ -14,6 +14,34 @@ def psql(sql, *, check=True):
 
 assert psql("select current_database()").stdout.strip() == "zazimo_unified_contact_test"
 
+# The migration must refuse an absent/disabled original pair-lock trigger.
+# Each attempted install runs in a single transaction on the disposable DB.
+# ON_ERROR_STOP exits the session on the preflight failure, rolling back DDL.
+from pathlib import Path
+candidate = Path(__file__).resolve().parents[2] / "supabase/drafts/unified_contact_on_accept.sql"
+guard_state_sql = """
+select t.oid::text || ':' || t.tgenabled::text || ':' ||
+ md5(pg_get_functiondef(t.tgfoid))
+from pg_trigger t where t.tgrelid='public.direct_messages'::regclass
+ and t.tgname='free_new_contact_guard'
+"""
+original_guard = psql(guard_state_sql).stdout.strip()
+assert original_guard and ":O:" in original_guard
+for ddl in (
+    "alter table public.direct_messages disable trigger free_new_contact_guard",
+    "drop trigger free_new_contact_guard on public.direct_messages",
+):
+    rejected = subprocess.run(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+         "-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit"],
+        text=True, capture_output=True, timeout=15,
+    )
+    assert rejected.returncode != 0, rejected.stdout
+    assert "Contact quota migration requires enabled original BEFORE INSERT row guard" in rejected.stderr, rejected.stderr
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert')").stdout.strip() == "2"
+print("PASS: candidate migration fails closed on disabled/missing pair-lock trigger and rolls back")
+
 def uid(n):
     return f"00000000-0000-4000-8000-{n:012d}"
 
