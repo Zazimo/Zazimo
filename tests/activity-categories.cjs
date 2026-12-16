@@ -265,6 +265,40 @@ async function check(browser, width) {
   });
   assert.deepEqual(feedRequests, ['Bearer test-viewer']);
   await cards.locator('h3').filter({ hasText: /^Neu$/ }).waitFor();
+  // Same browser, distinct synthetic identities, no database writes. The
+  // actual rendered favorite buttons and filter must follow the active account.
+  const favoriteFor = title => cards.filter({has:page.getByRole('heading',{name:title,exact:true})})
+    .locator('button[aria-pressed]');
+  assert.equal(await favoriteFor('Neu').getAttribute('aria-pressed'),'false');
+  await favoriteFor('Neu').click();
+  assert.equal(await favoriteFor('Neu').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('zazimo.favorites.v2:user:viewer')),'["event:new"]');
+  await page.evaluate(()=>{
+    document.getElementById('favoritesOnly').checked=true;
+    document.getElementById('favoritesOnly').dispatchEvent(new Event('change'));
+  });
+  assert.deepEqual(await titles(),['Neu']);
+  await page.evaluate(()=>{
+    const row=remoteActivities.find(a=>a.id==='new');row.name='Neu bearbeitet';render();
+  });
+  assert.deepEqual(await titles(),['Neu bearbeitet']);
+  assert.equal(await favoriteFor('Neu bearbeitet').getAttribute('aria-pressed'),'true');
+  await page.evaluate(()=>{
+    remoteActivities.find(a=>a.id==='new').name='Neu';
+    window.fixturePreviousSession=session;
+    session={user:{id:'another-viewer'},access_token:'synthetic-other'};
+    render();
+  });
+  assert.deepEqual(await titles(),[]);
+  await page.evaluate(()=>{session=window.fixturePreviousSession;delete window.fixturePreviousSession;render();});
+  assert.deepEqual(await titles(),['Neu']);
+  await favoriteFor('Neu').click();
+  assert.deepEqual(await titles(),[]);
+  await page.evaluate(()=>{
+    document.getElementById('favoritesOnly').checked=false;
+    document.getElementById('favoritesOnly').dispatchEvent(new Event('change'));
+  });
+  assert.equal(await favoriteFor('Neu').getAttribute('aria-pressed'),'false');
   const german = await combinedSports(page, 'Sport');
   await page.selectOption('#categoryFilter', 'Sport');
   assert.deepEqual(await checkSports(page, 'de'), german);
