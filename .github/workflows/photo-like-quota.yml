@@ -1,0 +1,75 @@
+name: Photo-like quota regression
+on:
+  pull_request:
+    paths:
+      - 'supabase/drafts/photo_like_quota_after_insert.sql'
+      - 'tests/sql/photo-like-quota.sql'
+      - '.github/workflows/photo-like-quota.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: zazimo_fixture
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_fixture_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: zazimo_fixture
+      PGUSER: postgres
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql --no-psqlrc --set ON_ERROR_STOP=1 --file tests/sql/photo-like-quota.sql
+      - name: Competing last-slot writes across two PostgreSQL sessions
+        shell: bash
+        run: |
+          set -euo pipefail
+          attempt() {
+            local target="$1"
+            psql --no-psqlrc --set ON_ERROR_STOP=1 --set target="$target" <<'SQL'
+          begin;
+          set local statement_timeout='5s';
+          set local role authenticated;
+          select set_config('request.jwt.claim.sub',fixture_id(7)::text,true);
+          insert into profile_photo_likes(user_id,profile_id) values(fixture_id(7),fixture_id(:target));
+          select pg_sleep(0.5);
+          commit;
+          SQL
+          }
+          attempt 14 >"${RUNNER_TEMP}/like-a.log" 2>&1 & a=$!
+          attempt 15 >"${RUNNER_TEMP}/like-b.log" 2>&1 & b=$!
+          ar=0; br=0
+          wait "$a" || ar=$?
+          wait "$b" || br=$?
+          if [ "$ar" -eq 0 ] && [ "$br" -ne 0 ]; then
+            grep -F 'Free: daily photo like limit reached' "${RUNNER_TEMP}/like-b.log"
+          elif [ "$ar" -ne 0 ] && [ "$br" -eq 0 ]; then
+            grep -F 'Free: daily photo like limit reached' "${RUNNER_TEMP}/like-a.log"
+          else
+            echo "Expected exactly one successful insert"; exit 1
+          fi
+          psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+          do $check$
+          begin
+            if (select count(*) from private.photo_like_log where user_id=fixture_id(7))<>5
+               or (select count(*) from profile_photo_likes where user_id=fixture_id(7))<>5 then
+              raise exception 'Last-slot contention changed quota';
+            end if;
+          end
+          $check$;
+          SQL
