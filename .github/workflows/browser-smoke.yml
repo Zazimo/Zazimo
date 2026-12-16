@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/event-cover-browser.cjs', 'activity-photo-preview.js', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/event-cover-browser.cjs', 'activity-photo-preview.js', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,8 @@ jobs:
       - run: node --test tests/member-directory.cjs
       - run: npm install --no-save --ignore-scripts playwright@1.51.1
       - run: npx playwright install --with-deps chromium
+      - name: Test activity photo picker and private cover UI on desktop and mobile
+        run: node tests/event-cover-browser.cjs
       - name: Test guest access and activity invitations
         run: |
           node --test tests/activity-invite.cjs

@@ -43,3 +43,10 @@ test('integration job is bounded and pinned to staging environment',()=>{
  assert.match(workflow,/timeout-minutes:\s*10/);
  assert.match(workflow,/environment:\s*staging/);
 });
+
+test('event cover tests are opt-in after the staging guard',()=>{
+ assert.match(workflow,/event_covers:\s*\n\s+description:[^\n]+\n\s+type: boolean\n\s+default: false/);
+ assert.match(workflow,/if: \$\{\{ inputs\.event_covers == true \}\}/);
+ assert.ok(workflow.indexOf('stagingConfig();')<workflow.indexOf('node --test tests/integration/event-cover.staging.mjs'));
+ assert.match(workflow,/group: staging-integration-shared-accounts/);
+});
