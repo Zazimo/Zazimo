@@ -85,3 +85,16 @@ assert "Free: daily new contact limit reached" in next(x.stderr for x in results
 assert count(500)==5
 assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(500)}' and recipient_id in ('{uid(514)}','{uid(515)}')").stdout.strip()=="1"
 print("PASS: competing first DMs cannot exceed one remaining Free slot")
+
+# Multiple concurrent outbound DMs from one Free user must not oversubscribe.
+psql("begin;" + actor(600) + "".join(dm(600,n) for n in range(610,614)) + "commit;")
+barrier = threading.Barrier(4)
+def race_dm(target):
+    barrier.wait(timeout=5)
+    return psql(transaction(600,dm(600,target)), check=False)
+with ThreadPoolExecutor(max_workers=4) as pool:
+    outcomes=list(pool.map(race_dm,range(614,618)))
+assert sum(x.returncode==0 for x in outcomes)==1, [(x.returncode,x.stderr) for x in outcomes]
+assert all('Free: daily new contact limit reached' in x.stderr for x in outcomes if x.returncode)
+assert count(600)==5
+print('PASS: four simultaneous DMs cannot oversubscribe the final Free slot')
