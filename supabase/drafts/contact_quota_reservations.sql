@@ -85,3 +85,56 @@ end $$;
 -- and AFTER insert in the same transaction with advisory lock acquired in the
 -- BEFORE trigger can work, but only if no bypass insert path is available.
 -- Pending acceptance must convert the reservation without charging again.
+
+-- Atomic AFTER INSERT reservation: friendship row exists for FK, and the
+-- advisory transaction lock serializes this check+insert with other requests.
+-- DO NOT ATTACH until the direct-message quota guard counts reservations too.
+create or replace function private.record_pending_friend_reservation()
+returns trigger language plpgsql security definer set search_path=''
+as $$
+declare actor uuid := auth.uid(); used integer;
+begin
+  if actor is null or actor <> new.requester_id or new.status <> 'pending'
+  then raise exception 'Invalid outgoing friend request'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('new-contact:'||actor::text,0));
+  if exists(select 1 from private.new_contact_log l
+    where l.user_id=actor and l.recipient_id=new.recipient_id)
+  then return new; end if;
+  if exists(select 1 from private.pending_contact_reservations r
+    where r.requester_id=actor and r.recipient_id=new.recipient_id)
+  then return new; end if;
+  select count(*) into used from (
+    select recipient_id from private.new_contact_log
+      where user_id=actor and created_at>now()-interval '24 hours'
+    union
+    select recipient_id from private.pending_contact_reservations
+      where requester_id=actor and reserved_at>now()-interval '24 hours'
+  ) contacts;
+  if not exists(select 1 from public.premium_entitlements e
+    where e.user_id=actor and e.valid_until>now()) and used>=5
+  then raise exception 'Free: daily new contact initiation limit reached'; end if;
+  insert into private.pending_contact_reservations
+    (requester_id,recipient_id,friendship_id)
+    values(actor,new.recipient_id,new.id);
+  return new;
+end $$;
+
+-- Draft release-on-accept: remove reservation only AFTER the accepted
+-- contact has been inserted into private.new_contact_log by the acceptance
+-- trigger. Trigger firing order must be verified in disposable DB.
+create or replace function private.release_accepted_friend_reservation()
+returns trigger language plpgsql security definer set search_path=''
+as $$
+begin
+  if old.status='pending' and new.status='accepted' then
+    delete from private.pending_contact_reservations
+      where friendship_id=new.id and requester_id=new.requester_id;
+  end if;
+  return new;
+end $$;
+
+-- Draft release-on-delete: canceled/rejected friendship rows release the
+-- reservation via ON DELETE CASCADE FK; rejected status updates need a separate
+-- explicit release trigger after checking actual supported status values.
+-- No triggers installed here: integration and functional tests still pending.
