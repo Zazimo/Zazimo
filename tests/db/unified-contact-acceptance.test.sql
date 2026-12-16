@@ -62,6 +62,8 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF; END;
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=u),'blocked and suspended acceptance leave no ledger');
  PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.record_established_contact(uuid,uuid)','EXECUTE') AND NOT has_function_privilege('anon','private.record_established_contact(uuid,uuid)','EXECUTE'),'shared ledger function not publicly callable');
+ PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.guard_new_contacts()','EXECUTE') AND NOT has_function_privilege('anon','private.guard_new_contacts()','EXECUTE'),'DM guard cannot be called directly');
+ PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.guard_accepted_friend_contact()','EXECUTE') AND NOT has_function_privilege('anon','private.guard_accepted_friend_contact()','EXECUTE'),'friend acceptance guard cannot be called directly');
 END $$;
 SET LOCAL ROLE authenticated;
 DO $$
