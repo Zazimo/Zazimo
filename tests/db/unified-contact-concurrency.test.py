@@ -76,3 +76,12 @@ assert "Free: daily new contact limit reached" in next(x.stderr for x in results
 assert count(400)==5 and count(414)==0 and count(415)==0
 assert psql(f"select count(*) from public.friendships where requester_id='{uid(400)}' and status='pending'").stdout.strip()=="1"
 print("PASS: simultaneous acceptances preserve one pending invitation and hard cap")
+
+# Two first DMs from one Free sender race for the fifth rolling slot.
+psql("begin;" + actor(500) + "".join(dm(500,n) for n in range(510,514)) + "commit;")
+results=concurrent(transaction(500,dm(500,514)),transaction(500,dm(500,515)))
+assert sum(x.returncode == 0 for x in results)==1, [(x.returncode,x.stderr) for x in results]
+assert "Free: daily new contact limit reached" in next(x.stderr for x in results if x.returncode)
+assert count(500)==5
+assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(500)}' and recipient_id in ('{uid(514)}','{uid(515)}')").stdout.strip()=="1"
+print("PASS: competing first DMs cannot exceed one remaining Free slot")
