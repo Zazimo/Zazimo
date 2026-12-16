@@ -142,6 +142,27 @@ async function run(browser,viewport,engine,validateJpeg){
   assert.deepEqual(retired,{connected:false,hidden:true,src:null,handlers:false});
   await coverImage.waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#cards img')?.naturalWidth>0);
+  // Synthetic lifecycle events exercise the real DOM and handlers, not actual
+  // browser BFCache eligibility (which depends on browser/network settings).
+  const frozen=await page.evaluate(()=>{
+   const image=document.querySelector('#cards img');
+   const reads=coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length;
+   const renders=coverTest.renders;
+   window.dispatchEvent(new Event('pagehide'));
+   showCard({id:'event',organizer_id:'owner'});
+   return {hidden:image.hidden,src:image.getAttribute('src'),handlers:Boolean(image.onload||image.onerror),newImages:document.querySelectorAll('#cards img').length,reads,renders};
+  });
+  assert.equal(frozen.hidden,true);assert.equal(frozen.src,null);assert.equal(frozen.handlers,false);assert.equal(frozen.newImages,0);
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:false})));
+  assert.equal(await page.evaluate(()=>coverTest.renders),frozen.renders);
+  await page.evaluate(()=>{
+   window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+   window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+   showCard({id:'event',organizer_id:'owner'});
+  });
+  assert.equal(await page.evaluate(()=>coverTest.renders),frozen.renders+1);
+  await coverImage.waitFor({state:'visible'});
+  assert.equal(await page.evaluate(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-read').length),frozen.reads+1);
   await page.getByRole('button',{name:'Spravovať fotku'}).click();
   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
   assert.equal(await page.getByRole('dialog',{name:'Spravovať fotku'}).count(),1);
