@@ -75,22 +75,61 @@ async function inspectActivityPhoto(file){
  if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size<1||file.size>5242880)throw Error('Invalid image type or size');
  return activityPhotoDimensions(new Uint8Array(await file.arrayBuffer()),file.type);
 }
-document.addEventListener('DOMContentLoaded',()=>{
- const input=document.getElementById('activityPhoto'),preview=document.getElementById('activityPhotoPreview'),status=document.getElementById('activityPhotoStatus');
- if(!input||!preview||!status)return;
- let url=null,generation=0;
+// The preview has its own lifecycle, independent of saving an activity.
+// A reset/new selection cancels any pending inspection or decode immediately.
+const activityPhotoPreviewTimeout=15000;
+function attachActivityPhotoPreview(input,preview,status){
+ let url=null,generation=0,cancelPending=null;
  const t=(sk,de,en)=>typeof currentLanguage!=='undefined'&&currentLanguage==='sk'?sk:typeof currentLanguage!=='undefined'&&currentLanguage==='de'?de:en;
- const clear=()=>{generation++;if(url)URL.revokeObjectURL(url);url=null;preview.removeAttribute('src');preview.hidden=true;status.textContent='';};
+ const clear=()=>{
+  generation++;const cancel=cancelPending;cancelPending=null;cancel?.();
+  if(url)URL.revokeObjectURL(url);url=null;
+  preview.removeAttribute('src');preview.hidden=true;status.textContent='';
+ };
  const invalid=()=>t('Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.','Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen.','Choose a non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels.');
  input.addEventListener('change',async()=>{
-  clear();const file=input.files&&input.files[0];if(!file)return;
+  clear();const file=input.files?.[0];if(!file||input.disabled)return;
   const token=generation;
-  try{await inspectActivityPhoto(file);}catch{if(token===generation){input.value='';status.textContent=invalid();}return;}
-  if(token!==generation||input.files?.[0]!==file||input.disabled)return;
-  url=URL.createObjectURL(file);preview.src=url;preview.hidden=false;
-  status.textContent=t('Náhľad je pripravený. Fotografia sa uloží s podporovanou online aktivitou.','Vorschau bereit. Das Foto wird mit einer unterstützten Online-Aktivität gespeichert.','Preview ready. The photo will be saved with a supported online activity.');
+  const active=()=>token===generation&&input.files?.[0]===file&&!input.disabled;
+  let timer,expired=false,phase='inspect',detach=()=>{};
+  const deadline=new Promise((_,reject)=>{
+   cancelPending=()=>reject(Error('Preview canceled'));
+   timer=setTimeout(()=>{expired=true;reject(Error('Preview timed out'));},activityPhotoPreviewTimeout);
+  });
+  const ensure=()=>{if(expired||!active())throw Error('Preview canceled');};
+  status.textContent=t('Kontrolujem fotografiu…','Foto wird geprüft…','Checking photo…');
+  try{
+   const process=async()=>{
+    await inspectActivityPhoto(file);ensure();
+    phase='decode';url=URL.createObjectURL(file);
+    // Keep the image hidden until the actual browser decoder accepts it.
+    if(typeof preview.decode==='function'){
+     preview.src=url;await preview.decode();
+    }else{
+     await new Promise((resolve,reject)=>{
+      const loaded=()=>resolve(),failed=()=>reject(Error('Image decode failed'));
+      detach=()=>{preview.removeEventListener('load',loaded);preview.removeEventListener('error',failed);};
+      preview.addEventListener('load',loaded);preview.addEventListener('error',failed);
+      preview.src=url;
+     });
+    }
+    ensure();
+    if(!preview.naturalWidth||!preview.naturalHeight||preview.naturalWidth>activityPhotoMaxSide||preview.naturalHeight>activityPhotoMaxSide||preview.naturalWidth*preview.naturalHeight>activityPhotoMaxPixels)throw Error('Image dimensions invalid');
+   };
+   await Promise.race([deadline,process()]);ensure();
+   preview.hidden=false;
+   status.textContent=t('Náhľad je pripravený. Fotografia sa uloží s podporovanou online aktivitou.','Vorschau bereit. Das Foto wird mit einer unterstützten Online-Aktivität gespeichert.','Preview ready. The photo will be saved with a supported online activity.');
+  }catch{
+   if(active()){
+    clear();input.value='';
+    status.textContent=expired?t('Kontrola fotografie trvala príliš dlho. Vyber ju znova.','Fotoprüfung dauerte zu lange. Bitte erneut auswählen.','Photo check timed out. Select it again.'):phase==='inspect'?invalid():t('Fotografiu sa nepodarilo načítať.','Das Bild konnte nicht geladen werden.','The photo could not be loaded.');
+   }else if(token===generation){clear();}
+  }finally{clearTimeout(timer);detach();if(token===generation)cancelPending=null;}
  });
- preview.addEventListener('error',()=>{if(!url)return;clear();input.value='';status.textContent=t('Fotografiu sa nepodarilo načítať.','Das Bild konnte nicht geladen werden.','The photo could not be loaded.');});
  input.form?.addEventListener('reset',clear);
  window.addEventListener('pagehide',()=>{clear();input.value='';});
+}
+document.addEventListener('DOMContentLoaded',()=>{
+ const input=document.getElementById('activityPhoto'),preview=document.getElementById('activityPhotoPreview'),status=document.getElementById('activityPhotoStatus');
+ if(input&&preview&&status)attachActivityPhotoPreview(input,preview,status);
 });
