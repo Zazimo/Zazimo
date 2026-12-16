@@ -26,7 +26,7 @@ GRANT TRUNCATE, REFERENCES, TRIGGER ON public.direct_messages TO anon, authentic
 GRANT REFERENCES(id) ON public.direct_messages TO anon, authenticated;
 \ir ../../db/direct-message-server-timestamps-draft.sql
 \ir ../../db/direct-message-server-timestamps-draft.sql
-DO $
+DO $acl$
 DECLARE app_role text;
 BEGIN
  FOREACH app_role IN ARRAY ARRAY['anon','authenticated'] LOOP
@@ -35,7 +35,7 @@ BEGIN
    RAISE EXCEPTION 'Unexpected auxiliary chat privileges for %',app_role;
   END IF;
  END LOOP;
-END $;
+END $acl$;
 BEGIN;
 SET LOCAL ROLE authenticated;
 SELECT set_config('fixture.uid','00000000-0000-4000-8000-000000000001',true);
