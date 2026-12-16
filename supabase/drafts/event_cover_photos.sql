@@ -1,6 +1,9 @@
 -- Draft migration: apply only after staging RLS and Storage API tests.
 -- Existing event-attachments remains private and unchanged.
 begin;
+-- Fail atomically rather than wait indefinitely on a busy staging schema.
+set local lock_timeout = '3s';
+set local statement_timeout = '30s';
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values ('event-cover-photos','event-cover-photos',false,5242880,array['image/jpeg'])
 on conflict (id) do nothing;
