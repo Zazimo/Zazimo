@@ -126,7 +126,13 @@ def run_cases():
     require(request(path + "&read_at=is.null", {"read_at": "2026-01-01T00:00:00Z"}, b,
                     "PATCH")[0] == 204, "App recipient read update works")
     require(request(path, jwt=a)[1][0]["read_at"] is not None, "Read receipt persists")
-    photo = {"mid": PHOTO, "target": B, "caption": "fixture photo", "picture": "fixture"}
+    photo = {"mid": PHOTO, "target": B, "caption": "📷 fixture photo", "picture": "fixture"}
+    require(request("/rpc/send_chat_photo", {**photo, "caption": "plain text"}, a)[0] == 403,
+            "Photo attachment requires the production photo message prefix")
+    require(sql(f"select count(*)=0 from public.direct_messages where id='{PHOTO}'") == "t",
+            "Rejected photo policy rolls back its message")
+    require(request("/chat_photos", {"message_id": MID, "author": A, "viewer": B, "jpeg": "fixture"}, a)[0] == 403,
+            "Cannot attach a photo to an ordinary text message")
     # A failure in the second INSERT must also roll back the message created
     # by the first INSERT, so the client can safely retry its original ID.
     require(request("/rpc/send_chat_photo", {**photo, "picture": None}, a)[0] == 400,
@@ -140,6 +146,18 @@ def run_cases():
             "Photo retry after commit does not create duplicates")
     require(sql(f"select count(*)=1 from public.chat_photos where message_id='{PHOTO}'") == "t",
             "Photo persisted with message")
+    photo_path = "/chat_photos?message_id=eq." + PHOTO
+    for identity in (a, b):
+        status, attachments = request(photo_path, jwt=identity)
+        require(status == 200 and len(attachments) == 1 and attachments[0]["jpeg"] == "fixture",
+                "Both participants can read the photo")
+    for identity in (c, token()):
+        require(request(photo_path, jwt=identity) == (200, []), "Non-participant cannot read the photo")
+    require(request(photo_path)[0] in (401, 403), "Anonymous photo read denied")
+    require(request("/chat_photos", {"message_id": PHOTO, "author": A, "viewer": C, "jpeg": "fixture"}, a)[0] == 403,
+            "Sender cannot attach a photo for a different recipient")
+    require(request("/chat_photos", {"message_id": PHOTO, "author": A, "viewer": B, "jpeg": "fixture"}, c)[0] == 403,
+            "Third party cannot forge photo author")
     require(request("/direct_messages?id=eq." + PHOTO, jwt=b)[1][0]["read_at"] is None,
             "Photo message starts unread")
     require(sql("select count(*)=2 from public.direct_messages") == "t",
@@ -357,9 +375,15 @@ def main():
       create table public.chat_photos(message_id uuid primary key references public.direct_messages(id),
         author uuid not null, viewer uuid not null, jpeg text not null);
       alter table public.chat_photos enable row level security;
-      grant insert on public.chat_photos to authenticated;
+      grant select,insert on public.chat_photos to authenticated;
+      -- Mirror the production photo policies, including the message binding.
+      create policy fixture_photo_read on public.chat_photos for select to authenticated
+        using ((select auth.uid())=author or (select auth.uid())=viewer);
       create policy fixture_photo_insert on public.chat_photos for insert to authenticated
-        with check(author=auth.uid());
+        with check(author=(select auth.uid()) and exists (
+          select 1 from public.direct_messages m where m.id=chat_photos.message_id
+          and m.sender_id=chat_photos.author and m.recipient_id=chat_photos.viewer
+          and pg_catalog.left(m.body,1)='📷'));
       create function public.send_chat_photo(mid uuid,target uuid,caption text,picture text)
         returns void language plpgsql set search_path to '' as $$
         begin
