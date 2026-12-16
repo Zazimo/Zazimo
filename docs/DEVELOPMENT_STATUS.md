@@ -27,3 +27,9 @@ One active hourly ZAZIMO development automation; duplicate paused. Check newest 
 - Continue safe automated/static/SQL verification for each change; do not confuse deferring manual tests with permission to ship unverified security changes.
 - Track every deferred practical test in a final acceptance checklist, and clearly distinguish verified code/DB behavior from untested user flows.
 - Security fix applied in Supabase: revoked TRUNCATE on public.direct_messages from PUBLIC, anon and authenticated; subsequently verified both anon and authenticated lack TRUNCATE while authenticated SELECT remains available. Still requires final practical regression testing.
+
+## Approved contact counting rule (2026-12-16)
+- Count a Free user's new contact at the earlier of first direct conversation or acceptance of friendship. A pending friend request counts only toward the separate 30 requests / 24h anti-spam limit.
+- Enforce the shared 5 new contacts / rolling 24h quota server-side, without double counting a user pair. Existing private.new_contact_log has unique (user_id,recipient_id); evaluate its lifetime uniqueness semantics and whether expiry/recontact should count before migration.
+- Ensure acceptance charges the correct actor(s) according to product policy; do not silently penalize the recipient for accepting an inbound request. Avoid race conditions and preserve Premium exemptions.
+- Status: APPROVED SPECIFICATION, NOT IMPLEMENTED. Manual practical tests are deferred to final pre-beta phase; automated verification still required before deployment.
