@@ -121,7 +121,7 @@ function queueFixture(){
  });
  const make=new Function('api','AbortController','setTimeout','clearTimeout',
   'let session={user:{id:"owner"}},avatarAccountEpoch=1;'+html.slice(queueStart,queueEnd)+
-  ';return {read:coverRead,invalidate:invalidateCoverReads,switchAccount(){avatarAccountEpoch++;invalidateCoverReads();session={user:{id:"viewer"}};},state:()=>({running:coverReadRunning,pending:coverReadQueue.length,entries:eventCoverReads.size})};');
+  ';return {read:coverRead,invalidate:invalidateCoverReads,suspend(){eventCoverPageSuspended=true;invalidateCoverReads();},resume(){eventCoverPageSuspended=false;},switchAccount(){avatarAccountEpoch++;invalidateCoverReads();session={user:{id:"viewer"}};},state:()=>({running:coverReadRunning,pending:coverReadQueue.length,entries:eventCoverReads.size})};');
  return {...make(api,AbortController,setTimeout,clearTimeout),calls};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -472,4 +472,36 @@ test('cover image lifecycle is wired into render and uses validated same-origin 
  assert.match(html,/function render\(\)\{\s*clearRenderedEventCovers\(\)/);
  assert.match(html,/renderedEventCoverDisposers\.add\(image\.dispose\)/);
  assert.match(html,/image\.show\(API\+"\/storage\/v1"\+signed\.signedURL\)/);
+});
+
+test('suspended document cancels in-flight and queued cover reads and refuses fresh requests until restored',async()=>{
+ const q=queueFixture();
+ const pending=Array.from({length:6},(_,i)=>q.read('event-'+i,'owner',1));
+ const rejected=Promise.all(pending.map(p=>assert.rejects(p,/canceled/)));
+ await tick();assert.equal(q.calls.length,4);
+ q.suspend();await rejected;await tick();
+ assert(q.calls.every(c=>c.signal.aborted));
+ assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+ await assert.rejects(q.read('hidden','owner',1),/canceled/);
+ assert.equal(q.calls.length,4);
+ q.resume();const fresh=q.read('event-0','owner',1);await tick();
+ assert.equal(q.calls.length,5);q.calls.at(-1).resolve('fresh');assert.equal(await fresh,'fresh');
+});
+test('page lifecycle clears rendered sources, disconnects observer and invalidates reads before one persisted restore',()=>{
+ const start=html.indexOf('function suspendEventCoverPage()');
+ const end=html.indexOf('window.addEventListener("pagehide",suspendEventCoverPage)',start);
+ assert(start>=0&&end>start);
+ let disposed=0,disconnected=0,invalidated=0,renders=0;
+ const page=new Function('clearRenderedEventCovers','invalidateCoverReads','render','disconnect',
+  'let eventCoverPageSuspended=false,eventCoverObserver={disconnect};'+html.slice(start,end)+
+  ';return {suspend:suspendEventCoverPage,resume:resumeEventCoverPage,state:()=>({suspended:eventCoverPageSuspended,observer:eventCoverObserver})};'
+ )(()=>disposed++,()=>invalidated++,()=>renders++,()=>disconnected++);
+ page.suspend();
+ assert.deepEqual(page.state(),{suspended:true,observer:null});
+ assert.deepEqual([disposed,disconnected,invalidated,renders],[1,1,1,0]);
+ page.resume({persisted:false});assert(page.state().suspended);assert.equal(renders,0);
+ page.resume({persisted:true});page.resume({persisted:true});
+ assert(!page.state().suspended);assert.equal(renders,1);
+ assert.match(html,/window\.addEventListener\("pageshow",resumeEventCoverPage\)/);
+ assert.match(html,/if\(eventCoverPageSuspended\|\|!user\|\|!a\.id\|\|a\.group_id\)return/);
 });
