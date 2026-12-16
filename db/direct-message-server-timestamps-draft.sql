@@ -38,14 +38,18 @@ END $defaults$;
 REVOKE INSERT ON TABLE public.direct_messages FROM authenticated;
 REVOKE INSERT (created_at, read_at) ON TABLE public.direct_messages FROM authenticated;
 GRANT INSERT (id,sender_id,recipient_id,body) ON TABLE public.direct_messages TO authenticated;
+-- Default Supabase grants also expose SQL operations that bypass row policies
+-- (TRUNCATE) or are unnecessary for the app (REFERENCES and TRIGGER).
+-- Preserve existing SELECT and DELETE contracts; this does not change chat rows.
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLE public.direct_messages FROM anon, authenticated;
 -- Fail closed if inherited, PUBLIC or unexpected column grants survive.
 -- This check covers every current column, including future schema additions.
 DO $$
 BEGIN
  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.direct_messages'::regclass)
  THEN RAISE EXCEPTION 'Direct message RLS is not enabled'; END IF;
- IF has_table_privilege('authenticated','public.direct_messages','INSERT,UPDATE')
- OR has_table_privilege('anon','public.direct_messages','INSERT,UPDATE')
+ IF has_table_privilege('authenticated','public.direct_messages','INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER')
+ OR has_table_privilege('anon','public.direct_messages','INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER')
  OR EXISTS (
   SELECT 1 FROM pg_attribute a
   WHERE a.attrelid='public.direct_messages'::regclass AND a.attnum>0 AND NOT a.attisdropped
@@ -56,6 +60,8 @@ BEGIN
     (a.attname='read_at')
    OR has_column_privilege('anon',a.attrelid,a.attnum,'INSERT')
    OR has_column_privilege('anon',a.attrelid,a.attnum,'UPDATE')
+   OR has_column_privilege('anon',a.attrelid,a.attnum,'REFERENCES')
+   OR has_column_privilege('authenticated',a.attrelid,a.attnum,'REFERENCES')
   )
  )
  THEN RAISE EXCEPTION 'Unexpected effective direct message write privileges'; END IF;
