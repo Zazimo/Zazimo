@@ -61,6 +61,25 @@ BEGIN
   RAISE EXCEPTION 'Unexpected suspended acceptance';
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF; END;
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=u),'blocked and suspended acceptance leave no ledger');
+ -- A conflict-skipped message must not consume a contact slot, even when
+ -- the attempted payload names an otherwise-new peer.
+ u:=private.fixture_id(3);
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(private.fixture_id(80),u,private.fixture_id(30),'original');
+ INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(private.fixture_id(80),u,private.fixture_id(31),'duplicate ID') ON CONFLICT(id) DO NOTHING;
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.new_contact_log WHERE user_id=u),'conflict-skipped DM does not spend quota');
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES
+  (u,private.fixture_id(31),'first'),(u,private.fixture_id(31),'second'),
+  (u,private.fixture_id(32),'third'),(u,private.fixture_id(33),'fourth');
+ PERFORM private.assert_ok((SELECT count(*)=4 FROM private.new_contact_log WHERE user_id=u),'same-pair batch spends one slot; distinct pairs spend separate slots');
+ BEGIN
+  INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES
+   (u,private.fixture_id(34),'would be fifth'),(u,private.fixture_id(35),'would be sixth');
+  RAISE EXCEPTION 'Unexpected batch success';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ PERFORM private.assert_ok((SELECT count(*)=4 FROM private.new_contact_log WHERE user_id=u),'rejected batch rolls back all ledger changes');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM public.direct_messages WHERE sender_id=u AND recipient_id IN (private.fixture_id(34),private.fixture_id(35))),'rejected batch rolls back all messages');
+ PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.charge_inserted_contacts()','EXECUTE') AND NOT has_function_privilege('anon','private.charge_inserted_contacts()','EXECUTE'),'transition-table guard cannot be called directly');
  PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.record_established_contact(uuid,uuid)','EXECUTE') AND NOT has_function_privilege('anon','private.record_established_contact(uuid,uuid)','EXECUTE'),'shared ledger function not publicly callable');
  PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.guard_new_contacts()','EXECUTE') AND NOT has_function_privilege('anon','private.guard_new_contacts()','EXECUTE'),'DM guard cannot be called directly');
  PERFORM private.assert_ok(NOT has_function_privilege('authenticated','private.guard_accepted_friend_contact()','EXECUTE') AND NOT has_function_privilege('anon','private.guard_accepted_friend_contact()','EXECUTE'),'friend acceptance guard cannot be called directly');
