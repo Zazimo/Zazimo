@@ -132,3 +132,12 @@ assert blocked.returncode != 0 and 'Contact not permitted' in blocked.stderr
 assert count(900)==0 and count(901)==0
 assert psql(f"select status from public.friendships where requester_id='{uid(900)}' and recipient_id='{uid(901)}'").stdout.strip()=="pending"
 print('PASS: blocked contact acceptance cannot bypass pair permissions')
+
+# Suspended requesters cannot gain a new contact through acceptance.
+psql("begin;" + actor(920) + pending(920,921) + "commit;")
+psql(f"insert into private.account_suspensions(user_id,revoked_at,expires_at) values('{uid(920)}',null,now()+interval '1 hour')")
+suspended=psql(transaction(921,accept(920,921)),check=False)
+assert suspended.returncode != 0 and 'Contact not permitted' in suspended.stderr
+assert count(920)==0 and count(921)==0
+assert psql(f"select status from public.friendships where requester_id='{uid(920)}' and recipient_id='{uid(921)}'").stdout.strip()=="pending"
+print('PASS: suspended requester cannot establish contact through acceptance')
