@@ -123,3 +123,12 @@ assert rejected.returncode != 0 and 'Free: daily new contact limit reached' in r
 assert count(800)==5 and count(815)==0
 assert psql(f"select status from public.friendships where requester_id='{uid(800)}' and recipient_id='{uid(815)}'").stdout.strip()=="pending"
 print('PASS: rejected sixth acceptance preserves pending invitation and ledger')
+
+# A blocked pair cannot establish a contact even when quota remains.
+psql("begin;" + actor(900) + pending(900,901) + "commit;")
+psql(f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(901)}','{uid(900)}')")
+blocked=psql(transaction(901,accept(900,901)),check=False)
+assert blocked.returncode != 0 and 'Contact not permitted' in blocked.stderr
+assert count(900)==0 and count(901)==0
+assert psql(f"select status from public.friendships where requester_id='{uid(900)}' and recipient_id='{uid(901)}'").stdout.strip()=="pending"
+print('PASS: blocked contact acceptance cannot bypass pair permissions')
