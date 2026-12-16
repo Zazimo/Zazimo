@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,"..","beta","index.html"),"utf8
 const vm=require("node:vm");
 const script=new vm.Script(source.match(/<script>([\s\S]*?)<\/script>/)[1]);
 
-function inbox({rpc,signOut,beforeUser,insertEvent,participation,clock,disabled=false,failCount=false,rows=[],events=[],storage=new Map(),beforeList=async()=>{},
+function inbox({rpc,signOut,beforeUser,insertEvent,updateEvent,participation,clock,disabled=false,failCount=false,rows=[],events=[],storage=new Map(),beforeList=async()=>{},
  beforeWrite=async()=>{},failVerification=false,restored=false}={}){
  class Node{
   constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";this.attributes=new Map();}
@@ -19,6 +19,7 @@ function inbox({rpc,signOut,beforeUser,insertEvent,participation,clock,disabled=
   get isConnected(){return this.parent?this.parent.isConnected:[...els.values()].includes(this);}
   contains(node){return this===node||this.children.some(child=>child.contains(node));}
   focus(){document.activeElement=this;}
+  scrollIntoView(){}
  }
  const els=new Map([...source.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Node()]));
  const el=k=>els.get(k);
@@ -71,6 +72,7 @@ function inbox({rpc,signOut,beforeUser,insertEvent,participation,clock,disabled=
    update(values){q.update=values;return this;},
    upsert(values){disabled=!values.event_changes;return Promise.resolve({error:null});},
    async maybeSingle(){
+    if(table==="events"&&q.update)return updateEvent(q);
     if(table==="notification_preferences")return {data:{event_changes:!disabled}};
     assert.equal(table,"event_change_notifications");
     await beforeWrite();
@@ -380,8 +382,10 @@ for(const phase of ["verification","insert"]){
   await h.ready;
   h.el("title").value="Alice draft";h.el("date").value="2099-01-01T10:00";armed=true;
   const pending=h.el("create").onclick();await g.entered;
+  assert.equal(h.el("title").readOnly,true);
   h.switchTo("bob");await h.login("bob");
   assert.equal(h.el("title").value,"");
+  assert.equal(h.el("title").readOnly,false);
   h.el("title").value="Bob draft";
   g.release();await pending;
   assert.deepEqual(writes.map(r=>r.organizer_id),phase==="insert"?["alice"]:[]);
@@ -389,6 +393,62 @@ for(const phase of ["verification","insert"]){
   assert.equal(h.el("create").disabled,false);
  });
 }
+
+const editorFields=["title","date","description","location"];
+const draft=["Hike","2099-01-01T10:00","Before sunrise","Station"];
+const editorValues=h=>editorFields.map(id=>h.el(id).value);
+const typeDraft=h=>editorFields.forEach((id,i)=>h.el(id).value=draft[i]);
+function checkSaving(h,busy){
+ for(const field of editorFields)assert.equal(h.el(field).readOnly,busy,field);
+ for(const action of ["create","cancelEdit"])assert.equal(h.el(action).disabled,busy,action);
+}
+for(const editing of [false,true]){
+ test((editing?"edit":"create")+" holds the submitted fields until confirmation and preserves them on failure",async()=>{
+  const slow=gate(),writes=[];
+  const save=async input=>{
+   writes.push(input);
+   if(writes.length===1){await slow.pause();return {error:Error("offline")};}
+   return {data:{id:"walk"}};
+  };
+  const h=inbox({restored:true,insertEvent:save,updateEvent:save,
+   events:[{id:"walk",organizer_id:"alice",title:"Walk",starts_at:"2099-01-01T12:00:00Z"}]});
+  await h.ready;
+  const edit=h.el("events").children[0].children.find(node=>node.textContent==="Upraviť aktivitu");
+  if(editing)edit.onclick();
+  typeDraft(h);
+  const submit=h.el("create"),pending=submit.onclick();
+  await slow.entered;
+  checkSaving(h,true);
+  assert.match(submit.textContent,/Ukladám/);
+  await submit.onclick();edit.onclick();h.el("cancelEdit").onclick();
+  assert.equal(writes.length,1);
+  assert.deepEqual(editorValues(h),draft);
+  slow.release();await pending;
+  checkSaving(h,false);
+  assert.equal(submit.textContent,editing?"Uložiť zmeny":"Vytvoriť aktivitu");
+  assert.deepEqual(editorValues(h),draft);
+  await submit.onclick();
+  assert.equal(writes.length,2);
+  if(editing)assert.deepEqual(writes[1].filters,{id:"walk",organizer_id:"alice"});
+  else assert.equal(writes[1].organizer_id,"alice");
+  assert.deepEqual(editorValues(h),["","","",""]);
+  checkSaving(h,false);
+ });
+}
+
+test("the next draft is editable while the list refreshes after a successful save",async()=>{
+ const slow=gate();let refresh=false;
+ const h=inbox({restored:true,insertEvent:async()=>{refresh=true;return {error:null};},
+  participation:async()=>{if(refresh)await slow.pause();return {data:[]};}});
+ await h.ready;
+ typeDraft(h);
+ const pending=h.el("create").onclick();
+ await slow.entered;
+ checkSaving(h,false);
+ h.el("title").value="Next draft";
+ slow.release();await pending;
+ assert.equal(h.el("title").value,"Next draft");
+});
 
 const favoriteEvents=()=>["first","second"].map(id=>({
  id,title:"Activity "+id,description:"Private description",starts_at:"2027-01-03T11:00:00Z"
