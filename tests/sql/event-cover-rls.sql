@@ -49,14 +49,14 @@ insert into storage.objects(bucket_id,name) values
 insert into public.event_cover_photos values
  ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000001.jpg')
  on conflict(event_id) do nothing;
-do $ begin
+do $$ begin
  if not public.retire_event_cover('10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000001.jpg') then
    raise exception 'Conflict-skipped upload cannot be retired';
  end if;
  if not exists(select 1 from public.event_cover_photos where object_path like '%/aaaaaaaa-%') then
    raise exception 'Conflict-skipped publication changed cover';
  end if;
-end $;
+end $$;
 insert into public.event_cover_photos values
  ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000002.jpg')
  on conflict(event_id) do update set object_path=excluded.object_path;
@@ -64,7 +64,7 @@ insert into public.event_cover_photos values
 insert into public.event_cover_photos values
  ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000002.jpg')
  on conflict(event_id) do update set object_path=excluded.object_path;
-do $ begin
+do $$ begin
  if not exists(select 1 from public.event_cover_photos where object_path like '%/12345678-0000-4000-8000-000000000002.jpg') then
    raise exception 'Upsert did not publish chosen cover';
  end if;
@@ -74,7 +74,7 @@ do $ begin
  if not public.retire_event_cover('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg') then
    raise exception 'Upsert did not unlink previous cover';
  end if;
-end $;
+end $$;
 rollback;
 select 'Conflict-skipped and actual cover upsert lifecycle assertions passed' as result;
 
