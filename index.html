@@ -751,6 +751,8 @@ function renderRecommendations(){const root=document.getElementById("recommendat
 
 /* Private event covers: only non-group online activities; no persistent signed URLs. */
 var eventCoverReads=new Map(),eventCoverObserver=null,coverReadQueue=[],coverReadRunning=0;
+const renderedEventCoverDisposers=new Set();
+let eventCoverPageSuspended=false;
 const eventCoverBucket="event-cover-photos";
 const COVER_READ_CONCURRENCY=4,COVER_READ_QUEUE_LIMIT=48,COVER_READ_CLIENT_TIMEOUT=15000;
 function coverText(sk,de,en){return currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;}
@@ -777,7 +779,7 @@ function drainCoverReads(){
  while(coverReadRunning<COVER_READ_CONCURRENCY&&coverReadQueue.length){
   const entry=coverReadQueue.shift();coverReadRunning++;
   const controller=entry.controller=new AbortController();
-  const current=()=>eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted;
+  const current=()=>!eventCoverPageSuspended&&eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted&&entry.consumers.some(f=>f());
   void(async()=>{
    let timer;
    try{
@@ -797,7 +799,7 @@ function drainCoverReads(){
  }
 }
 function coverRead(eventId,user,epoch,consumer=()=>coverContext(user,epoch)){
- if(!coverContext(user,epoch)||!consumer())return Promise.reject(Error("Cover request canceled"));
+ if(eventCoverPageSuspended||!coverContext(user,epoch)||!consumer())return Promise.reject(Error("Cover request canceled"));
  const key=user+"|"+epoch+"|"+eventId;
  const prior=eventCoverReads.get(key);
  if(prior){
@@ -932,19 +934,47 @@ async function coverCleanup(path,active){
   await Promise.race([cleanup,deadline]);
  }catch{}finally{clearTimeout(timer);controller.abort();}
 }
+// Storage image loads are separate from the gateway request. Bound the
+// hidden load and retire the DOM source on rerender/account transition.
+const COVER_IMAGE_TIMEOUT=15000;
+function createCoverImageLifecycle(img,attached){
+ let disposed=false,started=false,timer=null,loading=false;
+ const active=()=>!disposed&&attached();
+ const stop=()=>{loading=false;clearTimeout(timer);timer=null;img.onload=null;img.onerror=null;};
+ const clear=()=>{stop();img.hidden=true;img.removeAttribute("src");};
+ const dispose=()=>{disposed=true;clear();};
+ const show=source=>{
+  if(started||!active())return;
+  started=true;loading=true;
+  const fail=()=>{if(loading)clear();};
+  img.onload=()=>{
+   if(!loading)return;
+   if(!active()||!img.naturalWidth){clear();return;}
+   stop();img.hidden=false;
+  };
+  img.onerror=fail;
+  timer=setTimeout(fail,COVER_IMAGE_TIMEOUT);
+  try{img.src=source;}catch{clear();}
+ };
+ return {active,show,dispose};
+}
+function clearRenderedEventCovers(){
+ for(const dispose of renderedEventCoverDisposers)dispose();
+ renderedEventCoverDisposers.clear();
+}
 function appendEventCover(card,a,manage=false){
  const user=session?.user?.id,epoch=avatarAccountEpoch;
- if(!user||!a.id||a.group_id)return;
- const active=()=>card.isConnected&&coverContext(user,epoch);
+ if(eventCoverPageSuspended||!user||!a.id||a.group_id)return;
  const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto","Activity photo");img.referrerPolicy="no-referrer";img.decoding="async";img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
+ const image=createCoverImageLifecycle(img,()=>card.isConnected&&coverContext(user,epoch));
+ const active=image.active;
+ renderedEventCoverDisposers.add(image.dispose);
  const load=()=>coverRead(a.id,user,epoch,active).then(signed=>{
   const path=signed?.object_path;
   if(!active()||typeof path!=="string"||!path.startsWith(a.id+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(a.id.length+1)))return;
   const prefix="/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path)+"?token=";
   if(typeof signed?.signedURL!=="string"||!signed.signedURL.startsWith(prefix)||!/^[A-Za-z0-9._~-]{1,8192}$/.test(signed.signedURL.slice(prefix.length)))return;
-  const clear=()=>{img.hidden=true;img.removeAttribute("src");};
-  img.onerror=clear;img.onload=()=>{if(active()&&img.naturalWidth>0)img.hidden=false;else clear();};
-  img.src=API+"/storage/v1"+signed.signedURL;
+  image.show(API+"/storage/v1"+signed.signedURL);
  }).catch(()=>{});
  if(typeof IntersectionObserver==="function"){
   if(!eventCoverObserver)eventCoverObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){eventCoverObserver?.unobserve(entry.target);entry.target.zazimoCoverLoad?.();delete entry.target.zazimoCoverLoad;}}},{rootMargin:"200px"});
@@ -991,7 +1021,25 @@ function appendEventCover(card,a,manage=false){
  };
 }
 
+// A document can survive navigation in the back-forward cache. Retire
+// signed image sources and queued reads before it freezes; never reuse them.
+function suspendEventCoverPage(){
+ eventCoverPageSuspended=true;
+ clearRenderedEventCovers();
+ if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
+ invalidateCoverReads();
+}
+function resumeEventCoverPage(event){
+ if(!eventCoverPageSuspended||!event.persisted)return;
+ eventCoverPageSuspended=false;
+ // A fresh signing request will enforce current server-side viewer access.
+ render();
+}
+window.addEventListener("pagehide",suspendEventCoverPage);
+window.addEventListener("pageshow",resumeEventCoverPage);
+
 function render(){
+ clearRenderedEventCovers();
  // In-flight cover reads can be shared by newly rendered cards; completed URLs are never cached.
  if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
 syncCategoryLabels();renderRecommendations();

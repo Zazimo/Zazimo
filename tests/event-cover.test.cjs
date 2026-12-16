@@ -116,12 +116,12 @@ assert(queueStart>=0&&queueEnd>queueStart);
 function queueFixture(){
  const calls=[];
  const api=(path,options,active)=>new Promise((resolve,reject)=>{
-  assert(active());const call={id:options.headers['x-event-id'],signal:options.signal,resolve,reject};calls.push(call);
+  assert(active());const call={id:options.headers['x-event-id'],signal:options.signal,active,resolve,reject};calls.push(call);
   options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
  });
  const make=new Function('api','AbortController','setTimeout','clearTimeout',
   'let session={user:{id:"owner"}},avatarAccountEpoch=1;'+html.slice(queueStart,queueEnd)+
-  ';return {read:coverRead,invalidate:invalidateCoverReads,switchAccount(){avatarAccountEpoch++;invalidateCoverReads();session={user:{id:"viewer"}};},state:()=>({running:coverReadRunning,pending:coverReadQueue.length,entries:eventCoverReads.size})};');
+  ';return {read:coverRead,invalidate:invalidateCoverReads,suspend(){eventCoverPageSuspended=true;invalidateCoverReads();},resume(){eventCoverPageSuspended=false;},switchAccount(){avatarAccountEpoch++;invalidateCoverReads();session={user:{id:"viewer"}};},state:()=>({running:coverReadRunning,pending:coverReadQueue.length,entries:eventCoverReads.size})};');
  return {...make(api,AbortController,setTimeout,clearTimeout),calls};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -339,4 +339,169 @@ test('account switch during decode cannot draw or return a JPEG',async()=>{
 test('inactive account never starts local processing',async()=>{
  let calls=0;const f=localPhotoFixture({active:()=>false,preflight:()=>{calls++;return Promise.resolve();}});
  await assert.rejects(f.run(),/processing canceled/);assert.equal(calls,0);assert.equal(f.hasTimer(),false);
+});
+
+
+ // Preview lifetime is independent of the save operation. Simulate browser
+ // decode, cancellation and timer expiry without wall-clock sleeps.
+ function previewLifecycleFixture({fallback=false,objectUrlFailure=false}={}){
+  const handlers={},formHandlers={},windowHandlers={},imageHandlers=new Map();
+  const inspections=[],decodes=[],revoked=[];
+  let timer=null,created=0;
+  const input={files:[],disabled:false,addEventListener:(k,fn)=>handlers[k]=fn,form:{addEventListener:(k,fn)=>formHandlers[k]=fn},set value(v){if(v==='')this.files=[];}};
+  const preview={hidden:true,naturalWidth:8,naturalHeight:4,src:'',removeAttribute(k){if(k==='src')this.src='';},addEventListener(k,fn){imageHandlers.set(k,fn);},removeEventListener(k,fn){if(imageHandlers.get(k)===fn)imageHandlers.delete(k);}};
+  if(!fallback)preview.decode=()=>new Promise((resolve,reject)=>decodes.push({resolve,reject}));
+  const status={textContent:''};
+  const inspect=()=>new Promise((resolve,reject)=>inspections.push({resolve,reject}));
+  const url={createObjectURL:()=>{if(objectUrlFailure)throw Error('URL unavailable');return 'blob:'+ ++created;},revokeObjectURL:x=>revoked.push(x)};
+  const source=photoPreview.slice(photoPreview.indexOf('const activityPhotoPreviewTimeout='));
+  const attach=new Function('document','window','URL','setTimeout','clearTimeout','inspectActivityPhoto','activityPhotoMaxSide','activityPhotoMaxPixels',source+';return attachActivityPhotoPreview;')(
+   {addEventListener(){}},{addEventListener:(k,fn)=>windowHandlers[k]=fn},url,
+   (fn,ms)=>{assert.equal(ms,15000);timer=fn;return fn;},fn=>{if(timer===fn)timer=null;},inspect,16384,40000000
+  );
+  attach(input,preview,status);
+  return {input,preview,status,revoked,inspections,decodes,imageHandlers,select(){input.files=[{}];return handlers.change();},expire:()=>{assert(timer);timer();},reset:()=>formHandlers.reset(),hide:()=>windowHandlers.pagehide(),created:()=>created,hasTimer:()=>Boolean(timer)};
+ }
+ test('preview stays hidden until successful decode and revokes URL on reset',async()=>{
+  const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
+  assert(f.preview.hidden);assert.match(f.status.textContent,/Checking photo/);
+  f.decodes[0].resolve();await pending;assert(!f.preview.hidden);assert.match(f.status.textContent,/Preview ready/);assert(!f.hasTimer());
+  f.reset();assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);
+ });
+ test('preview timeout during inspection ignores late completion and clears input',async()=>{
+  const f=previewLifecycleFixture();const pending=f.select();f.expire();await pending;
+  f.inspections[0].resolve();await tick();assert.equal(f.created(),0);assert(f.preview.hidden);assert.equal(f.input.files.length,0);assert.match(f.status.textContent,/timed out/);
+ });
+ test('preview timeout during decode revokes object URL and ignores late result',async()=>{
+  const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
+  f.expire();await pending;f.decodes[0].resolve();await tick();
+  assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
+ });
+ test('new selection is not cleared or made visible by a stale decode failure',async()=>{
+  const f=previewLifecycleFixture();const old=f.select();f.inspections[0].resolve();await tick();
+  const fresh=f.select();await old;f.inspections[1].resolve();await tick();
+  f.decodes[0].reject(Error('stale'));await tick();assert(f.preview.hidden);assert.equal(f.input.files.length,1);assert(f.hasTimer());
+  f.decodes[1].resolve();await fresh;assert(!f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
+ });
+ test('reset and pagehide cancel pending preview immediately',async()=>{
+  for(const action of ['reset','hide']){
+   const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
+   f[action]();await pending;f.decodes[0].resolve();await tick();
+   assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
+  }
+ });
+ test('decode and object URL failures clear selection without advertising readiness',async()=>{
+  for(const objectUrlFailure of [false,true]){
+   const f=previewLifecycleFixture({objectUrlFailure});const pending=f.select();f.inspections[0].resolve();await tick();
+   if(!objectUrlFailure)f.decodes[0].reject(Error('decode failed'));await pending;
+   assert(f.preview.hidden);assert.equal(f.input.files.length,0);assert.match(f.status.textContent,/could not be loaded/);assert(!f.hasTimer());
+  }
+ });
+ test('load-event fallback removes handlers on timeout',async()=>{
+  const f=previewLifecycleFixture({fallback:true});const pending=f.select();f.inspections[0].resolve();await tick();
+  assert.equal(f.imageHandlers.size,2);f.expire();await pending;
+  assert.equal(f.imageHandlers.size,0);assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);
+ });
+ test('load-event fallback accepts only actual loaded nonzero dimensions',async()=>{
+  const f=previewLifecycleFixture({fallback:true});const pending=f.select();f.inspections[0].resolve();await tick();
+  f.preview.naturalWidth=0;f.imageHandlers.get('load')();await pending;
+  assert(f.preview.hidden);assert.equal(f.imageHandlers.size,0);assert.equal(f.input.files.length,0);
+ });
+ test('disabled picker does not start preview work or create a URL',async()=>{
+  const f=previewLifecycleFixture();f.input.disabled=true;await f.select();assert.equal(f.inspections.length,0);assert.equal(f.created(),0);assert(!f.hasTimer());
+ });
+
+test('cover read scheduled for a detached card is canceled before gateway invocation',async()=>{
+ const q=queueFixture();let attached=true;
+ const pending=q.read('event','owner',1,()=>attached);
+ const rejected=assert.rejects(pending,/canceled/);attached=false;
+ await rejected;await tick();assert.equal(q.calls.length,0);
+ assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+});
+test('all detached consumers invalidate a pending gateway guard and late result',async()=>{
+ const q=queueFixture();let attached=true;
+ const pending=q.read('event','owner',1,()=>attached);
+ const rejected=assert.rejects(pending,/canceled/);
+ await tick();assert(q.calls[0].active());attached=false;
+ assert.equal(q.calls[0].active(),false);q.calls[0].resolve('late');
+ await rejected;await tick();assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+});
+test('new attached coalesced consumer keeps a pending cover request valid',async()=>{
+ const q=queueFixture();let oldAttached=true;
+ const old=q.read('event','owner',1,()=>oldAttached);await tick();
+ const fresh=q.read('event','owner',1,()=>true);oldAttached=false;
+ assert.equal(fresh,old);assert(q.calls[0].active());q.calls[0].resolve('fresh');
+ assert.equal(await fresh,'fresh');await tick();assert.equal(q.state().entries,0);
+});
+
+function coverImageFixture(){
+ let attached=true,timer=null,ms=null;const removed=[];
+ const img={hidden:true,naturalWidth:8,src:'',onload:null,onerror:null,removeAttribute(k){removed.push(k);if(k==='src')this.src='';}};
+ const start=html.indexOf('const COVER_IMAGE_TIMEOUT='),end=html.indexOf('function clearRenderedEventCovers(',start);
+ assert(start>=0&&end>start);
+ const create=new Function('setTimeout','clearTimeout',html.slice(start,end)+';return createCoverImageLifecycle;')(
+  (fn,delay)=>{timer=fn;ms=delay;return fn;},id=>{if(timer===id)timer=null;});
+ const lifecycle=create(img,()=>attached);
+ return {img,removed,...lifecycle,detach:()=>{attached=false;},expire:()=>{assert(timer);timer();},hasTimer:()=>Boolean(timer),delay:()=>ms};
+}
+test('cover image is hidden until a successful load and disposed on rerender',()=>{
+ const f=coverImageFixture();f.show('signed');
+ assert(f.img.hidden);assert.equal(f.delay(),15000);
+ f.img.onload();assert(!f.img.hidden);assert(!f.hasTimer());
+ f.dispose();assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.active());assert.equal(f.img.onload,null);
+});
+test('stalled image drops signed source and ignores stale load callback',()=>{
+ const f=coverImageFixture();f.show('signed');const late=f.img.onload;
+ f.expire();late();assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.hasTimer());
+ f.show('second');assert.equal(f.img.src,'');
+});
+test('detached or failed image never becomes visible',()=>{
+ for(const mode of ['detach','error','empty']){
+  const f=coverImageFixture();f.show('signed');
+  if(mode==='detach')f.detach();if(mode==='empty')f.img.naturalWidth=0;
+  if(mode==='error')f.img.onerror();else f.img.onload();
+  assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.hasTimer());
+ }
+});
+test('dispose before gateway response prevents image request; dispose during load suppresses late callback',()=>{
+ const a=coverImageFixture();a.dispose();a.show('signed');assert(!a.img.src);assert(!a.hasTimer());
+ const b=coverImageFixture();b.show('signed');const late=b.img.onload;b.dispose();late();
+ assert(b.img.hidden);assert(!b.img.src);assert(!b.hasTimer());
+});
+test('cover image lifecycle is wired into render and uses validated same-origin signed path',()=>{
+ assert.match(html,/function render\(\)\{\s*clearRenderedEventCovers\(\)/);
+ assert.match(html,/renderedEventCoverDisposers\.add\(image\.dispose\)/);
+ assert.match(html,/image\.show\(API\+"\/storage\/v1"\+signed\.signedURL\)/);
+});
+
+test('suspended document cancels in-flight and queued cover reads and refuses fresh requests until restored',async()=>{
+ const q=queueFixture();
+ const pending=Array.from({length:6},(_,i)=>q.read('event-'+i,'owner',1));
+ const rejected=Promise.all(pending.map(p=>assert.rejects(p,/canceled/)));
+ await tick();assert.equal(q.calls.length,4);
+ q.suspend();await rejected;await tick();
+ assert(q.calls.every(c=>c.signal.aborted));
+ assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+ await assert.rejects(q.read('hidden','owner',1),/canceled/);
+ assert.equal(q.calls.length,4);
+ q.resume();const fresh=q.read('event-0','owner',1);await tick();
+ assert.equal(q.calls.length,5);q.calls.at(-1).resolve('fresh');assert.equal(await fresh,'fresh');
+});
+test('page lifecycle clears rendered sources, disconnects observer and invalidates reads before one persisted restore',()=>{
+ const start=html.indexOf('function suspendEventCoverPage()');
+ const end=html.indexOf('window.addEventListener("pagehide",suspendEventCoverPage)',start);
+ assert(start>=0&&end>start);
+ let disposed=0,disconnected=0,invalidated=0,renders=0;
+ const page=new Function('clearRenderedEventCovers','invalidateCoverReads','render','disconnect',
+  'let eventCoverPageSuspended=false,eventCoverObserver={disconnect};'+html.slice(start,end)+
+  ';return {suspend:suspendEventCoverPage,resume:resumeEventCoverPage,state:()=>({suspended:eventCoverPageSuspended,observer:eventCoverObserver})};'
+ )(()=>disposed++,()=>invalidated++,()=>renders++,()=>disconnected++);
+ page.suspend();
+ assert.deepEqual(page.state(),{suspended:true,observer:null});
+ assert.deepEqual([disposed,disconnected,invalidated,renders],[1,1,1,0]);
+ page.resume({persisted:false});assert(page.state().suspended);assert.equal(renders,0);
+ page.resume({persisted:true});page.resume({persisted:true});
+ assert(!page.state().suspended);assert.equal(renders,1);
+ assert.match(html,/window\.addEventListener\("pageshow",resumeEventCoverPage\)/);
+ assert.match(html,/if\(eventCoverPageSuspended\|\|!user\|\|!a\.id\|\|a\.group_id\)return/);
 });
