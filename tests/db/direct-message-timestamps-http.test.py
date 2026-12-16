@@ -200,6 +200,22 @@ def test_drift_rollback():
             "revoke chat_fixture_inherited from authenticated; "
             "drop role chat_fixture_inherited")
 
+    # Direct revokes cannot remove privileges inherited from another role.
+    # TRUNCATE bypasses row-level security, so residual grants must fail closed.
+    sql("create role chat_fixture_aux nologin; "
+        "grant chat_fixture_aux to authenticated; "
+        "grant truncate on public.direct_messages to chat_fixture_aux")
+    try:
+        result = apply_draft()
+        require(result.returncode != 0 and
+                "Unexpected effective direct message write privileges" in result.stderr,
+                "Inherited TRUNCATE privilege blocks migration")
+        require(sql("select has_table_privilege('authenticated','public.direct_messages','TRUNCATE')") == "t",
+                "Failed migration leaves inherited privilege unchanged")
+    finally:
+        sql("revoke truncate on public.direct_messages from chat_fixture_aux; "
+            "revoke chat_fixture_aux from authenticated; drop role chat_fixture_aux")
+
     sql("grant update(read_at) on public.direct_messages to anon")
     try:
         result = apply_draft()
