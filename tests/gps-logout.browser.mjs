@@ -19,9 +19,16 @@ function installMocks(){
  }});
  window.fetch=async(url,options={})=>{
   const path=new URL(url,location.href).pathname;
-  state.calls.push([path.split("/").pop(),options.headers?.Authorization]);
+  let payload;try{payload=JSON.parse(options.body);}catch{}
+  state.calls.push([path.split("/").pop(),options.headers?.Authorization,payload]);
   let result=[];
-  if(path.endsWith("/start_live_location"))result=share_id;
+  if(path.endsWith("/start_live_location")){result=share_id;state.precision="approximate";state.revision=0;}
+  if(path.endsWith("/set_live_location_precision")){
+   result=payload?.expected_revision===state.revision;
+   if(result){state.precision=payload.precise?"precise":"approximate";state.revision++;}
+  }
+  if(path.endsWith("/update_live_location"))result=state.precision==="approximate";
+  if(path.endsWith("/update_live_location_v2"))result=state.precision==="precise"&&payload.expected_revision===state.revision;
   if(path.endsWith("/stop_live_location"))result=state.failStop?null:true;
   if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
    state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]);};
@@ -44,13 +51,36 @@ async function exerciseLogout(){
   }
   throw Error("Timeout waiting for "+condition);
  }
- async function start(){
+ async function start(precise=false){
   byId("messageRecipient").replaceChildren(new Option("Bob",state.peer));
   byId("messageRecipient").value=state.peer;
+  check(!byId("liveLocationPrecise").checked,"Precise choice was not reset");
+  if(precise)byId("liveLocationPrecise").click();
   await liveStart.onclick();
   check(liveShare&&state.watching,"GPS watch did not start");
  }
  await setSession(state.account("alice"));
+ // Actual DOM controls and real app code at both viewport sizes. The GPS and
+ // server are mocked; this does not represent a physical mobile device.
+ await start();
+ await state.oldFix({timestamp:Date.now(),coords:{latitude:48,longitude:11,accuracy:4}});
+ const approx=state.calls.find(([p])=>p==="update_live_location")?.[2];
+ check(approx&&approx.lat!==48&&approx.lon!==11&&approx.accuracy===1000,"Default precise coordinates reached transport");
+ check(!state.calls.some(([p])=>p==="set_live_location_precision"),"Default sharing opted into precise mode");
+ await endLiveShare();
+ state.calls.length=0;
+ await start(true);
+ const consent=state.calls.find(([p])=>p==="set_live_location_precision")?.[2];
+ check(consent?.precise===true&&consent.expected_revision===0&&!byId("liveLocationPrecise").checked,"Explicit precise consent not bound to new grant");
+ await state.oldFix({timestamp:Date.now(),coords:{latitude:48,longitude:11,accuracy:4}});
+ const precise=state.calls.find(([p])=>p==="update_live_location_v2")?.[2];
+ check(precise?.lat===48&&precise.lon===11&&precise.expected_revision===1,"Precise payload did not use confirmed consent epoch");
+ check(!byId("liveLocationDowngrade").hidden&&!byId("liveLocationDowngrade").disabled,"Downgrade control unavailable");
+ byId("liveLocationDowngrade").click();
+ await wait(()=>liveShare?.precision==="approximate");
+ check(liveShare.revision===2&&byId("liveLocationDowngrade").hidden&&state.watching,"Confirmed downgrade did not preserve approximate sharing");
+ await endLiveShare();
+ state.calls.length=0;
  await start();
  const listing=recoverLiveShares();
  await wait(()=>!!state.sendList);
@@ -139,7 +169,7 @@ try{
   await page.goto(url);
   await page.evaluate(exerciseLogout);
   assert.deepEqual(errors,[]);
-  console.log("GPS logout, retry, page lifecycle and account switching passed",viewport.width);
+  console.log("GPS precision controls, logout, retry, page lifecycle and account switching passed",viewport.width);
   await page.close();
  }
 }finally{await browser.close();}
