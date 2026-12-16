@@ -4,6 +4,7 @@ on:
     paths:
       - beta/index.html
       - tests/beta-notification-unread.cjs
+      - tests/beta-favorites-browser.cjs
       - .github/workflows/beta-regression.yml
   workflow_dispatch:
 permissions:
@@ -18,3 +19,6 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/beta-notification-unread.cjs
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/beta-favorites-browser.cjs
