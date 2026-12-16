@@ -166,6 +166,22 @@ def run_cases():
             "Third party cannot read GPS invitation")
     require(sql("select count(*)=3 from public.direct_messages") == "t",
             "Rejected GPS invitations never created extra rows")
+    # Preserve the reviewed sender-only deletion policy after tightening INSERT.
+    # No photo deletion is attempted here: its cascade contract is separate.
+    require(request(path, method="DELETE")[0] in (401, 403),
+            "Anonymous cannot delete a message")
+    for identity in (b, c, token()):
+        require(request(path, jwt=identity, method="DELETE")[0] == 204,
+                "Non-sender cannot match a deletable message")
+        require(sql(f"select count(*)=1 from public.direct_messages where id='{MID}'") == "t",
+                "Unauthorized deletion left message intact")
+    require(request(path, jwt=a, method="DELETE")[0] == 204, "Sender can delete own text")
+    require(request(path, jwt=b) == (200, []), "Recipient no longer sees deleted text")
+    require(sql(f"select count(*)=0 from public.direct_messages where id='{MID}'") == "t",
+            "Sender deletion removed the intended message")
+    require(sql("select count(*)=2 from public.direct_messages") == "t",
+            "Sender deletion preserved other messages")
+
 
 
 def apply_draft():
