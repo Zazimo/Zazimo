@@ -78,12 +78,31 @@ async function runGpsSenderTests(html){
   check(h.calls.some(x=>x.key==="recover"),"An uncertain online start refreshes recovery without a new grant");
  }
  {
+  // Model token renewal: cancellation must prevent a not-yet-dispatched start.
+  for(const action of ["stop","switch","hide","block","logout"]){
+   const h=harness(),d=deferred();
+   h.responses.set("start_live_location",()=>d.promise);
+   const pending=h.api.start();await flush();
+   const request=h.calls.find(x=>x.key==="start_live_location");
+   check(request.canSend(),"Start dispatch initially permitted: "+action);
+   if(action==="stop")await h.api.stop();
+   if(action==="switch"){const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});}
+   if(action==="hide"){h.document.hidden=true;h.handlers.visibilitychange();}
+   if(action==="block")h.api.block(peer);
+   if(action==="logout")h.api.setLogout();
+   check(!request.canSend(),"Token renewal cannot dispatch cancelled GPS start: "+action);
+   d.reject(Error("GPS request context changed"));await pending;await flush();
+   check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Invalidated dispatch never sends invitation or GPS: "+action);
+  }
+ }
+ {
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
   const pending=h.api.start();await flush();
   check(!h.api.state().stopDisabled,"Pending grant can be cancelled");
   check(!await h.api.stop(),"Cancel without grant ID is not a confirmed server stop");
   check(h.api.state().start.cancelled&&h.api.state().startDisabled&&h.api.state().stopDisabled&&!h.watch(),"Cancelled pending grant cannot start a second request or collect coordinates");
   await h.api.start();check(h.calls.filter(x=>x.key==="start_live_location").length===1,"Cancel waits for the pending grant result");
+  check(!h.calls.find(x=>x.key==="start_live_location").canSend(),"Cancellation also invalidates a deferred dispatch");
   d.resolve(uuid);await pending;
   check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by its exact ID");
   check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Cancelled start never sends invitation or GPS");
