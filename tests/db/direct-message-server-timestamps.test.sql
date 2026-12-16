@@ -21,8 +21,21 @@ CREATE POLICY mark_read ON public.direct_messages FOR UPDATE TO authenticated
  USING (recipient_id=public.fixture_uid()) WITH CHECK (recipient_id=public.fixture_uid());
 GRANT SELECT, INSERT ON public.direct_messages TO authenticated;
 GRANT UPDATE(read_at) ON public.direct_messages TO authenticated;
+-- Model the currently deployed broad auxiliary privileges in the fixture only.
+GRANT TRUNCATE, REFERENCES, TRIGGER ON public.direct_messages TO anon, authenticated;
+GRANT REFERENCES(id) ON public.direct_messages TO anon, authenticated;
 \ir ../../db/direct-message-server-timestamps-draft.sql
 \ir ../../db/direct-message-server-timestamps-draft.sql
+DO $
+DECLARE app_role text;
+BEGIN
+ FOREACH app_role IN ARRAY ARRAY['anon','authenticated'] LOOP
+  IF has_table_privilege(app_role,'public.direct_messages','TRUNCATE,REFERENCES,TRIGGER')
+   OR has_any_column_privilege(app_role,'public.direct_messages','REFERENCES') THEN
+   RAISE EXCEPTION 'Unexpected auxiliary chat privileges for %',app_role;
+  END IF;
+ END LOOP;
+END $;
 BEGIN;
 SET LOCAL ROLE authenticated;
 SELECT set_config('fixture.uid','00000000-0000-4000-8000-000000000001',true);
