@@ -5,7 +5,7 @@ const user='20000000-0000-4000-8000-000000000001';
 const path=event+'/30000000-0000-4000-8000-000000000001.jpg';
 const base='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
 const prefix='/object/sign/event-cover-photos/'+path+'?token=';
-function fixture({authStatus=200,anonymous=false,first=path,second=first,signStatus=200,signedURL=prefix+'synthetic.jwt',metadataStatus=200,throwNetwork=false}={}){
+function fixture({authStatus=200,anonymous=false,first=path,second=first,signStatus=200,signedURL=prefix+'synthetic.jwt',metadataStatus=200,throwNetwork=false,reservation=true,reservationStatus=200}={}){
  const calls=[];let reads=0;
  const request=async(target,options)=>{
   const u=new URL(target);
@@ -15,6 +15,7 @@ function fixture({authStatus=200,anonymous=false,first=path,second=first,signSta
   if(options.signal.aborted)throw Error('aborted');
   if(throwNetwork)throw Error('network');
   if(u.pathname==='/auth/v1/user')return Response.json({id:user,role:'authenticated',is_anonymous:anonymous},{status:authStatus});
+  if(u.pathname==='/rest/v1/rpc/reserve_event_cover_read')return Response.json(reservation,{status:reservationStatus});
   if(u.pathname==='/rest/v1/event_cover_photos'){
    assert.equal(u.searchParams.get('event_id'),'eq.'+event);
    const p=reads++===0?first:second;
@@ -32,8 +33,9 @@ Deno.test('eligible viewer uses caller RLS twice and server-fixed lifetime',asyn
  const r=await send({body:JSON.stringify({expiresIn:999999,object_path:'foreign'})});
  assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'private, no-store');assert.equal(r.headers.get('access-control-allow-origin'),origin);
  assert.deepEqual(await r.json(),{object_path:path,signedURL:prefix+'synthetic.jwt'});
- assert.deepEqual(calls.map(x=>x.headers.Authorization),['Bearer caller','Bearer caller','Bearer service','Bearer caller']);
- assert.deepEqual(JSON.parse(calls[2].body),{expiresIn:COVER_TTL_SECONDS});
+ assert.deepEqual(calls.map(x=>x.headers.Authorization),['Bearer caller','Bearer service','Bearer caller','Bearer service','Bearer caller']);
+ assert.deepEqual(JSON.parse(calls[3].body),{expiresIn:COVER_TTL_SECONDS});
+ assert.deepEqual(JSON.parse(calls[1].body),{p_user_id:user});
  assert.ok(calls.every(x=>x.signal===calls[0].signal),'One deadline signal for entire upstream chain');
 });
 Deno.test('guest, invalid ID, method or foreign origin never reach upstream',async()=>{
@@ -50,7 +52,7 @@ Deno.test('invalid or anonymous authenticated identities cannot read metadata',a
 });
 Deno.test('blocked or missing metadata cannot trigger service signing',async()=>{
  for(const config of [{first:null},{metadataStatus:403}]){
-  const {send,calls}=fixture(config);assert.equal((await send()).status,404);assert.equal(calls.length,2);
+  const {send,calls}=fixture(config);assert.equal((await send()).status,404);assert.equal(calls.length,3);
  }
 });
 Deno.test('invalid object path and failed signing fail closed',async()=>{
@@ -60,7 +62,7 @@ Deno.test('invalid object path and failed signing fail closed',async()=>{
 });
 Deno.test('block or replacement during signing withholds the link',async()=>{
  for(const second of [null,event+'/40000000-0000-4000-8000-000000000001.jpg']){
-  const {send,calls}=fixture({second});const r=await send();assert.equal(r.status,404);assert.equal(calls.length,4);assert.deepEqual(await r.json(),{message:'cover_not_found'});
+  const {send,calls}=fixture({second});const r=await send();assert.equal(r.status,404);assert.equal(calls.length,5);assert.deepEqual(await r.json(),{message:'cover_not_found'});
  }
 });
 Deno.test('network failure returns sanitized error',async()=>{
@@ -70,4 +72,17 @@ Deno.test('network failure returns sanitized error',async()=>{
 Deno.test('aborted caller cannot progress to metadata or signing',async()=>{
  const {send,calls}=fixture(),controller=new AbortController();controller.abort();
  const r=await send({signal:controller.signal});assert.equal(r.status,503);assert.equal(calls.length,1);assert.equal(calls[0].signal.aborted,true);
+});
+
+Deno.test('rate limit and reservation errors stop before reading or signing',async()=>{
+ for(const [config,status] of [[{reservation:false},429],[{reservation:null},503],[{reservation:'true'},503],[{reservationStatus:500},503]]){
+  const {send,calls}=fixture(config);
+  const r=await send({body:JSON.stringify({p_user_id:'spoofed'})});
+  assert.equal(r.status,status);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].path,'/rest/v1/rpc/reserve_event_cover_read');
+  assert.equal(calls[1].headers.Authorization,'Bearer service');
+  assert.deepEqual(JSON.parse(calls[1].body),{p_user_id:user});
+  if(status===429){assert.equal(r.headers.get('retry-after'),'60');assert.deepEqual(await r.json(),{message:'cover_read_limit'});}
+ }
 });
