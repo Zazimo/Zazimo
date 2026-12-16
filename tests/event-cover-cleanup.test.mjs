@@ -50,16 +50,16 @@ test('failed Storage deletion is recorded without retrying unclaimed paths',asyn
 });
 
 test('shared budget stops new claims and physical deletion after a slow claim response',async()=>{
- const calls=[];
+ const calls=[];let clock=0;
  const second=path.replace('11111111','22222222');
  const request=async(url,o)=>{
   calls.push({url,method:o.method});
   if(calls.length===1)return {ok:true,json:async()=>[{object_path:path},{object_path:second}]};
   // Model an ambiguous committed retirement response after the total deadline.
-  await new Promise(resolve=>setTimeout(resolve,35));
+  clock=120001;
   return {ok:true,json:async()=>true};
  };
- const result=await cleanup(cleanupConfig({...env,ZAZIMO_ALLOW_EVENT_COVER_CLEANUP:'true'},['--apply']),{request,budgetMs:20});
+ const result=await cleanup(cleanupConfig({...env,ZAZIMO_ALLOW_EVENT_COVER_CLEANUP:'true'},['--apply']),{request,now:()=>clock});
  assert.equal(result.deleteRequestsSucceeded,0);assert.equal(result.deferred,2);assert.equal(result.errors,1);assert.deepEqual(calls.map(x=>x.method),['POST','POST']);
 });
 test('invalid overall budget is rejected before contacting staging',async()=>{
