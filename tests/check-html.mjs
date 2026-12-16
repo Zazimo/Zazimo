@@ -81,7 +81,7 @@ const mock={
  setTimeout(cb){timers.add(cb);return cb;},clearTimeout(cb){timers.delete(cb);},
  requestAnimationFrame:cb=>cb(),
  api(path,options,canSend){
-  assert.equal(path,'/rest/v1/rpc/read_live_location');assert.ok(canSend());readCount++;
+  assert.equal(path,'/rest/v1/rpc/read_live_location_v2');assert.ok(canSend());readCount++;
   return new Promise(resolve=>{resolveRead=resolve;});
  },
  loadLocationMapAssets(){fetchMap++;return new Promise(resolve=>{resolveMap=resolve;});},
@@ -93,7 +93,7 @@ assert.ok(requestStart>=0&&requestEnd>requestStart);
 const attach=new Script(html.slice(requestStart,requestEnd)+html.slice(startViewer,endViewer)+';attachLiveLocationViewer').runInNewContext(mock);
 attach(open,hide,body,'test','viewer','friend');
 assert.equal(readCount,0);
-const sample={latitude:48,longitude:11,updated_at:new Date().toISOString(),expires_at:new Date(Date.now()+60000).toISOString()};
+const sample={latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date().toISOString(),expires_at:new Date(Date.now()+60000).toISOString()};
 const view=async(data=sample)=>{const request=open.onclick();resolveRead([data]);await request;};
 mock.document.hidden=true;await open.onclick();assert.equal(readCount,0);
 mock.document.hidden=false;await view();
