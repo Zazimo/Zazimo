@@ -274,4 +274,76 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=30 FROM public.direct_messages WHERE sender_id=private.fixture_id(2020)),'premium message-rate guard remains effective');
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.push_delivery_queue WHERE subscription_id=private.fixture_id(12026)),'duplicate and rate rejected attempts enqueue no push');
 END $quota_test$;
+
+-- Photo RPC integration snapshot (production catalog inspected 2026-12-16).
+-- Match the SECURITY INVOKER two-insert RPC, photo FK/check and insert RLS.
+-- Synthetic JPEG-shaped text exercises the DB check, not image decoding.
+CREATE TABLE public.chat_photos(
+ message_id uuid PRIMARY KEY REFERENCES public.direct_messages(id) ON DELETE CASCADE,
+ author uuid NOT NULL,viewer uuid NOT NULL,jpeg text NOT NULL,
+ CHECK(length(jpeg) BETWEEN 16 AND 700000 AND left(jpeg,4)='/9j/' AND jpeg !~ '[^a-zA-Z0-9+/=]')
+);
+ALTER TABLE public.chat_photos ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.direct_messages TO authenticated;
+CREATE POLICY dm_read ON public.direct_messages FOR SELECT TO authenticated
+ USING(auth.uid() IN(sender_id,recipient_id));
+GRANT INSERT,SELECT ON public.chat_photos TO authenticated;
+CREATE POLICY photo_write ON public.chat_photos FOR INSERT TO authenticated
+ WITH CHECK(author=auth.uid() AND EXISTS(
+ SELECT 1 FROM public.direct_messages m WHERE m.id=message_id
+ AND m.sender_id=author AND m.recipient_id=viewer AND left(m.body,1)='📷'));
+CREATE POLICY photo_read ON public.chat_photos FOR SELECT TO authenticated
+ USING(auth.uid() IN(author,viewer));
+CREATE FUNCTION public.send_chat_photo(mid uuid,target uuid,caption text,picture text)
+ RETURNS void LANGUAGE plpgsql SET search_path='' AS $photo_rpc$
+ BEGIN
+  INSERT INTO public.direct_messages(id,sender_id,recipient_id,body) VALUES(mid,auth.uid(),target,caption);
+  INSERT INTO public.chat_photos(message_id,author,viewer,jpeg) VALUES(mid,auth.uid(),target,picture);
+ END $photo_rpc$;
+REVOKE ALL ON FUNCTION public.send_chat_photo(uuid,uuid,text,text) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.send_chat_photo(uuid,uuid,text,text) TO authenticated;
+INSERT INTO public.push_subscriptions(id,user_id)
+ SELECT private.fixture_id(13000+i),private.fixture_id(3000+i) FROM generate_series(1,6) i;
+SET LOCAL ROLE authenticated;
+DO $photo_test$
+DECLARE u uuid:=private.fixture_id(3000); i integer; n integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ FOR i IN 1..4 LOOP
+  INSERT INTO public.direct_messages(sender_id,recipient_id,body)
+  VALUES(u,private.fixture_id(3000+i),'photo fixture contact '||i);
+ END LOOP;
+ -- Invalid second insert must roll back message, quota and queued push.
+ BEGIN
+  PERFORM public.send_chat_photo(private.fixture_id(3105),private.fixture_id(3005),'📷 invalid','bad');
+  RAISE EXCEPTION 'Unexpected invalid photo success';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  PERFORM public.send_chat_photo(private.fixture_id(3105),private.fixture_id(3005),'missing marker','/9j/AAAAAAAAAAAA');
+  RAISE EXCEPTION 'Unexpected photo policy bypass';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ -- Same ID remains reusable; fifth contact is successfully charged only now.
+ PERFORM public.send_chat_photo(private.fixture_id(3105),private.fixture_id(3005),'📷 valid','/9j/AAAAAAAAAAAA');
+ BEGIN
+  PERFORM public.send_chat_photo(private.fixture_id(3106),private.fixture_id(3006),'📷 sixth','/9j/AAAAAAAAAAAA');
+  RAISE EXCEPTION 'Unexpected sixth photo success';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ PERFORM public.send_chat_photo(private.fixture_id(3107),private.fixture_id(3005),'📷 repeat','/9j/AAAAAAAAAAAA');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(3005)::text,true);
+ SELECT count(*) INTO n FROM public.chat_photos WHERE message_id=private.fixture_id(3105);
+ PERFORM private.assert_ok(n=1,'recipient reads valid photo');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(3006)::text,true);
+ SELECT count(*) INTO n FROM public.chat_photos WHERE message_id=private.fixture_id(3105);
+ PERFORM private.assert_ok(n=0,'unrelated user cannot read photo');
+END $photo_test$;
+RESET ROLE;
+DO $photo_test$
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=private.fixture_id(3000)),'photo RPC and text share the same five-contact quota');
+ PERFORM private.assert_ok((SELECT count(*)=2 FROM public.chat_photos WHERE author=private.fixture_id(3000)),'only successful photo RPCs persist');
+ PERFORM private.assert_ok((SELECT count(*)=6 FROM public.direct_messages WHERE sender_id=private.fixture_id(3000)),'invalid and sixth photo RPCs leave no messages');
+ PERFORM private.assert_ok((SELECT count(*)=2 FROM private.push_delivery_queue WHERE subscription_id=private.fixture_id(13005)),'failed second inserts leave no phantom push; valid retry and repeat enqueue once each');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.push_delivery_queue WHERE subscription_id=private.fixture_id(13006)),'sixth contact photo enqueues no push');
+ PERFORM private.assert_ok(NOT has_function_privilege('anon','public.send_chat_photo(uuid,uuid,text,text)','EXECUTE'),'anonymous photo RPC denied');
+END $photo_test$;
 ROLLBACK;
