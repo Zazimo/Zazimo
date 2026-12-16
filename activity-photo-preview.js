@@ -1,14 +1,96 @@
-/* Safe local preview only. Uploading requires a reviewed storage policy and event-photo schema. */
+/* Local image preview. No file is persisted in browser storage. */
+// Header-only preflight bounds normal raster dimensions before browser decoding.
+// This is a client resource safeguard, not a substitute for server validation.
+const activityPhotoMaxPixels=40000000,activityPhotoMaxSide=16384;
+function activityPhotoDimensions(bytes,type){
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),n=bytes.length;
+ const invalid=()=>{throw Error('Invalid image header');};
+ const tag=(i,s)=>i+s.length<=n&&[...s].every((c,j)=>bytes[i+j]===c.charCodeAt(0));
+ const dimensions=(w,h)=>{
+  if(!w||!h||w>activityPhotoMaxSide||h>activityPhotoMaxSide||w*h>activityPhotoMaxPixels)throw Error('Image dimensions exceed limit');
+  return {width:w,height:h};
+ };
+ if(type==='image/png'){
+  if(n<33||!tag(1,'PNG\r\n')||bytes[0]!==137||bytes[6]!==26||bytes[7]!==10||v.getUint32(8)!==13||!tag(12,'IHDR'))invalid();
+  const result=dimensions(v.getUint32(16),v.getUint32(20));
+  // Disallow animated PNG in this beta; scan bounded file for animation chunks.
+  let p=8;
+  while(p+12<=n){
+   const len=v.getUint32(p),end=p+12+len;
+   if(end>n)invalid();
+   if(tag(p+4,'acTL')||tag(p+4,'fcTL')||tag(p+4,'fdAT'))invalid();
+   if(tag(p+4,'IEND')){if(len!==0||end!==n)invalid();return result;}
+   p=end;
+  }
+  invalid();
+ }
+ if(type==='image/jpeg'){
+  if(n<4||bytes[0]!==255||bytes[1]!==216)invalid();
+  let p=2;
+  while(p+4<=n){
+   if(bytes[p++]!==255)invalid();
+   while(p<n&&bytes[p]===255)p++;
+   if(p+3>n)invalid();
+   const marker=bytes[p++];
+   if(marker===218||marker===217||marker===216||marker===0||marker===1||(marker>=208&&marker<=215))invalid();
+   const len=v.getUint16(p);
+   if(len<2||p+len>n)invalid();
+   if(marker>=192&&marker<=207&&![196,200,204].includes(marker)){
+    // Only the ordinary sequential and progressive 8-bit JPEG families.
+    if(![192,193,194].includes(marker)||len<8||bytes[p+2]!==8)invalid();
+    return dimensions(v.getUint16(p+5),v.getUint16(p+3));
+   }
+   p+=len;
+  }
+  invalid();
+ }
+ if(type==='image/webp'){
+  if(n<20||!tag(0,'RIFF')||!tag(8,'WEBP')||v.getUint32(4,true)!==n-8)invalid();
+  let p=12,canvas=null,frame=null;
+  while(p+8<=n){
+   const len=v.getUint32(p+4,true),i=p+8,end=i+len+(len%2);
+   if(end>n)invalid();
+   if(tag(p,'ANIM')||tag(p,'ANMF'))invalid();
+   if(tag(p,'VP8X')){
+    if(canvas||len!==10||(bytes[i]&2))invalid();
+    const u24=j=>bytes[j]+bytes[j+1]*256+bytes[j+2]*65536;
+    canvas=dimensions(1+u24(i+4),1+u24(i+7));
+   }else if(tag(p,'VP8 ')){
+    if(frame||len<10||(bytes[i]&1)||bytes[i+3]!==157||bytes[i+4]!==1||bytes[i+5]!==42)invalid();
+    frame=dimensions(v.getUint16(i+6,true)&16383,v.getUint16(i+8,true)&16383);
+   }else if(tag(p,'VP8L')){
+    if(frame||len<5||bytes[i]!==47)invalid();
+    const bits=v.getUint32(i+1,true);
+    if(bits>>>29)invalid();
+    frame=dimensions(1+(bits&16383),1+((bits>>>14)&16383));
+   }
+   p=end;
+  }
+  if(p!==n||!frame||(canvas&&(canvas.width!==frame.width||canvas.height!==frame.height)))invalid();
+  return frame;
+ }
+ invalid();
+}
+async function inspectActivityPhoto(file){
+ if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size<1||file.size>5242880)throw Error('Invalid image type or size');
+ return activityPhotoDimensions(new Uint8Array(await file.arrayBuffer()),file.type);
+}
 document.addEventListener('DOMContentLoaded',()=>{
  const input=document.getElementById('activityPhoto'),preview=document.getElementById('activityPhotoPreview'),status=document.getElementById('activityPhotoStatus');
  if(!input||!preview||!status)return;
- let url=null;
- const clear=()=>{if(url)URL.revokeObjectURL(url);url=null;preview.removeAttribute('src');preview.hidden=true;};
- input.addEventListener('change',()=>{
-  clear();const file=input.files&&input.files[0];if(!file){status.textContent='';return;}
-  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5*1024*1024||file.size===0){input.value='';status.textContent='Bitte ein JPG-, PNG- oder WebP-Bild bis 5 MB auswählen.';return;}
+ let url=null,generation=0;
+ const t=(sk,de,en)=>typeof currentLanguage!=='undefined'&&currentLanguage==='sk'?sk:typeof currentLanguage!=='undefined'&&currentLanguage==='de'?de:en;
+ const clear=()=>{generation++;if(url)URL.revokeObjectURL(url);url=null;preview.removeAttribute('src');preview.hidden=true;status.textContent='';};
+ const invalid=()=>t('Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.','Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen.','Choose a non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels.');
+ input.addEventListener('change',async()=>{
+  clear();const file=input.files&&input.files[0];if(!file)return;
+  const token=generation;
+  try{await inspectActivityPhoto(file);}catch{if(token===generation){input.value='';status.textContent=invalid();}return;}
+  if(token!==generation||input.files?.[0]!==file||input.disabled)return;
   url=URL.createObjectURL(file);preview.src=url;preview.hidden=false;
-  status.textContent='Vorschau bereit. Das Foto wird noch nicht hochgeladen oder veröffentlicht.';
+  status.textContent=t('Náhľad je pripravený. Fotografia sa uloží s podporovanou online aktivitou.','Vorschau bereit. Das Foto wird mit einer unterstützten Online-Aktivität gespeichert.','Preview ready. The photo will be saved with a supported online activity.');
  });
- window.addEventListener('pagehide',clear,{once:true});
+ preview.addEventListener('error',()=>{if(!url)return;clear();input.value='';status.textContent=t('Fotografiu sa nepodarilo načítať.','Das Bild konnte nicht geladen werden.','The photo could not be loaded.');});
+ input.form?.addEventListener('reset',clear);
+ window.addEventListener('pagehide',()=>{clear();input.value='';});
 });
