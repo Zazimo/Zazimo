@@ -8,6 +8,7 @@ function installMocks(){
  const state=window.gpsTest={calls:[],watching:false};
  state.account=id=>({user:{id,email:id+"@example.invalid"},access_token:id,refresh_token:id+"-refresh",expires_at:4102444800});
  const share_id="12345678-1234-1234-1234-123456789abc";
+ state.peer="abcdefab-1234-1234-1234-123456789abc";
  window.confirm=()=>true;
  Object.defineProperty(navigator,"geolocation",{value:{
   watchPosition(fn){state.watching=true;state.oldFix=fn;return 0;},
@@ -23,7 +24,7 @@ function installMocks(){
   if(path.endsWith("/start_live_location"))result=share_id;
   if(path.endsWith("/stop_live_location"))result=state.failStop?null:true;
   if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
-   state.sendList=()=>resolve([{share_id,recipient_id:"bob",expires_at:"2099-01-01"}]);
+   state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]);};
   });
   if(path==="/auth/v1/token")result=await new Promise(resolve=>{
    state.renew=()=>resolve({...state.account("alice"),access_token:"renewed"});
@@ -44,8 +45,8 @@ async function exerciseLogout(){
   throw Error("Timeout waiting for "+condition);
  }
  async function start(){
-  byId("messageRecipient").replaceChildren(new Option("Bob","bob"));
-  byId("messageRecipient").value="bob";
+  byId("messageRecipient").replaceChildren(new Option("Bob",state.peer));
+  byId("messageRecipient").value=state.peer;
   await liveStart.onclick();
   check(liveShare&&state.watching,"GPS watch did not start");
  }
@@ -57,6 +58,29 @@ async function exerciseLogout(){
  state.sendList();
  await listing;
  check(!document.querySelector("#liveLocationRecovery .card")&&!liveShare&&!state.watching,"Stopped share reappeared");
+
+ // Exercise the real page event wiring with synthetic PageTransitionEvents;
+ // no real geolocation or back/forward navigation is performed here.
+ await start();
+ state.calls.length=0;
+ const oldFix=state.oldFix;
+ state.failStop=true;
+ window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
+ check(!state.watching,"Pagehide did not stop the local watch synchronously");
+ await wait(()=>!liveStopPending);
+ check(liveShare?.stopRequested,"Failed navigation stop lost retry context");
+ await oldFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
+ check(!state.calls.some(([p])=>p==="update_live_location"),"Queued GPS fix transmitted after navigation");
+ state.failStop=false;
+ state.recoveryRows=[];
+ window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+ await wait(()=>!liveShare);
+ await wait(()=>!!state.sendList);
+ state.sendList();
+ await wait(()=>byId("liveLocationRecovery").textContent===liveRecoveryText(2));
+ check(!state.watching&&state.calls.filter(([p])=>p==="stop_live_location").length===2,
+  "Restoration must retry the exact stopped grant without restarting the watch");
+ delete state.recoveryRows;
 
  await start();
  byId("notificationsList").textContent="private";
@@ -115,7 +139,7 @@ try{
   await page.goto(url);
   await page.evaluate(exerciseLogout);
   assert.deepEqual(errors,[]);
-  console.log("GPS logout, retry and account switching passed",viewport.width);
+  console.log("GPS logout, retry, page lifecycle and account switching passed",viewport.width);
   await page.close();
  }
 }finally{await browser.close();}
