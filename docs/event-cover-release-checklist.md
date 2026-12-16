@@ -162,3 +162,30 @@ The current client silently falls back to no image on 429; no automatic retry
 storm. Tune budget and any explicit retry affordance from staging measurements.
 All changes are draft-only, with no production migration or merge. Do not mix
 the divergent lifecycle branches. This head has its own CI status.
+
+## Consolidated release candidate (2026-12-16)
+
+Draft PR #34 now targets main for a single aggregate review, rather than
+requiring the mutually divergent intermediate branches to merge in sequence.
+At retargeting the candidate included 34 changed files and was entirely ahead
+of main `63d4deff406e1b6bacbced6546af1a4e67859655`, with no behind commits.
+Do not merge #27's separate `event_cover_retirement.sql` into this protocol.
+The independent protocol retires old paths immediately upon unlink; this
+candidate instead serializes unlink/explicit retirement and permits re-link
+by the same owner only before a successful retirement claim. Review this
+difference for the desired UX and privacy contract before promotion; both
+prevent publication of retired paths. The actual user-block staging assertions
+from #27 are already carried into this candidate, as noted above.
+Keep #28's group-photo policy and #33's favorites fix separate and reconcile
+the current main before any promotion. No other PR is closed or merged.
+
+CI on initial quota changes caught two issues: a malformed dollar-quoted SQL
+function body (fixed in `0148c05`) and a missing synthetic auth row intentionally
+deleted by the preceding upload test (fixed in `5aab4ad`). On corrected head
+`5aab4ad`, gateway checks and disposable PostgreSQL tests, including competing
+last-slot reservations, passed; local Supabase integration was still running
+when inspected. Full candidate CI must be checked on the actual latest head,
+not inferred from a green intermediate stack. Production inspection confirmed
+that event UPDATE uses restrictive group guards and column privileges exclude
+event ID, organizer and group identity; no change was required there. Hosted
+staging, deployment-order rehearsal, rate and privacy gates remain open.
