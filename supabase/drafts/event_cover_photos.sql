@@ -174,10 +174,21 @@ create policy event_cover_no_retired_upload on storage.objects as restrictive
   for insert to authenticated with check (
     bucket_id<>'event-cover-photos' or not private.event_cover_path_retired(name)
   );
+-- Require both ownership and retirement even if a future permissive policy
+-- allows DELETE. An unfiltered SQL DELETE need not apply SELECT policies.
 create policy event_cover_only_retired_delete on storage.objects as restrictive
   for delete to authenticated using (
-    bucket_id<>'event-cover-photos' or private.event_cover_path_retired(name)
+    bucket_id<>'event-cover-photos' or (
+      private.event_cover_path_retired(name) and exists (
+        select 1 from public.events e
+        where e.id::text=(storage.foldername(objects.name))[1]
+          and e.group_id is null and e.organizer_id=(select auth.uid())
+      )
+    )
   );
+-- Guest restriction is separate: anon has no events-table privilege.
+create policy event_cover_guest_delete_denied on storage.objects as restrictive
+  for delete to anon using (bucket_id<>'event-cover-photos');
 
 -- Service-only discovery is nonmutating and bounded. Candidates include uploads
 -- abandoned before publication and files left after event deletion. Fresh uploads
