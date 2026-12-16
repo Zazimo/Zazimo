@@ -22,6 +22,16 @@ end $$;
 -- Historical fixture coordinates predate the timestamp audit; use a valid fix time.
 update public.live_location_shares set updated_at=started_at
 where latitude is not null and stopped_at is null;
+-- Model the reviewed production auth.users ON DELETE CASCADE contract here.
+-- Only this transactional release-check fixture needs an auth identity table;
+-- other offline RPC tests continue to use their existing synthetic profiles.
+create table auth.users(id uuid primary key);
+insert into auth.users select id from public.profiles;
+alter table public.live_location_shares
+ drop constraint live_location_shares_sender_id_fkey,
+ drop constraint live_location_shares_recipient_id_fkey,
+ add constraint live_location_shares_sender_id_fkey foreign key(sender_id) references auth.users(id) on delete cascade,
+ add constraint live_location_shares_recipient_id_fkey foreign key(recipient_id) references auth.users(id) on delete cascade;
 create schema cron;
 create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text,database text,username text);
 create table cron.job_run_details(jobid bigint,status text,start_time timestamptz,end_time timestamptz,database text,username text,command text);
@@ -31,6 +41,37 @@ insert into cron.job_run_details
 """
 cases = [
     ("baseline", "", set()),
+    ("missing_sender_account_cascade", "alter table public.live_location_shares drop constraint live_location_shares_sender_id_fkey;", {"table_contract"}),
+    ("recipient_account_no_action", """
+alter table public.live_location_shares drop constraint live_location_shares_recipient_id_fkey,
+ add constraint live_location_shares_recipient_id_fkey foreign key(recipient_id) references auth.users(id);
+""", {"table_contract"}),
+    ("wrong_sender_identity_table", """
+alter table public.live_location_shares drop constraint live_location_shares_sender_id_fkey,
+ add constraint live_location_shares_sender_id_fkey foreign key(sender_id) references public.profiles(id) on delete cascade;
+""", {"table_contract"}),
+    ("unvalidated_recipient_cascade", """
+alter table public.live_location_shares drop constraint live_location_shares_recipient_id_fkey,
+ add constraint live_location_shares_recipient_id_fkey foreign key(recipient_id) references auth.users(id) on delete cascade not valid;
+""", {"table_contract"}),
+    ("disabled_account_delete_trigger", "alter table auth.users disable trigger all;", {"table_contract"}),
+    ("synthetic_recipient_deletion", """
+delete from auth.users where id='00000000-0000-4000-8000-000000000003';
+do $ begin
+ if exists(select 1 from public.live_location_shares where recipient_id='00000000-0000-4000-8000-000000000003') then
+  raise exception 'Recipient deletion left GPS data';
+ end if;
+end $;
+""", set()),
+    ("synthetic_sender_deletion", """
+delete from auth.users where id='00000000-0000-4000-8000-000000000001';
+do $ begin
+ if exists(select 1 from public.live_location_shares where sender_id='00000000-0000-4000-8000-000000000001'
+ or recipient_id='00000000-0000-4000-8000-000000000001') then
+  raise exception 'Account deletion left GPS data';
+ end if;
+end $;
+""", set()),
     ("missing_grant_id_default", "alter table public.live_location_shares alter column id drop default;", {"table_contract"}),
     ("constant_grant_id_default", "alter table public.live_location_shares alter column id set default '00000000-0000-4000-8000-000000000099'::uuid;", {"table_contract"}),
     ("wrong_grant_start_default", "alter table public.live_location_shares alter column started_at set default '2000-01-01'::timestamptz;", {"table_contract"}),
