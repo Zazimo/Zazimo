@@ -117,3 +117,41 @@ for(const invalidate of [()=>{contact.value='other';},()=>{mock.session.access_t
 }
 assert.equal(timers.size,0);
 console.log('Private live-location consent, expiration and late-response checks passed');
+
+
+// Activity favorites are device-local but isolated by account; remote titles
+// and descriptions must not be copied to the favorites storage.
+const favStart=html.indexOf('const legacyFavoriteKey=');
+const favEnd=html.indexOf('// Keep the activity picker available offline.',favStart);
+assert.ok(favStart>=0&&favEnd>favStart);
+const demo={name:'Demo',place:'Here',date:'2027-01-01',description:'Local'};
+const event={id:'event-one',name:'Private name',place:'Private place',date:'2027-01-01',description:'Private description'};
+const oldKey='zazimo.demo.favorites.v1',guestKey='zazimo.favorites.v2:guest';
+const saved=new Map([[oldKey,JSON.stringify([Object.values(demo).join('|'),[event.name,event.place,event.date,event.description].join('|')])]]);
+let rerenders=0,alerts=0,failWrite=false;
+const favCtx={session:null,sampleActivities:[demo],localActivitiesForDisplay:()=>[],localStorage:{
+ getItem:key=>saved.get(key)??null,setItem(key,value){if(failWrite)throw Error('quota');saved.set(key,value);}
+},render(){rerenders++;},alert(){alerts++;},uiText:x=>x};
+const {favoriteActivityId:fid,readFavorites:readFav,toggleFavorite:toggleFav}=new Script(html.slice(favStart,favEnd)+';({favoriteActivityId,readFavorites,toggleFavorite})').runInNewContext(favCtx);
+assert.equal(readFav(null).size,1);assert.ok(readFav(null).has(fid(demo)));assert.ok(!readFav(null).has(fid(event)));
+toggleFav(event,null);assert.equal(rerenders,0);
+toggleFav(demo,null);assert.equal(saved.get(guestKey),'[]');assert.equal(readFav(null).size,0);
+assert.ok(saved.has(oldKey),'Legacy mixed data is left untouched, not assigned to a user');
+favCtx.session={user:{id:'alice'}};
+assert.equal(readFav('alice').size,0);toggleFav(event,'alice');
+const aliceKey='zazimo.favorites.v2:user:alice';
+assert.equal(saved.get(aliceKey),JSON.stringify(['event:event-one']));
+assert.ok(!saved.get(aliceKey).includes('Private'));
+assert.equal(fid({...event,name:'Edited',description:'Changed'}),fid(event));
+assert.notEqual(fid({...event,id:'event-two'}),fid(event));
+favCtx.session={user:{id:'bob'}};
+assert.equal(readFav('bob').size,0);const before=rerenders;toggleFav(event,'alice');assert.equal(rerenders,before);
+toggleFav(event,'bob');assert.ok(readFav('bob').has(fid(event)));
+favCtx.session=null;assert.equal(readFav(null).size,0);toggleFav(event,'bob');
+assert.equal(saved.get(aliceKey),JSON.stringify(['event:event-one']));
+favCtx.session={user:{id:'alice'}};failWrite=true;toggleFav(event,'alice');assert.equal(alerts,1);assert.ok(readFav('alice').has(fid(event)));failWrite=false;
+toggleFav(event,'alice');assert.equal(readFav('alice').size,0);assert.ok(readFav('bob').has(fid(event)));
+saved.set(aliceKey,'broken-json');assert.equal(readFav('alice').size,0);
+assert.match(html,/favoriteOwner=favoriteViewer\(\),favorites=readFavorites\(favoriteOwner\)/);
+assert.match(html,/favorite\.isConnected\)toggleFavorite\(a,favoriteOwner\)/);
+console.log('Account-scoped activity favorite isolation and legacy guest compatibility checks passed');
