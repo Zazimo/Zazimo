@@ -580,6 +580,42 @@ async function runGpsSenderTests(html){
  }
  check(html.includes('if(!blocked){observeLiveBlock(id);if(selected())closeChatLocations();}'),"Confirmed block immediately invalidates GPS and closes recipient map before reload");
  check(html.includes('for(const id of blockedIds)observeLiveBlock(id);'),"Block reload also invalidates active and pending shares");
+ {
+  const h=harness();await h.api.start();const fix=h.watch().success;
+  h.responses.set("stop_live_location",async()=>{throw Error("page frozen");});
+  h.handlers.pagehide({persisted:true});await flush();
+  check(!h.watch()&&h.api.state().share?.stopRequested,"Pagehide stops collection immediately, even when server stop fails");
+  await fix(h.pos());check(!h.calls.some(x=>x.key==="update_live_location"),"A queued GPS fix cannot be sent after pagehide");
+  h.responses.set("stop_live_location",async()=>true);
+  h.handlers.pageshow({persisted:true});await flush();
+  check(!h.watch()&&!h.api.state().share,"BFCache restoration retries the unconfirmed stop without restarting GPS");
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===2,"Restoration retries precisely the previous grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.handlers.pagehide({persisted:true});
+  check(h.api.state().start.cancelled,"Pagehide cancels a pending start");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Late grant after pagehide cannot send an invitation or collect GPS");
+  check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by ID");
+ }
+ {
+  const h=harness(),d=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",()=>d.promise);
+  const pending=h.api.recover();await flush();const old=h.calls.at(-1);
+  h.handlers.pagehide({persisted:true});
+  check(!old.canSend(),"Pagehide invalidates the old recovery read");
+  h.responses.set("recover",async()=>[]);
+  h.handlers.pageshow({persisted:true});await flush();
+  d.resolve([{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await pending;await flush();
+  check(!root.querySelector(".card"),"A stale pre-navigation recovery cannot render after BFCache restoration");
+  check(!h.watch(),"Restored page never automatically starts GPS");
+ }
+ {
+  const h=harness();h.handlers.pageshow({persisted:false});await flush();
+  check(!h.calls.length,"Ordinary initial pageshow does not duplicate recovery");
+ }
  return checks;
 }
 
