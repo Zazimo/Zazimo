@@ -46,7 +46,7 @@ select set_config('request.jwt.claim.sub','',true);
 delete from storage.objects;
 reset role;
 do $ begin
- if (select count(*) from storage.objects where bucket_id='event-cover-photos' and name like '%/aaaaaaaa-%')<>2 then
+ if (select count(*) from storage.objects where bucket_id='event-cover-photos' and name in ('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg','10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg'))<>2 then
   raise exception 'Guest deleted a retired cover'; end if;
  if not exists(select 1 from storage.objects where name like '%/33333333-%' and bucket_id='event-cover-photos') then
   raise exception 'Guest deleted a published cover'; end if;
