@@ -7,6 +7,9 @@ const { chromium }=require("playwright");
 function installFixture(){
  const user={id:location.search.slice(1)};
  const events=["Výlet","Šípky"].map((title,i)=>({id:String(i),title,starts_at:"2027-03-16T11:00:00Z"}));
+ events[1].title="Š".repeat(120);
+ events[1].location="A".repeat(100);
+ events[1].description="https://example.test/"+("x".repeat(160));
  const client={
   auth:{
    getSession:async()=>({data:{session:{user}}}),
@@ -48,9 +51,25 @@ async function check(browser,width){
   await page.locator("#events .favorite").first().waitFor();
   return page;
  }
+ async function checkLongCard(page){
+  const card=page.locator("#events .card:visible").filter({hasText:"Š".repeat(120)});
+  await card.waitFor();
+  assert.ok((await card.textContent()).includes("https://example.test/"+"x".repeat(160)));
+  assert.ok(await card.evaluate(node=>node.scrollWidth<=node.clientWidth &&
+   [...node.querySelectorAll("h3,p")].every(el=>el.scrollWidth<=el.clientWidth)),
+   "Long event text exceeds card content at "+width+"px");
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),
+   "Page overflows at "+width+"px");
+ }
  try{
   const a=await open("alice"),b=await open("alice"),c=await open("bob");
   const first=page=>page.getByRole("button",{name:"Obľúbená aktivita – Výlet",exact:true});
+  await checkLongCard(c);
+  await c.locator("#events .favorite").nth(1).click();
+  await c.getByLabel("Len obľúbené").check();
+  assert.equal(await c.locator("#events .card:visible").count(),1);
+  await checkLongCard(c);
+  await c.getByLabel("Len obľúbené").uncheck();
   await b.getByLabel("Len obľúbené").check();
   await first(a).click();
   await first(b).waitFor();
@@ -74,6 +93,6 @@ async function check(browser,width){
 }
 (async()=>{
  const browser=await chromium.launch();
- try{for(const width of [390,1280])await check(browser,width);}
+ try{for(const width of [360,390,1280])await check(browser,width);}
  finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
