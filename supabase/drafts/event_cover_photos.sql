@@ -86,8 +86,8 @@ create function private.event_cover_link() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare linked boolean;
 begin
-  -- BEFORE triggers run before RLS WITH CHECK. Verify ownership before privileged
-  -- storage lookups so a foreign caller cannot probe object existence by error code.
+  -- RLS checks the metadata mutation first. Recheck ownership before privileged
+  -- storage lookups; a failed check rolls back the metadata and registry together.
   if not exists (select 1 from public.events e where e.id=new.event_id
       and e.group_id is null and e.organizer_id=(select auth.uid())) then
     raise exception 'Cover publication not permitted' using errcode='42501';
@@ -115,7 +115,10 @@ begin
   return new;
 end $$;
 revoke all on function private.event_cover_link() from public, anon, authenticated, service_role;
-create trigger event_cover_link_guard before insert or update of object_path
+-- AFTER: skipped ON CONFLICT inserts must never mark an unused path linked.
+-- An actual upsert fires the UPDATE trigger once. The registry row lock is
+-- still held until commit, so publication and retirement remain serialized.
+create trigger event_cover_link_guard after insert or update of object_path
   on public.event_cover_photos for each row execute function private.event_cover_link();
 
 create function private.event_cover_unlink() returns trigger

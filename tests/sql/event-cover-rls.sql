@@ -39,7 +39,46 @@ end $$;
 
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
 insert into public.event_cover_photos values ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg');
-do $$ declare affected integer; begin
+
+-- A skipped conflict must not poison the path registry; a real upsert must
+-- link exactly the chosen path once. Roll back so later fixtures stay intact.
+begin;
+insert into storage.objects(bucket_id,name) values
+ ('event-cover-photos','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000001.jpg'),
+ ('event-cover-photos','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000002.jpg');
+insert into public.event_cover_photos values
+ ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000001.jpg')
+ on conflict(event_id) do nothing;
+do $ begin
+ if not public.retire_event_cover('10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000001.jpg') then
+   raise exception 'Conflict-skipped upload cannot be retired';
+ end if;
+ if not exists(select 1 from public.event_cover_photos where object_path like '%/aaaaaaaa-%') then
+   raise exception 'Conflict-skipped publication changed cover';
+ end if;
+end $;
+insert into public.event_cover_photos values
+ ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000002.jpg')
+ on conflict(event_id) do update set object_path=excluded.object_path;
+-- Idempotent upsert must not relink an already linked path.
+insert into public.event_cover_photos values
+ ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000002.jpg')
+ on conflict(event_id) do update set object_path=excluded.object_path;
+do $ begin
+ if not exists(select 1 from public.event_cover_photos where object_path like '%/12345678-0000-4000-8000-000000000002.jpg') then
+   raise exception 'Upsert did not publish chosen cover';
+ end if;
+ if public.retire_event_cover('10000000-0000-4000-8000-000000000001/12345678-0000-4000-8000-000000000002.jpg') then
+   raise exception 'Upsert-linked path could be retired';
+ end if;
+ if not public.retire_event_cover('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000001.jpg') then
+   raise exception 'Upsert did not unlink previous cover';
+ end if;
+end $;
+rollback;
+select 'Conflict-skipped and actual cover upsert lifecycle assertions passed' as result;
+
+do $ declare affected integer; begin
   update storage.objects set name='10000000-0000-4000-8000-000000000001/bbbbbbbb-0000-4000-8000-000000000001.jpg';
   get diagnostics affected=row_count;
   if affected<>0 then raise exception 'Object overwrite unexpectedly permitted'; end if;
