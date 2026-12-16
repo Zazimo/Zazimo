@@ -4,6 +4,7 @@ on:
     paths:
       - 'supabase/drafts/*location*precision*.sql'
       - 'supabase/drafts/*approximate_location*.sql'
+      - 'db/live-location-block-revocation-draft.sql'
       - 'tests/db/gps-precision.test.sql'
       - 'tests/db/gps-precision-concurrency.test.py'
       - '.github/workflows/gps-precision.yml'

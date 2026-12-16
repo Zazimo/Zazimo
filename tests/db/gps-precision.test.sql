@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP on
 -- Isolated synthetic SQL identities, not real Supabase accounts. Minimal
--- compatibility fixture; PR #11's actual ACL and revocation tests remain required.
+-- compatibility fixture applying the real PR #11 block revocation migration.
 do $$begin
  if current_database()<>'zazimo_precision_test' or to_regnamespace('private') is not null then
  raise exception 'Disposable precision database required'; end if;
@@ -18,25 +18,13 @@ create table public.live_location_shares(
  latitude double precision, longitude double precision, accuracy_m double precision,
  updated_at timestamptz, expires_at timestamptz not null, stopped_at timestamptz);
 alter table public.live_location_shares enable row level security;
-create function private.revoke_gps_on_block() returns trigger language plpgsql as $$
-begin
- update public.live_location_shares set stopped_at=now(),latitude=null,longitude=null,accuracy_m=null
- where (sender_id=new.blocker_id and recipient_id=new.blocked_id) or (sender_id=new.blocked_id and recipient_id=new.blocker_id);
- return new;
-end$$;
-create trigger revoke_gps_on_block after insert on public.user_blocks for each row execute function private.revoke_gps_on_block();
+create table public.profiles(id uuid primary key);
+create table public.premium_entitlements(user_id uuid primary key,valid_until timestamptz not null);
 grant usage on schema private,auth to authenticated;
 insert into public.live_location_shares(id,sender_id,recipient_id,latitude,longitude,accuracy_m,expires_at) values
  ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',48.123,17.123,5,now()+interval '15 min');
--- Compatible read fixture: the real PR #11 also masks stale fixes.
-create function private.read_live_location(share uuid)
-returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz)
-language sql stable security definer set search_path='' as $$
- select s.latitude,s.longitude,s.accuracy_m,s.updated_at,s.expires_at
- from public.live_location_shares s where s.id=share and auth.uid() in(s.sender_id,s.recipient_id)
- and s.stopped_at is null and s.expires_at>now()
- and not exists(select 1 from public.user_blocks b where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
-$$;
+-- Exercise the actual #11 block revocation and stale-read implementation.
+\ir ../../db/live-location-block-revocation-draft.sql
 revoke all on function private.read_live_location(uuid) from public,anon,authenticated;
 \ir ../../supabase/drafts/approximate_location_1km.sql
 \ir ../../supabase/drafts/enforce_live_location_precision.sql
@@ -102,6 +90,7 @@ begin
  assert not private.update_live_location(x,0,0,1);
  delete from public.user_blocks;
  assert not public.set_live_location_precision(x,true,3);
+ assert (select stopped_at is not null and latitude is null and longitude is null and accuracy_m is null from public.live_location_shares), 'Block/unblock permanently clears precise coordinates';
  update public.live_location_shares set stopped_at=null,expires_at=now();
  assert not public.set_live_location_precision(x,true,3);
  assert not private.update_live_location(x,0,0,1);
