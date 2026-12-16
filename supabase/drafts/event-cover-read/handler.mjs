@@ -26,19 +26,26 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    // One end-to-end upstream deadline, including both metadata checks. A
    // disconnected caller must not keep the authorization/signing chain alive.
    const signal=AbortSignal.any([req.signal,AbortSignal.timeout(10000)]);
-   const fetchInternal=(path,options)=>request(baseUrl+path,{...options,redirect:'error',signal});
+   const ensureActive=()=>{if(signal.aborted)throw Error('Read interrupted');};
+   const fetchInternal=async(path,options)=>{
+    ensureActive();
+    const response=await request(baseUrl+path,{...options,redirect:'error',signal});
+    ensureActive();
+    return response;
+   };
+   const readJson=async response=>{const value=await response.json();ensureActive();return value;};
    const userHeaders={apikey:anonKey,Authorization:authorization};
    const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:userHeaders});
    if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
    if(!auth.ok)return reply(503,'cover_unavailable');
-   const user=await auth.json();
+   const user=await readJson(auth);
    if(!UUID.test(user?.id||'')||user.role!=='authenticated'||user.is_anonymous===true)return reply(401,'authentication_required');
    // A global per-account reservation protects signing/metadata work across
    // isolates. Count missing/blocked event attempts too, and fail closed.
    const serviceHeaders={apikey:serviceKey,Authorization:'Bearer '+serviceKey,'Content-Type':'application/json'};
    const reservation=await fetchInternal('/rest/v1/rpc/reserve_event_cover_read',{method:'POST',headers:serviceHeaders,body:JSON.stringify({p_user_id:user.id})});
    if(!reservation.ok)return reply(503,'cover_unavailable');
-   const permitted=await reservation.json();
+   const permitted=await readJson(reservation);
    if(permitted===false){headers['Retry-After']='60';headers['Access-Control-Expose-Headers']='Retry-After';return reply(429,'cover_read_limit');}
    if(permitted!==true)return reply(503,'cover_unavailable');
    const metadata=async()=>{
@@ -47,7 +54,7 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
     const result=await fetchInternal('/rest/v1/event_cover_photos?event_id=eq.'+eventId+'&select=object_path&limit=1',{method:'GET',headers:userHeaders});
     if(result.status===401||result.status===403)return null;
     if(!result.ok)throw Error('Metadata unavailable');
-    const rows=await result.json();
+    const rows=await readJson(result);
     if(!Array.isArray(rows)||rows.length>1)throw Error('Invalid metadata response');
     if(!rows.length)return null;
     if(!validPath(rows[0]?.object_path,eventId))throw Error('Invalid object path');
@@ -57,12 +64,13 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    if(!path)return reply(404,'cover_not_found');
    const signed=await fetchInternal('/storage/v1/object/sign/'+bucket+'/'+path,{method:'POST',headers:serviceHeaders,body:JSON.stringify({expiresIn:COVER_TTL_SECONDS})});
    if(!signed.ok)return reply(503,'cover_unavailable');
-   const {signedURL}=await signed.json();
+   const {signedURL}=await readJson(signed);
    const prefix='/object/sign/'+bucket+'/'+path+'?token=';
    if(typeof signedURL!=='string'||!signedURL.startsWith(prefix)||!/^[A-Za-z0-9._~-]{1,8192}$/.test(signedURL.slice(prefix.length)))return reply(503,'cover_unavailable');
    // Narrow the in-flight block/replacement race. A link already delivered
    // remains valid until Storage expiry; this is not instant revocation.
    if(await metadata()!==path)return reply(404,'cover_not_found');
+   ensureActive();
    return Response.json({object_path:path,signedURL},{status:200,headers});
   }catch{return reply(503,'cover_unavailable');}
  };
