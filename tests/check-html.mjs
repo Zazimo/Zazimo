@@ -114,6 +114,9 @@ for(const updated_at of [undefined,'invalid',new Date(0).toISOString(),new Date(
 for(const expires_at of [undefined,'invalid',new Date(0).toISOString()]){
  await view({...sample,expires_at});assert.equal(body.children.length,0);
 }
+// The previous scenario deliberately expired its immutable grant. Use a new
+// share for the separate token-rotation and account-lifecycle scenarios.
+attach(open,hide,body,'test-new-grant','viewer','friend');
 // Same-account credential rotation is deliberately not a viewer invalidation.
 // Keep the epoch-based account-switch checks separate from token changes.
 const rotating=open.onclick();
