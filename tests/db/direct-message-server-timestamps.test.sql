@@ -19,7 +19,9 @@ CREATE POLICY send_chat ON public.direct_messages FOR INSERT TO authenticated
  WITH CHECK (sender_id=public.fixture_uid());
 CREATE POLICY mark_read ON public.direct_messages FOR UPDATE TO authenticated
  USING (recipient_id=public.fixture_uid()) WITH CHECK (recipient_id=public.fixture_uid());
-GRANT SELECT, INSERT ON public.direct_messages TO authenticated;
+CREATE POLICY delete_sent ON public.direct_messages FOR DELETE TO authenticated
+ USING (sender_id=public.fixture_uid());
+GRANT SELECT, INSERT, DELETE ON public.direct_messages TO authenticated;
 GRANT UPDATE(read_at) ON public.direct_messages TO authenticated;
 -- Model the currently deployed broad auxiliary privileges in the fixture only.
 GRANT TRUNCATE, REFERENCES, TRIGGER ON public.direct_messages TO anon, authenticated;
@@ -68,6 +70,8 @@ DO $$
 BEGIN
  UPDATE public.direct_messages SET read_at=now() WHERE id='00000000-0000-4000-8000-000000000003';
  IF NOT FOUND THEN RAISE EXCEPTION 'Recipient cannot mark read'; END IF;
+ DELETE FROM public.direct_messages WHERE id='00000000-0000-4000-8000-000000000003';
+ IF FOUND THEN RAISE EXCEPTION 'Recipient may delete sender message'; END IF;
  BEGIN
   UPDATE public.direct_messages SET body='tampered' WHERE id='00000000-0000-4000-8000-000000000003';
   RAISE EXCEPTION 'Recipient may change body';
@@ -82,6 +86,30 @@ BEGIN
   ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','anon');
   RAISE EXCEPTION 'Anonymous insert allowed';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  DELETE FROM public.direct_messages WHERE id='00000000-0000-4000-8000-000000000003';
+  RAISE EXCEPTION 'Anonymous delete allowed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.uid','00000000-0000-4000-8000-000000000004',true);
+DO $delete_third_party$
+BEGIN
+ DELETE FROM public.direct_messages WHERE id='00000000-0000-4000-8000-000000000003';
+ IF FOUND THEN RAISE EXCEPTION 'Third party may delete sender message'; END IF;
+END $delete_third_party$;
+SELECT set_config('fixture.uid','00000000-0000-4000-8000-000000000001',true);
+DO $delete_sender$
+BEGIN
+ DELETE FROM public.direct_messages WHERE id='00000000-0000-4000-8000-000000000003';
+ IF NOT FOUND THEN RAISE EXCEPTION 'Sender cannot delete own message'; END IF;
+ IF EXISTS(SELECT 1 FROM public.direct_messages WHERE id='00000000-0000-4000-8000-000000000003') THEN
+  RAISE EXCEPTION 'Sender deletion did not remove message';
+ END IF;
+ IF (SELECT count(*) FROM public.direct_messages WHERE sender_id=public.fixture_uid())<>1 THEN
+  RAISE EXCEPTION 'Deleting one message removed unrelated message';
+ END IF;
+END $delete_sender$;
 ROLLBACK;
 SELECT 'Direct-message ACL regression passed' AS result;
