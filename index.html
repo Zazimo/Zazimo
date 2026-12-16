@@ -827,19 +827,39 @@ function syncActivityPhotoPicker(mode="",busy=false){
  if(preview)preview.alt=coverText("Náhľad vybranej fotografie","Vorschau des ausgewählten Aktivitätsfotos","Preview of the selected activity photo");
  if(help)help.textContent=allowed?coverText("Neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov. Pridávaj len fotografie, ktoré smieš zverejniť.","Nicht animierte JPG-, PNG- oder WebP-Bilder bis 5 MB und 40 Megapixel. Nur Bilder verwenden, die du veröffentlichen darfst.","Non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels. Only use photos you have permission to publish."):coverText("Fotografiu môžeš pridať pri novej online aktivite mimo skupiny. Existujúcu fotografiu zmeníš cez Spravovať fotku.","Fotos sind beim Erstellen einer neuen Online-Aktivität außerhalb von Gruppen verfügbar. Bestehende Fotos über Foto verwalten ändern.","Add a photo when creating a new online activity outside a group. Use Manage photo to change an existing photo.");
 }
-async function coverJpeg(file){
+// Limit local image processing as well as network calls. Browser decode and
+// canvas encoding are not abortable; late bitmaps are closed and never uploaded.
+const COVER_PROCESS_TIMEOUT=20000;
+async function coverJpeg(file,active=()=>true){
  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size<1||file.size>5242880)throw Error(coverText("Vyber JPG, PNG alebo WebP do 5 MB.","Bitte JPG, PNG oder WebP bis 5 MB auswählen.","Choose a JPG, PNG or WebP image up to 5 MB."));
- // Preflight the same bounded static formats used by the local preview before decode.
- try{await inspectActivityPhoto(file);}catch{throw Error(coverText("Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.","Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen.","Choose a non-animated JPG, PNG or WebP image up to 5 MB and 40 megapixels."));}
- const image=await createImageBitmap(file);
+ let expired=false,timer;
+ const current=()=>!expired&&active();
+ const ensureCurrent=()=>{if(!current())throw Error("Cover processing canceled");};
  try{
-  if(image.width>activityPhotoMaxSide||image.height>activityPhotoMaxSide||image.width*image.height>activityPhotoMaxPixels)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel.","The photo has too many pixels."));
-  const scale=Math.min(1,1024/Math.max(image.width,image.height));
-  const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
-  const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
-  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.85));if(!blob||blob.type!=="image/jpeg"||blob.size<1||blob.size>2097152)throw Error("Invalid encoded image");
+  ensureCurrent();
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(Error("Cover processing timed out"));},COVER_PROCESS_TIMEOUT);});
+  const process=async()=>{
+   try{await inspectActivityPhoto(file);}catch{ensureCurrent();throw Error(coverText("Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.","Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen.","Choose a non-animated JPG, PNG or WebP image up to 5 MB and 40 megapixels."));}
+   ensureCurrent();
+   const image=await createImageBitmap(file);
+   let canvas;
+   try{
+    ensureCurrent();
+    if(image.width>activityPhotoMaxSide||image.height>activityPhotoMaxSide||image.width*image.height>activityPhotoMaxPixels)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel.","The photo has too many pixels."));
+    const scale=Math.min(1,1024/Math.max(image.width,image.height));
+    canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+    const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+   }finally{image.close();}
+   ensureCurrent();
+   const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.85));
+   ensureCurrent();
+   if(!blob||blob.type!=="image/jpeg"||blob.size<1||blob.size>2097152)throw Error("Invalid encoded image");
+   return blob;
+  };
+  const blob=await Promise.race([deadline,process()]);
+  ensureCurrent();
   return blob;
- }finally{image.close();}
+ }finally{expired=true;clearTimeout(timer);}
 }
 // Bound each cover request, including time spent waiting on a shared token refresh.
 // A timed-out mutation may have reached the server; do not retry or retire paths
@@ -881,7 +901,7 @@ async function coverSave(eventId,file,user,epoch,expectedOld=undefined){
   const rows=await coverRequest(previous,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==old)throw Error("Cover changed; refresh and retry");
  }else{
-  const blob=await coverJpeg(file);
+  const blob=await coverJpeg(file,active);
   if(!active())throw Error("Request context changed");
   const upload=await coverRequest("/functions/v1/event-cover-upload",{method:"POST",headers:{"Content-Type":"image/jpeg","x-event-id":eventId},body:blob},active,45000);
   const path=upload?.object_path;
