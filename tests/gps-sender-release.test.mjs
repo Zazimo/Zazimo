@@ -685,6 +685,61 @@ async function runGpsSenderTests(html){
   const h=harness();h.handlers.pageshow({persisted:false});await flush();
   check(!h.calls.length,"Ordinary initial pageshow does not duplicate recovery");
  }
+ {
+  const h=harness();await h.api.start();await h.watch().success(h.pos());
+  const payload=JSON.parse(h.calls.find(x=>x.key==="update_live_location").options.body);
+  check(payload.lat!==48&&payload.lon!==11&&payload.accuracy===1000,"Default approximate fix is coarsened before network transport");
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Default never opts into precise mode");
+  check(Math.abs(payload.lat-48)<0.005&&Math.abs(payload.lon-11)<0.008,"Approximate fix remains within about one cell");
+ }
+ {
+  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  const consent=deferred();h.responses.set("set_live_location_precision",()=>consent.promise);
+  h.responses.set("update_live_location_v2",async()=>true);
+  const pending=h.api.start();await flush();
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"),"Precise permission must be confirmed before invitation or collection");
+  const request=JSON.parse(h.calls.find(x=>x.key==="set_live_location_precision").options.body);
+  check(request.precise===true&&request.expected_revision===0,"Precise opt-in uses initial consent revision");
+  consent.resolve(true);await pending;
+  check(!h.document.getElementById("liveLocationPrecise").checked&&h.watch(),"Precise checkbox is one-shot and confirmed share starts");
+  await h.watch().success(h.pos());
+  const fix=JSON.parse(h.calls.find(x=>x.key==="update_live_location_v2").options.body);
+  check(fix.lat===48&&fix.lon===11&&fix.accuracy===4&&fix.expected_revision===1,"Precise fix uses exact coordinates and confirmed epoch");
+  const late=deferred();h.responses.set("update_live_location_v2",()=>late.promise);h.advance(10000);
+  const oldFix=h.watch().success(h.pos());await flush();const old=h.calls.at(-1);
+  h.responses.set("set_live_location_precision",async()=>true);
+  check(await h.document.getElementById("liveLocationDowngrade").onclick(),"Precise sharing can be downgraded");
+  check(!old.canSend(),"Downgrade invalidates old precise transport");
+  late.resolve(false);await oldFix;
+  check(h.watch()&&h.api.state().share.precision==="approximate","Old precise response cannot revoke successful downgrade");
+  h.advance(10000);await h.watch().success(h.pos());
+  const downgraded=JSON.parse(h.calls.filter(x=>x.key==="update_live_location").at(-1).options.body);
+  check(downgraded.lat!==48&&downgraded.accuracy===1000,"After downgrade subsequent network samples are approximate");
+ }
+ {
+  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  h.responses.set("set_live_location_precision",async()=>false);await h.api.start();
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Rejected precise consent never collects or invites");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Rejected precise consent revokes the grant");
+ }
+ {
+  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  const fix=h.watch().success;h.responses.set("set_live_location_precision",async()=>false);
+  check(!await h.document.getElementById("liveLocationDowngrade").onclick(),"Unconfirmed downgrade fails closed");
+  await fix(h.pos());check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Failed downgrade never resumes precise transmission");
+ }
+ {
+  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  h.navigator.onLine=false;
+  check(!await h.document.getElementById("liveLocationDowngrade").onclick(),"Offline downgrade cannot claim server confirmation");
+  check(!h.watch(),"Offline downgrade stops local precise collection immediately");
+ }
+ {
+  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;h.api.reset("charlie");
+  check(!h.document.getElementById("liveLocationPrecise").checked,"Account switch clears precise opt-in");
+ }
  return checks;
 }
 
