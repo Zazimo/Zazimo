@@ -20,7 +20,7 @@ const API='https://cover-test.invalid';
 const old='event/00000000-0000-4000-8000-000000000001.jpg';
 const state=window.coverTest={calls:[],renders:0,records:new Map([['event',old]]),signMode:'valid',resolveSign:null};
 function render(){state.renders++;}
-function setAccount(id){session=id?{user:{id}}:null;avatarAccountEpoch++;eventCoverReads.clear();}
+function setAccount(id){session=id?{user:{id}}:null;avatarAccountEpoch++;invalidateCoverReads();}
 function showCard(event,manage=true){
  const root=document.querySelector('#cards');root.replaceChildren();
  const card=document.createElement('article');root.append(card);appendEventCover(card,event,manage);

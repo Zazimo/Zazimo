@@ -24,7 +24,7 @@ function fixture({old='event/old.jpg',failMetadata=false,active=true,stale=false
   }
   return [];
  };
- const save=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath',fn+';return coverSave;')(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s);
+ const save=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads',fn+';return coverSave;')(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{});
  return {calls,save};
 }
 test('inline classic scripts parse',()=>{
@@ -106,4 +106,59 @@ test('foreign, malformed and stale gateway responses cannot publish a cover',asy
   const {calls,save}=fixture(opts);await assert.rejects(save('event',{},'user',1));
   assert.deepEqual(calls.map(c=>c.method),['GET','POST']);
  }
+});
+
+const queueStart=html.indexOf('var eventCoverReads=new Map()');
+const queueEnd=html.indexOf('async function coverJpeg(',queueStart);
+assert(queueStart>=0&&queueEnd>queueStart);
+function queueFixture(){
+ const calls=[];
+ const api=(path,options,active)=>new Promise((resolve,reject)=>{
+  assert(active());const call={id:options.headers['x-event-id'],signal:options.signal,resolve,reject};calls.push(call);
+  options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+ });
+ const make=new Function('api','AbortController','setTimeout','clearTimeout',
+  'let session={user:{id:"owner"}},avatarAccountEpoch=1;'+html.slice(queueStart,queueEnd)+
+  ';return {read:coverRead,invalidate:invalidateCoverReads,switchAccount(){avatarAccountEpoch++;invalidateCoverReads();session={user:{id:"viewer"}};},state:()=>({running:coverReadRunning,pending:coverReadQueue.length,entries:eventCoverReads.size})};');
+ return {...make(api,AbortController,setTimeout,clearTimeout),calls};
+}
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+test('cover reads cap parallel gateway work, coalesce concurrent cards and do not cache completed links',async()=>{
+ const q=queueFixture();
+ const pending=Array.from({length:12},(_,i)=>q.read('event-'+i,'owner',1));
+ assert.equal(q.read('event-0','owner',1),pending[0]);
+ await tick();assert.equal(q.calls.length,4);assert.deepEqual(q.state(),{running:4,pending:8,entries:12});
+ for(let i=0;i<12;i+=4){for(const c of q.calls.slice(i,i+4))c.resolve(c.id);await tick();assert(q.state().running<=4);}
+ assert.deepEqual(await Promise.all(pending),Array.from({length:12},(_,i)=>'event-'+i));
+ assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+ const next=q.read('event-0','owner',1);await tick();assert.equal(q.calls.length,13);q.calls.at(-1).resolve('fresh');assert.equal(await next,'fresh');
+});
+test('detached queued cards are discarded before making gateway requests',async()=>{
+ const q=queueFixture();let attached=true;
+ const busy=Array.from({length:4},(_,i)=>q.read('busy-'+i,'owner',1));
+ const stale=q.read('detached','owner',1,()=>attached);
+ const rejected=assert.rejects(stale,/canceled/);attached=false;
+ await tick();q.calls[0].resolve('done');await rejected;await tick();
+ assert.equal(q.calls.some(c=>c.id==='detached'),false);
+ q.calls.slice(1).forEach(c=>c.resolve('done'));await Promise.all(busy);
+});
+test('cover mutation invalidation cancels obsolete request and allows a fresh read',async()=>{
+ const q=queueFixture();const old=q.read('event','owner',1);const rejected=assert.rejects(old,/canceled/);
+ await tick();q.invalidate('event');const fresh=q.read('event','owner',1);await rejected;await tick();
+ assert(q.calls[0].signal.aborted);assert.equal(q.calls.length,2);
+ q.calls[1].resolve('new');assert.equal(await fresh,'new');assert.equal(q.state().entries,0);
+});
+test('account switch cancels in-flight and queued reads and never sends an old queued request',async()=>{
+ const q=queueFixture(),old=Array.from({length:8},(_,i)=>q.read('old-'+i,'owner',1));
+ const rejected=Promise.all(old.map(p=>assert.rejects(p,/canceled/)));
+ await tick();q.switchAccount();await rejected;await tick();
+ assert.equal(q.calls.length,4);assert(q.calls.every(c=>c.signal.aborted));assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+ const fresh=q.read('event','viewer',2);await tick();q.calls.at(-1).resolve('fresh');assert.equal(await fresh,'fresh');
+});
+test('cover queue has a bounded backlog and refuses excess without starting another request',async()=>{
+ const q=queueFixture(),pending=Array.from({length:52},(_,i)=>q.read('event-'+i,'owner',1));
+ const rejected=Promise.all(pending.map(p=>assert.rejects(p,/canceled/)));
+ await assert.rejects(q.read('excess','owner',1),/queue full/);await tick();
+ assert.equal(q.calls.length,4);assert.equal(q.state().pending,48);q.invalidate();await rejected;await tick();
+ assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
 });
