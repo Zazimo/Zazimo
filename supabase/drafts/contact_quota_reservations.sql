@@ -46,3 +46,42 @@ revoke all on private.pending_contact_reservations from public, anon, authentica
 -- This model preserves recipient autonomy and a strict initiation-rate limit;
 -- it does NOT guarantee at most five accepted contacts in any 24h window.
 -- Product wording must say 'five newly initiated contacts per 24 hours'.
+
+-- Draft implementation of invitation reservation; not installed.
+-- Assumes friendship statuses pending/accepted and requester ownership.
+create or replace function private.reserve_outbound_friend_contact()
+returns trigger language plpgsql security definer set search_path=''
+as $$
+declare actor uuid := auth.uid(); used integer;
+begin
+  if actor is null or actor <> new.requester_id or new.status <> 'pending'
+  then raise exception 'Invalid outgoing friend request'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('new-contact:'||actor::text,0));
+  if exists(select 1 from private.new_contact_log l
+    where l.user_id=actor and l.recipient_id=new.recipient_id)
+  then return new; end if;
+  if exists(select 1 from private.pending_contact_reservations r
+    where r.requester_id=actor and r.recipient_id=new.recipient_id)
+  then return new; end if;
+  select count(*) into used from (
+    select recipient_id from private.new_contact_log
+      where user_id=actor and created_at>now()-interval '24 hours'
+    union
+    select recipient_id from private.pending_contact_reservations
+      where requester_id=actor and reserved_at>now()-interval '24 hours'
+  ) counted;
+  if not exists(select 1 from public.premium_entitlements e
+    where e.user_id=actor and e.valid_until>now()) and used>=5
+  then raise exception 'Free: daily new contact initiation limit reached'; end if;
+  -- A BEFORE INSERT friendship trigger cannot insert a reservation referencing
+  -- new.id before its referenced friendship row exists. Install reservation in
+  -- an AFTER INSERT trigger or defer the FK; see implementation below.
+  return new;
+end $$;
+
+-- WARNING: no trigger attached: reservation insert must be atomic with quota
+-- check and must use AFTER INSERT, after friendship FK exists. A BEFORE check
+-- and AFTER insert in the same transaction with advisory lock acquired in the
+-- BEFORE trigger can work, but only if no bypass insert path is available.
+-- Pending acceptance must convert the reservation without charging again.
