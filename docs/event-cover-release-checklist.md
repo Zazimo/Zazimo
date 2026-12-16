@@ -246,3 +246,26 @@ and reset behavior. Actual supported-device memory, real WebP/HEIC compatibility
 (HEIC remains unsupported), mobile camera photos and hosted staging remain
 release gates. No production changes. Do not fast-forward the consolidated draft
 until this follow-up's CI passes and its base is reconciled with current candidate.
+
+
+## Hosted staging startup guard (2026-12-16)
+
+Both draft Edge entrypoints now share a fail-closed configuration guard. Set
+`EVENT_COVER_STAGING_PROJECT_REF` explicitly to the independently provisioned
+staging project, ensure the platform `SUPABASE_URL` matches its exact hosted
+origin, and configure explicit HTTPS browser origins in
+`EVENT_COVER_ALLOWED_ORIGINS`. The known production project is denied even
+if it is supplied as the staging ref. Missing/identical credentials and missing
+or non-origin allowlist entries fail startup without logging keys. The guard
+does not authenticate keys against a project, cannot protect deployments of
+older code, and is not a substitute for deployment controls or database RLS.
+The disposable local integration invokes the handlers directly and remains
+independent of this hosted-entrypoint guard.
+
+Base candidate bae0e37 passed the latest ten PR checks (including real local
+Supabase, gateway and browser workflows). Twelve configuration cases passed
+using Node 22 locally (valid synthetic staging plus eleven invalid
+configurations); equivalent Deno tests are wired into the gateway workflow.
+The new candidate's CI and independent hosted staging remain required.
+Read-only live catalog check confirmed the cover bucket and metadata are
+not deployed; no production writes, provisioning or credentials were used.
