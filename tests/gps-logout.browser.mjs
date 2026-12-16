@@ -1,0 +1,145 @@
+// Run with the Chrome and Playwright installation used by browser CI.
+// Serve the real page in memory. All external traffic and real GPS are disabled.
+import {readFileSync} from "node:fs";
+import assert from "node:assert/strict";
+import {chromium} from "playwright";
+
+function installMocks(){
+ const state=window.gpsTest={calls:[],watching:false};
+ state.account=id=>({user:{id,email:id+"@example.invalid"},access_token:id,refresh_token:id+"-refresh",expires_at:4102444800});
+ const share_id="12345678-1234-1234-1234-123456789abc";
+ state.peer="abcdefab-1234-1234-1234-123456789abc";
+ window.confirm=()=>true;
+ Object.defineProperty(navigator,"geolocation",{value:{
+  watchPosition(fn){state.watching=true;state.oldFix=fn;return 0;},
+  clearWatch(){state.watching=false;}
+ }});
+ Object.defineProperty(navigator,"serviceWorker",{value:{
+  register:async()=>({}),getRegistration:async()=>null,ready:Promise.resolve(new EventTarget()),addEventListener(){}
+ }});
+ window.fetch=async(url,options={})=>{
+  const path=new URL(url,location.href).pathname;
+  state.calls.push([path.split("/").pop(),options.headers?.Authorization]);
+  let result=[];
+  if(path.endsWith("/start_live_location"))result=share_id;
+  if(path.endsWith("/stop_live_location"))result=state.failStop?null:true;
+  if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
+   state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]);};
+  });
+  if(path==="/auth/v1/token")result=await new Promise(resolve=>{
+   state.renew=()=>resolve({...state.account("alice"),access_token:"renewed"});
+  });
+  if(path==="/auth/v1/logout"&&state.holdLogout)result=await new Promise(resolve=>{state.finishLogout=()=>resolve(true);});
+  return new Response(JSON.stringify(result),{headers:{"Content-Type":"application/json","Content-Range":"*/0"}});
+ };
+}
+
+async function exerciseLogout(){
+ const state=window.gpsTest,byId=id=>document.getElementById(id);
+ function check(value,message){if(!value)throw Error(message);}
+ async function wait(condition){
+  for(let i=0;i<200;i++){
+   if(condition())return;
+   await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  throw Error("Timeout waiting for "+condition);
+ }
+ async function start(){
+  byId("messageRecipient").replaceChildren(new Option("Bob",state.peer));
+  byId("messageRecipient").value=state.peer;
+  await liveStart.onclick();
+  check(liveShare&&state.watching,"GPS watch did not start");
+ }
+ await setSession(state.account("alice"));
+ await start();
+ const listing=recoverLiveShares();
+ await wait(()=>!!state.sendList);
+ await endLiveShare();
+ state.sendList();
+ await listing;
+ check(!document.querySelector("#liveLocationRecovery .card")&&!liveShare&&!state.watching,"Stopped share reappeared");
+
+ // Exercise the real page event wiring with synthetic PageTransitionEvents;
+ // no real geolocation or back/forward navigation is performed here.
+ await start();
+ state.calls.length=0;
+ const oldFix=state.oldFix;
+ state.failStop=true;
+ window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
+ check(!state.watching,"Pagehide did not stop the local watch synchronously");
+ await wait(()=>!liveStopPending);
+ check(liveShare?.stopRequested,"Failed navigation stop lost retry context");
+ await oldFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
+ check(!state.calls.some(([p])=>p==="update_live_location"),"Queued GPS fix transmitted after navigation");
+ state.failStop=false;
+ state.recoveryRows=[];
+ window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+ await wait(()=>!liveShare);
+ await wait(()=>!!state.sendList);
+ state.sendList();
+ await wait(()=>byId("liveLocationRecovery").textContent===liveRecoveryText(2));
+ check(!state.watching&&state.calls.filter(([p])=>p==="stop_live_location").length===2,
+  "Restoration must retry the exact stopped grant without restarting the watch");
+ delete state.recoveryRows;
+
+ await start();
+ byId("notificationsList").textContent="private";
+ byId("notificationsOpen").textContent="🔔 4";
+ byId("notificationsPanel").classList.remove("hidden");
+ const change=setSession(state.account("charlie"));
+ check(!state.watching&&!liveShare&&!byId("notificationsList").textContent&&byId("notificationsOpen").textContent==="🔔"
+  &&byId("notificationsPanel").classList.contains("hidden"),"Previous account still visible");
+ await change;
+ await setSession(state.account("alice"));
+ await state.oldFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
+ check(!state.calls.some(([p])=>p==="update_live_location"),"Stale callback transmitted a fix");
+
+ await start();
+ session.expires_at=Date.now()/1000+12;
+ state.calls.length=0;
+ state.failStop=true;
+ byId("logout").click();
+ check(!state.watching,"Logout did not immediately stop the local watch");
+ await wait(()=>!!state.renew);
+ state.renew();
+ await wait(()=>!logoutInProgress);
+ check(liveShare?.stopRequested&&!state.watching&&session?.access_token==="renewed"&&
+  JSON.parse(localStorage.getItem(sessionKey))?.access_token==="renewed"&&
+  !state.calls.some(([p])=>p==="logout"),"Unconfirmed stop lost retry context");
+ state.failStop=false;
+ byId("logout").click();
+ await wait(()=>!logoutInProgress);
+ check(!session&&!state.watching&&!liveShare&&!localStorage.getItem(sessionKey),"Retry did not finish logout");
+ const flow=state.calls.filter(([p])=>["token","stop_live_location","logout","update_live_location"].includes(p));
+ check(flow.map(([p])=>p).join(",")==="token,stop_live_location,stop_live_location,logout","Unexpected order of logout requests");
+ check(flow.slice(1).every(([,token])=>token==="Bearer renewed"),"Wrong token during logout");
+
+ await setSession(state.account("alice"));
+ state.holdLogout=true;
+ byId("logout").click();
+ await wait(()=>!!state.finishLogout);
+ await setSession(state.account("charlie"));
+ state.finishLogout();
+ await wait(()=>!logoutInProgress);
+ check(session?.user?.id==="charlie","Old logout cleared the next account");
+}
+
+const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
+const browser=await chromium.launch({channel:"chrome"});
+try{
+ console.log("Chrome",browser.version());
+ for(const viewport of [{width:390,height:844},{width:1280,height:800}]){
+  const page=await browser.newPage({viewport,serviceWorkers:"block"});
+  const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  page.on("dialog",dialog=>{errors.push(dialog.message());void dialog.dismiss();});
+  const url="https://zazimo.invalid/";
+  await page.route("**/*",route=>route.request().url()===url?route.fulfill({contentType:"text/html",body:html}):route.abort());
+  await page.addInitScript(installMocks);
+  await page.goto(url);
+  await page.evaluate(exerciseLogout);
+  assert.deepEqual(errors,[]);
+  console.log("GPS logout, retry, page lifecycle and account switching passed",viewport.width);
+  await page.close();
+ }
+}finally{await browser.close();}
