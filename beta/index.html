@@ -93,8 +93,6 @@ function showSession(session){
   el("locationStatus").textContent="";
   el("stopLocation").disabled=el("logout").disabled=false;
   if(previous){el("password").value="";el("email").value="";}
-  saving=false;
-  el("create").disabled=el("cancelEdit").disabled=false;
   clearEditor();
   ++loadVersion;
   el("events").textContent="";
@@ -496,18 +494,25 @@ el("logout").onclick=()=>stopOwnedLocations(true);
 el("reload").onclick=load;
 let editingId=null;
 let saving=false;
+const editorFields=["title","date","description","location"];
+function setEditorSaving(busy){
+ saving=busy;
+ for(const id of editorFields)el(id).readOnly=busy;
+ el("create").disabled=el("cancelEdit").disabled=busy;
+ el("create").textContent=busy?"Ukladám…":editingId!==null?"Uložiť zmeny":"Vytvoriť aktivitu";
+}
 function clearEditor(){
  editingId=null;
- for(const id of ["title","date","description","location"])el(id).value="";
+ for(const id of editorFields)el(id).value="";
  el("editorHeading").textContent="Vytvoriť aktivitu";
- el("create").textContent="Vytvoriť aktivitu";
+ setEditorSaving(false);
  el("cancelEdit").hidden=true;
 }
 function beginEdit(event){
  if(saving)return;
  editingId=event.id;
  el("editorHeading").textContent="Upraviť aktivitu";
- el("create").textContent="Uložiť zmeny";
+ setEditorSaving(false);
  el("cancelEdit").hidden=false;
  el("title").value=event.title;
  el("description").value=event.description||"";
@@ -529,9 +534,8 @@ el("create").onclick=async()=>{
  if(startsAt.getTime()<=Date.now()){say("Vyber dátum a čas v budúcnosti.");return;}
  const eventId=editingId;
  const values={title,description:el("description").value.trim(),location:el("location").value.trim(),starts_at:startsAt.toISOString()};
- saving=true;
- el("create").disabled=true;
- el("cancelEdit").disabled=true;
+ // Keep the submitted values visible and prevent late edits being cleared.
+ setEditorSaving(true);
  try{
   const {data,error:authError}=await db.auth.getUser();
   if(!activeNotificationSession(account))return;
@@ -544,16 +548,17 @@ el("create").onclick=async()=>{
   if(!activeNotificationSession(account))return;
   if(result.error){say(result.error.message);return;}
   if(eventId&&!result.data){say("Aktivitu už nemôžeš upraviť. Obnov zoznam.");return;}
-  clearEditor();
-  say(eventId?"Zmeny uložené.":"Aktivita vytvorená.");
-  await load();
  }catch{
   if(activeNotificationSession(account))say("Uloženie sa nepodarilo. Skús to znova.");
+  return;
  }finally{
-  if(account===notificationSession){
-   saving=false;
-   el("create").disabled=el("cancelEdit").disabled=false;
-  }
+  if(account===notificationSession)setEditorSaving(false);
+ }
+ clearEditor();
+ say(eventId?"Zmeny uložené.":"Aktivita vytvorená.");
+ // A slow or failed refresh must not lock the next draft or imply a failed save.
+ try{await load();}catch{
+  if(activeNotificationSession(account))say("Aktivita je uložená. Zoznam sa nepodarilo obnoviť.");
  }
 };
 

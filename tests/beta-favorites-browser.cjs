@@ -12,6 +12,7 @@ function installFixture(){
  events[1].description="https://example.test/"+("x".repeat(160));
  let participants=[];
  window.writes=[];
+ window.createCount=0;
  const client={
   auth:{
    getSession:async()=>({data:{session:{user}}}),
@@ -22,7 +23,17 @@ function installFixture(){
    let operation,eventId;
    return {
     select(){return this;},
-    insert(row){operation="insert";eventId=row.event_id;return this;},
+    insert(row){
+     if(table==="events")return new Promise(resolve=>{
+      window.createCount++;
+      window.finishCreate=ok=>{
+       window.finishCreate=null;
+       if(ok)events.push({...row,id:"new"});
+       resolve({error:ok?null:{message:"Skús znova."}});
+      };
+     });
+     operation="insert";eventId=row.event_id;return this;
+    },
     delete(){operation="delete";return this;},
     eq(key,value){if(key==="event_id")eventId=value;return this;},
     order(){return this;},
@@ -98,6 +109,31 @@ async function check(browser,width){
    assert.equal(await trip.getByRole("status").textContent(),status);
   }
  }
+ async function checkCreate(page){
+  const create=page.locator("#create");
+  const draft={title:"Turistika",date:"2099-06-07T09:30",location:"Nitra",description:"Na Zobor"};
+  const fields=Object.entries(draft);
+  for(const [id,value] of fields)await page.locator("#"+id).fill(value);
+  async function checkEditor(locked,cleared=false){
+   assert.equal(await create.isDisabled(),locked);
+   const state=await page.evaluate(ids=>ids.map(id=>{
+    const field=document.getElementById(id);
+    return [field.readOnly,field.value];
+   }),Object.keys(draft));
+   assert.deepEqual(state,fields.map(([,value])=>[locked,cleared?"":value]));
+  }
+  for(const success of [false,true]){
+   await create.click();
+   await page.waitForFunction(()=>!!window.finishCreate);
+   await checkEditor(true);
+   await create.dispatchEvent("click");
+   assert.equal(await page.evaluate(()=>window.createCount),success?2:1);
+   await page.evaluate(ok=>window.finishCreate(ok),success);
+   await page.locator("#create:enabled").waitFor();
+   await checkEditor(false,success);
+  }
+  await page.locator("#events").getByRole("heading",{name:draft.title,exact:true}).waitFor();
+ }
  try{
   const a=await open("alice"),b=await open("alice"),c=await open("bob");
   const first=page=>page.getByRole("button",{name:"Obľúbená aktivita – Výlet",exact:true});
@@ -121,12 +157,13 @@ async function check(browser,width){
   await a.locator('#events .favorite[aria-pressed="true"]').waitFor({state:"detached"});
   assert.ok(await b.getByLabel("Len obľúbené").evaluate(node=>node===document.activeElement));
   assert.equal(await b.locator("#events .card:visible").count(),0);
+  await checkCreate(c);
   await c.evaluate(()=>window.switchUser("alice"));
   assert.equal(await c.locator("#events .card").count(),0);
   assert.equal(await c.locator("#app").isVisible(),false);
   assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
-  console.log("Beta favorites, account isolation, cross-tab filter and participation refresh passed at "+width+"px");
+  console.log("Beta favorites, account isolation, cross-tab filter, participation and activity creation passed at "+width+"px");
  }finally{await context.close();}
 }
 (async()=>{
