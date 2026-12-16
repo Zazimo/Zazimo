@@ -5,6 +5,6 @@ import { createHandler } from "./handler.mjs";
 import { stagingCoverConfig } from "../_shared/event-cover-staging.mjs";
 
 Deno.serve(createHandler({
-  ...stagingCoverConfig(name => Deno.env.get(name)),
+  ...stagingCoverConfig((name: string) => Deno.env.get(name)),
   codec: jpeg,
 }));
