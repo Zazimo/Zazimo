@@ -841,9 +841,25 @@ async function coverJpeg(file){
   return blob;
  }finally{image.close();}
 }
+// Bound each cover request, including time spent waiting on a shared token refresh.
+// A timed-out mutation may have reached the server; do not retry or retire paths
+// until a fresh metadata snapshot has established the outcome.
+async function coverRequest(path,options,active,timeout=15000){
+ const controller=new AbortController();
+ const current=()=>active()&&!controller.signal.aborted;
+ let timer,timedOut=false;
+ try{
+  if(!current())throw Error("Request context changed");
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{timedOut=true;reject(Error("Cover request timed out; refresh and retry"));controller.abort();},timeout);});
+  const result=await Promise.race([deadline,Promise.resolve().then(()=>{if(!current())throw Error("Request context changed");return api(path,{...options,signal:controller.signal},current);})]);
+  if(!current())throw Error("Request context changed");
+  return result;
+ }catch(error){if(timedOut)throw Error("Cover request timed out; refresh and retry");throw error;}
+ finally{clearTimeout(timer);controller.abort();}
+}
 async function coverMetadata(eventId,active){
  const base="/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId);
- const rows=await api(base+"&select=object_path&limit=1",{},active);
+ const rows=await coverRequest(base+"&select=object_path&limit=1",{},active);
  if(!active())throw Error("Request context changed");
  if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid cover metadata");
  if(!rows.length)return null;
@@ -862,16 +878,16 @@ async function coverSave(eventId,file,user,epoch,expectedOld=undefined){
  const previous=old?base+"&object_path=eq."+encodeURIComponent(old):null;
  if(!file){
   if(!old)return;
-  const rows=await api(previous,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
+  const rows=await coverRequest(previous,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==old)throw Error("Cover changed; refresh and retry");
  }else{
   const blob=await coverJpeg(file);
   if(!active())throw Error("Request context changed");
-  const upload=await api("/functions/v1/event-cover-upload",{method:"POST",headers:{"Content-Type":"image/jpeg","x-event-id":eventId},body:blob},active);
+  const upload=await coverRequest("/functions/v1/event-cover-upload",{method:"POST",headers:{"Content-Type":"image/jpeg","x-event-id":eventId},body:blob},active,45000);
   const path=upload?.object_path;
   if(!active())throw Error("Request context changed");
   if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw Error("Invalid cover upload response");
-  const rows=await api(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
+  const rows=await coverRequest(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==path)throw Error("Cover changed; refresh and retry");
  }
  if(active())invalidateCoverReads(eventId);
@@ -934,7 +950,9 @@ function appendEventCover(card,a,manage=false){
     if(coverContext(user,epoch)){if(d.open)d.close();render();}
    }catch(error){
     if(alive()){
-     if(error?.message==="Cover changed; refresh and retry"){
+     if(error?.message==="Cover request timed out; refresh and retry"){
+      ready=false;status.textContent=coverText("Časový limit vypršal. Zavri a znovu otvor správu fotografie, aby si overil stav pred opakovaním.","Zeitlimit überschritten. Bitte die Fotoverwaltung schließen und erneut öffnen, um den Status vor einem erneuten Versuch zu prüfen.","Request timed out. Close and reopen the photo manager to check the status before retrying.");
+     }else if(error?.message==="Cover changed; refresh and retry"){
       ready=false;status.textContent=coverText("Fotografia sa medzitým zmenila. Zavri a znovu otvor správu fotografie.","Das Foto wurde inzwischen geändert. Bitte die Fotoverwaltung schließen und erneut öffnen.","The photo has changed. Close and reopen the photo manager.");
      }else status.textContent=error?.message==="upload_not_allowed_or_limit"?coverText("Nahrávanie nie je povolené alebo bol dosiahnutý limit. Skús neskôr.","Upload nicht erlaubt oder Limit erreicht. Bitte später erneut versuchen.","Upload not allowed or limit reached. Try again later."):coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.","The photo could not be saved. Try again.");
     }
@@ -1064,7 +1082,7 @@ try {
 } finally {activitySavePending=false;syncActivityPhotoPicker();if(submitButton)submitButton.disabled=false;}
 if(!saveUser)savedActivities=next;
 if(!sameEditor())return;
-if(coverFailed)alert(coverText("Aktivita bola uložená bez fotografie. Pri online aktivite ju môžeš pridať cez Spravovať fotku.","Die Aktivität wurde ohne Foto gespeichert. Bei Online-Aktivitäten kannst du es über Foto verwalten hinzufügen.","The activity was saved without a photo. For an online activity, you can add one using Manage photo."));
+if(coverFailed)alert(coverText("Aktivita bola uložená, ale uloženie fotografie sa nepodarilo potvrdiť. Pri online aktivite over stav cez Spravovať fotku.","Die Aktivität wurde gespeichert, aber das Speichern des Fotos konnte nicht bestätigt werden. Bei Online-Aktivitäten bitte den Status über Foto verwalten prüfen.","The activity was saved, but saving its photo could not be confirmed. For an online activity, check the status using Manage photo."));
 status.hidden=true;
 if(!document.getElementById("editEventId").value&&!document.getElementById("eventGroupId").value)clearActivityDraft();
 render();
