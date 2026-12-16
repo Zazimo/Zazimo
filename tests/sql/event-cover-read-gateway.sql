@@ -29,3 +29,40 @@ do $$ begin
 end $$;
 reset role;
 select 'Activity cover read gateway restrictive policy assertions passed' as result;
+
+-- Reservation is not a public API, and is shared across authenticated requests.
+do $$ begin
+  if has_function_privilege('authenticated','public.reserve_event_cover_read(uuid)','execute')
+    or has_function_privilege('anon','public.reserve_event_cover_read(uuid)','execute') then
+    raise exception 'Client can invoke cover read reservation';
+  end if;
+  if has_table_privilege('authenticated','private.event_cover_read_limits','select')
+    or has_table_privilege('service_role','private.event_cover_read_limits','update') then
+    raise exception 'Cover read counters accessible outside definer';
+  end if;
+end $$;
+set role service_role;
+do $$
+declare
+  a uuid:='00000000-0000-4000-8000-000000000001';
+  b uuid:='00000000-0000-4000-8000-000000000002';
+begin
+  if public.reserve_event_cover_read(null) is distinct from false then raise exception 'Null account accepted'; end if;
+  for i in 1..120 loop
+    if public.reserve_event_cover_read(a) is distinct from true then raise exception 'Early rejection at %',i; end if;
+  end loop;
+  if public.reserve_event_cover_read(a) is distinct from false then raise exception '121st attempt accepted'; end if;
+  if public.reserve_event_cover_read(b) is distinct from true then raise exception 'Other account shared quota'; end if;
+end $$;
+reset role;
+update private.event_cover_read_limits set window_started_at=clock_timestamp()-interval '61 seconds'
+  where user_id='00000000-0000-4000-8000-000000000001';
+set role service_role;
+do $$ begin
+  if public.reserve_event_cover_read('00000000-0000-4000-8000-000000000001') is distinct from true then raise exception 'Expired window did not reset'; end if;
+end $$;
+reset role;
+do $$ begin
+  if (select attempt_count from private.event_cover_read_limits where user_id='00000000-0000-4000-8000-000000000001') is distinct from 1 then raise exception 'Window count did not reset'; end if;
+end $$;
+select 'Activity cover read quota assertions passed' as result;
