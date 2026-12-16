@@ -48,6 +48,17 @@ jobs:
   static:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    services:
+      cover-db:
+        image: postgres:17
+        env:
+          POSTGRES_DB: zazimo_cover_ci
+          POSTGRES_PASSWORD: local-cover-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_cover_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -56,4 +67,6 @@ jobs:
       - run: node tests/check-html.mjs
       - run: node --test tests/event-cover.test.cjs tests/event-cover-cleanup.test.mjs
       - name: Verify draft cover RLS in disposable PostgreSQL (no Supabase network)
+        env:
+          ZAZIMO_COVER_CI_CONTAINER: ${{ job.services.cover-db.id }}
         run: bash tests/sql/run-event-cover-rls.sh

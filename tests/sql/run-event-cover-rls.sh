@@ -2,8 +2,23 @@
 # Synthetic PostgreSQL fixture only. No Supabase credentials, ports, or external database access.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-cid="$(docker run --rm -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=zazimo_cover_ci postgres:17-alpine)"
-trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+# CI uses a GitHub Actions-managed disposable service; local runs still
+# create their own isolated container. Never accept a database URL.
+owns_container=false
+if [[ -n "${ZAZIMO_COVER_CI_CONTAINER:-}" ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "$ZAZIMO_COVER_CI_CONTAINER" =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid CI service container' >&2; exit 1; }
+  cid="$ZAZIMO_COVER_CI_CONTAINER"
+  [[ "$(docker inspect --format '{{.Config.Image}}' "$cid")" == postgres:17 ]] || { echo 'Unexpected CI service image' >&2; exit 1; }
+  docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$cid" | grep -Fxq 'POSTGRES_DB=zazimo_cover_ci' || { echo 'Unexpected CI service database' >&2; exit 1; }
+else
+  cid="$(docker run --rm -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=zazimo_cover_ci postgres:17)"
+  owns_container=true
+fi
+cleanup() {
+  if [[ -n "${quota_dir:-}" ]]; then rm -rf -- "$quota_dir"; fi
+  if [[ "$owns_container" == true ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
 ready=false
 for attempt in $(seq 1 40); do
   if docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres -d zazimo_cover_ci >/dev/null 2>&1; then ready=true; break; fi
@@ -37,6 +52,8 @@ expect_atomic_lock_failure() {
   if [[ "$(sql "$rollback_check")" != t ]]; then echo "Incomplete rollback: $migration" >&2; exit 1; fi
   echo "Lock timeout and atomic rollback verified: $migration"
 }
+# Refuse to touch any pre-existing auth/storage schema or application fixture.
+[[ "$(sql "select current_database()='zazimo_cover_ci' and to_regnamespace('auth') is null and to_regnamespace('storage') is null and to_regclass('public.events') is null;")" == t ]] || { echo 'Nonempty or wrong fixture database' >&2; exit 1; }
 docker exec -i "$cid" psql -X -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 <tests/sql/event-cover-fixture.sql
 expect_atomic_lock_failure supabase/drafts/event_cover_photos.sql "select to_regclass('public.event_cover_photos') is null and not exists(select 1 from storage.buckets where id='event-cover-photos');"
 cat supabase/drafts/event_cover_photos.sql tests/sql/event-cover-rls.sql |
@@ -56,7 +73,7 @@ cat supabase/drafts/event_cover_read_gateway.sql tests/sql/event-cover-read-gate
 # Separate sessions competing for the last available reservation.
 docker exec "$cid" psql -X -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 -c   "update private.event_cover_read_limits set window_started_at=clock_timestamp(),attempt_count=119 where user_id='00000000-0000-4000-8000-000000000001';" >/dev/null
 quota_dir="$(mktemp -d)"
-trap 'rm -rf -- "$quota_dir"; docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+# cleanup trap also removes quota_dir; Actions owns service lifetime.
 reserve_last() {
   docker exec "$cid" psql -X -qAt -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 -c     "set role service_role; select public.reserve_event_cover_read('00000000-0000-4000-8000-000000000001');"
 }
