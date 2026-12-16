@@ -766,12 +766,12 @@ async function runGpsReceiverTests(html){
   const handlers={},navigator={onLine:true};
   const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el,querySelectorAll(){return [open];}};
   const L={map(){return {setView(){return this;},remove(){removed++;},panTo(){},invalidateSize(){}};},tileLayer(){return {addTo(){}};},marker(){return {addTo(){return this;},setLatLng(){}};}};
-  let respond=async()=>[{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()}];
+  let respond=async()=>[{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()}];
   const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
   const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],lastRenderedConversation='alice:bob';\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
-  return {hooks,document,navigator,handlers,recipient,calls,timers,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
+  return {hooks,document,navigator,handlers,recipient,calls,timers,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
   const h=harness();await h.hooks.read();check(!h.hooks.state().map&&h.hooks.state().children.length===3,"Authorized GPS response renders link, not third-party map");check(h.mapLoads()===0,"No external map assets before consent");await h.hooks.chooseMap();check(h.hooks.state().map&&h.mapLoads()===1,"Explicit map consent renders map");
@@ -893,6 +893,22 @@ async function runGpsReceiverTests(html){
  {
   const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-02T00:00:00Z"}));await h.hooks.read();
   check(h.hooks.state().children.length===3&&[...h.timers.values()].some(t=>t.ms===86400000),"Valid 1440-minute grant remains supported");
+ }
+ {
+  const h=harness();await h.hooks.read();check(h.calls[0].path.endsWith("/read_live_location_v2"),"Viewer requires versioned server read");
+  await h.hooks.chooseMap();check(h.hooks.state().map,"Precise map visible only after explicit choice");
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:null,longitude:null}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.removed()===1,"Downgrade removes exact marker, link and prior map consent");
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:48.004,longitude:11.003}));await h.hooks.read();
+  check(h.hooks.state().children[0].href.includes("#map=12/")&&h.hooks.state().children[1].textContent.includes("~1 km")&&!h.hooks.state().map,"Approximate fix has coarse map zoom, explicit label and fresh map opt-in");
+  h.respond(async()=>h.row());await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().map,"Delayed exact response from older revision never restores precise coordinates");
+  h.hooks.close();await h.hooks.read();
+  check(!h.hooks.state().children.length,"Closing and reopening does not forget a newer consent revision");
+ }
+ for(const patch of [{precision_mode:null},{precision_revision:null},{precision_revision:-1},{precision_revision:1.5},{precision_mode:"approximate"}]){
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().map,"Invalid or inconsistent precision metadata clears previous location");
  }
  check(html.includes('if(document.hidden){stopChatReads();closeChatLocations();return;}'),"Tab hide event closes all viewers");
  return checks;
