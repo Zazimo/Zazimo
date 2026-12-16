@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,"..","beta","index.html"),"utf8
 const vm=require("node:vm");
 const script=new vm.Script(source.match(/<script>([\s\S]*?)<\/script>/)[1]);
 
-function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCount=false,rows=[],events=[],storage=new Map(),beforeList=async()=>{},
+function inbox({rpc,signOut,beforeUser,insertEvent,participation,clock,disabled=false,failCount=false,rows=[],events=[],storage=new Map(),beforeList=async()=>{},
  beforeWrite=async()=>{},failVerification=false,restored=false}={}){
  class Node{
   constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";this.attributes=new Map();}
@@ -57,7 +57,11 @@ function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCoun
   const q={table,columns:"",filters:{},sort:[],max:Infinity};
   queries.push(q);
   const chain={
-   insert(values){return insertEvent(values);},
+   insert(values){
+    if(table!=="event_participants")return insertEvent(values);
+    q.insert=values;return this;
+   },
+   delete(){q.delete=true;return this;},
    select(columns,opts){q.columns=columns;q.opts=opts;return this;},
    eq(k,v){q.filters[k]=v;return this;},
    is(k,v){q.filters[k]=v;return this;},
@@ -77,7 +81,7 @@ function inbox({rpc,signOut,beforeUser,insertEvent,clock,disabled=false,failCoun
    then(resolve,reject){
     const run=async()=>{
      if(table==="events")return {data:events};
-     if(table==="event_participants")return {data:[]};
+     if(table==="event_participants")return participation?participation(q):{data:[]};
      assert.equal(table,"event_change_notifications");
      const found=rows.filter(x=>Object.entries(q.filters).every(([k,v])=>x[k]===v));
      if(q.opts?.head)return failCount?{error:{message:"timeout"}}:{count:found.length};
@@ -391,6 +395,104 @@ const favoriteEvents=()=>["first","second"].map(id=>({
 }));
 const aliceFavorites="zazimo.favorites.v2:user:alice";
 const favoriteButton=(h,index=0)=>h.el("events").children[index].children.find(node=>node.className==="secondary favorite");
+
+const joinButton=(h,index=0)=>h.el("events").children[index].children.find(node=>typeof node.onclick==="function"&&node.className!=="secondary favorite");
+for(const joined of [false,true]){
+ for(const slowRead of [false,true]){
+  test((joined?"leave":"join")+" survives refresh finishing "+(slowRead?"after":"before")+" confirmation",async()=>{
+   const write=gate(),read=gate(),writes=[];
+   let member=joined;
+   const h=inbox({events:favoriteEvents(),restored:true,participation:async q=>{
+    if(q.insert||q.delete){
+     writes.push(q);
+     await write.pause();
+     member=!member;
+     return {data:[{event_id:"first"}]};
+    }
+    const data=member?[{event_id:"first"}]:[];
+    if(slowRead&&writes.length)await read.pause();
+    return {data};
+   }});
+   await h.ready;
+   const old=joinButton(h),pending=old.onclick();
+   await write.entered;
+   const reload=h.el("reload").onclick();
+   if(slowRead)await read.entered;
+   else await reload;
+   const button=joinButton(h);
+   assert.equal(button.disabled,true);
+   assert.equal(joinButton(h,1).disabled,false);
+   await button.onclick();
+   assert.equal(writes.length,1);
+   const q=writes[0];
+   assert.equal(!!q.delete,joined);
+   assert.deepEqual({...(q.insert||q.filters)},{event_id:"first",user_id:"alice"});
+   write.release();await pending;
+   read.release();await reload;
+   assert.equal(joinButton(h).textContent,joined?"Pridať sa":"Odhlásiť sa z aktivity");
+   assert.equal(joinButton(h).disabled,false);
+   assert.match(h.el("events").children[0].textContent,joined?/nie si prihlásený/:/účasť je potvrdená/);
+   await old.onclick();
+   assert.equal(writes.length,1);
+   // A later independent read must still reflect external changes.
+   member=joined;
+   await h.el("reload").onclick();
+   assert.equal(joinButton(h).textContent,joined?"Odhlásiť sa z aktivity":"Pridať sa");
+  });
+ }
+}
+
+test("a delayed participation confirmation cannot update a replacement session",async()=>{
+ const write=gate();
+ const h=inbox({events:favoriteEvents(),restored:true,participation:async q=>{
+  if(!q.insert)return {data:[]};
+  await write.pause();
+  return {data:[{event_id:"first"}]};
+ }});
+ await h.ready;
+ const pending=joinButton(h).onclick();await write.entered;
+ h.switchTo("bob");await h.login("bob");
+ const message=h.el("message").textContent;
+ assert.equal(joinButton(h).disabled,false);
+ write.release();await pending;
+ assert.equal(joinButton(h).textContent,"Pridať sa");
+ assert.equal(h.el("message").textContent,message);
+});
+
+test("a switch during participation verification prevents sending the old request",async()=>{
+ const gateUser=gate();let armed=false;
+ const h=inbox({events:favoriteEvents(),restored:true,beforeUser:async()=>{
+  if(armed){armed=false;await gateUser.pause();}
+ }});
+ await h.ready;
+ armed=true;
+ const pending=joinButton(h).onclick();await gateUser.entered;
+ h.switchTo("bob");await h.login("bob");
+ gateUser.release();await pending;
+ assert.ok(!h.queries.some(q=>q.table==="event_participants"&&(q.insert||q.delete)));
+ assert.equal(joinButton(h).disabled,false);
+});
+
+for(const result of [{data:[]},{data:[{event_id:"second"}]},{error:Error("offline")}]){
+ test("uncertain participation needs a new read: "+(result.error?.message||JSON.stringify(result.data)),async()=>{
+  const write=gate();let writes=0;
+  const h=inbox({events:favoriteEvents(),restored:true,participation:async q=>{
+   if(!q.insert)return {data:[]};
+   writes++;await write.pause();return result;
+  }});
+  await h.ready;
+  const pending=joinButton(h).onclick();await write.entered;
+  await h.el("reload").onclick();
+  write.release();await pending;
+  assert.equal(joinButton(h).disabled,true);
+  assert.match(h.el("events").children[0].textContent,/Obnov zoznam/);
+  await joinButton(h).onclick();
+  assert.equal(writes,1);
+  await h.el("reload").onclick();
+  assert.equal(joinButton(h).disabled,false);
+  assert.equal(joinButton(h).textContent,"Pridať sa");
+ });
+}
 
 test("favorites persist by event ID, preserve local entries and do not write to the server",async()=>{
  const events=favoriteEvents(),storage=new Map([[aliceFavorites,'["local:demo"]']]);
