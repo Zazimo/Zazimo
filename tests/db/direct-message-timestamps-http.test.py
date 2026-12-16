@@ -204,7 +204,7 @@ def run_cases():
     require(sql("select count(*)=3 from public.direct_messages") == "t",
             "Rejected GPS invitations never created extra rows")
     # Preserve the reviewed sender-only deletion policy after tightening INSERT.
-    # No photo deletion is attempted here: its cascade contract is separate.
+    # The photo fixture now mirrors the deployed ON DELETE CASCADE contract.
     require(request(path, method="DELETE")[0] in (401, 403),
             "Anonymous cannot delete a message")
     for identity in (b, c, token()):
@@ -218,6 +218,30 @@ def run_cases():
             "Sender deletion removed the intended message")
     require(sql("select count(*)=2 from public.direct_messages") == "t",
             "Sender deletion preserved other messages")
+
+    # The production FK cascades message deletion into the stored photo.
+    # Verify both the sender-only policy and the cascade through PostgREST.
+    photo_message_path = "/direct_messages?id=eq." + PHOTO
+    require(request(photo_message_path, method="DELETE")[0] in (401, 403),
+            "Anonymous cannot delete a photo message")
+    for identity in (b, c, token()):
+        require(request(photo_message_path, jwt=identity, method="DELETE")[0] == 204,
+                "Non-sender cannot delete photo message")
+        require(sql(f"select count(*)=1 from public.chat_photos where message_id='{PHOTO}'") == "t",
+                "Unauthorized deletion preserves attachment")
+        require(request(photo_path, jwt=b)[1][0]["jpeg"] == "fixture",
+                "Recipient retains photo after unauthorized deletion")
+    require(request(photo_message_path, jwt=a, method="DELETE")[0] == 204,
+            "Sender can delete own photo message")
+    for identity in (a, b):
+        require(request(photo_message_path, jwt=identity) == (200, []),
+                "Deleted photo message is no longer readable")
+        require(request(photo_path, jwt=identity) == (200, []),
+                "Deleted attachment is no longer readable")
+    require(sql(f"select count(*)=0 from public.chat_photos where message_id='{PHOTO}'") == "t",
+            "Foreign-key cascade removed the stored photo")
+    require(sql("select count(*)=1 from public.direct_messages") == "t",
+            "Photo deletion preserved the unrelated GPS invitation")
 
 
 
@@ -420,7 +444,7 @@ def main():
     sql("""begin;
       create or replace function public.fixture_uid() returns uuid language sql stable
         as $$ select auth.uid() $$;
-      create table public.chat_photos(message_id uuid primary key references public.direct_messages(id),
+      create table public.chat_photos(message_id uuid primary key references public.direct_messages(id) on delete cascade,
         author uuid not null, viewer uuid not null, jpeg text not null);
       alter table public.chat_photos enable row level security;
       grant select,insert on public.chat_photos to authenticated;
