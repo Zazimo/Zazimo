@@ -136,3 +136,29 @@ its exact synthetic block, and never uses production. No independent hosted
 staging project/branch was available at inventory check; hosted tests remain
 unexecuted. GitHub CI is authoritative for the new head; do not infer passing
 checks from the earlier stack.
+
+## Cross-worker read budget (2026-12-16)
+
+Verified prior read-gateway head `4dc5efd2c44ff2baa85717c8e228900cde32d02c`:
+all nine GitHub PR workflows passed, including real disposable local Supabase
+integration and browser smoke. The production inventory still has no cover
+column or cover bucket; existing private attachments are unchanged.
+
+This follow-up extends the read SQL draft with a service-only atomic quota
+reservation keyed by verified account. A maximum of 120 attempts per anchored
+60-second window is a proposed beta default, not a measured hosted throughput
+limit. Missing and blocked activity attempts also consume a reservation.
+The handler returns a sanitized 429 with conservative Retry-After: 60, and
+fails closed on unavailable/malformed reservation responses. No client can
+reserve for another account or read counters via the API. Counters contain no
+activity IDs, IP addresses, image data, or links; account deletion cascades them.
+Fixed windows can admit two adjacent bursts; the additional Auth call and
+distributed/multi-account abuse still need hosted ingress rate/concurrency
+limits. The gateway does not cap owner-issued direct Storage links.
+
+Tests include boundary, expiry, user isolation, concurrent last-slot reservation,
+RPC grants, actual local PostgREST denial and handler failure/identity checks.
+The current client silently falls back to no image on 429; no automatic retry
+storm. Tune budget and any explicit retry affordance from staging measurements.
+All changes are draft-only, with no production migration or merge. Do not mix
+the divergent lifecycle branches. This head has its own CI status.
