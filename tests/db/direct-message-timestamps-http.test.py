@@ -40,8 +40,8 @@ def b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=")
 
 
-def token(subject=None, secret=SECRET):
-    claims = {"role": "authenticated", "exp": int(time.time()) + 600}
+def token(subject=None, secret=SECRET, lifetime=600):
+    claims = {"role": "authenticated", "exp": int(time.time()) + lifetime}
     if subject is not None:
         claims["sub"] = subject
     parts = b".".join(b64(json.dumps(obj).encode()) for obj in
@@ -49,8 +49,10 @@ def token(subject=None, secret=SECRET):
     return (parts + b"." + b64(hmac.new(secret.encode(), parts, hashlib.sha256).digest())).decode()
 
 
-def request(path, body=None, jwt=None, method=None):
+def request(path, body=None, jwt=None, method=None, prefer=None):
     headers = {"Accept": "application/json"}
+    if prefer:
+        headers["Prefer"] = prefer
     if jwt:
         headers["Authorization"] = "Bearer " + jwt
     data = None
@@ -110,6 +112,23 @@ def run_cases():
         require(request(path, jwt=b)[1] == rows,
                 "Unauthorized read receipt leaves the message unchanged")
     require(request("/direct_messages", message, a)[0] == 409, "Client ID retry is a conflict")
+    # PostgREST merge-duplicates translates POST into INSERT ON CONFLICT
+    # DO UPDATE. It must not bypass the column UPDATE restrictions.
+    for identity in (a, b, c):
+        require(request("/direct_messages?on_conflict=id",
+                        {**message, "body": "upsert tamper"}, identity,
+                        prefer="resolution=merge-duplicates")[0] == 403,
+                "Merge upsert cannot overwrite message content")
+        require(request(path, jwt=b)[1] == rows,
+                "Rejected upsert leaves message unchanged")
+    # An expired or incorrectly signed token must be rejected before RLS.
+    for invalid in (token(B, lifetime=-600), token(B, secret=SECRET+"wrong")):
+        require(request(path, jwt=invalid)[0] == 401, "Invalid token cannot read")
+        require(request(path, {"read_at": "2026-01-01T00:00:00Z"},
+                        invalid, "PATCH")[0] == 401, "Invalid token cannot mark read")
+        require(request(path, jwt=invalid, method="DELETE")[0] == 401,
+                "Invalid token cannot delete")
+        require(request(path, jwt=b)[1] == rows, "Invalid token leaves message unchanged")
     require(request(path, {"read_at": "2026-01-01T00:00:00Z"}, a, "PATCH")[0] == 204,
             "Sender read update has no authorized row")
     require(request(path, jwt=b)[1][0]["read_at"] is None, "Sender cannot mark read")
