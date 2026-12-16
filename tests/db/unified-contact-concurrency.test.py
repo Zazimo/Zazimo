@@ -141,3 +141,27 @@ assert suspended.returncode != 0 and 'Contact not permitted' in suspended.stderr
 assert count(920)==0 and count(921)==0
 assert psql(f"select status from public.friendships where requester_id='{uid(920)}' and recipient_id='{uid(921)}'").stdout.strip()=="pending"
 print('PASS: suspended requester cannot establish contact through acceptance')
+
+# Concurrent identical message IDs but different peers: only the actually
+# inserted row may charge quota. This exercises the AFTER statement relation.
+same_id=uid(990)
+def conflicting_dm(a,b):
+    return f"insert into public.direct_messages(id,sender_id,recipient_id,body) values('{same_id}','{uid(a)}','{uid(b)}','fixture') on conflict(id) do nothing;"
+success(concurrent(transaction(940,conflicting_dm(940,941)),transaction(950,conflicting_dm(950,951))))
+assert count(940)+count(950)==1
+assert psql(f"select count(*) from public.direct_messages where id='{same_id}'").stdout.strip()=="1"
+print("PASS: conflict-skipped concurrent DM cannot spend contact quota")
+
+# A held advisory lock does not refresh a repeatable-read snapshot. Until a
+# lock-row design is deployed, explicitly reject unsupported isolation modes.
+psql("begin;"+actor(960)+pending(960,961)+"commit;")
+for level in ("repeatable read","serializable"):
+    for n,statement in ((960,dm(960,962)),(961,accept(960,961))):
+        result=psql(f"begin isolation level {level};"+actor(n)+statement+"commit;",check=False)
+        assert result.returncode!=0 and "Contact quota requires read committed isolation" in result.stderr, result.stderr
+    assert count(960)==0 and count(961)==0
+    assert psql(f"select status from public.friendships where requester_id='{uid(960)}' and recipient_id='{uid(961)}'").stdout.strip()=="pending"
+print("PASS: unsupported transaction snapshots fail closed without side effects")
+psql("begin isolation level read committed;"+actor(961)+accept(960,961)+"commit;")
+assert count(960)==1 and count(961)==0
+print("PASS: supported isolation can retry acceptance")
