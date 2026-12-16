@@ -183,3 +183,28 @@ test('malformed cover metadata never becomes an empty snapshot or a storage path
   assert.deepEqual(calls.map(c=>c.method),['GET']);
  }
 });
+
+const pickerStart=html.indexOf('function activityPhotoCreateAllowed('),pickerEnd=html.indexOf('async function coverJpeg(',pickerStart);
+assert(pickerStart>=0&&pickerEnd>pickerStart);
+function pickerFixture(){
+ const file={files:[{}],disabled:false,events:[],dispatchEvent(e){this.events.push(e.type);},set value(v){if(v==='')this.files=[];}};
+ const edit={value:''},group={value:''},help={textContent:''};
+ const document={getElementById:id=>({activityPhoto:file,activityPhotoHelp:help,editEventId:edit,eventGroupId:group})[id]};
+ const create=new Function('document','Event','coverText','let session={user:{id:"owner"}};'+html.slice(pickerStart,pickerEnd)+';return {sync:syncActivityPhotoPicker,allowed:activityPhotoCreateAllowed,guest(){session=null;}};');
+ return {...create(document,Event,(sk,de)=>sk),file,edit,group,help};
+}
+test('create picker cannot carry a selected photo into an existing activity edit',()=>{
+ const p=pickerFixture();p.sync('new');assert.equal(p.file.disabled,false);assert.equal(p.file.files.length,1);
+ p.edit.value='existing';p.sync('edit');assert.equal(p.file.disabled,true);assert.equal(p.file.files.length,0);assert.deepEqual(p.file.events,['change']);assert.match(p.help.textContent,/Spravovať fotku/);
+ p.edit.value='';p.sync('new');assert.equal(p.file.disabled,false);assert.equal(p.file.files.length,0);
+});
+test('group mode blocks the picker even before group ID is populated; guest and busy states are safe',()=>{
+ const p=pickerFixture();p.sync('group');assert.equal(p.file.disabled,true);assert.equal(p.file.files.length,0);
+ p.group.value='group';assert.equal(p.allowed(),false);p.group.value='';p.sync('',true);assert.equal(p.file.disabled,true);
+ p.sync();assert.equal(p.file.disabled,false);p.file.files=[{}];p.guest();p.sync();assert.equal(p.file.disabled,true);assert.equal(p.file.files.length,0);
+});
+test('activity submit selects a photo only in create mode and requires an empty cover snapshot',()=>{
+ assert.match(html,/const coverAllowed=activityPhotoCreateAllowed\(\);if\(!coverAllowed\)syncActivityPhotoPicker\(\);const selectedCover=coverAllowed\?/);
+ assert.match(html,/await coverSave\(written\[0\]\.id,selectedCover,saveUser,coverEpoch,null\)/);
+ assert.doesNotMatch(html,/editId\?undefined:null/);
+});
