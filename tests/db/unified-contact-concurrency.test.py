@@ -106,3 +106,12 @@ psql("begin;" + actor(600) + dm(600,618) + "commit;")
 assert count(600)==6
 assert psql(f"select count(*) from private.new_contact_log where user_id='{uid(600)}' and created_at>now()-interval '24 hours'").stdout.strip()=="5"
 print('PASS: expired contact slot is reusable without erasing historical ledger')
+
+# A rejected sixth first DM must remain absent from the ledger and messages.
+psql("begin;" + actor(700) + "".join(dm(700,n) for n in range(710,715)) + "commit;")
+rejected=psql(transaction(700,dm(700,715)),check=False)
+assert rejected.returncode != 0 and 'Free: daily new contact limit reached' in rejected.stderr
+assert count(700)==5
+assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(700)}' and recipient_id='{uid(715)}'").stdout.strip()=="0"
+assert psql(f"select count(*) from private.new_contact_log where user_id='{uid(700)}' and recipient_id='{uid(715)}'").stdout.strip()=="0"
+print('PASS: rejected sixth DM leaves no message or ledger side effects')
