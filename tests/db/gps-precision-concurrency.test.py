@@ -39,7 +39,7 @@ def done(proc):
     assert "t" in out.splitlines(), (out, err)
 
 def race(first, second, expected):
-    sql(f"UPDATE public.live_location_shares SET precision_mode='precise', "
+    sql(f"UPDATE public.live_location_shares SET precision_mode='precise', precision_revision=1, "
         f"latitude={LAT},longitude={LON},accuracy_m=5,stopped_at=NULL, "
         f"expires_at=now()+interval '15 minutes' WHERE id='{SHARE}'")
     a = rpc(first, "gps_precision_first", hold=True)
@@ -65,8 +65,9 @@ def race(first, second, expected):
 if sql("SELECT current_database()") != DB or os.environ.get("PGDATABASE") != DB:
     raise SystemExit("Refusing to run outside disposable precision database")
 
-opt_out = f"SELECT public.set_live_location_precision('{SHARE}',false)"
-write = f"SELECT public.update_live_location('{SHARE}',{LAT},{LON},5)"
-race(opt_out, write, "approximate:rounded")
-race(write, opt_out, "approximate:empty")
+opt_out = f"SELECT public.set_live_location_precision('{SHARE}',false,1)"
+legacy_write = f"SELECT public.update_live_location('{SHARE}',{LAT},{LON},5)"
+precise_write = f"SELECT public.update_live_location_v2('{SHARE}',{LAT},{LON},5,1)"
+race(opt_out, legacy_write, "approximate:rounded")
+race(precise_write, opt_out, "approximate:empty")
 print("Both real two-session precision downgrade races passed")

@@ -21,32 +21,35 @@ begin
   raise exception 'GPS block revocation required';
  end if;
 end $preflight$;
+-- Do not apply over an earlier staging draft: reset/review that isolated
+-- schema first. The initial production migration must not silently reuse
+-- an unknown consent column or old RPC.
 alter table public.live_location_shares
-  add column if not exists precision_mode text not null default 'approximate';
-alter table public.live_location_shares
-  drop constraint if exists live_location_precision_mode_check;
-alter table public.live_location_shares
-  add constraint live_location_precision_mode_check
-  check (precision_mode in ('approximate','precise'));
+  add column precision_mode text not null default 'approximate',
+  add column precision_revision bigint not null default 0,
+  add constraint live_location_precision_mode_check check (precision_mode in ('approximate','precise')),
+  add constraint live_location_precision_revision_check check (precision_revision>=0);
 
 -- Avoid exposing pre-existing precise coordinates under the new default.
 update public.live_location_shares
 set latitude=null, longitude=null, accuracy_m=null, updated_at=null
 where precision_mode='approximate' and (latitude is not null or longitude is not null or accuracy_m is not null);
 
-create or replace function private.set_live_location_precision(share uuid, precise boolean)
+create or replace function private.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
 returns boolean language plpgsql security definer set search_path=''
 as $$
 begin
-  if auth.uid() is null or share is null or precise is null then return false; end if;
-  -- A single row UPDATE serializes against concurrent GPS writes.
+  if auth.uid() is null or share is null or precise is null or expected_revision is null or expected_revision<0 then return false; end if;
+  -- Compare-and-swap on every accepted consent action, even a no-op
+  -- downgrade. A delayed or retried enable must not undo newer consent.
   update public.live_location_shares s
-  set precision_mode=case when precise then 'precise' else 'approximate' end,
+  set precision_revision=s.precision_revision+1,
+      precision_mode=case when precise then 'precise' else 'approximate' end,
       latitude=case when s.precision_mode=(case when precise then 'precise' else 'approximate' end) then s.latitude end,
       longitude=case when s.precision_mode=(case when precise then 'precise' else 'approximate' end) then s.longitude end,
       accuracy_m=case when s.precision_mode=(case when precise then 'precise' else 'approximate' end) then s.accuracy_m end,
       updated_at=case when s.precision_mode=(case when precise then 'precise' else 'approximate' end) then s.updated_at end
-  where s.id=share and s.sender_id=auth.uid()
+  where s.id=share and s.sender_id=auth.uid() and s.precision_revision=expected_revision
     and s.stopped_at is null and s.expires_at>clock_timestamp()
     and not exists(
       select 1 from public.user_blocks b
@@ -56,9 +59,9 @@ begin
   return found;
 end $$;
 
-create or replace function private.update_live_location(
+create or replace function private.update_live_location_v2(
   share uuid, lat double precision, lon double precision,
-  accuracy double precision default null
+  accuracy double precision, expected_revision bigint
 ) returns boolean language plpgsql security definer set search_path=''
 as $$
 declare s public.live_location_shares%rowtype;
@@ -76,6 +79,12 @@ begin
          or (b.blocker_id=x.recipient_id and b.blocked_id=x.sender_id))
   for update;
   if not found then return false; end if;
+  -- Legacy callers may send approximate fixes only. A precise sample must
+  -- be tied to the exact consent epoch; old in-flight samples cannot leak.
+  if expected_revision is null then
+    if s.precision_mode<>'approximate' then return false; end if;
+  elsif s.precision_revision<>expected_revision then return false;
+  end if;
   if s.precision_mode='precise' then
     update public.live_location_shares
       set latitude=lat,longitude=lon,accuracy_m=accuracy,updated_at=clock_timestamp()
@@ -90,25 +99,37 @@ begin
   return found;
 end $$;
 
--- Existing public.update_live_location wrapper continues to call private function.
+-- Keep the existing RPC shape and privileges for approximate-only clients.
+create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
+returns boolean language sql security definer set search_path='' as $$
+ select private.update_live_location_v2(share,lat,lon,accuracy,null)
+$$;
+create or replace function public.update_live_location_v2(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
+returns boolean language sql set search_path='' as $$
+ select private.update_live_location_v2(share,lat,lon,accuracy,expected_revision)
+$$;
+revoke all on function private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint),
+ public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint) from public,anon,authenticated;
+grant execute on function private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint),
+ public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint) to authenticated;
 -- New authenticated RPC; private function retains the authorization check.
-create or replace function public.set_live_location_precision(share uuid, precise boolean)
+create or replace function public.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
 returns boolean language sql set search_path=''
-as $$select private.set_live_location_precision(share,precise)$$;
-revoke all on function public.set_live_location_precision(uuid,boolean) from public,anon;
-grant execute on function public.set_live_location_precision(uuid,boolean) to authenticated;
-revoke all on function private.set_live_location_precision(uuid,boolean) from public,anon;
-grant execute on function private.set_live_location_precision(uuid,boolean) to authenticated;
+as $$select private.set_live_location_precision(share,precise,expected_revision)$$;
+revoke all on function public.set_live_location_precision(uuid,boolean,bigint) from public,anon;
+grant execute on function public.set_live_location_precision(uuid,boolean,bigint) to authenticated;
+revoke all on function private.set_live_location_precision(uuid,boolean,bigint) from public,anon;
+grant execute on function private.set_live_location_precision(uuid,boolean,bigint) to authenticated;
 -- Return the stored mode and the existing authorized coordinate read from
 -- one snapshot, without breaking the old read RPC contract.
 create or replace function private.read_live_location_v2(share uuid)
-returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text)
+returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text,precision_revision bigint)
 language sql stable security definer set search_path='' as $$
- select r.latitude,r.longitude,r.accuracy_m,r.updated_at,r.expires_at,s.precision_mode
+ select r.latitude,r.longitude,r.accuracy_m,r.updated_at,r.expires_at,s.precision_mode,s.precision_revision
  from public.live_location_shares s cross join lateral private.read_live_location(s.id) r where s.id=share
 $$;
 create or replace function public.read_live_location_v2(share uuid)
-returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text)
+returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text,precision_revision bigint)
 language sql stable set search_path='' as $$select * from private.read_live_location_v2(share)$$;
 revoke all on function private.read_live_location_v2(uuid),public.read_live_location_v2(uuid) from public,anon,authenticated;
 grant execute on function private.read_live_location_v2(uuid),public.read_live_location_v2(uuid) to authenticated;
