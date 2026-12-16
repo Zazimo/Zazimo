@@ -284,3 +284,5 @@ both quota ledgers' account-deletion isolation, and tighter hosted-stage
 assertions for denied origins, expected denial statuses, private signed-response
 caching and actual baseline JPEG dimensions/metadata. New CI must pass before
 promotion; hosted tests remain unexecuted without dedicated staging.
+
+First follow-up head `bca304f`: CI confirmed both new upload quota races passed, but the independent-account test incorrectly referenced the event intentionally deleted by the earlier orphan fixture. Corrected to create a fresh synthetic event; rerun required. No application or migration change.

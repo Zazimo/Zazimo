@@ -76,7 +76,9 @@ echo 'Concurrent cover read quota assertion passed'
 upload_a='00000000-0000-4000-8000-000000000001'
 upload_b='00000000-0000-4000-8000-000000000002'
 event_a='10000000-0000-4000-8000-000000000001'
-event_b='10000000-0000-4000-8000-000000000003'
+event_b='10000000-0000-4000-8000-000000000004'
+# The orphan test already deleted event 003. Create a fresh independent event.
+sql "insert into public.events(id,organizer_id,group_id) values('$event_b','$upload_b',null);" >/dev/null
 reserve_upload() {
   docker exec "$cid" psql -X -qAt -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 -c "set role service_role; select public.reserve_event_cover_upload('$upload_a','$event_a') is not null;"
 }
