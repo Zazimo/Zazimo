@@ -117,3 +117,69 @@ for(const invalidate of [()=>{contact.value='other';},()=>{mock.session.access_t
 }
 assert.equal(timers.size,0);
 console.log('Private live-location consent, expiration and late-response checks passed');
+
+
+// Activity favorites are device-local but isolated by account; remote titles
+// and descriptions must not be copied to the favorites storage.
+const favStart=html.indexOf('const legacyFavoriteKey=');
+const favEnd=html.indexOf('// Keep the activity picker available offline.',favStart);
+assert.ok(favStart>=0&&favEnd>favStart);
+const demo={name:'Demo',place:'Here',date:'2027-01-01',description:'Local'};
+const event={id:'event-one',name:'Private name',place:'Private place',date:'2027-01-01',description:'Private description'};
+const oldKey='zazimo.demo.favorites.v1',guestKey='zazimo.favorites.v2:guest';
+const saved=new Map([[oldKey,JSON.stringify([Object.values(demo).join('|'),[event.name,event.place,event.date,event.description].join('|')])]]);
+let rerenders=0,alerts=0,failWrite=false,failRead=false;
+const handlers={};
+const pipeA={...demo,name:'A|B',place:'C'},pipeB={...demo,name:'A',place:'B|C'};
+const favCtx={session:null,sampleActivities:[demo],localActivitiesForDisplay:()=>[pipeA,pipeB],
+ window:{addEventListener:(name,fn)=>{handlers[name]=fn;}},
+ document:{getElementById:()=>({checked:true})},localStorage:{
+ getItem(key){if(failRead)throw Error('storage unavailable');return saved.get(key)??null;},setItem(key,value){if(failWrite)throw Error('quota');saved.set(key,value);}
+},render(){rerenders++;},alert(){alerts++;},uiText:x=>x};
+const {favoriteActivityId:fid,readFavorites:readFav,setFavorite:setFav}=new Script(html.slice(favStart,favEnd)+';({favoriteActivityId,readFavorites,setFavorite})').runInNewContext(favCtx);
+assert.equal(readFav(null).size,1);assert.ok(readFav(null).has(fid(demo)));assert.ok(!readFav(null).has(fid(event)));
+setFav(event,null,true);assert.equal(rerenders,0);
+setFav(demo,null,false);assert.equal(saved.get(guestKey),'[]');assert.equal(readFav(null).size,0);
+assert.ok(saved.has(oldKey),'Legacy mixed data is left untouched, not assigned to a user');
+favCtx.session={user:{id:'alice'}};
+assert.equal(readFav('alice').size,0);setFav(event,'alice',true);
+const aliceKey='zazimo.favorites.v2:user:alice';
+assert.equal(saved.get(aliceKey),JSON.stringify(['event:event-one']));
+assert.ok(!saved.get(aliceKey).includes('Private'));
+assert.equal(fid({...event,name:'Edited',description:'Changed'}),fid(event));
+assert.notEqual(fid({...event,id:'event-two'}),fid(event));
+favCtx.session={user:{id:'bob'}};
+assert.equal(readFav('bob').size,0);const before=rerenders;setFav(event,'alice',true);assert.equal(rerenders,before);
+setFav(event,'bob',true);assert.ok(readFav('bob').has(fid(event)));
+favCtx.session=null;assert.equal(readFav(null).size,0);setFav(event,'bob',true);
+assert.equal(saved.get(aliceKey),JSON.stringify(['event:event-one']));
+favCtx.session={user:{id:'alice'}};failWrite=true;setFav(event,'alice',false);assert.equal(alerts,1);assert.ok(readFav('alice').has(fid(event)));failWrite=false;
+const beforeReadFailure=saved.get(aliceKey);
+failRead=true;
+setFav({...event,id:'different'},'alice',true);
+failRead=false;
+assert.equal(saved.get(aliceKey),beforeReadFailure,'A failed read must never overwrite an existing list');
+assert.equal(alerts,2);
+setFav(event,'alice',true);
+assert.ok(readFav('alice').has(fid(event)),'Two tabs saving the same activity must not undo the first save');
+setFav(event,'alice',false);
+setFav(event,'alice',false);
+assert.equal(readFav('alice').size,0);assert.ok(readFav('bob').has(fid(event)));
+saved.set(aliceKey,'broken-json');assert.equal(readFav('alice').size,0);
+assert.match(html,/favoriteOwner=favoriteViewer\(\),favorites=readFavorites\(favoriteOwner\)/);
+setFav(event,'alice',true);assert.equal(saved.get(aliceKey),'broken-json');assert.equal(alerts,3);
+const previousRenders=rerenders;
+handlers.storage({key:'zazimo.favorites.v2:user:bob',storageArea:favCtx.localStorage});
+handlers.storage({key:aliceKey,storageArea:{}});
+assert.equal(rerenders,previousRenders,'Ignore another account and session storage');
+handlers.storage({key:aliceKey,storageArea:favCtx.localStorage});
+handlers.storage({key:null,storageArea:favCtx.localStorage});
+assert.equal(rerenders,previousRenders+2,'Reload the active filter on a matching write or clear');
+favCtx.session=null;
+saved.delete(guestKey);
+saved.set(oldKey,JSON.stringify([Object.values(pipeA).join('|')]));
+assert.notEqual(fid(pipeA),fid(pipeB));
+assert.equal(readFav(null).size,0,'Ambiguous legacy IDs cannot be assigned safely');
+setFav(pipeB,null,true);
+assert.deepEqual([...readFav(null)],[fid(pipeB)]);
+console.log('Account-scoped activity favorite isolation and legacy guest compatibility checks passed');
