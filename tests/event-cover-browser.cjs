@@ -183,8 +183,9 @@ async function run(browser,viewport,engine,validateJpeg){
   await page.getByRole('button',{name:'Spravovať fotku'}).click();
   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
   await page.locator('dialog input').setInputFiles(file);
+  const beforeSaveRender=await page.evaluate(()=>coverTest.renders);
   await page.getByRole('button',{name:'Uložiť fotku'}).click();
-  await page.waitForFunction(()=>coverTest.renders===1);
+  await page.waitForFunction(n=>coverTest.renders===n+1&&!document.querySelector('dialog'),beforeSaveRender);
   const saved=await page.evaluate(()=>({calls:coverTest.calls,updated:coverTest.records.get('event')}));
   assert(saved.updated.startsWith('event/'));assert.notEqual(saved.updated,'event/00000000-0000-4000-8000-000000000001.jpg');
   assert(saved.calls.some(c=>c.method==='POST'&&c.type==='image/jpeg'&&c.path==='/functions/v1/event-cover-upload'));
