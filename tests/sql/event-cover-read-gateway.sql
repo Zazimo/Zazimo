@@ -35,18 +35,22 @@ select 'Activity cover read gateway restrictive policy assertions passed' as res
 -- accidentally mask a missing DELETE guard. All test writes roll back.
 begin;
 create policy fixture_broad_delete on storage.objects for delete to authenticated,anon using(true);
+-- Earlier orphan fixture deletes event 003. Create an independent live
+-- event for the second owner within this rollback-only transaction.
+insert into public.events(id,organizer_id,group_id) values
+ ('10000000-0000-4000-8000-000000000005','00000000-0000-4000-8000-000000000002',null);
 insert into storage.objects(bucket_id,name) values
  ('event-cover-photos','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg'),
- ('event-cover-photos','10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg');
+ ('event-cover-photos','10000000-0000-4000-8000-000000000005/aaaaaaaa-0000-4000-8000-000000000012.jpg');
 insert into private.event_cover_path_state(object_path,state) values
  ('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg','retired'),
- ('10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg','retired');
+ ('10000000-0000-4000-8000-000000000005/aaaaaaaa-0000-4000-8000-000000000012.jpg','retired');
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
 delete from storage.objects;
 reset role;
 do $cover_delete_assert$ begin
- if (select count(*) from storage.objects where bucket_id='event-cover-photos' and name in ('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg','10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg'))<>2 then
+ if (select count(*) from storage.objects where bucket_id='event-cover-photos' and name in ('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg','10000000-0000-4000-8000-000000000005/aaaaaaaa-0000-4000-8000-000000000012.jpg'))<>2 then
   raise exception 'Guest deleted a retired cover'; end if;
  if not exists(select 1 from storage.objects where name like '%/33333333-%' and bucket_id='event-cover-photos') then
   raise exception 'Guest deleted a published cover'; end if;
@@ -60,7 +64,7 @@ reset role;
 do $cover_delete_assert$ begin
  if not exists(select 1 from storage.objects where name='10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000011.jpg') then
   raise exception 'Foreign organizer deleted retired cover'; end if;
- if exists(select 1 from storage.objects where name='10000000-0000-4000-8000-000000000003/aaaaaaaa-0000-4000-8000-000000000012.jpg') then
+ if exists(select 1 from storage.objects where name='10000000-0000-4000-8000-000000000005/aaaaaaaa-0000-4000-8000-000000000012.jpg') then
   raise exception 'Organizer could not delete own retired cover'; end if;
  if not exists(select 1 from storage.objects where name like '%/33333333-%' and bucket_id='event-cover-photos') then
   raise exception 'Published cover was deleted'; end if;
