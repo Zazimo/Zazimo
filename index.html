@@ -827,9 +827,11 @@ function syncActivityPhotoPicker(mode="",busy=false){
 }
 async function coverJpeg(file){
  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size<1||file.size>5242880)throw Error(coverText("Vyber JPG, PNG alebo WebP do 5 MB.","Bitte JPG, PNG oder WebP bis 5 MB auswählen."));
+ // Preflight the same bounded static formats used by the local preview before decode.
+ try{await inspectActivityPhoto(file);}catch{throw Error(coverText("Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.","Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen."));}
  const image=await createImageBitmap(file);
  try{
-  if(image.width*image.height>40000000)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel."));
+  if(image.width>activityPhotoMaxSide||image.height>activityPhotoMaxSide||image.width*image.height>activityPhotoMaxPixels)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel."));
   const scale=Math.min(1,1024/Math.max(image.width,image.height));
   const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
   const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
