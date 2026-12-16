@@ -56,21 +56,33 @@ alter table public.live_location_shares drop constraint live_location_shares_rec
 """, {"table_contract"}),
     ("disabled_account_delete_trigger", "alter table auth.users disable trigger all;", {"table_contract"}),
     ("synthetic_recipient_deletion", """
-delete from auth.users where id='00000000-0000-4000-8000-000000000003';
-do $ begin
- if exists(select 1 from public.live_location_shares where recipient_id='00000000-0000-4000-8000-000000000003') then
+do $recipient_delete$
+begin
+ if not exists(select 1 from public.live_location_shares where id='00000000-0000-4000-8000-000000000013' and recipient_id='00000000-0000-4000-8000-000000000003') then
+  raise exception 'Missing recipient deletion fixture';
+ end if;
+ delete from auth.users where id='00000000-0000-4000-8000-000000000003';
+ if not found or exists(select 1 from public.live_location_shares where recipient_id='00000000-0000-4000-8000-000000000003' or sender_id='00000000-0000-4000-8000-000000000003') then
   raise exception 'Recipient deletion left GPS data';
  end if;
-end $;
+ if not exists(select 1 from public.live_location_shares where id='00000000-0000-4000-8000-000000000011') then
+  raise exception 'Recipient deletion removed unrelated GPS data';
+ end if;
+end $recipient_delete$;
 """, set()),
     ("synthetic_sender_deletion", """
-delete from auth.users where id='00000000-0000-4000-8000-000000000001';
-do $ begin
- if exists(select 1 from public.live_location_shares where sender_id='00000000-0000-4000-8000-000000000001'
+do $sender_delete$
+begin
+ if not exists(select 1 from public.live_location_shares where sender_id='00000000-0000-4000-8000-000000000001')
+ or not exists(select 1 from public.live_location_shares where recipient_id='00000000-0000-4000-8000-000000000001') then
+  raise exception 'Missing bidirectional account deletion fixture';
+ end if;
+ delete from auth.users where id='00000000-0000-4000-8000-000000000001';
+ if not found or exists(select 1 from public.live_location_shares where sender_id='00000000-0000-4000-8000-000000000001'
  or recipient_id='00000000-0000-4000-8000-000000000001') then
   raise exception 'Account deletion left GPS data';
  end if;
-end $;
+end $sender_delete$;
 """, set()),
     ("missing_grant_id_default", "alter table public.live_location_shares alter column id drop default;", {"table_contract"}),
     ("constant_grant_id_default", "alter table public.live_location_shares alter column id set default '00000000-0000-4000-8000-000000000099'::uuid;", {"table_contract"}),
