@@ -55,6 +55,29 @@ alter table public.live_location_shares drop constraint live_location_shares_rec
  add constraint live_location_shares_recipient_id_fkey foreign key(recipient_id) references auth.users(id) on delete cascade not valid;
 """, {"table_contract"}),
     ("disabled_account_delete_trigger", "alter table auth.users disable trigger all;", {"table_contract"}),
+    ("disabled_gps_fk_triggers", "alter table public.live_location_shares disable trigger all;", {"table_contract"}),
+    ("disabled_sender_insert_fk_trigger", """
+do $disable_sender_insert$
+declare trigger_name text;
+begin
+ select t.tgname into strict trigger_name from pg_trigger t join pg_constraint c on c.oid=t.tgconstraint
+ where c.conrelid='public.live_location_shares'::regclass
+ and c.conname='live_location_shares_sender_id_fkey'
+ and t.tgrelid=c.conrelid and t.tgisinternal and t.tgtype=5;
+ execute format('alter table public.live_location_shares disable trigger %I',trigger_name);
+end $disable_sender_insert$;
+""", {"table_contract"}),
+    ("disabled_recipient_update_fk_trigger", """
+do $disable_recipient_update$
+declare trigger_name text;
+begin
+ select t.tgname into strict trigger_name from pg_trigger t join pg_constraint c on c.oid=t.tgconstraint
+ where c.conrelid='public.live_location_shares'::regclass
+ and c.conname='live_location_shares_recipient_id_fkey'
+ and t.tgrelid=c.conrelid and t.tgisinternal and t.tgtype=17;
+ execute format('alter table public.live_location_shares disable trigger %I',trigger_name);
+end $disable_recipient_update$;
+""", {"table_contract"}),
     ("synthetic_recipient_deletion", """
 do $recipient_delete$
 begin
