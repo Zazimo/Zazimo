@@ -184,6 +184,18 @@ create materialized view public.gps_fixture_cache as select latitude from public
     ("gps_publication", "create publication gps_fixture_publication for table public.live_location_shares;", {"no_gps_publication"}),
     ("all_tables_publication", "create publication gps_fixture_publication for all tables;", {"no_gps_publication"}),
     ("schema_publication", "create publication gps_fixture_publication for tables in schema public;", {"no_gps_publication"}),
+    ("app_bypassrls", "alter role authenticated bypassrls;", {"app_role_boundary"}),
+    ("anon_createrole", "alter role anon createrole;", {"app_role_boundary"}),
+    ("indirect_privileged_membership", """
+create role gps_fixture_privileged nologin bypassrls;
+create role gps_fixture_intermediate nologin noinherit;
+grant gps_fixture_privileged to gps_fixture_intermediate;
+grant gps_fixture_intermediate to authenticated;
+""", {"app_role_boundary"}),
+    ("ordinary_role_membership", """
+create role gps_fixture_unprivileged nologin;
+grant gps_fixture_unprivileged to authenticated;
+""", set()),
     ("column_grant", "grant select(latitude) on public.live_location_shares to authenticated;", {"table_acl"}),
     ("direct_table_drift", """
 grant select,insert,delete on public.live_location_shares to authenticated;
@@ -201,7 +213,7 @@ for name, mutation, expected in cases:
     if result.returncode:
         raise AssertionError(f"{name}: psql failed: {result.stderr}")
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
-    if len(rows) != 15 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+    if len(rows) != 16 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
     failed = {row[0] for row in rows if row[1] == "f"}
     if failed != expected:

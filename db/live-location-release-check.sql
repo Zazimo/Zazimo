@@ -125,6 +125,16 @@ with expected_rpc(signature,security_definer) as (
   and not has_any_column_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES')
   and not has_any_column_privilege('authenticated','public.live_location_shares','SELECT,INSERT,UPDATE,REFERENCES'),
   'No direct app role access'
+ -- An app role must not acquire maintenance/owner privileges even through
+ -- membership without INHERIT. The conservative MEMBER test also catches
+ -- memberships whose SET option is currently disabled (catalog drift).
+ union all select 'app_role_boundary',not exists(
+  select 1 from pg_roles a cross join pg_roles p cross join pg_class c
+  where a.rolname in ('anon','authenticated')
+   and c.oid=to_regclass('public.live_location_shares')
+   and (p.rolsuper or p.rolbypassrls or p.rolcreaterole or p.oid=c.relowner)
+   and pg_has_role(a.oid,p.oid,'MEMBER')
+ ),'No app membership in superuser, BYPASSRLS, CREATEROLE or GPS-owner roles'
  -- Direct table ACL alone does not detect owner-executed views or WAL exports.
  union all select 'no_gps_views',not exists(
   select 1 from pg_depend d join pg_rewrite r on r.oid=d.objid
