@@ -2,6 +2,11 @@
 -- Records accepted outgoing friendships in the same new-contact ledger as first DMs.
 -- Acceptance is never rejected solely because the requester exhausted the quota.
 -- Pending requests are excluded. Existing guard_new_contacts() continues handling DMs.
+-- POLICY NOTE: hard maximum of five accepted contacts AND unconditional
+-- acceptance of already-pending invitations are incompatible unless pending
+-- invitations reserve quota at send time, or excess acceptances are deferred.
+-- This draft chooses nonblocking acceptance and a soft 5/24h outbound cap;
+-- do not describe it as enforcing a strict five-contact hard maximum.
 create or replace function private.guard_accepted_friend_contact()
 returns trigger language plpgsql security definer set search_path=''
 as $$
@@ -24,6 +29,10 @@ begin
   -- Do not skip based on existing DMs: an inbound-only conversation may
   -- exist without charging the requester, because the DM guard logs the
   -- sender's first outgoing contact only. The unique ledger is authoritative.
+  -- Serialize ledger inserts for this requester with first-message inserts.
+  -- Multiple accepted requests cannot create duplicate pair records; each
+  -- transaction rechecks the ledger after obtaining the same advisory lock.
+  -- This does NOT impose a hard cap of five on acceptance (see below).
   -- No quota exception here: the recipient must be able to accept an already
   -- pending invitation, even if requester has since exhausted their quota.
   -- This accepted contact consumes requester's rolling quota for subsequent
