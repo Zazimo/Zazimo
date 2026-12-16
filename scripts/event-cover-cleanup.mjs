@@ -21,11 +21,11 @@ export function cleanupConfig(env=process.env,args=process.argv.slice(2)){
  return {url:raw,key,limit,apply};
 }
 export const CLEANUP_BUDGET_MS=120000;
-export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS}={}){
+export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,now=()=>performance.now()}={}){
  if(!Number.isInteger(budgetMs)||budgetMs<1||budgetMs>CLEANUP_BUDGET_MS)throw Error('Invalid cleanup budget');
  const budget=AbortSignal.timeout(budgetMs);
- const deadline=performance.now()+budgetMs;
- const expired=()=>budget.aborted||performance.now()>=deadline;
+ const deadline=now()+budgetMs;
+ const expired=()=>budget.aborted||now()>=deadline;
  const call=async(path,method,body)=>{
   if(expired())throw Error('Cleanup budget exceeded');
   const response=await request(config.url+path,{method,headers:{apikey:config.key,Authorization:'Bearer '+config.key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.any([budget,AbortSignal.timeout(15000)])});
