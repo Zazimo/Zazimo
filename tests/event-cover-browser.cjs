@@ -22,6 +22,7 @@ const state=window.coverTest={calls:[],renders:0,records:new Map([['event',old]]
 function render(){state.renders++;}
 function setAccount(id){session=id?{user:{id}}:null;avatarAccountEpoch++;invalidateCoverReads();}
 function showCard(event,manage=true){
+ clearRenderedEventCovers();
  const root=document.querySelector('#cards');root.replaceChildren();
  const card=document.createElement('article');root.append(card);appendEventCover(card,event,manage);
 }
@@ -131,6 +132,16 @@ async function run(browser,viewport,engine,validateJpeg){
   await coverImage.waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#cards img')?.naturalWidth>0);
   assert.equal(await coverImage.getAttribute('referrerpolicy'),'no-referrer');
+  // Exercise the real decoded image, not just a synthetic onload callback.
+  // The retired card must release its signed source before being detached.
+  const retired=await page.evaluate(()=>{
+   const old=document.querySelector('#cards img');
+   showCard({id:'event',organizer_id:'owner'});
+   return {connected:old.isConnected,hidden:old.hidden,src:old.getAttribute('src'),handlers:Boolean(old.onload||old.onerror)};
+  });
+  assert.deepEqual(retired,{connected:false,hidden:true,src:null,handlers:false});
+  await coverImage.waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelector('#cards img')?.naturalWidth>0);
   await page.getByRole('button',{name:'Spravovať fotku'}).click();
   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
   assert.equal(await page.getByRole('dialog',{name:'Spravovať fotku'}).count(),1);
