@@ -85,10 +85,10 @@ begin
     update public.live_location_shares
       set latitude=a.latitude,longitude=a.longitude,
           accuracy_m=1000,updated_at=clock_timestamp()
-      where id=share;
+      where id=share and stopped_at is null and expires_at>clock_timestamp();
   end if;
   return found;
-end $;
+end $$;
 
 -- Existing public.update_live_location wrapper continues to call private function.
 -- New authenticated RPC; private function retains the authorization check.
@@ -99,6 +99,19 @@ revoke all on function public.set_live_location_precision(uuid,boolean) from pub
 grant execute on function public.set_live_location_precision(uuid,boolean) to authenticated;
 revoke all on function private.set_live_location_precision(uuid,boolean) from public,anon;
 grant execute on function private.set_live_location_precision(uuid,boolean) to authenticated;
+-- Return the stored mode and the existing authorized coordinate read from
+-- one snapshot, without breaking the old read RPC contract.
+create or replace function private.read_live_location_v2(share uuid)
+returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text)
+language sql stable security definer set search_path='' as $$
+ select r.latitude,r.longitude,r.accuracy_m,r.updated_at,r.expires_at,s.precision_mode
+ from public.live_location_shares s cross join lateral private.read_live_location(s.id) r where s.id=share
+$$;
+create or replace function public.read_live_location_v2(share uuid)
+returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text)
+language sql stable set search_path='' as $$select * from private.read_live_location_v2(share)$$;
+revoke all on function private.read_live_location_v2(uuid),public.read_live_location_v2(uuid) from public,anon,authenticated;
+grant execute on function private.read_live_location_v2(uuid),public.read_live_location_v2(uuid) to authenticated;
 commit;
 
 -- Release gate: add explicit opt-in UX; test permissions, mode races, purge and

@@ -28,6 +28,16 @@ create trigger revoke_gps_on_block after insert on public.user_blocks for each r
 grant usage on schema private,auth to authenticated;
 insert into public.live_location_shares(id,sender_id,recipient_id,latitude,longitude,accuracy_m,expires_at) values
  ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',48.123,17.123,5,now()+interval '15 min');
+-- Compatible read fixture: the real PR #11 also masks stale fixes.
+create function private.read_live_location(share uuid)
+returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz)
+language sql stable security definer set search_path='' as $$
+ select s.latitude,s.longitude,s.accuracy_m,s.updated_at,s.expires_at
+ from public.live_location_shares s where s.id=share and auth.uid() in(s.sender_id,s.recipient_id)
+ and s.stopped_at is null and s.expires_at>now()
+ and not exists(select 1 from public.user_blocks b where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
+$$;
+revoke all on function private.read_live_location(uuid) from public,anon,authenticated;
 \ir ../../supabase/drafts/approximate_location_1km.sql
 \ir ../../supabase/drafts/enforce_live_location_precision.sql
 \ir ../../supabase/drafts/test_approximate_location_1km.sql
@@ -84,4 +94,30 @@ begin
  assert not public.set_live_location_precision(x,true);
  assert not private.update_live_location(x,0,0,1);
 end$$;
+set local role authenticated;
+do $$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ assert not has_table_privilege(current_user,'public.live_location_shares','SELECT');
+ assert not has_function_privilege('anon','public.read_live_location_v2(uuid)','EXECUTE');
+ assert not exists(select 1 from public.read_live_location_v2(x)), 'Expired grant hidden from sender';
+end$$;
+reset role;
+update public.live_location_shares set expires_at=now()+interval '15 min',stopped_at=null;
+set local role authenticated;
+do $$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert public.set_live_location_precision(x,true);
+ assert (select precision_mode='precise' and latitude is null from public.read_live_location_v2(x));
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+ assert (select precision_mode='precise' from public.read_live_location_v2(x));
+ assert not public.set_live_location_precision(x,false);
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+ assert not exists(select 1 from public.read_live_location_v2(x));
+ perform set_config('request.jwt.claim.sub','',true);
+ assert not exists(select 1 from public.read_live_location_v2(x));
+end$$;
+reset role;
 rollback;
