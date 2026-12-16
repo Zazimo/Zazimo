@@ -71,7 +71,7 @@ Deno.test('network failure returns sanitized error',async()=>{
 
 Deno.test('aborted caller cannot progress to metadata or signing',async()=>{
  const {send,calls}=fixture(),controller=new AbortController();controller.abort();
- const r=await send({signal:controller.signal});assert.equal(r.status,503);assert.equal(calls.length,1);assert.equal(calls[0].signal.aborted,true);
+ const r=await send({signal:controller.signal});assert.equal(r.status,503);assert.equal(calls.length,0);
 });
 
 Deno.test('rate limit and reservation errors stop before reading or signing',async()=>{
@@ -84,5 +84,20 @@ Deno.test('rate limit and reservation errors stop before reading or signing',asy
   assert.equal(calls[1].headers.Authorization,'Bearer service');
   assert.deepEqual(JSON.parse(calls[1].body),{p_user_id:user});
   if(status===429){assert.equal(r.headers.get('retry-after'),'60');assert.deepEqual(await r.json(),{message:'cover_read_limit'});}
+ }
+});
+
+Deno.test('cancellation between upstream response and JSON parsing stops every subsequent operation',async()=>{
+ for(const stopAt of [1,2,3,4,5]){
+  const controller=new AbortController();let calls=0;
+  const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
+  const request=async()=>{
+   const n=++calls;
+   // Deliberately ignore the fetch signal to model an already delivered response.
+   return {ok:true,status:200,json:async()=>{if(n===stopAt)controller.abort();return payloads[n-1];}};
+  };
+  const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request});
+  const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event},signal:controller.signal}));
+  assert.equal(r.status,503);assert.equal(calls,stopAt);assert.deepEqual(await r.json(),{message:'cover_unavailable'});
  }
 });
