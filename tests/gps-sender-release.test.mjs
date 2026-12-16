@@ -90,6 +90,34 @@ async function runGpsSenderTests(html){
   check(!h.api.state().startDisabled&&h.api.state().status.includes("stopped"),"Confirmed cancellation enables a fresh explicit start");
  }
  {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.document.hidden=true;h.handlers.visibilitychange();
+  check(h.api.state().start.cancelled,"Hiding the app cancels pending GPS consent");
+  h.document.hidden=false;h.handlers.visibilitychange();
+  d.resolve(uuid);await pending;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Late grant after hide is revoked even after returning to the app");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Hidden pending start sends no invitation or GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before hide");
+  h.document.hidden=true;h.handlers.visibilitychange();await flush();
+  check(!invite.canSend(),"Pending invitation cannot dispatch after app is hidden");
+  h.document.hidden=false;h.handlers.visibilitychange();
+  d.resolve(null);await pending;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hide during invitation revokes grant without GPS");
+ }
+ {
+  const h=harness();await h.api.start();
+  h.document.hidden=true;h.handlers.visibilitychange();
+  check(h.watch()&&h.api.state().share?.recipient===peer,"Hiding the app does not cancel an already confirmed share");
+  check(!h.calls.some(x=>x.key==="stop_live_location"),"No unsolicited stop for a confirmed share");
+  await h.api.stop();
+ }
+ {
   // A -> B -> A while the initial grant is pending cannot restore consent.
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
   const pending=h.api.start();await flush();
