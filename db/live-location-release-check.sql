@@ -117,7 +117,23 @@ with expected_rpc(signature,security_definer) as (
   where c.conrelid=to_regclass('public.live_location_shares') and c.contype='p'
    and c.conkey=array[a.attnum] and c.convalidated and not c.condeferrable
    and i.indisvalid and i.indisready and i.indisunique
- ),'Expected GPS column types, nullability, defaults and immediate unique primary ID; mismatched columns: '||
+ ) and not exists(
+  -- Account removal must delete both outgoing and incoming location records.
+  -- Validate the actual referenced auth identity, cascade action and enabled
+  -- internal DELETE trigger, not just the presence of a named FK.
+  select 1 from (values ('sender_id'),('recipient_id')) expected(column_name)
+  where not exists(
+   select 1 from pg_constraint c
+   join pg_attribute a on a.attrelid=c.conrelid and a.attname=expected.column_name and not a.attisdropped
+   join pg_attribute u on u.attrelid=c.confrelid and u.attname='id' and not u.attisdropped
+   where c.conrelid=to_regclass('public.live_location_shares')
+    and c.confrelid=to_regclass('auth.users') and c.contype='f'
+    and c.conkey=array[a.attnum] and c.confkey=array[u.attnum]
+    and c.confdeltype='c' and c.convalidated and not c.condeferrable
+    and exists(select 1 from pg_trigger t where t.tgconstraint=c.oid
+     and t.tgrelid=c.confrelid and t.tgisinternal and t.tgtype=9 and t.tgenabled in ('O','A'))
+  )
+ ),'Expected GPS columns, defaults, immediate primary ID and validated account deletion cascades; mismatched columns: '||
  coalesce(string_agg(name,', ' order by name) filter(where not ok),'none') from column_contract
  union all select 'table_acl',
   not has_table_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
