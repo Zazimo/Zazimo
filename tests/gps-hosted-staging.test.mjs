@@ -119,6 +119,22 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.equal(rows.length,1);assert.equal(rows[0].latitude,0);assert.equal(rows[0].longitude,0);
   }
   assert.deepEqual(await read(c,id),[]);
+  // Probe the actual fixture row, not just an empty table query. Even the
+  // sender must use the RPCs. The duplicate ID makes the INSERT probe bounded
+  // to a grant created by this run; no unrelated row is targeted.
+  const rowPath='/rest/v1/live_location_shares?id=eq.'+id;
+  for(const s of [null,a,b,c]){
+   for(const [method,path,body] of [
+    ['GET',rowPath+'&select=id',undefined],
+    ['PATCH',rowPath,{latitude:5,longitude:6}],
+    ['DELETE',rowPath,undefined],
+    ['POST','/rest/v1/live_location_shares',{id,sender_id:a.id,recipient_id:b.id,expires_at:unreadFix[0].expires_at}]
+   ]){
+    const direct=await call(path,s?.token,body,method);
+    assert([401,403,404].includes(direct.status),'Direct GPS table '+method+' allowed or not denied by ACL');
+   }
+  }
+  assert.deepEqual((await read(b,id)).map(row=>[row.latitude,row.longitude]),[[0,0]],'Direct table probes cannot alter the grant');
   for(const [name,body] of [
    ['start_live_location',{target:b.id,duration_minutes:15}],
    ['read_live_location',{share:id}],
@@ -316,8 +332,8 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
 });
 // This tests the acceptance runner itself, not Supabase authorization. In
 // particular, the injected wait must detect a stale-coordinate leak and clean up.
-test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expiry, anonymous and duplicate defects',async()=>{
- for(const mode of ['normal','stale','duplicate','expiry','anonymous','anonymous-start']){
+test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expiry, anonymous, duplicate and direct-table defects',async()=>{
+ for(const mode of ['normal','stale','duplicate','expiry','anonymous','anonymous-start','direct-patch','direct-delete','direct-post','direct-recipient-read']){
   const leakStale=mode==='stale',duplicateGrant=mode==='duplicate',leakExpiry=mode==='expiry',allowAnonymous=mode==='anonymous',allowAnonymousStart=mode==='anonymous-start';
   const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
   const shares=new Map();let blocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
@@ -328,7 +344,15 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
    const payload=options.body?JSON.parse(options.body):{};
    if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
    if(path==='/auth/v1/logout'){logout++;return new Response(null,{status:204});}
-   if(path==='/rest/v1/live_location_shares')return json({},403);
+   if(path==='/rest/v1/live_location_shares'){
+    const method=options.method;
+    const leak=(mode==='direct-patch'&&method==='PATCH')||
+     (mode==='direct-delete'&&method==='DELETE')||
+     (mode==='direct-post'&&method==='POST')||
+     (mode==='direct-recipient-read'&&method==='GET'&&actor===b.id);
+    // A duplicate-key response is also evidence that INSERT reached the table.
+    return json({},leak?(method==='POST'?409:200):403);
+   }
    if(path==='/rest/v1/user_blocks'){
     if(options.method==='POST'){
      assert.equal(actor,b.id);blocked=true;
@@ -390,8 +414,9 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
   else if(duplicateGrant)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes('Expected one exclusive active grant'));
   else if(leakExpiry)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Expired grant must not be readable')));
   else if(allowAnonymous||allowAnonymousStart)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Anonymous GPS RPC allowed: start_live_location')));
+  else if(mode.startsWith('direct-'))await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Direct GPS table')));
   else await run;
-  assert.equal(waited,duplicateGrant||allowAnonymous||allowAnonymousStart?0:leakStale?1:2);
+  assert.equal(waited,duplicateGrant||allowAnonymous||allowAnonymousStart||mode.startsWith('direct-')?0:leakStale?1:2);
   assert.equal(logout,3);
   assert.equal(blocked,false);
   assert([...shares.values()].every(row=>row.stopped||row.expired),'Every test grant stopped or expired');
