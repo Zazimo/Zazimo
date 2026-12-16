@@ -31,6 +31,9 @@ reset role;
 select 'Activity cover read gateway restrictive policy assertions passed' as result;
 
 -- Reservation is not a public API, and is shared across authenticated requests.
+-- The preceding upload quota fixture deliberately deleted the organizer's auth row.
+-- Recreate synthetic identities only in this disposable database.
+insert into auth.users(id) values ('00000000-0000-4000-8000-000000000001'),('00000000-0000-4000-8000-000000000002') on conflict do nothing;
 do $$ begin
   if has_function_privilege('authenticated','public.reserve_event_cover_read(uuid)','execute')
     or has_function_privilege('anon','public.reserve_event_cover_read(uuid)','execute') then
