@@ -4,16 +4,16 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const html=readFileSync('index.html','utf8');
 const sql=readFileSync('supabase/drafts/event_cover_photos.sql','utf8');
-const start=html.indexOf('async function coverSave(');
+const start=html.indexOf('async function coverMetadata(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/old.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false}={}){
+function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined}={}){
  const calls=[];
  const api=async(path,opt={},guard=()=>true)=>{
   if(!guard())throw Error('context');
   calls.push({path,method:opt.method||'GET',body:opt.body});
-  if(!opt.method){if(switchAfterRead)active=false;return old?[{object_path:old}]:[];}
+  if(!opt.method){if(switchAfterRead)active=false;return metadataResponse!==undefined?metadataResponse:old?[{object_path:old}]:[];}
   if(path==='/functions/v1/event-cover-upload'){if(switchAfterUpload)active=false;return {object_path:uploadPath};}
   if(path==='/rest/v1/rpc/retire_event_cover'){if(failClaim)throw Error('claim failed');if(switchAfterClaim)active=false;return claim;}
   if(path.startsWith('/rest/v1/event_cover_photos')){
@@ -42,15 +42,15 @@ test('new cover: upload then metadata, no deletion',async()=>{
 test('replace: upload, publish metadata, then clean old object',async()=>{
  const {calls,save}=fixture();await save('event',{},'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST','DELETE']);
- assert.match(calls[2].path,/object_path=eq\.event%2Fold\.jpg/);
+ assert.match(calls[2].path,/object_path=eq\.event%2F00000000-0000-4000-8000-000000000001\.jpg/);
  assert.deepEqual(JSON.parse(calls[2].body),{object_path:'event/aaaaaaaa-0000-4000-8000-000000000001.jpg'});
- assert.deepEqual(JSON.parse(calls[3].body),{p_path:'event/old.jpg'});
- assert.deepEqual(JSON.parse(calls.at(-1).body),{prefixes:['event/old.jpg']});
+ assert.deepEqual(JSON.parse(calls[3].body),{p_path:'event/00000000-0000-4000-8000-000000000001.jpg'});
+ assert.deepEqual(JSON.parse(calls.at(-1).body),{prefixes:['event/00000000-0000-4000-8000-000000000001.jpg']});
 });
 test('remove: clear metadata before cleaning old object',async()=>{
  const {calls,save}=fixture();await save('event',null,'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','DELETE','POST','DELETE']);
- assert.match(calls[1].path,/object_path=eq\.event%2Fold\.jpg/);
+ assert.match(calls[1].path,/object_path=eq\.event%2F00000000-0000-4000-8000-000000000001\.jpg/);
 });
 test('ambiguous metadata error does not delete previous or uploaded object',async()=>{
  const {calls,save}=fixture({failMetadata:true});await assert.rejects(save('event',{},'user',1));
@@ -161,4 +161,25 @@ test('cover queue has a bounded backlog and refuses excess without starting anot
  await assert.rejects(q.read('excess','owner',1),/queue full/);await tick();
  assert.equal(q.calls.length,4);assert.equal(q.state().pending,48);q.invalidate();await rejected;await tick();
  assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+});
+
+test('stale photo-editor snapshot fails before any upload, retirement or removal',async()=>{
+ for(const expected of [null,'event/00000000-0000-4000-8000-000000000002.jpg']){
+  for(const file of [{},null]){
+   const {calls,save}=fixture();await assert.rejects(save('event',file,'user',1,expected),/refresh and retry/);
+   assert.deepEqual(calls.map(c=>c.method),['GET']);
+  }
+ }
+ const {calls,save}=fixture({old:null});await assert.rejects(save('event',{},'user',1,'event/00000000-0000-4000-8000-000000000001.jpg'),/refresh and retry/);
+ assert.deepEqual(calls.map(c=>c.method),['GET']);
+});
+test('matching snapshot allows normal compare-and-set',async()=>{
+ const {calls,save}=fixture();await save('event',{},'user',1,'event/00000000-0000-4000-8000-000000000001.jpg');
+ assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST','DELETE']);
+});
+test('malformed cover metadata never becomes an empty snapshot or a storage path',async()=>{
+ for(const metadataResponse of [null,{},[{object_path:'other/00000000-0000-4000-8000-000000000001.jpg'}],[{object_path:'event/../avatar.jpg'}],[{},{}]]){
+  const {calls,save}=fixture({metadataResponse});await assert.rejects(save('event',{},'user',1),/Invalid cover metadata/);
+  assert.deepEqual(calls.map(c=>c.method),['GET']);
+ }
 });

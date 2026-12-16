@@ -100,6 +100,7 @@ async function run(browser,viewport,engine,validateJpeg){
   await page.waitForFunction(()=>document.querySelector('#cards img')?.naturalWidth>0);
   assert.equal(await coverImage.getAttribute('referrerpolicy'),'no-referrer');
   await page.getByRole('button',{name:'Spravovať fotku'}).click();
+  await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
   await page.locator('dialog input').setInputFiles(file);
   await page.getByRole('button',{name:'Uložiť fotku'}).click();
   await page.waitForFunction(()=>coverTest.renders===1);
@@ -110,6 +111,17 @@ async function run(browser,viewport,engine,validateJpeg){
   const claimIndex=saved.calls.findIndex(c=>c.method==='POST'&&c.path==='/rest/v1/rpc/retire_event_cover');
   const deletionIndex=saved.calls.findIndex(c=>c.method==='DELETE'&&c.path==='/storage/v1/object/event-cover-photos');
   assert(claimIndex>=0&&deletionIndex>claimIndex,'must retire before deleting bytes');
+  // A second device changes the cover while this editor is open.
+  await page.getByRole('button',{name:'Spravovať fotku'}).click();
+  await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
+  const uploadCount=await page.evaluate(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-upload').length);
+  await page.evaluate(()=>coverTest.records.set('event','event/00000000-0000-4000-8000-000000000009.jpg'));
+  await page.locator('dialog input').setInputFiles(file);
+  await page.getByRole('button',{name:'Uložiť fotku'}).click();
+  await page.waitForFunction(()=>document.querySelector('dialog [role=status]').textContent.includes('medzitým zmenila'));
+  assert.equal(await page.evaluate(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-upload').length),uploadCount);
+  assert.equal(await page.getByRole('button',{name:'Uložiť fotku'}).isDisabled(),true);
+  await page.getByRole('button',{name:'Zavrieť'}).click();
   await page.evaluate(()=>{setAccount('viewer');showCard({id:'event',organizer_id:'owner'});});
   await coverImage.waitFor({state:'visible'});
   assert.equal(await page.getByRole('button',{name:'Spravovať fotku'}).count(),0);
