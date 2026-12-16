@@ -9,10 +9,11 @@ const makeJpeg=(width=8,height=4)=>{
  return Uint8Array.from(jpeg.encode({width,height,data},80).data);
 };
 const valid=makeJpeg();
-function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg,bodyTimeoutMs}={}){
+function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg,bodyTimeoutMs,requestTimeoutMs,onCall}={}){
  const calls=[];
- const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,bodyTimeoutMs,request:async(url,opt)=>{
+ const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,bodyTimeoutMs,requestTimeoutMs,request:async(url,opt)=>{
   calls.push({url,opt});assert.equal(opt.redirect,'error');
+  if(onCall)await onCall(url,opt,calls.length);
   if(url.endsWith('/auth/v1/user'))return Response.json(auth,{status:authStatus});
   if(url.endsWith('/reserve_event_cover_upload'))return Response.json(reservation);
   if(url.includes('/storage/v1/object/'))return Response.json({ok:true},{status:storageStatus});
@@ -122,4 +123,45 @@ Deno.test('timeout cancels even if underlying stream cancel never settles',async
  const body=new ReadableStream({cancel(){canceled=true;return new Promise(()=>{});}});
  const r=await f.handler(streamRequest(body));
  assert.equal(r.status,408);assert.equal(canceled,true);assert.equal(f.calls.length,2);await r.body?.cancel();
+});
+
+Deno.test('already disconnected request does not authenticate or reserve',async()=>{
+ const controller=new AbortController();controller.abort();
+ const f=fixture();const r=await f.handler(streamRequest(valid,{},controller.signal));
+ assert.equal(r.status,400);assert.equal((await r.json()).message,'upload_interrupted');
+ assert.equal(f.calls.length,0);
+});
+Deno.test('disconnect during Auth or reservation never reaches subsequent endpoints',async()=>{
+ for(const cancelAt of [1,2]){
+  const controller=new AbortController();
+  const f=fixture({onCall:async(_url,opt,n)=>{
+   if(n===cancelAt){controller.abort();assert.equal(opt.signal.aborted,true);}
+  }});
+  const r=await f.handler(streamRequest(valid,{},controller.signal));
+  assert.equal(r.status,400);assert.equal(f.calls.length,cancelAt);
+ }
+});
+Deno.test('disconnect during canonicalization does not write Storage',async()=>{
+ const controller=new AbortController();
+ const codec={decode(...args){const result=jpeg.decode(...args);controller.abort();return result;},encode:jpeg.encode};
+ const f=fixture({codec});
+ const r=await f.handler(streamRequest(valid,{},controller.signal));
+ assert.equal(r.status,400);assert.equal(f.calls.length,2);
+});
+Deno.test('overall request timeout cancels upstream fetch without further calls',async()=>{
+ const f=fixture({requestTimeoutMs:30,onCall:async(_url,opt)=>{
+  await new Promise((resolve,reject)=>{
+   if(opt.signal.aborted){reject(opt.signal.reason);return;}
+   opt.signal.addEventListener('abort',()=>reject(opt.signal.reason),{once:true});
+  });
+ }});
+ const r=await f.send();assert.equal(r.status,408);
+ assert.equal((await r.json()).message,'upload_timeout');assert.equal(f.calls.length,1);
+});
+Deno.test('overall timeout also cancels body before separate body timeout',async()=>{
+ let canceled=false;
+ const f=fixture({bodyTimeoutMs:1000,requestTimeoutMs:50});
+ const body=new ReadableStream({start(c){c.enqueue(valid.subarray(0,8));},cancel(){canceled=true;}});
+ const r=await f.handler(streamRequest(body));assert.equal(r.status,408);
+ assert.equal(canceled,true);assert.equal(f.calls.length,2);
 });
