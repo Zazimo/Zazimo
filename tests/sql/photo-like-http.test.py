@@ -64,6 +64,12 @@ def request(path, body=None, jwt=None, method=None, prefer=None):
     req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
+            status, raw = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read()
+    return status, json.loads(raw) if raw else None
+
+
 def count(actor):
     return int(sql(f"select count(*) from private.photo_like_log where user_id='{uid(actor)}'"))
 
