@@ -101,6 +101,27 @@ begin
   return null;
 end $$;
 
+-- Production has two permissive INSERT policies (combined with OR).
+-- A permitted pair alone must never authorize inserting an already accepted
+-- friendship, and a pending request must not bypass the block check.
+-- Keep the existing independent request-rate trigger and its accounting.
+create or replace function private.guard_pending_friend_insert()
+returns trigger language plpgsql security definer set search_path=''
+as $pending_friend$
+declare actor uuid:=auth.uid();
+begin
+  if new.status is distinct from 'pending' then
+    raise exception 'Friendship must start pending';
+  end if;
+  if actor is not null and new.requester_id is distinct from actor then
+    raise exception 'Invalid requester';
+  end if;
+  if not private.message_allowed(new.requester_id,new.recipient_id) then
+    raise exception 'Contact not permitted';
+  end if;
+  return new;
+end $pending_friend$;
+
 create or replace function private.guard_accepted_friend_contact()
 returns trigger language plpgsql security definer set search_path=''
 as $$
@@ -136,11 +157,15 @@ end $$;
 revoke all on function private.record_established_contact(uuid,uuid) from public,anon,authenticated;
 revoke all on function private.guard_new_contacts() from public,anon,authenticated;
 revoke all on function private.charge_inserted_contacts() from public,anon,authenticated;
+revoke all on function private.guard_pending_friend_insert() from public,anon,authenticated;
 revoke all on function private.guard_accepted_friend_contact() from public,anon,authenticated;
 drop trigger if exists unified_contact_after_insert on public.direct_messages;
 create trigger unified_contact_after_insert after insert on public.direct_messages
 referencing new table as inserted_messages for each statement
 execute function private.charge_inserted_contacts();
+drop trigger if exists unified_contact_pending_insert on public.friendships;
+create trigger unified_contact_pending_insert before insert on public.friendships
+for each row execute function private.guard_pending_friend_insert();
 drop trigger if exists unified_contact_on_accept on public.friendships;
 create trigger unified_contact_on_accept after update of status on public.friendships
 for each row execute function private.guard_accepted_friend_contact();
