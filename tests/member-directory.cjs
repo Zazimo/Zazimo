@@ -1014,3 +1014,59 @@ test('Friendship snapshot does not mistake a server-capped short page for the en
   assert.equal(run('relation(fixtures.profile(6,"Bravo")).status'),'accepted');
   assert.ok(paths.some(cursor=>cursor==='gt.'+uid(1002)), 'Empty terminal keyset page requested');
 });
+
+
+test('Failed initial friendship snapshot prevents a blind request; explicit retry reads before writing', async t => {
+  let unavailable=true,writes=0,reads=0,rows=[];
+  const {run,byId}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){
+      writes++;
+      rows=[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status:'pending'}];
+      return new Response(null,{status:201});
+    }
+    reads++;
+    if(unavailable)return Response.json({message:'fixture snapshot unavailable'},{status:503});
+    return friendshipPage(url,rows);
+  });
+  const click=()=>run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  const before=reads;
+  await click();
+  assert.ok(reads>before);
+  assert.equal(writes,0);
+  assert.match(byId('friendStatus').textContent,/fixture snapshot unavailable/);
+  unavailable=false;
+  await click();
+  assert.equal(writes,1);
+  assert.equal(run('friendshipSnapshotVerified'),true);
+  assert.equal(run('friendships[0].status'),'pending');
+});
+
+test('After a lost friendship write and failed reconciliation a retained card must read before a second mutation', async t => {
+  let unavailable=false,writes=0,rows=[];
+  const {run,byId}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){
+      writes++;
+      rows=[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status:'pending'}];
+      unavailable=true;
+      throw Error('NetworkError');
+    }
+    if(unavailable)return Response.json({message:'fixture snapshot unavailable'},{status:503});
+    return friendshipPage(url,rows);
+  });
+  const old=run('friendControls(fixtures.profile(6,"Bravo")).children[0]');
+  await old.onclick();
+  assert.equal(writes,1);
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  assert.equal(run('friendships.length'),0);
+  await old.onclick();
+  assert.equal(writes,1);
+  unavailable=false;
+  await old.onclick();
+  assert.equal(writes,1);
+  assert.equal(run('friendshipSnapshotVerified'),true);
+  assert.equal(run('friendships[0].status'),'pending');
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+});
