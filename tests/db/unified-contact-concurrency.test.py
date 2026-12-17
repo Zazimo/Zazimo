@@ -379,11 +379,10 @@ def revoke_while_accept_waits(requester, recipient, lock_key, revoke_sql, label)
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
             holder.stdin.write(
-                "begin; select pg_advisory_xact_lock(hashtextextended('"+
-                lock_key+"',0)); select 'ready';\\n"
+                "begin; select 'ready' from pg_advisory_xact_lock(hashtextextended('"+
+                lock_key+"',0));\n"
             )
             holder.stdin.flush()
-            assert holder.stdout.readline().strip() == ""
             assert holder.stdout.readline().strip() == "ready"
             future = pool.submit(psql, "set application_name='"+app+"'; "+
                                  transaction(recipient,accept(requester,recipient)), check=False)
@@ -401,7 +400,7 @@ def revoke_while_accept_waits(requester, recipient, lock_key, revoke_sql, label)
             psql(revoke_sql)
         finally:
             if holder.poll() is None:
-                holder.stdin.write("rollback;\\n\\q\\n")
+                holder.stdin.write("rollback;\n\\q\n")
                 holder.stdin.flush()
                 holder.wait(timeout=5)
         assert holder.returncode==0
