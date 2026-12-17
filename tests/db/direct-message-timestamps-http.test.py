@@ -533,12 +533,12 @@ def main():
         expires_at timestamptz not null);
       create function private.message_allowed(a uuid,b uuid) returns boolean
         language sql stable security definer set search_path to ''
-        as $ select not exists(select 1 from public.user_blocks where
-          (blocker_id=a and blocked_id=b) or (blocker_id=b and blocked_id=a)) $;
+        as $pair$ select not exists(select 1 from public.user_blocks where
+          (blocker_id=a and blocked_id=b) or (blocker_id=b and blocked_id=a)) $pair$;
       create function private.account_is_suspended() returns boolean
         language sql stable security definer set search_path to ''
-        as $ select exists(select 1 from private.account_suspensions s
-          where s.user_id=auth.uid() and s.revoked_at is null and s.expires_at>now()) $;
+        as $suspended$ select exists(select 1 from private.account_suspensions s
+          where s.user_id=auth.uid() and s.revoked_at is null and s.expires_at>now()) $suspended$;
       revoke all on function private.message_allowed(uuid,uuid),private.account_is_suspended() from public;
       grant usage on schema private to authenticated;
       grant execute on function private.message_allowed(uuid,uuid),private.account_is_suspended() to authenticated;
