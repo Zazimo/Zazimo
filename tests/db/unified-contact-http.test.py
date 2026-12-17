@@ -181,6 +181,79 @@ def run_cases():
     require(count(actor) == 5 and count(4305) == 0, "HTTP race preserves the cap and recipient exemption")
 
 
+
+def install_catalog_acl_fixture():
+    # Match the inspected production column grants and read/delete policies.
+    # This is isolated CI schema, not hosted DDL or a proposed permission change.
+    sql("""
+      alter table public.direct_messages add column read_at timestamptz;
+      grant update(read_at), delete on public.direct_messages to authenticated;
+      create policy dm_receipt on public.direct_messages for update to authenticated
+        using(recipient_id=auth.uid()) with check(recipient_id=auth.uid());
+      create policy dm_receipt_suspension on public.direct_messages as restrictive
+        for update to authenticated using(not private.account_is_suspended())
+        with check(not private.account_is_suspended());
+      create policy dm_delete on public.direct_messages for delete to authenticated
+        using(sender_id=auth.uid());
+      revoke insert(status) on public.friendships from authenticated;
+    """)
+
+
+def run_catalog_acl_cases():
+    a, b, outsider, mid = 5100, 5101, 5102, 5199
+    path = "/direct_messages?id=eq." + uid(mid)
+    receipt = {"read_at": "2026-12-16T12:00:00Z"}
+    require(sql("select not has_table_privilege('authenticated','public.direct_messages','TRUNCATE') "
+                "and not has_table_privilege('anon','public.direct_messages','TRUNCATE') "
+                "and not has_table_privilege('authenticated','public.direct_messages','UPDATE') "
+                "and has_column_privilege('authenticated','public.direct_messages','read_at','UPDATE')") == "t",
+            "production-shaped fixture has column-only read receipt and no client truncate")
+    require(send(a,b,mid)[0] == 201 and count(a) == 1, "new message creates one contact")
+    require(request(path, receipt, token(a), "PATCH", "return=representation") == (200, []),
+            "sender cannot mark own outgoing message read")
+    require(request(path, receipt, token(outsider), "PATCH", "return=representation") == (200, []),
+            "unrelated user cannot mark message read")
+    require(request(path, receipt, None, "PATCH")[0] in (401,403), "anonymous receipt denied")
+    sql(f"insert into private.account_suspensions values('{uid(b)}',null,now()+interval '1 hour')")
+    require(request(path, receipt, token(b), "PATCH", "return=representation") == (200, []),
+            "suspended recipient cannot change receipt")
+    require(sql(f"select read_at is null from public.direct_messages where id='{uid(mid)}'") == "t",
+            "denied updates preserve unread state")
+    sql(f"delete from private.account_suspensions where user_id='{uid(b)}'")
+    status, rows = request(path, receipt, token(b), "PATCH", "return=representation")
+    require(status == 200 and len(rows) == 1 and rows[0]["read_at"] is not None,
+            "authorized recipient marks message read")
+    for patch in ({"body": "rewritten"}, {"sender_id": uid(outsider)},
+                  {"recipient_id": uid(outsider)}, {"id": uid(5188)},
+                  {"created_at": "2000-01-01T00:00:00Z"},
+                  {**receipt, "body": "mixed write"}):
+        require(request(path, patch, token(b), "PATCH")[0] == 403,
+                "recipient cannot modify non-receipt columns")
+    require(sql(f"select body from public.direct_messages where id='{uid(mid)}'") == "contact " + str(b),
+            "denied mutations preserve message body")
+    require(request(path, jwt=token(b), method="DELETE", prefer="return=representation") == (200, []),
+            "recipient cannot delete sender's message")
+    require(request(path, jwt=token(outsider), method="DELETE", prefer="return=representation") == (200, []),
+            "unrelated user cannot delete message")
+    status, rows = request(path, jwt=token(a), method="DELETE", prefer="return=representation")
+    require(status == 200 and len(rows) == 1, "sender may delete own message")
+    require(count(a) == 1, "message deletion cannot refund established contact quota")
+    require(send(a,b,5198)[0] == 201 and count(a) == 1,
+            "same pair remains idempotent after deleting prior conversation")
+    require(request("/friendships", {"requester_id":uid(a), "recipient_id":uid(outsider),
+                    "status":"accepted"}, token(a))[0] == 403,
+            "client cannot insert friendship status explicitly")
+    require(pending(a,outsider)[0] == 201, "default pending friendship still works")
+    require(count(a) == 1, "pending friendship still does not charge contact quota")
+    sql(f"insert into public.user_blocks values('{uid(outsider)}','{uid(a)}')")
+    require(accept(a,outsider)[0] >= 400, "blocked recipient cannot establish contact")
+    require(send(a,outsider,5197)[0] == 403 and count(a) == 1,
+            "blocked DM denied without contact charge")
+    sql(f"delete from public.user_blocks where blocker_id='{uid(outsider)}' and blocked_id='{uid(a)}'")
+    require(accept(a,outsider)[0] == 200 and count(a) == 2 and count(outsider) == 0,
+            "unblocked acceptance charges only requester")
+
+
 def main():
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("PGHOST") == "127.0.0.1"
             and os.getenv("PGDATABASE") == "zazimo_unified_contact_test"
@@ -192,6 +265,7 @@ def main():
     require(0 < port < 65536, "Expected local fixture port")
     dependency = Path(__file__).with_name("unified-contact-chat-dependencies.sql")
     subprocess.run(["psql","-X","-v","ON_ERROR_STOP=1","-f",str(dependency)],check=True,timeout=30)
+    install_catalog_acl_fixture()
     sql("create role quota_http_authenticator login noinherit password 'quota-http-fixture-only'; "
         "grant anon, authenticated to quota_http_authenticator;")
     cmd = ["docker","run","--rm","-d","--name",CONTAINER,"--network","host",
@@ -211,6 +285,7 @@ def main():
         else:
             raise RuntimeError("PostgREST did not become ready")
         run_cases()
+        run_catalog_acl_cases()
         print(f"Unified contact PostgREST regression: {checks} checks passed")
     except Exception:
         subprocess.run(["docker","logs","--tail","30",CONTAINER],check=False,timeout=10)
