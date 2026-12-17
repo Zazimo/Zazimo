@@ -131,7 +131,7 @@ def expires_while_locked(mode, operation):
                               stderr=subprocess.PIPE, text=True)
     caller = None
     try:
-        holder.stdin.write(f"BEGIN; SELECT id FROM public.live_location_shares WHERE id='{SHARE}' FOR UPDATE; SELECT 'ready';\\n")
+        holder.stdin.write(f"BEGIN; SELECT id FROM public.live_location_shares WHERE id='{SHARE}' FOR UPDATE; SELECT 'ready';\n")
         holder.stdin.flush()
         assert holder.stdout.readline().strip() == SHARE
         assert holder.stdout.readline().strip() == "ready"
@@ -139,7 +139,7 @@ def expires_while_locked(mode, operation):
         await_state("gps_precision_expiry", "wait_event_type='Lock'", caller)
         assert sql(f"SELECT expires_at>clock_timestamp() FROM public.live_location_shares WHERE id='{SHARE}'") == "t", "RPC must start before expiry"
         sql(f"SELECT pg_sleep(greatest(0,extract(epoch from expires_at-clock_timestamp())+0.2)::double precision) FROM public.live_location_shares WHERE id='{SHARE}'")
-        holder.stdin.write("COMMIT;\\n\\\\q\\n")
+        holder.stdin.write("COMMIT;\n\\q\n")
         holder.stdin.flush()
         holder.wait(timeout=5)
         out, err = caller.communicate(timeout=10)
