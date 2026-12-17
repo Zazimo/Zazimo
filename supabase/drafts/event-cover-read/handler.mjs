@@ -39,7 +39,10 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
    if(!auth.ok)return reply(503,'cover_unavailable');
    const user=await readJson(auth);
-   if(!UUID.test(user?.id||'')||user.role!=='authenticated'||user.is_anonymous===true)return reply(401,'authentication_required');
+   // Do not coerce malformed Auth JSON (e.g. a one-element UUID array).
+   // An absent anonymous flag remains compatible with older Auth responses.
+   if(typeof user?.id!=='string'||!UUID.test(user.id)||user.role!=='authenticated'||
+      (user.is_anonymous!==undefined&&user.is_anonymous!==false))return reply(401,'authentication_required');
    // A global per-account reservation protects signing/metadata work across
    // isolates. Count missing/blocked event attempts too, and fail closed.
    const serviceHeaders={apikey:serviceKey,Authorization:'Bearer '+serviceKey,'Content-Type':'application/json'};

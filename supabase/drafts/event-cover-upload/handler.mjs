@@ -123,18 +123,22 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    ensureActive();
    return response;
   };
+  const readJson=async response=>{const value=await response.json();ensureActive();return value;};
   try{
    // Supabase Auth verifies the bearer token. Ignore any identity in request data.
    const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:{apikey:anonKey,Authorization:authorization}});
    if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
    if(!auth.ok)return reply(503,'authentication_unavailable');
-   const user=await auth.json();
-   if(!UUID.test(user?.id||'')||user.role!=='authenticated'||user.is_anonymous===true)return reply(401,'authentication_required');
+   const user=await readJson(auth);
+   // Do not coerce malformed Auth JSON (e.g. a one-element UUID array).
+   // An absent anonymous flag remains compatible with older Auth responses.
+   if(typeof user?.id!=='string'||!UUID.test(user.id)||user.role!=='authenticated'||
+      (user.is_anonymous!==undefined&&user.is_anonymous!==false))return reply(401,'authentication_required');
    // The service-only RPC verifies current ownership, non-group scope and an
    // atomic per-account quota before we allocate or decode any image bytes.
    const reserved=await fetchInternal('/rest/v1/rpc/reserve_event_cover_upload',{method:'POST',headers:{...serviceHeaders,'Content-Type':'application/json'},body:JSON.stringify({p_user_id:user.id,p_event_id:eventId})});
    if(!reserved.ok)return reply(503,'upload_unavailable');
-   const path=await reserved.json();
+   const path=await readJson(reserved);
    if(path===null)return reply(403,'upload_not_allowed_or_limit');
    if(!validPath(path,eventId))return reply(503,'upload_unavailable');
    const bytes=await boundedBody(req,bodyTimeoutMs,signal);

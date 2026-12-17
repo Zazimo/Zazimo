@@ -5,7 +5,7 @@ const user='20000000-0000-4000-8000-000000000001';
 const path=event+'/30000000-0000-4000-8000-000000000001.jpg';
 const base='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
 const prefix='/object/sign/event-cover-photos/'+path+'?token=';
-function fixture({authStatus=200,anonymous=false,first=path,second=first,signStatus=200,signedURL=prefix+'synthetic.jwt',metadataStatus=200,throwNetwork=false,reservation=true,reservationStatus=200}={}){
+function fixture({authStatus=200,anonymous=false,auth={id:user,role:'authenticated',is_anonymous:anonymous},first=path,second=first,signStatus=200,signedURL=prefix+'synthetic.jwt',metadataStatus=200,throwNetwork=false,reservation=true,reservationStatus=200}={}){
  const calls=[];let reads=0;
  const request=async(target,options)=>{
   const u=new URL(target);
@@ -14,7 +14,7 @@ function fixture({authStatus=200,anonymous=false,first=path,second=first,signSta
   calls.push({path:u.pathname,query:u.search,headers:options.headers,body:options.body,signal:options.signal});
   if(options.signal.aborted)throw Error('aborted');
   if(throwNetwork)throw Error('network');
-  if(u.pathname==='/auth/v1/user')return Response.json({id:user,role:'authenticated',is_anonymous:anonymous},{status:authStatus});
+  if(u.pathname==='/auth/v1/user')return Response.json(auth,{status:authStatus});
   if(u.pathname==='/rest/v1/rpc/reserve_event_cover_read')return Response.json(reservation,{status:reservationStatus});
   if(u.pathname==='/rest/v1/event_cover_photos'){
    assert.equal(u.searchParams.get('event_id'),'eq.'+event);
@@ -46,7 +46,9 @@ Deno.test('guest, invalid ID, method or foreign origin never reach upstream',asy
  assert.equal(calls.length,0);
 });
 Deno.test('invalid or anonymous authenticated identities cannot read metadata',async()=>{
- for(const config of [{authStatus:401},{anonymous:true}]){
+ for(const config of [{authStatus:401},{anonymous:true},
+  ...[null,{id:[user],role:'authenticated'},{id:user,role:['authenticated']},
+      {id:user,role:'authenticated',is_anonymous:'true'},{id:user,role:'authenticated',is_anonymous:null}].map(auth=>({auth}))]){
   const {send,calls}=fixture(config);assert.equal((await send()).status,401);assert.equal(calls.length,1);
  }
 });

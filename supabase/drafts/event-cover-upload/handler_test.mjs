@@ -53,6 +53,8 @@ Deno.test('anonymous, invalid token, foreign origin and wrong media cannot reser
   [{},{authorization:''},401,0],
   [{authStatus:401},{},401,1],
   [{auth:{id:user,role:'authenticated',is_anonymous:true}},{},401,1],
+  ...[null,{id:[user],role:'authenticated'},{id:user,role:['authenticated']},
+      {id:user,role:'authenticated',is_anonymous:'true'},{id:user,role:'authenticated',is_anonymous:null}].map(auth=>[{auth},{},401,1]),
   [{},{origin:'https://wrong.invalid'},403,0],
   [{},{'content-type':'text/html'},415,0],
   [{},{'content-encoding':'gzip'},415,0],
@@ -164,4 +166,22 @@ Deno.test('overall timeout also cancels body before separate body timeout',async
  const body=new ReadableStream({start(c){c.enqueue(valid.subarray(0,8));},cancel(){canceled=true;}});
  const r=await f.handler(streamRequest(body));assert.equal(r.status,408);
  assert.equal(canceled,true);assert.equal(f.calls.length,2);
+});
+
+Deno.test('disconnect during Auth or reservation JSON parsing fails closed',async()=>{
+ for(const stopAt of [1,2]){
+  const controller=new AbortController();let calls=0;
+  const request=async()=>{
+   const n=++calls;
+   // Model a delivered response whose parse finishes after disconnect.
+   return {ok:true,status:200,json:async()=>{
+    if(n===stopAt){controller.abort();return null;}
+    return {id:user,role:'authenticated'};
+   }};
+  };
+  const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec:{decode(){assert.fail('aborted request decoded');}},request});
+  const r=await handler(streamRequest(valid,{},controller.signal));
+  assert.equal(r.status,400);assert.equal(calls,stopAt);
+  assert.deepEqual(await r.json(),{message:'upload_interrupted'});
+ }
 });
