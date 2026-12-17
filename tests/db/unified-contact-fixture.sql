@@ -56,6 +56,10 @@ CREATE FUNCTION private.guard_new_contacts() RETURNS trigger
   RETURN new;
  END $old_quota$;
 CREATE TRIGGER free_new_contact_guard BEFORE INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.guard_new_contacts();
+CREATE TEMP TABLE quota_original_friend_guard AS
+ SELECT pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure) AS definition,
+        oid AS trigger_oid FROM pg_trigger WHERE tgrelid='public.friendships'::regclass
+        AND tgname='friend_request_rate';
 CREATE TEMP TABLE quota_original_guard AS
  SELECT pg_get_functiondef('private.guard_new_contacts()'::regprocedure) AS definition,
         oid AS trigger_oid FROM pg_trigger WHERE tgrelid='public.direct_messages'::regclass
@@ -67,6 +71,8 @@ DO $quota_rollback$
 BEGIN
  IF (SELECT definition FROM quota_original_guard) IS DISTINCT FROM
     pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
+ OR (SELECT definition FROM quota_original_friend_guard) IS DISTINCT FROM
+    pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure)
  OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert'))
  OR to_regprocedure('private.record_established_contact(uuid,uuid)') IS NOT NULL THEN
   RAISE EXCEPTION 'Candidate DDL rollback did not restore original guard';
@@ -82,6 +88,10 @@ BEGIN
  IF (SELECT trigger_oid FROM quota_original_guard) IS DISTINCT FROM
     (SELECT oid FROM pg_trigger WHERE tgrelid='public.direct_messages'::regclass
      AND tgname='free_new_contact_guard')
+ OR (SELECT trigger_oid FROM quota_original_friend_guard) IS DISTINCT FROM
+    (SELECT oid FROM pg_trigger WHERE tgrelid='public.friendships'::regclass
+     AND tgname='friend_request_rate')
+ OR (SELECT definition FROM quota_original_friend_guard)=pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure)
  OR (SELECT count(*) FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert'))<>3
  OR (SELECT definition FROM quota_original_guard)=pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
  THEN RAISE EXCEPTION 'Candidate did not retain existing guard binding or duplicated triggers';
@@ -89,6 +99,7 @@ BEGIN
  RAISE NOTICE 'PASS: original trigger retained, candidate DDL rollback and repeat install';
 END $quota_install$;
 DROP TABLE quota_original_guard;
+DROP TABLE quota_original_friend_guard;
 ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.friendships ENABLE ROW LEVEL SECURITY;
 GRANT USAGE ON SCHEMA public,private,auth TO authenticated;

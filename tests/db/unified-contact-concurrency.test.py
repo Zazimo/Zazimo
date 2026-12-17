@@ -313,3 +313,39 @@ assert count(1200)==0 and count(1203)==0 and count(1204)==0
 psql(transaction(1201,accept(1200,1201)))
 assert count(1200)==1 and count(1201)==0
 print("PASS: pending-only insertion, blocked/spoofed request denial and normal recipient acceptance")
+
+# The independent pending-request cap uses the same serialized decision time.
+# An elapsed slot must be usable in a long transaction without backdating.
+def spam_count(n, rolling=False):
+    window = " and created_at>clock_timestamp()-interval '24 hours'" if rolling else ""
+    return int(psql(f"select count(*) from private.friend_request_log where user_id='{uid(n)}'" + window).stdout.strip())
+
+psql("begin;" + actor(1300) + "".join(pending(1300,n) for n in range(1310,1340)) + "commit;")
+crossed = psql(
+    "begin;" + actor(1300) +
+    f"update private.friend_request_log set created_at=transaction_timestamp()-interval '24 hours'+interval '0.2 seconds' where ctid=(select ctid from private.friend_request_log where user_id='{uid(1300)}' limit 1);" +
+    "select pg_sleep(0.5);" + pending(1300,1340) +
+    f"select max(created_at)>transaction_timestamp()+interval '0.2 seconds' from private.friend_request_log where user_id='{uid(1300)}';" +
+    "commit;"
+)
+assert crossed.stdout.strip() == "t", crossed.stdout
+assert spam_count(1300)==31 and spam_count(1300,True)==30 and count(1300)==0
+rejected=psql(transaction(1300,pending(1300,1341)),check=False)
+assert rejected.returncode!=0 and "Friend request daily limit reached" in rejected.stderr, rejected.stderr
+assert spam_count(1300)==31
+print("PASS: pending-request rolling window uses actual decision time; no established quota charge")
+
+# Concurrent pending requests contend for the last independent spam slot.
+psql("begin;" + actor(1400) + "".join(pending(1400,n) for n in range(1410,1439)) + "commit;")
+results=concurrent(transaction(1400,pending(1400,1439)),transaction(1400,pending(1400,1440)))
+assert sum(x.returncode==0 for x in results)==1
+assert "Friend request daily limit reached" in next(x.stderr for x in results if x.returncode)
+assert spam_count(1400)==30 and count(1400)==0
+print("PASS: competing pending requests cannot exceed the independent 30-request cap")
+for level in ("repeatable read","serializable"):
+    result=psql(f"begin isolation level {level};"+actor(1500)+pending(1500,1501)+"commit;",check=False)
+    assert result.returncode!=0 and "Friend request rate requires read committed isolation" in result.stderr, result.stderr
+assert spam_count(1500)==0 and count(1500)==0
+psql(transaction(1500,pending(1500,1501)))
+assert spam_count(1500)==1 and count(1500)==0
+print("PASS: pending-request unsupported snapshots fail closed; supported retry succeeds")

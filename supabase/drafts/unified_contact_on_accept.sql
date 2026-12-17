@@ -39,6 +39,32 @@ begin
   end if;
 end $quota_preflight$;
 
+-- Retain the existing independent pending-request policy and trigger.
+-- Match the existing trusted null-JWT path pending release compatibility review.
+-- For authenticated writes, serialize and timestamp at the actual decision.
+create or replace function private.guard_friend_request_rate()
+returns trigger language plpgsql security definer set search_path=''
+as $friend_rate$
+declare uid uuid:=auth.uid(); decision_at timestamptz;
+begin
+  if uid is null then return new; end if;
+  if new.requester_id is distinct from uid then
+    raise exception 'Invalid requester';
+  end if;
+  if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted')
+    then raise exception 'Friend request rate requires read committed isolation'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('friend-rate:'||uid::text,0));
+  decision_at := pg_catalog.clock_timestamp();
+  if (select count(*) from private.friend_request_log l
+      where l.user_id=uid and l.created_at>decision_at-interval '24 hours')>=30
+    then raise exception 'Friend request daily limit reached'; end if;
+  insert into private.friend_request_log(user_id,created_at)
+    values(uid,decision_at);
+  return new;
+end $friend_rate$;
+revoke all on function private.guard_friend_request_rate() from public,anon,authenticated;
+
 create or replace function private.record_established_contact(owner_id uuid, peer_id uuid)
 returns void language plpgsql security definer set search_path=''
 as $record_contact$
