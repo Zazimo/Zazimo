@@ -1594,8 +1594,9 @@ function friendshipRequest(path,options,canSend){
 // snapshot; never publish partial, foreign-account, repeated or malformed rows.
 // One deadline covers token refresh and every page, not 15 seconds per page.
 async function friendshipSnapshot(user,current){
- const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
- if(!uuid.test(user))throw Error(memberNotice("friendUnknown"));
+ const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+ const uuid=value=>typeof value==="string"&&uuidPattern.test(value);
+ if(!uuid(user))throw Error(memberNotice("friendUnknown"));
  const pageSize=200, maxPages=50;
  const base="/rest/v1/friendships?select=id,requester_id,recipient_id,status&or=(requester_id.eq."+encodeURIComponent(user)+",recipient_id.eq."+encodeURIComponent(user)+")&order=id.asc&limit="+pageSize;
  return friendshipOperation(async(request,allowed)=>{
@@ -1606,8 +1607,8 @@ async function friendshipSnapshot(user,current){
    if(!allowed()||!Array.isArray(batch)||batch.length>pageSize||page===maxPages&&batch.length)
     throw Error(memberNotice("friendUnknown"));
    for(const row of batch){
-    if(!row||!uuid.test(row.id)||row.id<=cursor||
-       !uuid.test(row.requester_id)||!uuid.test(row.recipient_id)||
+    if(!row||!uuid(row.id)||row.id<=cursor||
+       !uuid(row.requester_id)||!uuid(row.recipient_id)||
        row.requester_id===row.recipient_id||
        (row.requester_id!==user&&row.recipient_id!==user)||
        !["pending","accepted"].includes(row.status))throw Error(memberNotice("friendUnknown"));
@@ -1643,7 +1644,8 @@ function relation(p){return friendships.find(f=>f.requester_id===p.id||f.recipie
 function friendControls(p){
  const box=document.createElement("div"),f=relation(p),viewer=session?.user?.id,epoch=avatarAccountEpoch;
  const incoming=f?.recipient_id===viewer;
- const current=()=>!!viewer&&epoch===avatarAccountEpoch&&session?.user?.id===viewer&&!blockedIds.includes(p.id);
+ const sameAccount=()=>!!viewer&&epoch===avatarAccountEpoch&&session?.user?.id===viewer;
+ const current=()=>sameAccount()&&!blockedIds.includes(p.id);
  const add=(label,action)=>{
   const b=document.createElement("button");
   b.type="button";b.className="favorite";b.textContent=label;
@@ -1675,9 +1677,11 @@ function friendControls(p){
     // A stale pending-request control must never delete a newly accepted friendship.
     else await friendshipRequest("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq."+encodeURIComponent(f.status),{method:"DELETE"},canSend);
     }catch(error){writeError=error;}
-    if(!current())return;
-    // Also invalidate reads started while the mutation was in flight.
+    if(!sameAccount())return;
+    // Even if this peer was blocked during the write, invalidate reads that
+    // started while it was in flight. A later unblock must not trust them.
     ++friendshipLoadGeneration;friendshipSnapshotVerified=false;
+    if(!current())return;
     // A lost response does not imply failure. Reconcile by reading only;
     // a known quota rejection remains an explicit retry, never a replay.
     const quotaRejected=action==="accept"&&writeError?.message==="Free: daily new contact limit reached";

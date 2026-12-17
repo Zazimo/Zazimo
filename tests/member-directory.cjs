@@ -964,7 +964,9 @@ test('A malformed or foreign friendship page never replaces the last valid accou
     [{id:uid(1200),requester_id:uid(9),recipient_id:uid(10),status:'accepted'}],
     [{id:uid(1200),requester_id:uid(1),recipient_id:uid(2000),status:'accepted'}],
     [full[0]],
-    [{...known,id:uid(1200),status:'unexpected'}]
+    [{...known,id:uid(1200),status:'unexpected'}],
+    [{...known,id:[uid(1200)]}],
+    [{...known,id:uid(1200),requester_id:[uid(6)]}]
   ]){
     next=bad;
     assert.equal(await run('loadFriendships()'),false);
@@ -1069,4 +1071,39 @@ test('After a lost friendship write and failed reconciliation a retained card mu
   assert.equal(run('friendshipSnapshotVerified'),true);
   assert.equal(run('friendships[0].status'),'pending');
   assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+});
+
+
+test('Blocking a peer during an uncertain friendship write invalidates an intervening snapshot', async t => {
+  const reply=Promise.withResolvers();
+  let writes=0, reads=0, rows=[], blocked=false;
+  const {run,tick}=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks'))return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){
+      writes++;
+      return reply.promise;
+    }
+    reads++;
+    return friendshipPage(url,rows);
+  });
+  const card=run('friendControls(fixtures.profile(6,"Bravo")).children[0]');
+  const pending=card.onclick();
+  await tick();
+  assert.equal(writes,1);
+  assert.equal(await run('loadFriendships()'),true);
+  assert.equal(run('friendshipSnapshotVerified'),true);
+  blocked=true;
+  await run('loadBlocks()');
+  rows=[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status:'pending'}];
+  reply.resolve(new Response(null,{status:201}));
+  await pending;
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  blocked=false;
+  await run('loadBlocks()');
+  const before=reads;
+  await card.onclick();
+  assert.ok(reads>before);
+  assert.equal(writes,1);
+  assert.equal(run('friendships[0].id'),uid(88));
 });
