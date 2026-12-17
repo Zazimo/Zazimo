@@ -1599,15 +1599,20 @@ function friendControls(p){
    try{
     if(action==="send")await api("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
     else if(action==="accept")await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq.pending",{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
-    else await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id),{method:"DELETE"},canSend);
+    // A stale pending-request control must never delete a newly accepted friendship.
+    else await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq."+encodeURIComponent(f.status),{method:"DELETE"},canSend);
     if(!current())return;
     const refreshed=await loadFriendships();
     if(current()&&refreshed){
      scheduleMemberSearch();renderPeople();renderNearbyPage();
-     // A successful HTTP PATCH may affect zero rows (stale request or RLS).
-     // Only the fresh server state confirms acceptance; never replay the write.
-     if(action==="accept"&&!friendships.some(row=>row.id===f.id&&row.requester_id===p.id&&row.recipient_id===viewer&&row.status==="accepted"))
-      status.textContent=memberNotice("friendUnknown");
+     // HTTP success can affect zero rows. Confirm the intent from fresh state,
+     // not just the status code; never replay an uncertain write automatically.
+     const confirmed=action==="accept"
+      ?friendships.some(row=>row.id===f.id&&row.requester_id===p.id&&row.recipient_id===viewer&&row.status==="accepted")
+      :action==="send"
+       ?friendships.some(row=>row.requester_id===viewer&&row.recipient_id===p.id&&["pending","accepted"].includes(row.status))
+       :!relation(p);
+     if(!confirmed)status.textContent=memberNotice("friendUnknown");
     }
    }catch(e){if(current()){
     // The quota is charged to the requester on acceptance, not to the

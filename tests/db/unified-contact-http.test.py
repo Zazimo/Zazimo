@@ -259,6 +259,36 @@ def run_catalog_acl_cases():
             "unblocked acceptance charges only requester")
 
 
+def run_conditional_withdrawal_cases():
+    a,b,c,outsider = 5300,5301,5302,5303
+    require(pending(a,b)[0] == 201 and count(a) == 0,
+            "pending request consumes no contact slot")
+    path = friendship(a,b) + "&status=eq.pending"
+    require(request(path,jwt=token(outsider),method="DELETE",prefer="return=representation") == (200,[]),
+            "unrelated user cannot withdraw pending request")
+    require(accept(a,b)[0] == 200 and count(a) == 1 and count(b) == 0,
+            "acceptance charges only requester")
+    require(request(path,jwt=token(a),method="DELETE",prefer="return=representation") == (200,[]),
+            "stale pending withdrawal cannot delete accepted friendship")
+    require(request(path,jwt=token(b),method="DELETE",prefer="return=representation") == (200,[]),
+            "stale pending rejection cannot delete accepted friendship")
+    status,rows=request(friendship(a,b),jwt=token(b))
+    require(status == 200 and len(rows) == 1 and rows[0]["status"] == "accepted",
+            "accepted relation survives both stale requests")
+    require(pending(a,c)[0] == 201 and count(a) == 1,
+            "second pending request remains outside contact ledger")
+    status,rows=request(friendship(a,c)+"&status=eq.pending",jwt=token(a),method="DELETE",prefer="return=representation")
+    require(status == 200 and len(rows) == 1 and count(a) == 1,
+            "real pending withdrawal removes only pending row without contact charge")
+    require(accept(a,c) == (200,[]) and count(a) == 1,
+            "withdrawn request cannot later be accepted")
+    require(sql(f"select count(*) from private.friend_request_log where user_id='{uid(a)}'") == "2",
+            "withdrawal does not refund independent anti-spam count")
+    status,rows=request(friendship(a,b)+"&status=eq.accepted",jwt=token(a),method="DELETE",prefer="return=representation")
+    require(status == 200 and len(rows) == 1 and count(a) == 1,
+            "explicit accepted friendship removal preserves historical charge")
+
+
 def main():
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("PGHOST") == "127.0.0.1"
             and os.getenv("PGDATABASE") == "zazimo_unified_contact_test"
@@ -291,6 +321,7 @@ def main():
             raise RuntimeError("PostgREST did not become ready")
         run_cases()
         run_catalog_acl_cases()
+        run_conditional_withdrawal_cases()
         print(f"Unified contact PostgREST regression: {checks} checks passed")
     except Exception:
         subprocess.run(["docker","logs","--tail","30",CONTAINER],check=False,timeout=10)

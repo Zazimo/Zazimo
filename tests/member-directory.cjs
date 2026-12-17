@@ -341,6 +341,47 @@ test('Zero-row friendship acceptance is reconciled without replaying the write',
   assert.equal(byId('friendStatus').textContent,'');
 });
 
+test('Stale withdrawal cannot delete a friendship accepted in another tab', async t => {
+  let status='pending',writes=0;
+  const {byId,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='DELETE'){
+      writes++;
+      assert.ok(url.includes('status=eq.pending'));
+      if(status==='pending')status=null;
+      return new Response(null,{status:204});
+    }
+    return Response.json(status?[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status}]:[]);
+  });
+  await tick(400);
+  const buttons=()=>byId('peopleResults').querySelectorAll('button');
+  const withdraw=buttons().find(b=>b.textContent==='Anfrage zurückziehen');
+  assert.ok(withdraw);
+  status='accepted';
+  withdraw.click();await tick();
+  assert.equal(writes,1);
+  assert.equal(status,'accepted');
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  assert.ok(buttons().some(b=>b.textContent==='Freund entfernen'));
+  await tick(400);assert.equal(writes,1);
+});
+
+test('Unconfirmed outgoing request is not automatically replayed', async t => {
+  let writes=0;
+  const {byId,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes++;return new Response(null,{status:201});}
+    return Response.json([]);
+  });
+  await tick(400);
+  const send=()=>byId('peopleResults').querySelectorAll('button').find(b=>b.textContent==='Freundschaft anfragen');
+  assert.ok(send());send().click();await tick();
+  assert.equal(writes,1);
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  assert.ok(send()&&!send().disabled);
+  await tick(400);assert.equal(writes,1);
+});
+
 test('Failed friendship refresh preserves known pending relation', async t => {
   let fail=false,writes=0;
   const {byId,tick}=await openDirectory(t,(url,opts)=>{
