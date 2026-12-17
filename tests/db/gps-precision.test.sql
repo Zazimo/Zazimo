@@ -127,3 +127,52 @@ begin
 end$$;
 reset role;
 rollback;
+
+-- Establish a fresh exact fix using only the isolated fixture, then prove the
+-- v2 wrapper cannot bypass the legacy read's isolation guard.
+UPDATE public.live_location_shares SET precision_mode='precise',precision_revision=1,
+ latitude=48.137154,longitude=11.576124,accuracy_m=5,updated_at=clock_timestamp(),
+ expires_at=clock_timestamp()+interval '15 minutes',stopped_at=NULL
+ WHERE id='00000000-0000-4000-8000-000000000010';
+
+begin isolation level read committed;
+set local plpgsql.check_asserts=on;
+set local role authenticated;
+do $snapshot_test$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert exists(select 1 from public.read_live_location_v2(x) where latitude=48.137154 and longitude=11.576124), 'Sender precision read: read committed';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+ assert exists(select 1 from public.read_live_location_v2(x) where latitude=48.137154 and longitude=11.576124), 'Recipient precision read: read committed';
+ assert exists(select 1 from public.read_live_location_v2(x)), 'Precision metadata: read committed';
+end $snapshot_test$;
+rollback;
+
+begin isolation level repeatable read;
+set local plpgsql.check_asserts=on;
+set local role authenticated;
+do $snapshot_test$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not exists(select 1 from public.read_live_location_v2(x)), 'Sender precision read: repeatable read';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+ assert not exists(select 1 from public.read_live_location_v2(x)), 'Recipient precision read: repeatable read';
+ assert not exists(select 1 from public.read_live_location_v2(x)), 'Precision metadata: repeatable read';
+end $snapshot_test$;
+rollback;
+
+begin isolation level serializable;
+set local plpgsql.check_asserts=on;
+set local role authenticated;
+do $snapshot_test$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not exists(select 1 from public.read_live_location_v2(x)), 'Sender precision read: serializable';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+ assert not exists(select 1 from public.read_live_location_v2(x)), 'Recipient precision read: serializable';
+ assert not exists(select 1 from public.read_live_location_v2(x)), 'Precision metadata: serializable';
+end $snapshot_test$;
+rollback;

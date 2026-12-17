@@ -387,3 +387,50 @@ begin
 end $$;
 rollback;
 \echo GPS draft PostgreSQL fixture assertions passed
+
+-- Do not expose old snapshot metadata or coordinates on unsupported isolation.
+
+begin isolation level read committed;
+set local plpgsql.check_asserts=on;
+set local role authenticated;
+do $snapshot_test$
+declare x constant uuid:='00000000-0000-4000-8000-000000000013';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert exists(select 1 from public.read_live_location(x)), 'Sender read: read committed';
+ assert exists(select 1 from public.my_active_live_locations() where share_id=x), 'Sender recovery: read committed';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+ assert exists(select 1 from public.read_live_location(x)), 'Recipient read: read committed';
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x), 'Recipient cannot recover sender grant';
+end $snapshot_test$;
+rollback;
+
+begin isolation level repeatable read;
+set local plpgsql.check_asserts=on;
+set local role authenticated;
+do $snapshot_test$
+declare x constant uuid:='00000000-0000-4000-8000-000000000013';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not exists(select 1 from public.read_live_location(x)), 'Sender read: repeatable read';
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x), 'Sender recovery: repeatable read';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+ assert not exists(select 1 from public.read_live_location(x)), 'Recipient read: repeatable read';
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x), 'Recipient cannot recover sender grant';
+end $snapshot_test$;
+rollback;
+
+begin isolation level serializable;
+set local plpgsql.check_asserts=on;
+set local role authenticated;
+do $snapshot_test$
+declare x constant uuid:='00000000-0000-4000-8000-000000000013';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not exists(select 1 from public.read_live_location(x)), 'Sender read: serializable';
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x), 'Sender recovery: serializable';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+ assert not exists(select 1 from public.read_live_location(x)), 'Recipient read: serializable';
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x), 'Recipient cannot recover sender grant';
+end $snapshot_test$;
+rollback;

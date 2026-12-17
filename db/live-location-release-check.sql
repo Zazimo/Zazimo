@@ -60,10 +60,10 @@ with expected_rpc(signature,security_definer) as (
  -- Update with the reviewed migration and rerun disposable PostgreSQL CI.
  values
  ('private.start_live_location(uuid,integer)','bb5ef48778bc7ff1498335b7e9099021'),
- ('private.my_active_live_locations()','c968403163e8de58bd5e31f61540ec37'),
+ ('private.my_active_live_locations()','a88aa90a0278a7468bc60553f0a3299f'),
  ('private.revoke_gps_on_block()','cda899517472e48d9766cccf2e651b40'),
  ('private.purge_expired_live_locations()','1d79d7dff4b2d7cbe8f1ee1c2b0cd808'),
- ('private.read_live_location(uuid)','e9a6f9137dfa316c544bbfea6966baae'),
+ ('private.read_live_location(uuid)','e00187158687cd3bf65967c35debd6bc'),
  ('private.stop_live_location(uuid)','dfd4487023ab6e8e035ca734d436b3a3'),
  ('private.update_live_location(uuid,double precision,double precision,double precision)','0b56ed96ee6fa78de28cc04bb50b646c'),
  ('public.my_active_live_locations()','127828d8b6f6576a17fef5df4d331885'),

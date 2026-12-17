@@ -35,6 +35,9 @@ begin
  return share_id;
 end $function$;
 
+-- Snapshot-isolated transactions can retain coordinates after a concurrent
+-- block or consent downgrade. Return no rows for unsupported isolation levels
+-- in both read and recovery RPCs, including through the precision v2 wrapper.
 -- Recovery is not an authorization bypass, even if an old grant has not yet
 -- been processed by the revocation trigger.
 create or replace function private.my_active_live_locations()
@@ -43,7 +46,8 @@ language sql stable security definer set search_path = '' as $function$
  -- One real-time cutoff per invocation, even inside a long transaction.
  with cutoff as materialized (select clock_timestamp() as at)
  select s.id,s.recipient_id,s.expires_at,s.updated_at from public.live_location_shares s cross join cutoff
- where auth.uid() is not null and s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>cutoff.at
+ where pg_catalog.current_setting('transaction_isolation') in ('read committed','read uncommitted')
+ and auth.uid() is not null and s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>cutoff.at
  and not exists(select 1 from public.user_blocks b where
  (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or
  (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
@@ -65,6 +69,7 @@ language sql stable security definer set search_path = '' as $function$
   case when s.updated_at>cutoff.at-interval '120 seconds' and s.updated_at<=cutoff.at then s.accuracy_m end,
   s.updated_at,s.expires_at
  from public.live_location_shares s cross join cutoff where s.id=share and auth.uid() is not null
+ and pg_catalog.current_setting('transaction_isolation') in ('read committed','read uncommitted')
  and auth.uid() in (s.sender_id,s.recipient_id) and s.stopped_at is null and s.expires_at>cutoff.at
  and not exists(select 1 from public.user_blocks b where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
 $function$;
