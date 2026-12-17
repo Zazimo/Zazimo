@@ -61,6 +61,21 @@ returns boolean language plpgsql security definer set search_path=''
 as $$
 begin
   if auth.uid() is null or share is null or precise is null or expected_revision is null or expected_revision<0 then return false; end if;
+  -- Take the row lock before the consent decision. A lock-only competing
+  -- transaction need not change the row version, so an UPDATE's original
+  -- expiry predicate alone is not sufficient after waiting on that lock.
+  perform 1 from public.live_location_shares s
+  where s.id=share and s.sender_id=auth.uid() and s.precision_revision=expected_revision
+    and s.stopped_at is null and s.expires_at>clock_timestamp()
+    and not exists(
+      select 1 from public.user_blocks b
+      where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id)
+         or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id)
+    )
+  for update;
+  if not found then return false; end if;
+  -- The UPDATE repeats authorization, revision and wall-clock expiry after
+  -- the lock is held, without changing the consent compare-and-swap contract.
   -- Compare-and-swap on every accepted consent action, even a no-op
   -- downgrade. A delayed or retried enable must not undo newer consent.
   update public.live_location_shares s

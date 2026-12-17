@@ -119,3 +119,40 @@ precise_write = f"SELECT public.update_live_location_v2('{SHARE}',{LAT},{LON},5,
 race(opt_out, legacy_write, "approximate:rounded")
 race(precise_write, opt_out, "approximate:empty")
 print("Both real two-session precision downgrade races passed")
+
+
+# A lock-only holder leaves the row version unchanged. The RPC must not
+# accept a consent change or a GPS fix after waiting past the expiry.
+def expires_while_locked(mode, operation):
+    sql(f"UPDATE public.live_location_shares SET precision_mode='{mode}', precision_revision=1, "
+        f"latitude=NULL,longitude=NULL,accuracy_m=NULL,updated_at=NULL,stopped_at=NULL, "
+        f"expires_at=clock_timestamp()+interval '6 seconds' WHERE id='{SHARE}'")
+    holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+    caller = None
+    try:
+        holder.stdin.write(f"BEGIN; SELECT id FROM public.live_location_shares WHERE id='{SHARE}' FOR UPDATE; SELECT 'ready';\\n")
+        holder.stdin.flush()
+        assert holder.stdout.readline().strip() == SHARE
+        assert holder.stdout.readline().strip() == "ready"
+        caller = rpc(operation, "gps_precision_expiry")
+        await_state("gps_precision_expiry", "wait_event_type='Lock'", caller)
+        assert sql(f"SELECT expires_at>clock_timestamp() FROM public.live_location_shares WHERE id='{SHARE}'") == "t", "RPC must start before expiry"
+        sql(f"SELECT pg_sleep(greatest(0,extract(epoch from expires_at-clock_timestamp())+0.2)::double precision) FROM public.live_location_shares WHERE id='{SHARE}'")
+        holder.stdin.write("COMMIT;\\n\\\\q\\n")
+        holder.stdin.flush()
+        holder.wait(timeout=5)
+        out, err = caller.communicate(timeout=10)
+        assert caller.returncode == 0, err
+        assert "f" in out.splitlines(), (out, err)
+        assert sql(f"SELECT precision_mode='{mode}' AND precision_revision=1 AND latitude IS NULL AND longitude IS NULL AND accuracy_m IS NULL FROM public.live_location_shares WHERE id='{SHARE}'") == "t"
+    finally:
+        for proc in (caller, holder):
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+
+expires_while_locked("approximate", f"SELECT public.set_live_location_precision('{SHARE}',true,1)")
+expires_while_locked("precise", opt_out)
+expires_while_locked("precise", precise_write)
+print("PASS: lock-only waits beyond expiry deny both consent changes and precise GPS writes")
