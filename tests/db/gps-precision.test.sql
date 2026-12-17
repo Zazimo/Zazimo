@@ -16,7 +16,7 @@ create table public.user_blocks(blocker_id uuid,blocked_id uuid);
 create table public.live_location_shares(
  id uuid primary key default gen_random_uuid(), sender_id uuid not null, recipient_id uuid not null,
  latitude double precision, longitude double precision, accuracy_m double precision,
- updated_at timestamptz, expires_at timestamptz not null, stopped_at timestamptz);
+ updated_at timestamptz, started_at timestamptz not null default now(), expires_at timestamptz not null, stopped_at timestamptz);
 alter table public.live_location_shares enable row level security;
 create table public.profiles(id uuid primary key);
 create table public.premium_entitlements(user_id uuid primary key,valid_until timestamptz not null);

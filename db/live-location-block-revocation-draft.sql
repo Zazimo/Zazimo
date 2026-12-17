@@ -13,7 +13,7 @@ set local statement_timeout = '15s';
 
 create or replace function private.start_live_location(target uuid, duration_minutes integer)
 returns uuid language plpgsql security definer set search_path = '' as $function$
-declare sender uuid := auth.uid(); share_id uuid; premium boolean;
+declare sender uuid := auth.uid(); share_id uuid; premium boolean; decision_at timestamptz;
 begin
  if sender is null or target is null or sender=target then raise exception 'Invalid participants'; end if;
  if duration_minutes is null or duration_minutes not in (15,60,240,480,720,1440) then raise exception 'Invalid duration'; end if;
@@ -25,10 +25,13 @@ begin
    'zazimo:gps:' || least(sender,target)::text || ':' || greatest(sender,target)::text,0));
  if not exists(select 1 from public.profiles where id=target) then raise exception 'Recipient unavailable'; end if;
  if exists(select 1 from public.user_blocks where (blocker_id=sender and blocked_id=target) or (blocker_id=target and blocked_id=sender)) then raise exception 'Sharing unavailable'; end if;
- select exists(select 1 from public.premium_entitlements where user_id=sender and valid_until>now()) into premium;
+ -- A waiting transaction must not retain an expired Premium entitlement or
+ -- backdate the duration to the transaction's start. Use one decision instant.
+ decision_at := clock_timestamp();
+ select exists(select 1 from public.premium_entitlements where user_id=sender and valid_until>decision_at) into premium;
  if not premium and duration_minutes<>15 then raise exception 'Premium required'; end if;
- insert into public.live_location_shares(sender_id,recipient_id,expires_at)
- values(sender,target,now()+make_interval(mins=>duration_minutes)) returning id into share_id;
+ insert into public.live_location_shares(sender_id,recipient_id,started_at,expires_at)
+ values(sender,target,decision_at,decision_at+make_interval(mins=>duration_minutes)) returning id into share_id;
  return share_id;
 end $function$;
 
@@ -37,8 +40,10 @@ end $function$;
 create or replace function private.my_active_live_locations()
 returns table(share_id uuid, recipient_id uuid, expires_at timestamptz, updated_at timestamptz)
 language sql stable security definer set search_path = '' as $function$
- select s.id,s.recipient_id,s.expires_at,s.updated_at from public.live_location_shares s
- where auth.uid() is not null and s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>now()
+ -- One real-time cutoff per invocation, even inside a long transaction.
+ with cutoff as materialized (select clock_timestamp() as at)
+ select s.id,s.recipient_id,s.expires_at,s.updated_at from public.live_location_shares s cross join cutoff
+ where auth.uid() is not null and s.sender_id=auth.uid() and s.stopped_at is null and s.expires_at>cutoff.at
  and not exists(select 1 from public.user_blocks b where
  (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or
  (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
@@ -51,13 +56,16 @@ $function$;
 create or replace function private.read_live_location(share uuid)
 returns table(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamptz, expires_at timestamptz)
 language sql stable security definer set search_path = '' as $function$
+ -- Keep the authorization and freshness decisions on one snapshot/cutoff.
+ -- now() is the transaction start and can expose an expired or stale fix.
+ with cutoff as materialized (select clock_timestamp() as at)
  select
-  case when s.updated_at>now()-interval '120 seconds' and s.updated_at<=now() then s.latitude end,
-  case when s.updated_at>now()-interval '120 seconds' and s.updated_at<=now() then s.longitude end,
-  case when s.updated_at>now()-interval '120 seconds' and s.updated_at<=now() then s.accuracy_m end,
+  case when s.updated_at>cutoff.at-interval '120 seconds' and s.updated_at<=cutoff.at then s.latitude end,
+  case when s.updated_at>cutoff.at-interval '120 seconds' and s.updated_at<=cutoff.at then s.longitude end,
+  case when s.updated_at>cutoff.at-interval '120 seconds' and s.updated_at<=cutoff.at then s.accuracy_m end,
   s.updated_at,s.expires_at
- from public.live_location_shares s where s.id=share and auth.uid() is not null
- and auth.uid() in (s.sender_id,s.recipient_id) and s.stopped_at is null and s.expires_at>now()
+ from public.live_location_shares s cross join cutoff where s.id=share and auth.uid() is not null
+ and auth.uid() in (s.sender_id,s.recipient_id) and s.stopped_at is null and s.expires_at>cutoff.at
  and not exists(select 1 from public.user_blocks b where (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
 $function$;
 

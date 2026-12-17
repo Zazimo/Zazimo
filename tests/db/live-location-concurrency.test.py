@@ -41,7 +41,7 @@ def block(blocker, blocked):
     return f"insert into public.user_blocks(blocker_id,blocked_id) values('{blocker}','{blocked}');\n"
 
 
-def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, second_result=None, rollback_first=False):
+def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, second_result=None, rollback_first=False, denial_message="Sharing unavailable", before_release=None):
     """Hold transaction 1 until transaction 2 is confirmed waiting for the expected lock."""
     first = second = None
     with tempfile.TemporaryFile(mode="w+t") as log:
@@ -76,6 +76,8 @@ def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, s
                            "and wait_event_type='Lock' and wait_event in " + lock_events + ")") == "t"
 
             wait_for(waiting, "second transaction waiting for expected lock")
+            if before_release is not None:
+                before_release()
             first.stdin.write(("rollback;" if rollback_first else "commit;") + "\n\\q\n")
             first.stdin.flush()
             first.stdin.close()
@@ -83,8 +85,8 @@ def race(first_sql, second_sql, expect_second_denial=False, *, row_lock=False, s
             # Closing the input through communicate also lets psql exit after COMMIT.
             out, err = second.communicate(timeout=10)
             if expect_second_denial:
-                require(second.returncode != 0 and "Sharing unavailable" in err,
-                        "Blocked start should fail: " + out + err)
+                require(second.returncode != 0 and denial_message in err,
+                        "GPS start should fail: " + out + err)
             else:
                 require(second.returncode == 0, "Concurrent GPS operation failed: " + out + err)
                 if second_result is not None:
@@ -214,6 +216,68 @@ def verify_pair_isolation_guard():
     print("GPS pair isolation guard passed: unsupported snapshots rejected atomically")
 
 
+def verify_wall_clock_decisions():
+    """A transaction's old timestamp must not extend consent or entitlement."""
+    share = new_share()
+    # Perform all reads in the same transaction, across both actual boundaries.
+    # Roll back fixture coordinate changes; never wait 15 real minutes.
+    result = sql(f"""begin;
+      update public.live_location_shares
+      set latitude=7,longitude=8,accuracy_m=9,
+          updated_at=clock_timestamp()-interval '118 seconds',
+          expires_at=clock_timestamp()+interval '5 seconds'
+      where id='{share}';
+      set local role authenticated;
+      set local request.jwt.claim.sub='{A}';
+      select exists(select 1 from public.read_live_location('{share}') where latitude=7);
+      select pg_sleep(2.2);
+      select exists(select 1 from public.read_live_location('{share}') where latitude is null and longitude is null and accuracy_m is null);
+      select exists(select 1 from public.my_active_live_locations() where share_id='{share}');
+      select pg_sleep(3.2);
+      select not exists(select 1 from public.read_live_location('{share}'));
+      select not exists(select 1 from public.my_active_live_locations() where share_id='{share}');
+      reset role;
+      rollback;""")
+    require(result.split().count("t")==5 and "f" not in result.split(),
+            "Wall-clock stale/expiry boundaries failed: " + result)
+    # A new grant's duration begins at its decision time, not an earlier
+    # transaction timestamp. Keep exact Free duration and sender ACL.
+    result = sql(f"""begin;
+      select pg_sleep(0.3);
+      set local role authenticated;
+      set local request.jwt.claim.sub='{B}';
+      select set_config('test.wall_clock_share',public.start_live_location('{A}',15)::text,true);
+      reset role;
+      select started_at>now() and expires_at-started_at=interval '15 minutes'
+      from public.live_location_shares where id=current_setting('test.wall_clock_share')::uuid;
+      rollback;""")
+    require(result.splitlines()[-1:] == ["t"], "Grant duration backdated: " + result)
+    # B is the Free fixture. Temporarily grant Premium, then start while a
+    # canonical pair lock is held and release only after Premium expires.
+    require(sql(f"select not exists(select 1 from public.premium_entitlements where user_id='{B}')")=="t",
+            "Unexpected Premium fixture")
+    before = sql(f"select count(*) from public.live_location_shares where sender_id='{B}'")
+    sql(f"insert into public.premium_entitlements values('{B}',clock_timestamp()+interval '6 seconds')")
+    try:
+        lock = (f"select pg_advisory_xact_lock(hashtextextended('zazimo:gps:'||"
+                f"least('{A}'::uuid,'{B}'::uuid)::text||':'||greatest('{A}'::uuid,'{B}'::uuid)::text,0));\n")
+        start_long = ("set local role authenticated;\n"
+                      f"set local request.jwt.claim.sub='{B}';\n"
+                      f"select public.start_live_location('{A}',60);\n")
+        def wait_premium_expiry():
+            require(sql(f"select valid_until>clock_timestamp() from public.premium_entitlements where user_id='{B}'")=="t",
+                    "Start must wait before Premium expiry")
+            sql(f"select pg_sleep(greatest(0,extract(epoch from valid_until-clock_timestamp())+0.2)::double precision) from public.premium_entitlements where user_id='{B}'")
+        race(lock, start_long, expect_second_denial=True, denial_message="Premium required",
+             before_release=wait_premium_expiry)
+        require(sql(f"select count(*) from public.live_location_shares where sender_id='{B}'")==before,
+                "Expired Premium wait created a grant")
+    finally:
+        sql(f"delete from public.premium_entitlements where user_id='{B}'")
+    sql(f"begin; set local role authenticated; set local request.jwt.claim.sub='{A}'; select public.stop_live_location('{share}'); commit;")
+    print("PASS: real-time GPS stale/read/recovery expiry, exact duration and Premium expiry during pair-lock wait")
+
+
 def main():
     require(os.environ.get("PGHOST") == "127.0.0.1"
             and os.environ.get("PGDATABASE") == "zazimo_gps_test"
@@ -299,6 +363,7 @@ def main():
     verify_share_cleared(control)
     print("GPS concurrent cron purge/stop commit and rollback passed")
     verify_pair_isolation_guard()
+    verify_wall_clock_decisions()
     migration_lock_timeout()
     print("GPS concurrent start/block, block/start, stop/update, update/stop and block/update passed (real PostgreSQL sessions)")
 
