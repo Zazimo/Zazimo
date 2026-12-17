@@ -39,7 +39,7 @@ for ddl in (
     assert rejected.returncode != 0, rejected.stdout
     assert "Contact quota migration requires enabled original BEFORE INSERT row guard" in rejected.stderr, rejected.stderr
     assert psql(guard_state_sql).stdout.strip() == original_guard
-    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert')").stdout.strip() == "2"
+    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert')").stdout.strip() == "3"
 print("PASS: candidate migration fails closed on disabled/missing pair-lock trigger and rolls back")
 
 # Verify the preflight cannot race a concurrent writer/trigger DDL and
@@ -70,7 +70,7 @@ for table in ("direct_messages", "friendships"):
         refused = install_candidate("-c", "begin", "-f", str(candidate), "-c", "commit")
         assert refused.returncode != 0 and "could not obtain lock" in refused.stderr, refused.stderr
         assert psql(guard_state_sql).stdout.strip() == original_guard
-        assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert')").stdout.strip() == "2"
+        assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert')").stdout.strip() == "3"
     finally:
         if holder.poll() is None:
             holder.stdin.write("rollback;\n\\q\n")
@@ -264,9 +264,8 @@ assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(
 assert psql(f"select status from public.friendships where requester_id='{uid(1100)}' and recipient_id='{uid(1116)}'").stdout.strip()=="pending"
 print("PASS: Premium expiring inside a transaction cannot bypass DM or acceptance quota")
 
-# INSERT is not acceptance. The production permissive pair policy can
-# otherwise authorize an already accepted row or a blocked pending request
-# independently of the intended sender/pending policy.
+# INSERT is not acceptance. Exercise the trigger independently of RLS
+# with a privileged fixture session and a deliberately drifted pair policy.
 psql("begin;" + actor(1200) + pending(1200,1201) + "commit;")
 assert count(1200)==0 and count(1201)==0
 direct = psql(transaction(1200,
