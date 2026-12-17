@@ -4,6 +4,12 @@
 begin;
 set local lock_timeout='3s';
 set local statement_timeout='15s';
+-- Protect the catalog preflight from concurrent table/trigger/ACL changes.
+-- Refuse busy tables immediately; take the block table first, matching the
+-- revocation path, and the share table at the DDL lock level from the start.
+-- This candidate requires an isolated, quiet deployment window.
+lock table public.user_blocks in access exclusive mode nowait;
+lock table public.live_location_shares in access exclusive mode nowait;
 -- Do not allow direct table grants to bypass the precision RPC.
 do $preflight$
 declare role_name text;
@@ -17,7 +23,22 @@ begin
    raise exception 'GPS direct ACL must be repaired first';
   end if;
  end loop;
- if not exists(select 1 from pg_trigger where tgrelid='public.user_blocks'::regclass and tgname='revoke_gps_on_block' and tgenabled in ('O','A')) then
+ -- A same-named disabled, conditional, INSERT-only or misbound trigger
+ -- cannot guarantee permanent revocation after block/unblock.
+ if not exists(
+  select 1 from pg_catalog.pg_trigger t
+  where t.tgrelid='public.user_blocks'::pg_catalog.regclass
+    and t.tgname='revoke_gps_on_block'
+    and t.tgfoid=pg_catalog.to_regprocedure('private.revoke_gps_on_block()')
+    and t.tgenabled in ('O','A') and t.tgtype=21
+    and not t.tgisinternal and t.tgqual is null and t.tgnargs=0
+    and t.tgconstraint=0
+    and pg_catalog.cardinality(t.tgattr::smallint[])=2
+    and (select count(*) from pg_catalog.pg_attribute a
+         where a.attrelid=t.tgrelid and not a.attisdropped
+           and a.attname in ('blocker_id','blocked_id')
+           and a.attnum=any(t.tgattr::smallint[]))=2
+ ) then
   raise exception 'GPS block revocation required';
  end if;
 end $preflight$;

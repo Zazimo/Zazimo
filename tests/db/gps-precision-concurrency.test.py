@@ -2,6 +2,7 @@
 import os
 import subprocess
 import time
+from pathlib import Path
 
 DB = "zazimo_precision_test"
 SHARE = "00000000-0000-4000-8000-000000000010"
@@ -64,6 +65,53 @@ def race(first, second, expected):
 
 if sql("SELECT current_database()") != DB or os.environ.get("PGDATABASE") != DB:
     raise SystemExit("Refusing to run outside disposable precision database")
+
+# A drifted revocation trigger must fail before any precision DDL. Each
+# mutation is transactional in this disposable database; the candidate's
+# initial BEGIN joins that transaction and ON_ERROR_STOP rolls it back.
+candidate = Path(__file__).resolve().parents[2] / "supabase/drafts/enforce_live_location_precision.sql"
+catalog = """SELECT pg_get_triggerdef(t.oid)||':'||t.tgenabled::text
+ FROM pg_trigger t WHERE t.tgrelid='public.user_blocks'::regclass
+ AND t.tgname='revoke_gps_on_block'"""
+original = sql(catalog)
+assert original
+for ddl, reason in (
+    ("ALTER TABLE public.user_blocks DISABLE TRIGGER revoke_gps_on_block", "GPS block revocation required"),
+    ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks", "GPS block revocation required"),
+    ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
+    ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
+    ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id,blocked_id ON public.user_blocks FOR EACH ROW WHEN (false) EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
+    ("CREATE FUNCTION private.fixture_noop_block() RETURNS trigger LANGUAGE plpgsql AS $BEGIN RETURN NEW; END$; DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id,blocked_id ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.fixture_noop_block()", "GPS block revocation required"),
+    ("ALTER TABLE public.live_location_shares DISABLE ROW LEVEL SECURITY", "GPS RLS required"),
+    ("GRANT SELECT(latitude) ON public.live_location_shares TO authenticated", "GPS direct ACL must be repaired first"),
+):
+    rejected = subprocess.run(PSQL + ["-c", "BEGIN; " + ddl, "-f", str(candidate)],
+                              capture_output=True, text=True, timeout=15)
+    assert rejected.returncode != 0 and reason in rejected.stderr, rejected.stderr
+    assert sql(catalog) == original
+    assert sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
+    assert sql("SELECT has_any_column_privilege('authenticated','public.live_location_shares','SELECT')") == "f"
+assert sql("SELECT to_regprocedure('private.fixture_noop_block()') IS NULL") == "t"
+print("PASS: precision migration rejects eight drifted guard/ACL/RLS configurations atomically")
+
+for table in ("user_blocks", "live_location_shares"):
+    holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+    try:
+        holder.stdin.write(f"BEGIN; LOCK TABLE public.{table} IN ROW EXCLUSIVE MODE; SELECT 'ready';\\n")
+        holder.stdin.flush()
+        assert holder.stdout.readline().strip() == "ready"
+        refused = subprocess.run(PSQL + ["-f", str(candidate)], capture_output=True,
+                                 text=True, timeout=15)
+        assert refused.returncode != 0 and "could not obtain lock" in refused.stderr, refused.stderr
+    finally:
+        if holder.poll() is None:
+            holder.stdin.write("ROLLBACK;\\n\\\\q\\n")
+            holder.stdin.flush()
+            holder.wait(timeout=5)
+    assert holder.returncode == 0
+    assert sql(catalog) == original
+print("PASS: precision migration refuses either busy table before DDL")
 
 opt_out = f"SELECT public.set_live_location_precision('{SHARE}',false,1)"
 legacy_write = f"SELECT public.update_live_location('{SHARE}',{LAT},{LON},5)"
