@@ -4,6 +4,10 @@
 BEGIN;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='15s';
+-- Serialize schema preflight and ACL changes with table writers and table DDL.
+-- Never queue this migration behind active message writes.
+-- Ordinary SELECT remains compatible; later lock upgrades remain bounded.
+LOCK TABLE public.direct_messages IN SHARE ROW EXCLUSIVE MODE NOWAIT;
 -- Refuse schema drift: restricted clients must still get a server timestamp
 -- and a genuinely unread message without providing either column. GPS invitations
 -- omit the ID; ordinary chat/photo retries rely on the client-supplied ID being unique.

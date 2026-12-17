@@ -253,6 +253,42 @@ def apply_draft():
     )
 
 
+def test_migration_lock():
+    # Capture table and column ACLs, RLS state and defaults before attempting
+    # the draft. Do not query the relation while another session holds DDL lock.
+    snapshot_query = """select jsonb_build_object(
+        'table_acl',c.relacl::text,'rls',c.relrowsecurity,
+        'columns',(select jsonb_agg(jsonb_build_object(
+            'name',a.attname,'acl',a.attacl::text,
+            'default',pg_get_expr(d.adbin,d.adrelid)) order by a.attnum)
+            from pg_attribute a left join pg_attrdef d
+              on d.adrelid=a.attrelid and d.adnum=a.attnum
+            where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped))
+        from pg_class c where c.oid='public.direct_messages'::regclass"""
+    baseline=sql(snapshot_query)
+    for mode in ("row exclusive", "access exclusive"):
+        holder=subprocess.Popen(
+            ["psql","-X","-qAt","-v","ON_ERROR_STOP=1"],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True
+        )
+        try:
+            holder.stdin.write(f"begin; lock table public.direct_messages in {mode} mode; select 'ready';\n")
+            holder.stdin.flush()
+            require(holder.stdout.readline().strip()=="ready", "Conflicting fixture lock acquired")
+            result=apply_draft()
+            require(result.returncode!=0 and "could not obtain lock" in result.stderr,
+                    "Busy message table refuses migration: "+mode)
+        finally:
+            if holder.poll() is None:
+                holder.stdin.write("rollback;\n\\q\n")
+                holder.stdin.flush()
+                holder.wait(timeout=5)
+        require(holder.returncode==0, "Fixture lock holder released")
+        require(sql(snapshot_query)==baseline, "Refused migration preserves ACLs and schema")
+        require(apply_draft().returncode==0, "Migration retries after lock released")
+        require(sql(snapshot_query)==baseline, "Idempotent retry preserves ACLs and schema")
+
+
 def test_drift_rollback():
     # Test fail-closed behavior against disposable catalog drift only.
     # An unexpected column grant must survive rollback rather than allow a
@@ -431,6 +467,7 @@ def main():
     require(sql("select current_database()='zazimo_chat_fixture' and current_user='postgres' "
                 "and to_regclass('public.direct_messages') is not null") == "t", "Fixture database identity")
     require(sql("select count(*)=0 from public.direct_messages") == "t", "Empty fixture required")
+    test_migration_lock()
     test_drift_rollback()
     sql("""begin;
       create role chat_http_authenticator login noinherit password 'chat-http-fixture-only';
