@@ -246,6 +246,11 @@ def run_catalog_acl_cases():
     require(pending(a,outsider)[0] == 201, "default pending friendship still works")
     require(count(a) == 1, "pending friendship still does not charge contact quota")
     sql(f"insert into public.user_blocks values('{uid(outsider)}','{uid(a)}')")
+    spam_before = sql(f"select count(*) from private.friend_request_log where user_id='{uid(outsider)}'")
+    require(pending(outsider,a)[0] == 403,
+            "blocked reverse pending request cannot bypass permissive sender policy")
+    require(sql(f"select count(*) from private.friend_request_log where user_id='{uid(outsider)}'") == spam_before,
+            "blocked pending request rolls back spam accounting")
     require(accept(a,outsider)[0] >= 400, "blocked recipient cannot establish contact")
     require(send(a,outsider,5197)[0] == 403 and count(a) == 1,
             "blocked DM denied without contact charge")
