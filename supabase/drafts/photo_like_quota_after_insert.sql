@@ -58,7 +58,24 @@ $original$,'[[:space:]]','','g'),
   insert into private.photo_like_log(user_id) values(uid);
   return new;
  end
-$candidate$,'[[:space:]]','','g'))
+$candidate$,'[[:space:]]','','g'),
+        pg_catalog.regexp_replace($timed_candidate$
+ declare uid uuid:=auth.uid(); decision_at timestamptz;
+ begin
+  if uid is null or new.user_id<>uid then raise exception 'Invalid user'; end if;
+  if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted') then
+    raise exception 'Photo like quota requires read committed isolation';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('photo-like:'||uid::text,0));
+  decision_at := pg_catalog.clock_timestamp();
+  if not exists(select 1 from public.premium_entitlements e where e.user_id=uid and e.valid_until>decision_at)
+     and (select count(*) from private.photo_like_log l where l.user_id=uid and l.created_at>decision_at-interval '24 hours')>=5 then
+    raise exception 'Free: daily photo like limit reached';
+  end if;
+  insert into private.photo_like_log(user_id,created_at) values(uid,decision_at);
+  return new;
+ end
+$timed_candidate$,'[[:space:]]','','g'))
   ) then raise exception 'Unexpected photo-like quota function; review current schema'; end if;
   if current_trigger.tgtype=7 then
     execute 'create or replace trigger photo_like_quota after insert on public.profile_photo_likes for each row execute function private.guard_photo_like_quota()';
@@ -68,21 +85,24 @@ $migration$;
 -- Advisory locks serialize decisions but cannot refresh an older transaction
 -- snapshot. Match the unified-contact candidate and fail closed for real writes
 -- under unsupported isolation. AFTER INSERT conflict no-ops still do not charge.
+-- Use a single actual decision timestamp after the owner lock for entitlement,
+-- rolling-window count and ledger insertion, not transaction start time.
 create or replace function private.guard_photo_like_quota()
  returns trigger language plpgsql security definer set search_path to ''
 as $function$
- declare uid uuid:=auth.uid();
+ declare uid uuid:=auth.uid(); decision_at timestamptz;
  begin
   if uid is null or new.user_id<>uid then raise exception 'Invalid user'; end if;
   if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted') then
     raise exception 'Photo like quota requires read committed isolation';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('photo-like:'||uid::text,0));
-  if not exists(select 1 from public.premium_entitlements e where e.user_id=uid and e.valid_until>now())
-     and (select count(*) from private.photo_like_log l where l.user_id=uid and l.created_at>now()-interval '24 hours')>=5 then
+  decision_at := pg_catalog.clock_timestamp();
+  if not exists(select 1 from public.premium_entitlements e where e.user_id=uid and e.valid_until>decision_at)
+     and (select count(*) from private.photo_like_log l where l.user_id=uid and l.created_at>decision_at-interval '24 hours')>=5 then
     raise exception 'Free: daily photo like limit reached';
   end if;
-  insert into private.photo_like_log(user_id) values(uid);
+  insert into private.photo_like_log(user_id,created_at) values(uid,decision_at);
   return new;
  end
 $function$;
