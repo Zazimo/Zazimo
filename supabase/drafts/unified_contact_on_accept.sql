@@ -29,7 +29,8 @@ end $quota_preflight$;
 
 create or replace function private.record_established_contact(owner_id uuid, peer_id uuid)
 returns void language plpgsql security definer set search_path=''
-as $$
+as $
+declare decision_at timestamptz;
 begin
   -- Advisory locks serialize decisions, but cannot refresh a transaction's
   -- snapshot at REPEATABLE READ/SERIALIZABLE. Fail closed there until a
@@ -41,15 +42,18 @@ begin
   end if;
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('new-contact:'||owner_id::text,0));
+  -- Use the actual decision instant after waiting for the owner lock.
+  -- Transaction-start time can retain expired Premium or backdate a charge.
+  decision_at := pg_catalog.clock_timestamp();
   if exists(select 1 from private.new_contact_log l
     where l.user_id=owner_id and l.recipient_id=peer_id) then return; end if;
   if not exists(select 1 from public.premium_entitlements e
-    where e.user_id=owner_id and e.valid_until>now())
+    where e.user_id=owner_id and e.valid_until>decision_at)
     and (select count(*) from private.new_contact_log l
-      where l.user_id=owner_id and l.created_at>now()-interval '24 hours')>=5
+      where l.user_id=owner_id and l.created_at>decision_at-interval '24 hours')>=5
   then raise exception 'Free: daily new contact limit reached'; end if;
-  insert into private.new_contact_log(user_id,recipient_id)
-    values(owner_id,peer_id) on conflict do nothing;
+  insert into private.new_contact_log(user_id,recipient_id,created_at)
+    values(owner_id,peer_id,decision_at) on conflict do nothing;
 end $$;
 
 -- Acquire the pair lock before an attempted insert, but charge only rows
