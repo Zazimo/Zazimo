@@ -67,7 +67,7 @@ DO $quota_rollback$
 BEGIN
  IF (SELECT definition FROM quota_original_guard) IS DISTINCT FROM
     pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
- OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert'))
+ OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert'))
  OR to_regprocedure('private.record_established_contact(uuid,uuid)') IS NOT NULL THEN
   RAISE EXCEPTION 'Candidate DDL rollback did not restore original guard';
  END IF;
@@ -82,7 +82,7 @@ BEGIN
  IF (SELECT trigger_oid FROM quota_original_guard) IS DISTINCT FROM
     (SELECT oid FROM pg_trigger WHERE tgrelid='public.direct_messages'::regclass
      AND tgname='free_new_contact_guard')
- OR (SELECT count(*) FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert'))<>2
+ OR (SELECT count(*) FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert'))<>3
  OR (SELECT definition FROM quota_original_guard)=pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
  THEN RAISE EXCEPTION 'Candidate did not retain existing guard binding or duplicated triggers';
  END IF;
@@ -96,7 +96,10 @@ GRANT INSERT ON public.direct_messages TO authenticated;
 GRANT SELECT,DELETE ON public.friendships TO authenticated;
 GRANT INSERT(requester_id,recipient_id,status),UPDATE(status) ON public.friendships TO authenticated;
 CREATE POLICY dm_insert ON public.direct_messages FOR INSERT TO authenticated WITH CHECK(sender_id=auth.uid() AND private.message_allowed(sender_id,recipient_id) AND NOT private.account_is_suspended());
-CREATE POLICY friend_send ON public.friendships FOR INSERT TO authenticated WITH CHECK(requester_id=auth.uid() AND status='pending' AND private.message_allowed(requester_id,recipient_id));
+-- Mirror the production permissive policies separately (OR), not a stricter
+-- combined fixture policy that would hide the direct-insert authorization gap.
+CREATE POLICY friend_send ON public.friendships FOR INSERT TO authenticated WITH CHECK(requester_id=auth.uid() AND status='pending');
+CREATE POLICY friend_pair_allowed ON public.friendships FOR INSERT TO authenticated WITH CHECK(auth.uid() IN (requester_id,recipient_id) AND private.message_allowed(requester_id,recipient_id));
 CREATE POLICY friend_read ON public.friendships FOR SELECT TO authenticated USING(auth.uid() IN (requester_id,recipient_id));
 CREATE POLICY friend_accept ON public.friendships FOR UPDATE TO authenticated USING(recipient_id=auth.uid() AND status='pending') WITH CHECK(recipient_id=auth.uid() AND status='accepted');
 CREATE POLICY friend_remove ON public.friendships FOR DELETE TO authenticated USING(auth.uid() IN (requester_id,recipient_id));
