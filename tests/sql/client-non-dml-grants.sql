@@ -18,6 +18,8 @@ $fixture$;
 grant select on public.event_comments to anon;
 grant select,insert,delete on public.direct_messages, public.event_comments, public.user_blocks to authenticated;
 grant update(read_at) on public.direct_messages to authenticated;
+-- Unrelated service-role column grant must survive exactly.
+grant references(id) on public.user_blocks to service_role;
 grant update(body) on public.event_comments to authenticated;
 alter table public.direct_messages enable row level security;
 alter table public.event_comments enable row level security;

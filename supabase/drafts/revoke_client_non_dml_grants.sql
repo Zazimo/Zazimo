@@ -7,6 +7,29 @@ begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '15s';
 
+-- REVOKE of a table privilege also revokes corresponding explicit
+-- column grants from those grantees. Preserve column ACLs by refusing
+-- direct client REFERENCES column grants before the table REVOKE.
+-- Bound table locks; a reviewed deployment window must exclude other
+-- privileged ACL/role administration.
+lock table public.user_blocks, public.direct_messages, public.event_comments
+ in share row exclusive mode nowait;
+do $column_preflight$
+begin
+  if exists (
+    select 1 from pg_catalog.pg_attribute a
+    cross join lateral pg_catalog.aclexplode(a.attacl) acl
+    where a.attrelid in ('public.direct_messages'::regclass,
+                         'public.event_comments'::regclass,
+                         'public.user_blocks'::regclass)
+      and a.attnum>0 and not a.attisdropped
+      and acl.grantee in ('anon'::regrole::oid,'authenticated'::regrole::oid)
+      and acl.privilege_type='REFERENCES'
+  ) then
+    raise exception 'Unexpected column REFERENCES privilege: explicit client grant';
+  end if;
+end $column_preflight$;
+
 revoke truncate, trigger, references
  on table public.direct_messages, public.event_comments, public.user_blocks
  from anon, authenticated;
@@ -33,9 +56,9 @@ begin
             client_role, rel, privilege_name;
         end if;
       end loop;
-      -- Table-level REVOKE does not remove a column-specific REFERENCES
-      -- grant. Preserve column ACLs, but refuse unexpected effective
-      -- REFERENCES rather than declaring the privilege removed.
+      -- Even after direct table revocation, inherited or PUBLIC column
+      -- grants may leave effective REFERENCES; refuse rather than modify
+      -- unrelated role or column ACLs.
       if pg_catalog.has_any_column_privilege(client_role, rel, 'REFERENCES') then
         raise exception 'Unexpected column REFERENCES privilege: %, %',
           client_role, rel;
