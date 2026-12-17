@@ -402,6 +402,68 @@ test('Failed friendship refresh preserves known pending relation', async t => {
   assert.ok(accept()&&!accept().disabled);
 });
 
+test('Concurrent friendship controls cannot send conflicting writes and retained stale cards cannot remove an accepted contact', async t => {
+  const delayed=Promise.withResolvers();
+  let status='pending',writes=[];
+  const {run,tick,byId}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){writes.push('PATCH');return delayed.promise;}
+    if(opts.method==='DELETE'){writes.push('DELETE');status=null;return new Response(null,{status:204});}
+    return Response.json(status?[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]:[]);
+  });
+  const first=run('friendControls(fixtures.profile(6,"Bravo"))').children;
+  const second=run('friendControls(fixtures.profile(6,"Bravo"))').children;
+  const pending=first[0].onclick();
+  await tick();
+  await second[1].onclick();
+  await first[1].onclick();
+  assert.deepEqual(writes,['PATCH']);
+  status='accepted';delayed.resolve(new Response(null,{status:204}));
+  await pending;await tick();
+  await second[1].onclick();
+  assert.deepEqual(writes,['PATCH']);
+  assert.equal(status,'accepted');
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+});
+
+test('Lost friendship acceptance response reconciles by reading and never replays the write', async t => {
+  let status='pending',writes=0,reads=0;
+  const {run,tick,byId}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){writes++;status='accepted';throw Error('NetworkError');}
+    reads++;
+    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+  });
+  const before=reads;
+  await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();
+  assert.equal(writes,1);
+  assert.ok(reads>before);
+  assert.equal(run('friendships[0].status'),'accepted');
+  assert.equal(byId('friendStatus').textContent,'');
+  await tick(500);assert.equal(writes,1);
+});
+
+test('An old account completion cannot unlock a new account friendship mutation', async t => {
+  const first=Promise.withResolvers(),second=Promise.withResolvers();
+  let writes=0;
+  const {run,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST')return ++writes===1?first.promise:second.promise;
+    return Response.json([]);
+  });
+  const a=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();
+  await run('setSession(fixtures.session(2))');
+  const b=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();
+  first.resolve(new Response(null,{status:201}));await a;
+  await run('friendControls(fixtures.profile(4,"Valid")).children[0].onclick()');
+  assert.equal(writes,2);
+  second.resolve(new Response(null,{status:201}));await b;
+  assert.equal(run('friendshipMutation'),null);
+});
+
 test('Closing nearby search, losing the connection or changing accounts discards delayed results', async t => {
   for (const reason of ['collapse', 'offline', 'switch']) {
     const delayed = Promise.withResolvers();

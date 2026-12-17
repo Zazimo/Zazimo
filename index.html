@@ -1567,6 +1567,8 @@ themeButton.addEventListener("click",()=>{const next=document.documentElement.da
 document.getElementById("mobileNav").addEventListener("click",e=>{const target=e.target.closest("button[data-destination]");if(!target)return;switch(target.dataset.destination){case "home":window.scrollTo({top:0,behavior:"smooth"});break;case "discover":document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});break;case "create":showForm();break;case "messages":if(!session?.user){showAuth();break;}if(document.getElementById("messagesPanel").classList.contains("hidden"))document.getElementById("messagesOpen").click();else document.getElementById("messagesPanel").scrollIntoView({behavior:"smooth"});break;case "profile":if(!session?.user){showAuth();break;}document.getElementById("profilePanel").scrollIntoView({behavior:"smooth"});break;}});
 let friendships=[];
 let friendshipLoadGeneration=0;
+// One mutation per account: controls can exist in several rendered cards.
+let friendshipMutation=null;
 async function loadFriendships(){
  const generation=++friendshipLoadGeneration,user=session?.user?.id;
  // Account changes clear this cache in resetMemberDirectory. A failed
@@ -1591,17 +1593,28 @@ function friendControls(p){
   const b=document.createElement("button");
   b.type="button";b.className="favorite";b.textContent=label;
   b.onclick=async()=>{
-   if(!current()||b.disabled)return;
+   if(!current()||b.disabled||friendshipMutation)return;
    const status=document.getElementById("friendStatus");
+   const latest=relation(p);
+   // A retained card must not mutate a relationship whose state has changed.
+   if(latest?.id!==f?.id||latest?.status!==f?.status){status.textContent=memberNotice("friendUnknown");return;}
    if(!navigator.onLine){status.textContent=memberNotice("offlineWrite");return;}
    const canSend=()=>current()&&navigator.onLine;
+   const mutation={};friendshipMutation=mutation;
    b.disabled=true;
+   let writeError=null;
    try{
+    try{
     if(action==="send")await api("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
     else if(action==="accept")await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq.pending",{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
     // A stale pending-request control must never delete a newly accepted friendship.
     else await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq."+encodeURIComponent(f.status),{method:"DELETE"},canSend);
+    }catch(error){writeError=error;}
     if(!current())return;
+    // A lost response does not imply failure. Reconcile by reading only;
+    // a known quota rejection remains an explicit retry, never a replay.
+    const quotaRejected=action==="accept"&&writeError?.message==="Free: daily new contact limit reached";
+    if(writeError&&(!navigator.onLine||quotaRejected))throw writeError;
     const refreshed=await loadFriendships();
     if(current()&&refreshed){
      scheduleMemberSearch();renderPeople();renderNearbyPage();
@@ -1612,7 +1625,7 @@ function friendControls(p){
       :action==="send"
        ?friendships.some(row=>row.requester_id===viewer&&row.recipient_id===p.id&&["pending","accepted"].includes(row.status))
        :!relation(p);
-     if(!confirmed)status.textContent=memberNotice("friendUnknown");
+     if(!confirmed)status.textContent=writeError?.message||memberNotice("friendUnknown");
     }
    }catch(e){if(current()){
     // The quota is charged to the requester on acceptance, not to the
@@ -1621,7 +1634,7 @@ function friendControls(p){
       action==="accept"&&e?.message==="Free: daily new contact limit reached"
       ?uiText("Die anfragende Person hat ihr tägliches Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen."):e.message;
    }}
-   finally{b.disabled=false;}
+   finally{if(friendshipMutation===mutation)friendshipMutation=null;b.disabled=false;}
   };
   box.append(b);
  };
@@ -1883,6 +1896,7 @@ function resetMemberDirectory(){
  ++directoryOpenRequest;
  ++blocksLoadGeneration;
  ++friendshipLoadGeneration;
+ friendshipMutation=null;
  ++peoplePremiumGeneration;
  ++relationshipRequest;
  ++recRequest;
