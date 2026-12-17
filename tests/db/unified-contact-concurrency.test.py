@@ -42,6 +42,37 @@ for ddl in (
     assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert')").stdout.strip() == "3"
 print("PASS: candidate migration fails closed on disabled/missing pair-lock trigger and rolls back")
 
+# The separate 30/24h pending-request guard is also a release dependency.
+# Check disabled, missing, replica-only, misbound and conditional variants.
+friend_guard_state_sql = guard_state_sql.replace(
+    "'public.direct_messages'", "'public.friendships'"
+).replace("'free_new_contact_guard'", "'friend_request_rate'")
+original_friend_guard = psql(friend_guard_state_sql).stdout.strip()
+assert original_friend_guard and ":O:" in original_friend_guard
+for ddl in (
+    "alter table public.friendships disable trigger friend_request_rate",
+    "drop trigger friend_request_rate on public.friendships",
+    "alter table public.friendships enable replica trigger friend_request_rate",
+    "drop trigger friend_request_rate on public.friendships; "
+    "create trigger friend_request_rate before insert on public.friendships "
+    "for each row execute function private.guard_pending_friend_insert()",
+    "drop trigger friend_request_rate on public.friendships; "
+    "create trigger friend_request_rate before insert on public.friendships "
+    "for each row when (new.status = 'accepted') "
+    "execute function private.guard_friend_request_rate()",
+):
+    rejected = subprocess.run(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+         "-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit"],
+        text=True, capture_output=True, timeout=15,
+    )
+    assert rejected.returncode != 0, rejected.stdout
+    assert "Contact quota migration requires enabled original friend request rate guard" in rejected.stderr, rejected.stderr
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert')").stdout.strip() == "3"
+print("PASS: missing, disabled, replica-only, misbound and conditional request-rate guards refuse migration")
+
 # Verify the preflight cannot race a concurrent writer/trigger DDL and
 # cannot be run as individually autocommitted statements. Capture the guard
 # state after every refusal; no partial candidate replacement is allowed.

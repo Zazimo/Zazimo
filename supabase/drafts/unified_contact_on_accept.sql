@@ -25,6 +25,18 @@ begin
   ) then
     raise exception 'Contact quota migration requires enabled original BEFORE INSERT row guard';
   end if;
+  -- Pending requests intentionally do not consume established-contact quota.
+  -- The independent spam guard must therefore be present and unconditional.
+  if not exists (
+    select 1 from pg_catalog.pg_trigger t
+    where t.tgrelid='public.friendships'::pg_catalog.regclass
+      and t.tgname='friend_request_rate'
+      and t.tgfoid=pg_catalog.to_regprocedure('private.guard_friend_request_rate()')
+      and t.tgtype=7 and t.tgenabled in ('O','A')
+      and not t.tgisinternal and t.tgqual is null and t.tgnargs=0
+  ) then
+    raise exception 'Contact quota migration requires enabled original friend request rate guard';
+  end if;
 end $quota_preflight$;
 
 create or replace function private.record_established_contact(owner_id uuid, peer_id uuid)
