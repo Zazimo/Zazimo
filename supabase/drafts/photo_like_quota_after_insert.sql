@@ -5,6 +5,10 @@
 begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '15s';
+-- Hold the writer/trigger-DDL lock before inspecting the trigger catalog.
+-- Fail immediately on a busy table instead of checking a stale trigger then
+-- waiting to replace it. The lock is held until this migration commits.
+lock table public.profile_photo_likes in share row exclusive mode nowait;
 do $migration$
 declare
   current_trigger record;
