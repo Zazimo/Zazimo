@@ -96,8 +96,9 @@ GRANT INSERT ON public.direct_messages TO authenticated;
 GRANT SELECT,DELETE ON public.friendships TO authenticated;
 GRANT INSERT(requester_id,recipient_id,status),UPDATE(status) ON public.friendships TO authenticated;
 CREATE POLICY dm_insert ON public.direct_messages FOR INSERT TO authenticated WITH CHECK(sender_id=auth.uid() AND private.message_allowed(sender_id,recipient_id) AND NOT private.account_is_suspended());
--- Mirror the production permissive policies separately (OR), not a stricter
--- combined fixture policy that would hide the direct-insert authorization gap.
+-- Intentionally simulate policy drift: production currently has a restrictive
+-- pair policy (AND), whereas this fixture makes it permissive (OR) to prove
+-- the new invariant trigger independently denies forbidden writes.
 CREATE POLICY friend_send ON public.friendships FOR INSERT TO authenticated WITH CHECK(requester_id=auth.uid() AND status='pending');
 CREATE POLICY friend_pair_allowed ON public.friendships FOR INSERT TO authenticated WITH CHECK(auth.uid() IN (requester_id,recipient_id) AND private.message_allowed(requester_id,recipient_id));
 CREATE POLICY friend_read ON public.friendships FOR SELECT TO authenticated USING(auth.uid() IN (requester_id,recipient_id));
