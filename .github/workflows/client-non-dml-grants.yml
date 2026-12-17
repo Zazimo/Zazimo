@@ -57,3 +57,39 @@ jobs:
           end
           $rollback$;
           SQL
+      - name: Column REFERENCES drift fails closed without changing ACLs
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -c "revoke truncate on public.direct_messages from fixture_inherited"
+          for grantee in authenticated fixture_inherited; do
+            psql -X -v ON_ERROR_STOP=1 -c "grant references(id) on public.user_blocks to $grantee"
+            if psql -X -v ON_ERROR_STOP=1 -f supabase/drafts/revoke_client_non_dml_grants.sql >"${RUNNER_TEMP}/column-privilege-fixture.log" 2>&1; then
+              echo "Expected column REFERENCES grant to abort migration"; exit 1
+            fi
+            grep -F 'Unexpected column REFERENCES privilege:' "${RUNNER_TEMP}/column-privilege-fixture.log"
+            psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          do $rollback$
+          begin
+            if not has_column_privilege('authenticated','public.user_blocks','id','REFERENCES')
+               or not has_table_privilege('anon','public.event_comments','TRIGGER')
+               or not has_column_privilege('authenticated','public.direct_messages','read_at','UPDATE') then
+              raise exception 'Column drift refusal did not preserve existing grants';
+            end if;
+          end
+          $rollback$;
+          SQL
+            psql -X -v ON_ERROR_STOP=1 -c "revoke references(id) on public.user_blocks from $grantee"
+          done
+          psql -X -v ON_ERROR_STOP=1 -f supabase/drafts/revoke_client_non_dml_grants.sql
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          do $retry$
+          begin
+            if has_any_column_privilege('authenticated','public.user_blocks','REFERENCES')
+               or has_table_privilege('anon','public.event_comments','TRIGGER')
+               or not has_column_privilege('authenticated','public.direct_messages','read_at','UPDATE') then
+              raise exception 'Retry did not remove table grants while preserving read receipt privilege';
+            end if;
+          end
+          $retry$;
+          SQL

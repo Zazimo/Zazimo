@@ -33,6 +33,13 @@ begin
             client_role, rel, privilege_name;
         end if;
       end loop;
+      -- Table-level REVOKE does not remove a column-specific REFERENCES
+      -- grant. Preserve column ACLs, but refuse unexpected effective
+      -- REFERENCES rather than declaring the privilege removed.
+      if pg_catalog.has_any_column_privilege(client_role, rel, 'REFERENCES') then
+        raise exception 'Unexpected column REFERENCES privilege: %, %',
+          client_role, rel;
+      end if;
     end loop;
   end loop;
 end
