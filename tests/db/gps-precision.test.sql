@@ -160,7 +160,32 @@ begin
  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
  assert not exists(select 1 from public.read_live_location_v2(x)), 'Recipient precision read: repeatable read';
  assert not exists(select 1 from public.read_live_location_v2(x)), 'Precision metadata: repeatable read';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not public.set_live_location_precision(x,false,1), 'Refuse downgrade: repeatable read';
+ assert not public.update_live_location_v2(x,49,12,4,1), 'Refuse precise write: repeatable read';
 end $snapshot_test$;
+reset role;
+do $unchanged$
+begin
+ assert (select precision_mode='precise' and precision_revision=1 and latitude=48.137154 and longitude=11.576124 and accuracy_m=5 from public.live_location_shares), 'Precise state unchanged: repeatable read';
+end $unchanged$;
+-- Exercise the approximate path too, including the original RPC signature.
+update public.live_location_shares set precision_mode='approximate',precision_revision=2,
+ latitude=null,longitude=null,accuracy_m=null,updated_at=null;
+set local role authenticated;
+do $snapshot_write$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not public.set_live_location_precision(x,true,2), 'Refuse opt-in: repeatable read';
+ assert not public.update_live_location(x,49,12,4), 'Refuse legacy approximate write: repeatable read';
+ assert not public.update_live_location_v2(x,49,12,4,2), 'Refuse v2 approximate write: repeatable read';
+end $snapshot_write$;
+reset role;
+do $unchanged$
+begin
+ assert (select precision_mode='approximate' and precision_revision=2 and latitude is null and longitude is null and accuracy_m is null and updated_at is null from public.live_location_shares), 'Approximate state unchanged: repeatable read';
+end $unchanged$;
 rollback;
 
 begin isolation level serializable;
@@ -174,5 +199,46 @@ begin
  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
  assert not exists(select 1 from public.read_live_location_v2(x)), 'Recipient precision read: serializable';
  assert not exists(select 1 from public.read_live_location_v2(x)), 'Precision metadata: serializable';
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not public.set_live_location_precision(x,false,1), 'Refuse downgrade: serializable';
+ assert not public.update_live_location_v2(x,49,12,4,1), 'Refuse precise write: serializable';
 end $snapshot_test$;
+reset role;
+do $unchanged$
+begin
+ assert (select precision_mode='precise' and precision_revision=1 and latitude=48.137154 and longitude=11.576124 and accuracy_m=5 from public.live_location_shares), 'Precise state unchanged: serializable';
+end $unchanged$;
+-- Exercise the approximate path too, including the original RPC signature.
+update public.live_location_shares set precision_mode='approximate',precision_revision=2,
+ latitude=null,longitude=null,accuracy_m=null,updated_at=null;
+set local role authenticated;
+do $snapshot_write$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not public.set_live_location_precision(x,true,2), 'Refuse opt-in: serializable';
+ assert not public.update_live_location(x,49,12,4), 'Refuse legacy approximate write: serializable';
+ assert not public.update_live_location_v2(x,49,12,4,2), 'Refuse v2 approximate write: serializable';
+end $snapshot_write$;
+reset role;
+do $unchanged$
+begin
+ assert (select precision_mode='approximate' and precision_revision=2 and latitude is null and longitude is null and accuracy_m is null and updated_at is null from public.live_location_shares), 'Approximate state unchanged: serializable';
+end $unchanged$;
+rollback;
+
+-- PostgreSQL treats READ UNCOMMITTED as READ COMMITTED; preserve that
+-- supported path and prove the guard does not break legitimate consent.
+begin isolation level read uncommitted;
+set local plpgsql.check_asserts=on;
+set local role authenticated;
+do $supported$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert public.set_live_location_precision(x,false,1), 'Supported downgrade';
+ assert public.update_live_location(x,48.137154,11.576124,5), 'Supported legacy approximate write';
+ assert public.set_live_location_precision(x,true,2), 'Supported opt-in';
+ assert public.update_live_location_v2(x,48.137154,11.576124,5,3), 'Supported precise write';
+end $supported$;
 rollback;

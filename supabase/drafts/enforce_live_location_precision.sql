@@ -61,6 +61,9 @@ returns boolean language plpgsql security definer set search_path=''
 as $$
 begin
   if auth.uid() is null or share is null or precise is null or expected_revision is null or expected_revision<0 then return false; end if;
+  -- Match the start/block/read isolation contract. Do not change consent
+  -- against a transaction-wide snapshot that may predate revocation.
+  if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted') then return false; end if;
   -- Take the row lock before the consent decision. A lock-only competing
   -- transaction need not change the row version, so an UPDATE's original
   -- expiry predicate alone is not sufficient after waiting on that lock.
@@ -107,6 +110,9 @@ begin
      or lat not between -90 and 90 or lon not between -180 and 180
      or (accuracy is not null and (accuracy not between 0 and 100000))
   then raise exception 'Invalid location'; end if;
+  -- The legacy wrapper uses this same guard. Refuse writes under a
+  -- transaction-wide snapshot rather than relying on serialization errors.
+  if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted') then return false; end if;
   select * into s from public.live_location_shares x
   where x.id=share and x.sender_id=auth.uid()
     and x.stopped_at is null and x.expires_at>clock_timestamp()
