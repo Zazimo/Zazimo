@@ -75,6 +75,17 @@ catalog = """SELECT pg_get_triggerdef(t.oid)||':'||t.tgenabled::text
  AND t.tgname='revoke_gps_on_block'"""
 original = sql(catalog)
 assert original
+# Function identity can stay unchanged while its body or security contract
+# drifts. Compare reviewed dependency metadata after each rollback.
+functions = """SELECT string_agg(p.oid::text||':'||md5(pg_get_functiondef(p.oid))
+ ||':'||coalesce(p.proacl::text,''),',' ORDER BY p.oid)
+ FROM pg_proc p WHERE p.oid IN (
+ to_regprocedure('private.revoke_gps_on_block()'),
+ to_regprocedure('private.read_live_location(uuid)'),
+ to_regprocedure('private.start_live_location(uuid,integer)'),
+ to_regprocedure('private.my_active_live_locations()'))"""
+original_functions = sql(functions)
+assert original_functions
 for ddl, reason in (
     ("ALTER TABLE public.user_blocks DISABLE TRIGGER revoke_gps_on_block", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks", "GPS block revocation required"),
@@ -82,6 +93,13 @@ for ddl, reason in (
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id,blocked_id ON public.user_blocks FOR EACH ROW WHEN (false) EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
     ("CREATE FUNCTION private.fixture_noop_block() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN NEW; END;$fixture$; DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id,blocked_id ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.fixture_noop_block()", "GPS block revocation required"),
+    ("CREATE OR REPLACE FUNCTION private.revoke_gps_on_block() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fixture$BEGIN RETURN NEW; END;$fixture$", "GPS reviewed base RPCs required"),
+    ("ALTER FUNCTION private.revoke_gps_on_block() SECURITY INVOKER", "GPS reviewed base RPCs required"),
+    ("ALTER FUNCTION private.revoke_gps_on_block() RESET search_path", "GPS reviewed base RPCs required"),
+    ("GRANT EXECUTE ON FUNCTION private.revoke_gps_on_block() TO authenticated", "GPS reviewed base RPCs required"),
+    ("ALTER FUNCTION private.read_live_location(uuid) VOLATILE", "GPS reviewed base RPCs required"),
+    ("ALTER FUNCTION private.start_live_location(uuid,integer) SECURITY INVOKER", "GPS reviewed base RPCs required"),
+    ("ALTER FUNCTION private.my_active_live_locations() RESET search_path", "GPS reviewed base RPCs required"),
     ("ALTER TABLE public.live_location_shares DISABLE ROW LEVEL SECURITY", "GPS RLS required"),
     ("GRANT SELECT(latitude) ON public.live_location_shares TO authenticated", "GPS direct ACL must be repaired first"),
 ):
@@ -89,10 +107,11 @@ for ddl, reason in (
                               capture_output=True, text=True, timeout=15)
     assert rejected.returncode != 0 and reason in rejected.stderr, rejected.stderr
     assert sql(catalog) == original
+    assert sql(functions) == original_functions
     assert sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
     assert sql("SELECT has_any_column_privilege('authenticated','public.live_location_shares','SELECT')") == "f"
 assert sql("SELECT to_regprocedure('private.fixture_noop_block()') IS NULL") == "t"
-print("PASS: precision migration rejects eight drifted guard/ACL/RLS configurations atomically")
+print("PASS: precision migration rejects fifteen drifted guard/RPC/ACL/RLS configurations atomically")
 
 for table in ("user_blocks", "live_location_shares"):
     holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

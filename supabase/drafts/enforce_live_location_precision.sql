@@ -41,6 +41,33 @@ begin
  ) then
   raise exception 'GPS block revocation required';
  end if;
+ -- The trigger's OID/shape alone cannot establish that its implementation
+ -- revokes grants. Likewise v2 delegates reads to the reviewed base RPC,
+ -- and a drifted start/recovery RPC could bypass the base privacy contract.
+ -- Mirror the reviewed body fingerprints in db/live-location-release-check.sql.
+ -- These are drift checks, not signatures against a hostile database owner.
+ if exists (
+  select 1
+  from (values
+   ('private.start_live_location(uuid,integer)','bb5ef48778bc7ff1498335b7e9099021','v'),
+   ('private.my_active_live_locations()','a88aa90a0278a7468bc60553f0a3299f','s'),
+   ('private.revoke_gps_on_block()','cda899517472e48d9766cccf2e651b40','v'),
+   ('private.read_live_location(uuid)','e00187158687cd3bf65967c35debd6bc','s')
+  ) as expected(signature,body_md5,volatility)
+  left join pg_catalog.pg_proc p on p.oid=pg_catalog.to_regprocedure(expected.signature)
+  where not coalesce(
+   pg_catalog.md5(p.prosrc)=expected.body_md5
+   and p.provolatile::text=expected.volatility
+   and p.prosecdef and not p.proisstrict and p.proparallel='u'
+   and p.proconfig=array['search_path=""']
+   and p.proowner=(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
+   and (expected.signature<>'private.revoke_gps_on_block()'
+    or (not pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
+    and not pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE'))),
+   false)
+ ) then
+  raise exception 'GPS reviewed base RPCs required';
+ end if;
 end $preflight$;
 -- Do not apply over an earlier staging draft: reset/review that isolated
 -- schema first. The initial production migration must not silently reuse
