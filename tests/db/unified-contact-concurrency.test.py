@@ -233,3 +233,33 @@ print("PASS: unsupported transaction snapshots fail closed without side effects"
 psql("begin isolation level read committed;"+actor(961)+accept(960,961)+"commit;")
 assert count(960)==1 and count(961)==0
 print("PASS: supported isolation can retry acceptance")
+
+# The quota window and Premium entitlement must be evaluated at the actual
+# serialized decision instant, not at the start of a slow transaction.
+# These fixtures use relative DB timestamps, never a global clock override.
+psql("begin;" + actor(1000) + "".join(dm(1000,n) for n in range(1010,1015)) + "commit;")
+crossed = psql(
+    "begin;" + actor(1000) +
+    f"update private.new_contact_log set created_at=transaction_timestamp()-interval '24 hours'+interval '0.2 seconds' where user_id='{uid(1000)}' and recipient_id='{uid(1010)}';" +
+    "select pg_sleep(0.5);" + dm(1000,1015) +
+    f"select created_at>transaction_timestamp()+interval '0.2 seconds' from private.new_contact_log where user_id='{uid(1000)}' and recipient_id='{uid(1015)}';" +
+    "commit;"
+)
+assert crossed.stdout.strip() == "t", crossed.stdout
+assert count(1000)==6
+assert psql(f"select count(*) from private.new_contact_log where user_id='{uid(1000)}' and created_at>clock_timestamp()-interval '24 hours'").stdout.strip()=="5"
+print("PASS: elapsed rolling slot is reusable and new charge is not backdated")
+
+psql("begin;" + actor(1100) + "".join(dm(1100,n) for n in range(1110,1115)) + pending(1100,1116) + "commit;")
+for actor_id, action in ((1100, dm(1100,1115)), (1116, accept(1100,1116))):
+    expired = psql(
+        "begin;" + actor(actor_id) +
+        f"insert into public.premium_entitlements(user_id,valid_until) values('{uid(1100)}',transaction_timestamp()+interval '0.2 seconds');" +
+        "select pg_sleep(0.5);" + action + "commit;", check=False
+    )
+    assert expired.returncode != 0 and "Free: daily new contact limit reached" in expired.stderr, expired.stderr
+    assert count(1100)==5
+    assert psql(f"select count(*) from public.premium_entitlements where user_id='{uid(1100)}'").stdout.strip()=="0"
+assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(1100)}' and recipient_id='{uid(1115)}'").stdout.strip()=="0"
+assert psql(f"select status from public.friendships where requester_id='{uid(1100)}' and recipient_id='{uid(1116)}'").stdout.strip()=="pending"
+print("PASS: Premium expiring inside a transaction cannot bypass DM or acceptance quota")
