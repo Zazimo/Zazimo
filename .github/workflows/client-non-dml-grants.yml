@@ -1,0 +1,96 @@
+name: Client table privilege regression
+on:
+  pull_request:
+    paths:
+      - 'supabase/drafts/revoke_client_non_dml_grants.sql'
+      - 'tests/sql/client-non-dml-grants.sql'
+      - '.github/workflows/client-non-dml-grants.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_DB: zazimo_fixture
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_fixture_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: zazimo_fixture
+      PGUSER: postgres
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check exact ACL preservation and DML on disposable database
+        run: psql --no-psqlrc --set ON_ERROR_STOP=1 --file tests/sql/client-non-dml-grants.sql
+      - name: Inherited grants fail closed and roll back all changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if psql --no-psqlrc --set ON_ERROR_STOP=1 --file supabase/drafts/revoke_client_non_dml_grants.sql >"${RUNNER_TEMP}/privilege-fixture.log" 2>&1; then
+            echo "Expected inherited grant to abort migration"; exit 1
+          fi
+          grep -F 'Unexpected inherited table privilege:' "${RUNNER_TEMP}/privilege-fixture.log"
+          psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+          do $rollback$
+          begin
+            if not has_table_privilege('authenticated','public.direct_messages','TRUNCATE')
+               or not has_table_privilege('anon','public.event_comments','TRIGGER') then
+              raise exception 'Expected rollback of all revocations';
+            end if;
+          end
+          $rollback$;
+          SQL
+      - name: Column REFERENCES drift fails closed without changing ACLs
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -c "revoke truncate on public.direct_messages from fixture_inherited"
+          for grantee in authenticated fixture_inherited; do
+            psql -X -v ON_ERROR_STOP=1 -c "grant references(id) on public.user_blocks to $grantee"
+            if psql -X -v ON_ERROR_STOP=1 -f supabase/drafts/revoke_client_non_dml_grants.sql >"${RUNNER_TEMP}/column-privilege-fixture.log" 2>&1; then
+              echo "Expected column REFERENCES grant to abort migration"; exit 1
+            fi
+            grep -F 'Unexpected column REFERENCES privilege:' "${RUNNER_TEMP}/column-privilege-fixture.log"
+            psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          do $rollback$
+          begin
+            if not has_column_privilege('authenticated','public.user_blocks','id','REFERENCES')
+               or not has_table_privilege('anon','public.event_comments','TRIGGER')
+               or not has_column_privilege('authenticated','public.direct_messages','read_at','UPDATE') then
+              raise exception 'Column drift refusal did not preserve existing grants';
+            end if;
+          end
+          $rollback$;
+          SQL
+            psql -X -v ON_ERROR_STOP=1 -c "revoke references(id) on public.user_blocks from $grantee"
+          done
+          psql -X -v ON_ERROR_STOP=1 -f supabase/drafts/revoke_client_non_dml_grants.sql
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          do $retry$
+          begin
+            if has_any_column_privilege('authenticated','public.user_blocks','REFERENCES')
+               or has_table_privilege('anon','public.event_comments','TRIGGER')
+               or not has_column_privilege('authenticated','public.direct_messages','read_at','UPDATE') then
+              raise exception 'Retry did not remove table grants while preserving read receipt privilege';
+            end if;
+          end
+          $retry$;
+          SQL
