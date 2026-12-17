@@ -101,9 +101,10 @@ begin
   return null;
 end $$;
 
--- Production has two permissive INSERT policies (combined with OR).
--- A permitted pair alone must never authorize inserting an already accepted
--- friendship, and a pending request must not bypass the block check.
+-- Production combines a permissive sender policy with a restrictive pair
+-- policy. Enforce the same invariants independently of RLS, including for
+-- privileged paths and future policy drift: every friendship starts pending,
+-- and a pending request cannot bypass the block check.
 -- Keep the existing independent request-rate trigger and its accounting.
 create or replace function private.guard_pending_friend_insert()
 returns trigger language plpgsql security definer set search_path=''
