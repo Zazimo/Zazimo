@@ -81,7 +81,7 @@ for ddl, reason in (
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id,blocked_id ON public.user_blocks FOR EACH ROW WHEN (false) EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
-    ("CREATE FUNCTION private.fixture_noop_block() RETURNS trigger LANGUAGE plpgsql AS $BEGIN RETURN NEW; END$; DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id,blocked_id ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.fixture_noop_block()", "GPS block revocation required"),
+    ("CREATE FUNCTION private.fixture_noop_block() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN NEW; END;$fixture$; DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT OR UPDATE OF blocker_id,blocked_id ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.fixture_noop_block()", "GPS block revocation required"),
     ("ALTER TABLE public.live_location_shares DISABLE ROW LEVEL SECURITY", "GPS RLS required"),
     ("GRANT SELECT(latitude) ON public.live_location_shares TO authenticated", "GPS direct ACL must be repaired first"),
 ):
