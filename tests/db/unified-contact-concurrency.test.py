@@ -362,3 +362,58 @@ assert psql(f"select count(*) from public.friendships where requester_id in ('{u
 psql(transaction(recipient,accept(winner,recipient)))
 assert count(winner)==1 and count(recipient)==0
 print("PASS: crossed pending requests respect production pair uniqueness; loser rolls back spam and acceptance charges only winner")
+
+# Authorization must be evaluated after BOTH locks that can delay acceptance.
+# Hold one lock, wait for a real blocked backend, commit revocation in that
+# interval, then release the lock. No timing guess or hosted accounts.
+import time
+
+def revoke_while_accept_waits(requester, recipient, lock_key, revoke_sql, label):
+    psql("begin;"+actor(requester)+pending(requester,recipient)+"commit;")
+    holder = subprocess.Popen(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    )
+    app = "quota_accept_wait_" + str(requester)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            holder.stdin.write(
+                "begin; select pg_advisory_xact_lock(hashtextextended('"+
+                lock_key+"',0)); select 'ready';\\n"
+            )
+            holder.stdin.flush()
+            assert holder.stdout.readline().strip() == ""
+            assert holder.stdout.readline().strip() == "ready"
+            future = pool.submit(psql, "set application_name='"+app+"'; "+
+                                 transaction(recipient,accept(requester,recipient)), check=False)
+            deadline = time.monotonic()+5
+            waiting = False
+            while time.monotonic()<deadline and not future.done():
+                waiting = psql(
+                    "select exists(select 1 from pg_stat_activity where application_name='"+
+                    app+"' and wait_event_type='Lock' and wait_event='advisory')"
+                ).stdout.strip()=="t"
+                if waiting:
+                    break
+                time.sleep(0.05)
+            assert waiting, "acceptance did not reach the expected advisory wait"
+            psql(revoke_sql)
+        finally:
+            if holder.poll() is None:
+                holder.stdin.write("rollback;\\n\\q\\n")
+                holder.stdin.flush()
+                holder.wait(timeout=5)
+        assert holder.returncode==0
+        outcome=future.result(timeout=15)
+    assert outcome.returncode!=0 and "Contact not permitted" in outcome.stderr, outcome.stderr
+    assert count(requester)==count(recipient)==0
+    assert psql(f"select status from public.friendships where requester_id='{uid(requester)}' and recipient_id='{uid(recipient)}'").stdout.strip()=="pending"
+    print("PASS: acceptance rechecks pair permissions after "+label)
+
+revoke_while_accept_waits(1700,1701,"contact-pair:"+uid(1700)+":"+uid(1701),
+    f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(1701)}','{uid(1700)}')",
+    "pair lock wait (new block)")
+revoke_while_accept_waits(1710,1711,"new-contact:"+uid(1710),
+    f"insert into private.account_suspensions(user_id,revoked_at,expires_at) values('{uid(1710)}',null,clock_timestamp()+interval '1 hour')",
+    "owner lock wait (new suspension)")

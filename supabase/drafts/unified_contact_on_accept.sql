@@ -174,14 +174,19 @@ begin
     new.requester_id is distinct from old.requester_id or
     new.recipient_id is distinct from old.recipient_id or new.id is distinct from old.id
     then raise exception 'Only recipient can accept'; end if;
-  if not private.message_allowed(new.requester_id,new.recipient_id)
-    or exists(select 1 from private.account_suspensions s
-      where s.user_id in (new.requester_id,new.recipient_id)
-        and s.revoked_at is null and s.expires_at>now())
-    then raise exception 'Contact not permitted'; end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
     'contact-pair:'||least(new.requester_id,new.recipient_id)::text||':'||
     greatest(new.requester_id,new.recipient_id)::text,0));
+  -- Match the pair -> owner ordering used by first DMs. Check permissions
+  -- after both potential waits, not against a pre-lock decision. The ledger
+  -- helper re-acquires this transaction-scoped lock without waiting.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'new-contact:'||new.requester_id::text,0));
+  if not private.message_allowed(new.requester_id,new.recipient_id)
+    or exists(select 1 from private.account_suspensions s
+      where s.user_id in (new.requester_id,new.recipient_id)
+        and s.revoked_at is null and s.expires_at>pg_catalog.clock_timestamp())
+    then raise exception 'Contact not permitted'; end if;
   -- Directional accounting: previous inbound-only DM does not spend the
   -- requester's own quota; same requester's prior log is always idempotent.
   -- A pre-existing reverse accepted friendship is already established.
