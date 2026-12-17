@@ -416,3 +416,63 @@ revoke_while_accept_waits(1700,1701,"contact-pair:"+uid(1700)+":"+uid(1701),
 revoke_while_accept_waits(1710,1711,"new-contact:"+uid(1710),
     f"insert into private.account_suspensions(user_id,revoked_at,expires_at) values('{uid(1710)}',null,clock_timestamp()+interval '1 hour')",
     "owner lock wait (new suspension)")
+
+# The DM INSERT RLS policy is evaluated within the original statement's
+# snapshot. Revocation committed during a lock wait must also be checked by
+# the volatile statement trigger after both locks. Exercise authenticated
+# inserts (not just privileged fixtures), including an established contact.
+def revoke_while_dm_waits(sender, recipient, lock_key, revoke_sql, label, established=False):
+    if established:
+        psql(transaction(sender,dm(sender,recipient)))
+    before=count(sender)
+    holder = subprocess.Popen(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    )
+    app="quota_dm_wait_"+str(sender)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            holder.stdin.write(
+                "begin; select 'ready' from pg_advisory_xact_lock(hashtextextended('"+
+                lock_key+"',0));\n"
+            )
+            holder.stdin.flush()
+            assert holder.stdout.readline().strip()=="ready"
+            future=pool.submit(psql,
+                "set application_name='"+app+"'; "+
+                transaction(sender,"set local role authenticated;"+dm(sender,recipient)),
+                check=False)
+            deadline=time.monotonic()+5
+            waiting=False
+            while time.monotonic()<deadline and not future.done():
+                waiting=psql(
+                    "select exists(select 1 from pg_stat_activity where application_name='"+
+                    app+"' and wait_event_type='Lock' and wait_event='advisory')"
+                ).stdout.strip()=="t"
+                if waiting:
+                    break
+                time.sleep(0.05)
+            assert waiting, "DM did not reach expected advisory wait"
+            psql(revoke_sql)
+        finally:
+            if holder.poll() is None:
+                holder.stdin.write("rollback;\n\\q\n")
+                holder.stdin.flush()
+                holder.wait(timeout=5)
+        assert holder.returncode==0
+        outcome=future.result(timeout=15)
+    assert outcome.returncode!=0 and "Contact not permitted" in outcome.stderr, outcome.stderr
+    assert count(sender)==before and count(recipient)==0
+    assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(sender)}' and recipient_id='{uid(recipient)}'").stdout.strip()==("1" if established else "0")
+    print("PASS: DM rechecks permissions after "+label)
+
+revoke_while_dm_waits(1720,1721,"contact-pair:"+uid(1720)+":"+uid(1721),
+    f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(1721)}','{uid(1720)}')",
+    "pair lock wait (new block)")
+revoke_while_dm_waits(1730,1731,"new-contact:"+uid(1730),
+    f"insert into private.account_suspensions(user_id,revoked_at,expires_at) values('{uid(1730)}',null,clock_timestamp()+interval '1 hour')",
+    "owner lock wait (new suspension)")
+revoke_while_dm_waits(1740,1741,"new-contact:"+uid(1740),
+    f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(1741)}','{uid(1740)}')",
+    "owner lock wait (established contact blocked)", established=True)

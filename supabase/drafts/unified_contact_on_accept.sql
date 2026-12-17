@@ -126,6 +126,18 @@ begin
     if uid is null or pair.sender_id is distinct from uid then
       raise exception 'Invalid sender';
     end if;
+    -- The INSERT policy can see a snapshot taken before the pair-lock wait.
+    -- New contacts can also wait for the owner lock after that policy check.
+    -- Recheck after both waits for every actually inserted pair, including
+    -- established contacts. Match the deployed DM rule: block either way,
+    -- suspension of the sender (not the recipient).
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('new-contact:'||uid::text,0));
+    if not private.message_allowed(uid,pair.recipient_id)
+      or exists(select 1 from private.account_suspensions s
+        where s.user_id=uid and s.revoked_at is null
+          and s.expires_at>pg_catalog.clock_timestamp())
+      then raise exception 'Contact not permitted' using errcode='42501'; end if;
     if exists(select 1 from public.direct_messages m where
         ((m.sender_id=uid and m.recipient_id=pair.recipient_id) or
          (m.sender_id=pair.recipient_id and m.recipient_id=uid))
