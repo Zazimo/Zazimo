@@ -16,6 +16,8 @@ CREATE FUNCTION private.fixture_id(n integer) RETURNS uuid LANGUAGE sql IMMUTABL
 $$;
 CREATE TABLE public.direct_messages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),sender_id uuid NOT NULL,recipient_id uuid NOT NULL,body text NOT NULL);
 CREATE TABLE public.friendships(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),requester_id uuid NOT NULL,recipient_id uuid NOT NULL,status text NOT NULL DEFAULT 'pending',CHECK(requester_id<>recipient_id),CHECK(status IN ('pending','accepted')));
+-- Match the production undirected friendship-pair uniqueness constraint.
+CREATE UNIQUE INDEX friendships_pair ON public.friendships(least(requester_id,recipient_id),greatest(requester_id,recipient_id));
 CREATE TABLE public.premium_entitlements(user_id uuid PRIMARY KEY,valid_until timestamptz NOT NULL);
 CREATE TABLE private.new_contact_log(user_id uuid NOT NULL,recipient_id uuid NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(user_id,recipient_id));
 CREATE TABLE private.friend_request_log(user_id uuid NOT NULL,created_at timestamptz NOT NULL DEFAULT now());

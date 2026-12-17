@@ -310,6 +310,57 @@ test('Requester contact cap preserves pending acceptance and offers explicit ret
   assert.equal(byId('friendStatus').textContent,'');
 });
 
+test('Zero-row friendship acceptance is reconciled without replaying the write', async t => {
+  let status='pending',writes=0,reads=0;
+  const {byId,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){
+      writes++;
+      assert.ok(url.includes('status=eq.pending'));
+      return Response.json([]);
+    }
+    reads++;
+    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+  });
+  byId('nearbyPanel').open=true;
+  byId('requestsOnly').checked=true;
+  byId('requestsOnly').dispatchEvent(new Event('change'));
+  await tick(400);
+  const accept=()=>byId('peopleResults').querySelectorAll('button').find(b=>b.textContent==='Annehmen');
+  const before=reads;
+  accept().click();await tick();
+  assert.ok(reads>before);
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  assert.deepEqual(nearbyNames(byId),['Bravo']);
+  assert.ok(accept()&&!accept().disabled);
+  await tick(400);assert.equal(writes,1);
+  status='accepted'; // another tab accepted before the stale PATCH
+  accept().click();await tick();
+  assert.equal(writes,2);
+  assert.deepEqual(nearbyNames(byId),[]);
+  assert.equal(byId('friendStatus').textContent,'');
+});
+
+test('Failed friendship refresh preserves known pending relation', async t => {
+  let fail=false,writes=0;
+  const {byId,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){writes++;fail=true;return Response.json([]);}
+    if(fail)return Response.json({message:'fixture refresh unavailable'},{status:503});
+    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
+  });
+  byId('nearbyPanel').open=true;
+  byId('requestsOnly').checked=true;
+  byId('requestsOnly').dispatchEvent(new Event('change'));
+  await tick(400);
+  const accept=()=>byId('peopleResults').querySelectorAll('button').find(b=>b.textContent==='Annehmen');
+  accept().click();await tick();
+  assert.equal(writes,1);
+  assert.match(byId('friendStatus').textContent,/fixture refresh unavailable/);
+  assert.deepEqual(nearbyNames(byId),['Bravo']);
+  assert.ok(accept()&&!accept().disabled);
+});
+
 test('Closing nearby search, losing the connection or changing accounts discards delayed results', async t => {
   for (const reason of ['collapse', 'offline', 'switch']) {
     const delayed = Promise.withResolvers();

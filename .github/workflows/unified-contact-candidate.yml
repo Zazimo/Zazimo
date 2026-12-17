@@ -2,9 +2,9 @@ name: Unified contact acceptance candidate
 on:
   push:
     branches: ['feature/unified-contact-quota-55']
-    paths: ['supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
+    paths: ['supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','index.html','tests/member-directory.cjs','.github/workflows/unified-contact-candidate.yml']
   pull_request:
-    paths: ['supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','.github/workflows/unified-contact-candidate.yml']
+    paths: ['supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','index.html','tests/member-directory.cjs','.github/workflows/unified-contact-candidate.yml']
 permissions:
   contents: read
 jobs:
@@ -42,3 +42,13 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/db/unified-contact-acceptance.test.sql
           python3 tests/db/unified-contact-concurrency.test.py
           python3 tests/db/unified-contact-http.test.py
+  member-directory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run member directory and acceptance regressions
+        run: node --test tests/member-directory.cjs

@@ -349,3 +349,16 @@ assert spam_count(1500)==0 and count(1500)==0
 psql(transaction(1500,pending(1500,1501)))
 assert spam_count(1500)==1 and count(1500)==0
 print("PASS: pending-request unsupported snapshots fail closed; supported retry succeeds")
+
+# Production has an undirected pair index: crossed requests must not create
+# two rows or a phantom spam charge from the transaction that lost uniqueness.
+results=concurrent(transaction(1600,pending(1600,1601)),transaction(1601,pending(1601,1600)))
+assert sum(x.returncode==0 for x in results)==1, [(x.returncode,x.stderr) for x in results]
+assert "duplicate key value violates unique constraint" in next(x.stderr for x in results if x.returncode)
+winner,recipient=(1600,1601) if results[0].returncode==0 else (1601,1600)
+assert spam_count(winner)==1 and spam_count(recipient)==0
+assert count(winner)==count(recipient)==0
+assert psql(f"select count(*) from public.friendships where requester_id in ('{uid(1600)}','{uid(1601)}')").stdout.strip()=="1"
+psql(transaction(recipient,accept(winner,recipient)))
+assert count(winner)==1 and count(recipient)==0
+print("PASS: crossed pending requests respect production pair uniqueness; loser rolls back spam and acceptance charges only winner")

@@ -1566,7 +1566,22 @@ function syncTheme(){const dark=document.documentElement.dataset.theme==="dark";
 themeButton.addEventListener("click",()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("zazimo.theme",next)}catch{}syncTheme();});
 document.getElementById("mobileNav").addEventListener("click",e=>{const target=e.target.closest("button[data-destination]");if(!target)return;switch(target.dataset.destination){case "home":window.scrollTo({top:0,behavior:"smooth"});break;case "discover":document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});break;case "create":showForm();break;case "messages":if(!session?.user){showAuth();break;}if(document.getElementById("messagesPanel").classList.contains("hidden"))document.getElementById("messagesOpen").click();else document.getElementById("messagesPanel").scrollIntoView({behavior:"smooth"});break;case "profile":if(!session?.user){showAuth();break;}document.getElementById("profilePanel").scrollIntoView({behavior:"smooth"});break;}});
 let friendships=[];
-let friendshipLoadGeneration=0;async function loadFriendships(){const generation=++friendshipLoadGeneration,user=session?.user?.id;friendships=[];if(!user)return;const current=()=>generation===friendshipLoadGeneration&&session?.user?.id===user;try{const rows=await api("/rest/v1/friendships?select=id,requester_id,recipient_id,status",{},current);if(!current())return;friendships=rows;document.getElementById("friendStatus").textContent="";}catch(e){if(current())document.getElementById("friendStatus").textContent=e.message;}}
+let friendshipLoadGeneration=0;
+async function loadFriendships(){
+ const generation=++friendshipLoadGeneration,user=session?.user?.id;
+ // Account changes clear this cache in resetMemberDirectory. A failed
+ // refresh for the same account must not turn existing contacts into strangers.
+ if(!user){friendships=[];return false;}
+ const current=()=>generation===friendshipLoadGeneration&&session?.user?.id===user;
+ try{
+  const rows=await api("/rest/v1/friendships?select=id,requester_id,recipient_id,status",{},current);
+  if(!current())return false;
+  if(!Array.isArray(rows))throw Error(memberNotice("friendUnknown"));
+  friendships=rows;
+  document.getElementById("friendStatus").textContent="";
+  return true;
+ }catch(e){if(current())document.getElementById("friendStatus").textContent=e.message;return false;}
+}
 function relation(p){return friendships.find(f=>f.requester_id===p.id||f.recipient_id===p.id);}
 function friendControls(p){
  const box=document.createElement("div"),f=relation(p),viewer=session?.user?.id,epoch=avatarAccountEpoch;
@@ -1583,11 +1598,17 @@ function friendControls(p){
    b.disabled=true;
    try{
     if(action==="send")await api("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
-    else if(action==="accept")await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id),{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
+    else if(action==="accept")await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq.pending",{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
     else await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id),{method:"DELETE"},canSend);
     if(!current())return;
-    await loadFriendships();
-    if(current()){scheduleMemberSearch();renderPeople();renderNearbyPage();}
+    const refreshed=await loadFriendships();
+    if(current()&&refreshed){
+     scheduleMemberSearch();renderPeople();renderNearbyPage();
+     // A successful HTTP PATCH may affect zero rows (stale request or RLS).
+     // Only the fresh server state confirms acceptance; never replay the write.
+     if(action==="accept"&&!friendships.some(row=>row.id===f.id&&row.requester_id===p.id&&row.recipient_id===viewer&&row.status==="accepted"))
+      status.textContent=memberNotice("friendUnknown");
+    }
    }catch(e){if(current()){
     // The quota is charged to the requester on acceptance, not to the
     // accepting recipient. Do not retry or remove the pending request.
@@ -2568,6 +2589,7 @@ const memberNotices={
  likes:["Free · 5 Foto-Likes in 24 Stunden erreicht. Entfernen eines Likes gibt keinen Platz frei.","Free · 5 photo likes reached in 24 hours. Removing a like does not restore a slot.","Free · Za 24 hodín si dal 5 lajkov na fotky. Zrušením lajku sa limit neobnoví.","Free · Za 24 hodin jsi dal 5 lajků na fotky. Zrušením lajku se limit neobnoví."],
  checkLike:["Like-Status prüfen","Check like status","Overiť stav lajku","Ověřit stav lajku"],
  writeFailed:["Änderung nicht gespeichert. Bitte erneut versuchen.","Change not saved. Please try again.","Zmena sa neuložila. Skús to znova.","Změna se neuložila. Zkus to znovu."],
+ friendUnknown:["Freundschaftsstatus nicht bestätigt. Bitte aktualisieren und erneut prüfen.","Friendship status not confirmed. Refresh and check again.","Stav priateľstva sa nepotvrdil. Obnov a skontroluj ho znova.","Stav přátelství se nepotvrdil. Obnov a zkontroluj jej znovu."],
  unknownLike:["Like-Status unklar. Bitte erneut prüfen.","Like status unknown. Check again.","Stav lajku sa nepodarilo overiť. Skús ho overiť znova.","Stav lajku se nepodařilo ověřit. Zkus ho ověřit znovu."]
 };
 function memberNotice(key){
