@@ -111,13 +111,13 @@ as $pending_friend$
 declare actor uuid:=auth.uid();
 begin
   if new.status is distinct from 'pending' then
-    raise exception 'Friendship must start pending';
+    raise exception 'Friendship must start pending' using errcode='42501';
   end if;
   if actor is not null and new.requester_id is distinct from actor then
     raise exception 'Invalid requester';
   end if;
   if not private.message_allowed(new.requester_id,new.recipient_id) then
-    raise exception 'Contact not permitted';
+    raise exception 'Contact not permitted' using errcode='42501';
   end if;
   return new;
 end $pending_friend$;
