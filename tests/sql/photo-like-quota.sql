@@ -166,3 +166,64 @@ set role authenticated;
 select set_config('request.jwt.claim.sub',fixture_id(7)::text,false);
 insert into public.profile_photo_likes(user_id,profile_id) select fixture_id(7),fixture_id(n) from generate_series(10,13) n;
 reset role;
+
+-- Advisory locks do not refresh a repeatable-read/serializable snapshot.
+-- Reject actual writes under either level, but preserve safe no-op retries.
+set role authenticated;
+select set_config('request.jwt.claim.sub',fixture_id(8)::text,false);
+insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(8),fixture_id(10));
+reset role;
+
+begin isolation level repeatable read;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',fixture_id(8)::text,true);
+insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(8),fixture_id(10)) on conflict do nothing;
+do $snapshot$
+begin
+ begin
+  insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(8),fixture_id(11));
+  raise exception 'Unsupported isolation accepted actual like';
+ exception when raise_exception then
+  if sqlerrm<>'Photo like quota requires read committed isolation' then raise; end if;
+ end;
+end
+$snapshot$;
+commit;
+
+begin isolation level serializable;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',fixture_id(8)::text,true);
+insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(8),fixture_id(10)) on conflict do nothing;
+do $snapshot$
+begin
+ begin
+  insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(8),fixture_id(11));
+  raise exception 'Unsupported isolation accepted actual like';
+ exception when raise_exception then
+  if sqlerrm<>'Photo like quota requires read committed isolation' then raise; end if;
+ end;
+end
+$snapshot$;
+commit;
+
+do $snapshot_check$
+begin
+ if (select count(*) from private.photo_like_log where user_id=fixture_id(8))<>1
+ or (select count(*) from public.profile_photo_likes where user_id=fixture_id(8))<>1
+ then raise exception 'Unsupported snapshot or conflict no-op changed usage'; end if;
+ raise notice 'PASS: unsupported snapshots fail closed; no-op retry leaves quota unchanged';
+end
+$snapshot_check$;
+begin isolation level read committed;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',fixture_id(8)::text,true);
+insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(8),fixture_id(11));
+commit;
+do $snapshot_retry$
+begin
+ if (select count(*) from private.photo_like_log where user_id=fixture_id(8))<>2
+ or (select count(*) from public.profile_photo_likes where user_id=fixture_id(8))<>2
+ then raise exception 'Read committed retry did not record exactly one like'; end if;
+ raise notice 'PASS: read committed retry succeeds exactly once';
+end
+$snapshot_retry$;
