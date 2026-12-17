@@ -163,7 +163,7 @@ begin
 end
 $checks$;
 
--- Exact rolling-window edge uses the same transaction timestamp.
+-- A slot already at the rolling-window edge can be reused.
 begin;
 update private.photo_like_log set created_at=now()-interval '24 hours' where user_id=fixture_id(2);
 set local role authenticated;
@@ -236,3 +236,57 @@ begin
  raise notice 'PASS: read committed retry succeeds exactly once';
 end
 $snapshot_retry$;
+
+-- Delayed transactions must use the serialized decision instant, not now().
+set role authenticated;
+select set_config('request.jwt.claim.sub',fixture_id(30)::text,false);
+insert into public.profile_photo_likes(user_id,profile_id) select fixture_id(30),fixture_id(n) from generate_series(10,14) n;
+select set_config('request.jwt.claim.sub',fixture_id(31)::text,false);
+insert into public.profile_photo_likes(user_id,profile_id) select fixture_id(31),fixture_id(n) from generate_series(10,14) n;
+reset role;
+
+begin;
+-- Only one historical slot crosses the boundary during this transaction.
+update private.photo_like_log set created_at=transaction_timestamp()-interval '24 hours'+interval '0.2 seconds'
+where ctid=(select ctid from private.photo_like_log where user_id=fixture_id(30) limit 1);
+select pg_sleep(0.5);
+set local role authenticated;
+select set_config('request.jwt.claim.sub',fixture_id(30)::text,true);
+insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(30),fixture_id(15));
+reset role;
+do $elapsed_like$
+begin
+ if (select count(*) from private.photo_like_log where user_id=fixture_id(30))<>6
+ or (select count(*) from private.photo_like_log where user_id=fixture_id(30) and created_at>clock_timestamp()-interval '24 hours')<>5
+ or not exists(select 1 from private.photo_like_log where user_id=fixture_id(30) and created_at>transaction_timestamp()+interval '0.2 seconds')
+ then raise exception 'Elapsed slot or decision-time ledger mismatch'; end if;
+ raise notice 'PASS: elapsed rolling slot reusable; charge not backdated';
+end
+$elapsed_like$;
+commit;
+
+begin;
+insert into public.premium_entitlements values(fixture_id(31),transaction_timestamp()+interval '0.2 seconds');
+select pg_sleep(0.5);
+set local role authenticated;
+select set_config('request.jwt.claim.sub',fixture_id(31)::text,true);
+do $elapsed_premium$
+begin
+ begin
+  insert into public.profile_photo_likes(user_id,profile_id) values(fixture_id(31),fixture_id(15));
+  raise exception 'Expired in-transaction Premium accepted';
+ exception when raise_exception then
+  if sqlerrm<>'Free: daily photo like limit reached' then raise; end if;
+ end;
+end
+$elapsed_premium$;
+reset role;
+do $elapsed_premium_check$
+begin
+ if (select count(*) from private.photo_like_log where user_id=fixture_id(31))<>5
+ or exists(select 1 from public.profile_photo_likes where user_id=fixture_id(31) and profile_id=fixture_id(15))
+ then raise exception 'Rejected expired Premium left a side effect'; end if;
+ raise notice 'PASS: Premium expiring during a transaction cannot bypass quota';
+end
+$elapsed_premium_check$;
+rollback;
