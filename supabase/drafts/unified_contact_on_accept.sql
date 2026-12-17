@@ -7,6 +7,12 @@
 -- The AFTER statement trigger depends on the existing BEFORE row trigger
 -- acquiring the pair lock. Never install on a drifted/missing guard.
 -- Execute this entire candidate in ONE transaction (including preflight).
+-- Acquire both writer/DDL locks before checking the catalog, in fixed order.
+-- NOWAIT avoids queuing a migration behind active user writes. The explicit
+-- LOCK also rejects accidental autocommit execution before any function changes.
+-- Bound subsequent DDL lock upgrades (including DROP TRIGGER).
+lock table public.direct_messages, public.friendships in share row exclusive mode nowait;
+set local lock_timeout = '2s';
 do $quota_preflight$
 begin
   if not exists (

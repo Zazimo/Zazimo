@@ -42,6 +42,46 @@ for ddl in (
     assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert')").stdout.strip() == "2"
 print("PASS: candidate migration fails closed on disabled/missing pair-lock trigger and rolls back")
 
+# Verify the preflight cannot race a concurrent writer/trigger DDL and
+# cannot be run as individually autocommitted statements. Capture the guard
+# state after every refusal; no partial candidate replacement is allowed.
+def install_candidate(*args):
+    return subprocess.run(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", *args],
+        text=True, capture_output=True, timeout=15,
+    )
+
+outside = install_candidate("-f", str(candidate))
+assert outside.returncode != 0 and "transaction" in outside.stderr.lower(), outside.stderr
+assert psql(guard_state_sql).stdout.strip() == original_guard
+
+for table in ("direct_messages", "friendships"):
+    # Interactive psql holds a writer-compatible table lock until explicitly
+    # rolled back. The readiness marker avoids timing-dependent sleeps.
+    holder = subprocess.Popen(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        holder.stdin.write(f"begin; lock table public.{table} in row exclusive mode; select 'ready';\n")
+        holder.stdin.flush()
+        assert holder.stdout.readline().strip() == "ready"
+        refused = install_candidate("-c", "begin", "-f", str(candidate), "-c", "commit")
+        assert refused.returncode != 0 and "could not obtain lock" in refused.stderr, refused.stderr
+        assert psql(guard_state_sql).stdout.strip() == original_guard
+        assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert')").stdout.strip() == "2"
+    finally:
+        if holder.poll() is None:
+            holder.stdin.write("rollback;\n\\q\n")
+            holder.stdin.flush()
+            holder.wait(timeout=5)
+    assert holder.returncode == 0
+    retry = install_candidate("-c", "begin", "-f", str(candidate), "-c", "rollback")
+    assert retry.returncode == 0, retry.stderr
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+print("PASS: atomic migration rejects autocommit and busy writer tables; retry succeeds after release")
+
 def uid(n):
     return f"00000000-0000-4000-8000-{n:012d}"
 
