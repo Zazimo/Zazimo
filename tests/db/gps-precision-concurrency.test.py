@@ -98,7 +98,7 @@ for table in ("user_blocks", "live_location_shares"):
     holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
     try:
-        holder.stdin.write(f"BEGIN; LOCK TABLE public.{table} IN ROW EXCLUSIVE MODE; SELECT 'ready';\\n")
+        holder.stdin.write(f"BEGIN; LOCK TABLE public.{table} IN ROW EXCLUSIVE MODE; SELECT 'ready';\n")
         holder.stdin.flush()
         assert holder.stdout.readline().strip() == "ready"
         refused = subprocess.run(PSQL + ["-f", str(candidate)], capture_output=True,
@@ -106,7 +106,7 @@ for table in ("user_blocks", "live_location_shares"):
         assert refused.returncode != 0 and "could not obtain lock" in refused.stderr, refused.stderr
     finally:
         if holder.poll() is None:
-            holder.stdin.write("ROLLBACK;\\n\\\\q\\n")
+            holder.stdin.write("ROLLBACK;\n\\q\n")
             holder.stdin.flush()
             holder.wait(timeout=5)
     assert holder.returncode == 0
