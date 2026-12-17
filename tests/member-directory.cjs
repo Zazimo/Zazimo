@@ -925,3 +925,66 @@ test('Paging counts raw results and filters invalid names before deduplication',
   assert.equal(app.fixtures.searches.at(-1).page_offset, 30);
   assert.deepEqual(app.names(), ['First', 'Second']);
 });
+
+test('Friendship snapshot reads beyond the first REST page and scopes every request to the account', async t => {
+  const full=Array.from({length:200},(_,i)=>({id:uid(1000+i),requester_id:uid(1),recipient_id:uid(2000+i),status:'pending'}));
+  const tail={id:uid(1200),requester_id:uid(6),recipient_id:uid(1),status:'accepted'};
+  let paths=[];
+  const {run}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    const query=new URL(url).searchParams;
+    paths.push(query);
+    assert.equal(query.get('or'),'('+'requester_id.eq.'+uid(1)+',recipient_id.eq.'+uid(1)+')');
+    assert.equal(query.get('order'),'id.asc');
+    assert.equal(query.get('limit'),'200');
+    return Response.json(query.has('id')?[tail]:full);
+  });
+  assert.equal(run('friendships.length'),201);
+  assert.equal(run('relation(fixtures.profile(6,"Bravo")).status'),'accepted');
+  assert.ok(paths.some(p=>p.get('id')==='gt.'+uid(1199)));
+});
+
+test('A malformed or foreign friendship page never replaces the last valid account snapshot', async t => {
+  const known={id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'};
+  const full=Array.from({length:200},(_,i)=>({id:uid(1000+i),requester_id:uid(1),recipient_id:uid(2000+i),status:'pending'}));
+  let next=null;
+  const {run,byId}=await openDirectory(t,url=>{
+    if(!url.includes('/friendships'))return;
+    if(!next)return Response.json([known]);
+    return Response.json(new URL(url).searchParams.has('id')?next:full);
+  });
+  for(const bad of [
+    [{id:uid(1200),requester_id:uid(9),recipient_id:uid(10),status:'accepted'}],
+    [{id:uid(1200),requester_id:uid(1),recipient_id:uid(2000),status:'accepted'}],
+    [full[0]],
+    [{...known,id:uid(1200),status:'unexpected'}]
+  ]){
+    next=bad;
+    assert.equal(await run('loadFriendships()'),false);
+    assert.equal(run('friendships.length'),1);
+    assert.equal(run('friendships[0].id'),known.id);
+    assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  }
+});
+
+test('Friendship pages share one deadline and late second pages cannot publish after timeout', async t => {
+  const first=Promise.withResolvers(),second=Promise.withResolvers();
+  const known={id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'};
+  const full=Array.from({length:200},(_,i)=>({id:uid(1000+i),requester_id:uid(1),recipient_id:uid(2000+i),status:'pending'}));
+  let delayed=false,secondSignal;
+  const {run,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(!delayed)return Response.json([known]);
+    if(new URL(url).searchParams.has('id')){secondSignal=opts.signal;return second.promise;}
+    return first.promise;
+  });
+  delayed=true;
+  const pending=run('loadFriendships()');
+  await tick(10000);first.resolve(Response.json(full));await tick();
+  assert.ok(secondSignal);
+  await tick(5000);assert.equal(await pending,false);
+  assert.equal(secondSignal.aborted,true);
+  second.resolve(Response.json([]));await tick();
+  assert.equal(run('friendships.length'),1);
+  assert.equal(run('friendships[0].id'),known.id);
+});

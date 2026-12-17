@@ -1571,17 +1571,52 @@ let friendshipLoadGeneration=0;
 let friendshipMutation=null;
 // Bound both the shared token-refresh wait and the request/body read. Aborting
 // does not prove that the server rolled back a write; reconciliation is read-only.
-async function friendshipRequest(path,options,canSend){
+async function friendshipOperation(operation,canSend){
  const controller=new AbortController();
  let live=true,timer;
+ const allowed=()=>live&&canSend();
+ const request=(path,options={})=>{
+  if(!allowed())throw Error(memberNotice("friendUnknown"));
+  return api(path,{...options,signal:controller.signal},allowed);
+ };
  const deadline=new Promise((_,reject)=>{
   timer=setTimeout(()=>{live=false;reject(Error(memberNotice("friendUnknown")));controller.abort();},15000);
  });
- try{
-  return await Promise.race([
-   api(path,{...options,signal:controller.signal},()=>live&&canSend()),deadline
-  ]);
- }finally{live=false;clearTimeout(timer);}
+ try{return await Promise.race([operation(request,allowed),deadline]);}
+ finally{live=false;clearTimeout(timer);}
+}
+function friendshipRequest(path,options,canSend){
+ return friendshipOperation(request=>request(path,options),canSend);
+}
+// PostgREST caps unpaginated results. Read ordered pages into a private
+// snapshot; never publish partial, foreign-account, repeated or malformed rows.
+// One deadline covers token refresh and every page, not 15 seconds per page.
+async function friendshipSnapshot(user,current){
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+ if(!uuid.test(user))throw Error(memberNotice("friendUnknown"));
+ const pageSize=200, maxPages=50;
+ const base="/rest/v1/friendships?select=id,requester_id,recipient_id,status&or=(requester_id.eq."+encodeURIComponent(user)+",recipient_id.eq."+encodeURIComponent(user)+")&order=id.asc&limit="+pageSize;
+ return friendshipOperation(async(request,allowed)=>{
+  const rows=[],peers=new Set();
+  let cursor="";
+  for(let page=0;page<=maxPages;page++){
+   const batch=await request(base+(cursor?"&id=gt."+encodeURIComponent(cursor):""));
+   if(!allowed()||!Array.isArray(batch)||batch.length>pageSize||page===maxPages&&batch.length)
+    throw Error(memberNotice("friendUnknown"));
+   for(const row of batch){
+    if(!row||!uuid.test(row.id)||row.id<=cursor||
+       !uuid.test(row.requester_id)||!uuid.test(row.recipient_id)||
+       row.requester_id===row.recipient_id||
+       (row.requester_id!==user&&row.recipient_id!==user)||
+       !["pending","accepted"].includes(row.status))throw Error(memberNotice("friendUnknown"));
+    const peer=row.requester_id===user?row.recipient_id:row.requester_id;
+    if(peers.has(peer))throw Error(memberNotice("friendUnknown"));
+    peers.add(peer);cursor=row.id;rows.push(row);
+   }
+   if(batch.length<pageSize)return rows;
+  }
+  throw Error(memberNotice("friendUnknown"));
+ },()=>current()&&navigator.onLine);
 }
 async function loadFriendships(){
  const generation=++friendshipLoadGeneration,user=session?.user?.id;
@@ -1590,7 +1625,7 @@ async function loadFriendships(){
  if(!user){friendships=[];return false;}
  const current=()=>generation===friendshipLoadGeneration&&session?.user?.id===user;
  try{
-  const rows=await friendshipRequest("/rest/v1/friendships?select=id,requester_id,recipient_id,status",{},current);
+  const rows=await friendshipSnapshot(user,current);
   if(!current())return false;
   if(!Array.isArray(rows))throw Error(memberNotice("friendUnknown"));
   friendships=rows;
