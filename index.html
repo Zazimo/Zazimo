@@ -752,7 +752,7 @@ function renderRecommendations(){const root=document.getElementById("recommendat
 /* Private event covers: only non-group online activities; no persistent signed URLs. */
 var eventCoverReads=new Map(),eventCoverObserver=null,coverReadQueue=[],coverReadRunning=0;
 const renderedEventCoverDisposers=new Set();
-let eventCoverPageSuspended=false;
+let eventCoverPageSuspended=false,eventCoverPageEpoch=0;
 const eventCoverBucket="event-cover-photos";
 const COVER_READ_CONCURRENCY=4,COVER_READ_QUEUE_LIMIT=48,COVER_READ_CLIENT_TIMEOUT=15000;
 function coverText(sk,de,en){return currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;}
@@ -889,8 +889,11 @@ async function coverMetadata(eventId,active){
  if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw Error("Invalid cover metadata");
  return path;
 }
-async function coverSave(eventId,file,user,epoch,expectedOld=undefined){
- const active=()=>coverContext(user,epoch);
+async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch=eventCoverPageEpoch){
+ // A pagehide invalidates the original save even if BFCache later restores
+ // the same account. Do not start new mutations with a pre-navigation file
+ // or response; a write already dispatched may still have committed.
+ const active=()=>coverContext(user,epoch)&&!eventCoverPageSuspended&&eventCoverPageEpoch===pageEpoch;
  const base="/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId);
  const old=await coverMetadata(eventId,active);
  // The manage-photo dialog supplies its original snapshot. The activity form
@@ -1024,6 +1027,7 @@ function appendEventCover(card,a,manage=false){
 // A document can survive navigation in the back-forward cache. Retire
 // signed image sources and queued reads before it freezes; never reuse them.
 function suspendEventCoverPage(){
+ ++eventCoverPageEpoch;
  eventCoverPageSuspended=true;
  clearRenderedEventCovers();
  if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
@@ -1135,12 +1139,12 @@ const next=[activity,...savedActivities];
 const status=document.getElementById("saveStatus");
 activity.name=activity.name.trim();activity.place=activity.place.trim();activity.description=activity.description.trim();
 if(!activity.name||!activity.place||!activity.description||!Number.isFinite(new Date(activity.date).getTime())||!Number.isInteger(activity.capacity)||activity.capacity<1){status.textContent="Bitte Titel, Ort, Beschreibung, einen gültigen Termin und eine positive Teilnehmerzahl eingeben.";status.hidden=false;return;}
-const coverInput=document.getElementById("activityPhoto");const coverAllowed=activityPhotoCreateAllowed();if(!coverAllowed)syncActivityPhotoPicker();const selectedCover=coverAllowed?(coverInput.files[0]||null):null;const coverEpoch=avatarAccountEpoch;let coverFailed=false;
+const coverInput=document.getElementById("activityPhoto");const coverAllowed=activityPhotoCreateAllowed();if(!coverAllowed)syncActivityPhotoPicker();const selectedCover=coverAllowed?(coverInput.files[0]||null):null;const coverEpoch=avatarAccountEpoch,coverPageEpoch=eventCoverPageEpoch;let coverFailed=false;
 const saveUser=session?.user?.id;const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(id=>document.getElementById(id).value));const savedSnapshot=snapshot();const sameEditor=()=>session?.user?.id===saveUser&&snapshot()===savedSnapshot&&(!selectedCover||coverInput.files[0]===selectedCover);
 activitySavePending=true;coverInput.disabled=true;
 const submitButton=e.target.querySelector('button[type="submit"],input[type="submit"]');if(submitButton)submitButton.disabled=true;
 try {
-  if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity,category:activity.category||"Sonstiges",subcategory:activity.subcategory||null};if(!editId){payload.organizer_id=session.user.id;const groupId=document.getElementById("eventGroupId").value;if(groupId){const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id&limit=1");if(!sameEditor()||!Array.isArray(owned)||owned.length!==1)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");payload.group_id=groupId;}}if(editId){const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id");if(!sameEditor()||allowed.length!==1)throw Error("Aktivität konnte nicht überprüft werden.");if(allowed[0].organizer_id!==saveUser){const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=user_id&limit=1");if(!sameEditor()||!coordinator.length)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");}}const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)});if(!Array.isArray(written)||written.length!==1)throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");if(selectedCover){try{if(!sameEditor()||!coverContext(saveUser,coverEpoch)||written[0].organizer_id!==saveUser||written[0].group_id)throw Error("Cover unavailable");await coverSave(written[0].id,selectedCover,saveUser,coverEpoch,null);}catch{coverFailed=true;}}await refreshRemote();}
+  if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity,category:activity.category||"Sonstiges",subcategory:activity.subcategory||null};if(!editId){payload.organizer_id=session.user.id;const groupId=document.getElementById("eventGroupId").value;if(groupId){const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id&limit=1");if(!sameEditor()||!Array.isArray(owned)||owned.length!==1)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");payload.group_id=groupId;}}if(editId){const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id");if(!sameEditor()||allowed.length!==1)throw Error("Aktivität konnte nicht überprüft werden.");if(allowed[0].organizer_id!==saveUser){const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=user_id&limit=1");if(!sameEditor()||!coordinator.length)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");}}const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)});if(!Array.isArray(written)||written.length!==1)throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");if(selectedCover){try{if(!sameEditor()||!coverContext(saveUser,coverEpoch)||written[0].organizer_id!==saveUser||written[0].group_id)throw Error("Cover unavailable");await coverSave(written[0].id,selectedCover,saveUser,coverEpoch,null,coverPageEpoch);}catch{coverFailed=true;}}await refreshRemote();}
   else {if(selectedCover)coverFailed=true;if(document.getElementById("eventGroupId").value)throw Error("Bitte erneut anmelden.");window.localStorage.setItem(storageKey,JSON.stringify(next));}
 } catch (error) {
   if(!sameEditor())return;

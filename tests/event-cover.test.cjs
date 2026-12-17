@@ -8,17 +8,19 @@ const start=html.indexOf('async function coverRequest(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false,stallRequest=null}={}){
+function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false,stallRequest=null,hideAt=null}={}){
  const calls=[];let releaseClaim,releaseDelete,releaseRequest;
+ const transition=stage=>{if(hideAt===stage){page.suspend();page.resume();}};
  const api=async(path,opt={},guard=()=>true)=>{
   if(!guard())throw Error('context');
   calls.push({path,method:opt.method||'GET',body:opt.body,signal:opt.signal});
   if(stallRequest===(opt.method||'GET')&&path!=='/rest/v1/rpc/retire_event_cover')return new Promise(resolve=>{releaseRequest=resolve;});
-  if(!opt.method){if(switchAfterRead)active=false;return metadataResponse!==undefined?metadataResponse:old?[{object_path:old}]:[];}
-  if(path==='/functions/v1/event-cover-upload'){if(switchAfterUpload)active=false;return {object_path:uploadPath};}
-  if(path==='/rest/v1/rpc/retire_event_cover'){if(failClaim)throw Error('claim failed');if(switchAfterClaim)active=false;if(stallClaim)return new Promise(resolve=>{releaseClaim=resolve;});return claim;}
+  if(!opt.method){transition('read');if(switchAfterRead)active=false;return metadataResponse!==undefined?metadataResponse:old?[{object_path:old}]:[];}
+  if(path==='/functions/v1/event-cover-upload'){transition('upload');if(switchAfterUpload)active=false;return {object_path:uploadPath};}
+  if(path==='/rest/v1/rpc/retire_event_cover'){transition('retire');if(failClaim)throw Error('claim failed');if(switchAfterClaim)active=false;if(stallClaim)return new Promise(resolve=>{releaseClaim=resolve;});return claim;}
   if(path==='/storage/v1/object/event-cover-photos'&&stallDelete)return new Promise(resolve=>{releaseDelete=resolve;});
   if(path.startsWith('/rest/v1/event_cover_photos')){
+   transition('publish');
    if(failMetadata)throw Error('metadata');
    if(stale)return [];
    if(opt.method==='DELETE')return [{object_path:old}];
@@ -26,8 +28,10 @@ function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetad
   }
   return [];
  };
- const save=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads','setTimeout',fn+';return coverSave;')(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{},(fn,ms)=>setTimeout(fn,stallClaim||stallDelete||stallRequest?10:ms));
- return {calls,save,releaseClaim:()=>releaseClaim?.(true),releaseDelete:()=>releaseDelete?.([]),releaseRequest:value=>releaseRequest?.(value)};
+ const page=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads','setTimeout',
+  'let eventCoverPageSuspended=false,eventCoverPageEpoch=0;'+fn+';return {save:coverSave,suspend(){++eventCoverPageEpoch;eventCoverPageSuspended=true;},resume(){eventCoverPageSuspended=false;}};'
+ )(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{},(fn,ms)=>setTimeout(fn,stallClaim||stallDelete||stallRequest?10:ms));
+ return {calls,...page,releaseClaim:()=>releaseClaim?.(true),releaseDelete:()=>releaseDelete?.([]),releaseRequest:value=>releaseRequest?.(value)};
 }
 test('inline classic scripts parse',()=>{
  let count=0;
@@ -88,6 +92,28 @@ test('account switch while reading prevents any write',async()=>{
  assert.deepEqual(calls.map(c=>c.method),['GET']);
 });
 
+test('pagehide and restore invalidate a save at every pre-cleanup network boundary',async()=>{
+ for(const [hideAt,expected] of [
+  ['read',['GET']],['upload',['GET','POST']],['publish',['GET','POST','PATCH']]
+ ]){
+  const {calls,save}=fixture({hideAt});
+  await assert.rejects(save('event',{},'user',1),/context changed/);
+  assert.deepEqual(calls.map(c=>c.method),expected);
+ }
+});
+test('pagehide after retirement never dispatches storage deletion on restore',async()=>{
+ const {calls,save}=fixture({hideAt:'retire'});await save('event',{},'user',1);
+ assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST']);
+});
+test('suspended page and stale activity form epoch cannot upload; fresh save after restore works',async()=>{
+ const f=fixture({old:null});f.suspend();
+ await assert.rejects(f.save('event',{},'user',1),/context changed/);
+ f.resume();
+ await assert.rejects(f.save('event',{},'user',1,null,0),/context changed/);
+ assert.equal(f.calls.length,0);
+ await f.save('event',{},'user',1,null);
+ assert.deepEqual(f.calls.map(c=>c.method),['GET','POST','POST']);
+});
 test('cleanup refuses false, null or ambiguous retirement responses',async()=>{
  for(const claim of [false,null,[],{retired:true}]){
   const {calls,save}=fixture({claim});await save('event',{},'user',1);
@@ -207,7 +233,8 @@ test('group mode blocks the picker even before group ID is populated; guest and 
 });
 test('activity submit selects a photo only in create mode and requires an empty cover snapshot',()=>{
  assert.match(html,/const coverAllowed=activityPhotoCreateAllowed\(\);if\(!coverAllowed\)syncActivityPhotoPicker\(\);const selectedCover=coverAllowed\?/);
- assert.match(html,/await coverSave\(written\[0\]\.id,selectedCover,saveUser,coverEpoch,null\)/);
+ assert.match(html,/coverPageEpoch=eventCoverPageEpoch/);
+ assert.match(html,/await coverSave\(written\[0\]\.id,selectedCover,saveUser,coverEpoch,null,coverPageEpoch\)/);
  assert.doesNotMatch(html,/editId\?undefined:null/);
 });
 
@@ -493,15 +520,15 @@ test('page lifecycle clears rendered sources, disconnects observer and invalidat
  assert(start>=0&&end>start);
  let disposed=0,disconnected=0,invalidated=0,renders=0;
  const page=new Function('clearRenderedEventCovers','invalidateCoverReads','render','disconnect',
-  'let eventCoverPageSuspended=false,eventCoverObserver={disconnect};'+html.slice(start,end)+
-  ';return {suspend:suspendEventCoverPage,resume:resumeEventCoverPage,state:()=>({suspended:eventCoverPageSuspended,observer:eventCoverObserver})};'
+  'let eventCoverPageSuspended=false,eventCoverPageEpoch=0,eventCoverObserver={disconnect};'+html.slice(start,end)+
+  ';return {suspend:suspendEventCoverPage,resume:resumeEventCoverPage,state:()=>({suspended:eventCoverPageSuspended,epoch:eventCoverPageEpoch,observer:eventCoverObserver})};'
  )(()=>disposed++,()=>invalidated++,()=>renders++,()=>disconnected++);
  page.suspend();
- assert.deepEqual(page.state(),{suspended:true,observer:null});
+ assert.deepEqual(page.state(),{suspended:true,epoch:1,observer:null});
  assert.deepEqual([disposed,disconnected,invalidated,renders],[1,1,1,0]);
  page.resume({persisted:false});assert(page.state().suspended);assert.equal(renders,0);
  page.resume({persisted:true});page.resume({persisted:true});
- assert(!page.state().suspended);assert.equal(renders,1);
+ assert(!page.state().suspended);assert.equal(page.state().epoch,1);assert.equal(renders,1);
  assert.match(html,/window\.addEventListener\("pageshow",resumeEventCoverPage\)/);
  assert.match(html,/if\(eventCoverPageSuspended\|\|!user\|\|!a\.id\|\|a\.group_id\)return/);
 });
