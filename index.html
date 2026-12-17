@@ -1613,7 +1613,9 @@ async function friendshipSnapshot(user,current){
     if(peers.has(peer))throw Error(memberNotice("friendUnknown"));
     peers.add(peer);cursor=row.id;rows.push(row);
    }
-   if(batch.length<pageSize)return rows;
+   // A PostgREST server cap can return fewer than our requested limit.
+   // Only an empty keyset page proves we have reached the end.
+   if(batch.length===0)return rows;
   }
   throw Error(memberNotice("friendUnknown"));
  },()=>current()&&navigator.onLine);

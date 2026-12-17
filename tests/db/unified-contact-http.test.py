@@ -304,17 +304,21 @@ def run_friendship_snapshot_cases():
              f"&or=(requester_id.eq.{uid(actor)},recipient_id.eq.{uid(actor)})"
              "&order=id.asc&limit=200")
     status, first = request(query, jwt=token(actor))
-    require(status == 200 and len(first) == 200, "first ordered friendship snapshot page")
-    require([row["id"] for row in first] == [uid(6100+i) for i in range(200)],
+    require(status == 200 and len(first) == 100, "server cap returns short first page despite limit=200")
+    require([row["id"] for row in first] == [uid(6100+i) for i in range(100)],
             "first page sorted and limited to actor's actual rows")
     require(all(row["recipient_id"] == uid(actor) and row["status"] == "pending"
                 for row in first), "incoming pending friendships included")
     status, second = request(query + "&id=gt." + first[-1]["id"], jwt=token(actor))
-    require(status == 200 and len(second) == 1 and second[0]["id"] == uid(6300),
-            "keyset page finds outgoing friendship after the first page")
-    require(second[0]["requester_id"] == uid(actor) and second[0]["recipient_id"] == uid(peer),
+    require(status == 200 and len(second) == 100, "second short page under server cap")
+    require([row["id"] for row in second] == [uid(6200+i) for i in range(100)],
+            "keyset continues after the first short page without omissions")
+    status, third = request(query + "&id=gt." + second[-1]["id"], jwt=token(actor))
+    require(status == 200 and len(third) == 1 and third[0]["id"] == uid(6300),
+            "keyset page finds outgoing friendship after two capped pages")
+    require(third[0]["requester_id"] == uid(actor) and third[0]["recipient_id"] == uid(peer),
             "outgoing friendship included")
-    require(request(query + "&id=gt." + second[-1]["id"], jwt=token(actor)) == (200, []),
+    require(request(query + "&id=gt." + third[-1]["id"], jwt=token(actor)) == (200, []),
             "keyset pagination ends without exposing unrelated pair")
     require(request(query, jwt=token(9001)) == (200, []),
             "foreign actor cannot use account filter to read another member's friendships")
@@ -338,6 +342,7 @@ def main():
     cmd = ["docker","run","--rm","-d","--name",CONTAINER,"--network","host",
            "-e",f"PGRST_DB_URI=postgres://quota_http_authenticator:{PASSWORD}@127.0.0.1:{port}/zazimo_unified_contact_test",
            "-e","PGRST_DB_SCHEMAS=public","-e","PGRST_DB_ANON_ROLE=anon",
+           "-e","PGRST_DB_MAX_ROWS=100",
            "-e","PGRST_SERVER_HOST=127.0.0.1","-e","PGRST_SERVER_PORT=38083",
            "-e",f"PGRST_JWT_SECRET={SECRET}",IMAGE]
     subprocess.run(cmd,check=True,timeout=90)

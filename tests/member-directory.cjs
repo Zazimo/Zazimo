@@ -158,6 +158,13 @@ async function createApp(t, fetchOverride) {
   return { run, close, tick, fixtures, byId, names };
 }
 
+// Fixed-row fixture handlers still emulate the server's keyset predicate.
+// Explicit pagination/fault-injection tests can return raw pages instead.
+function friendshipPage(url, rows) {
+  const cursor=new URL(url).searchParams.get('id');
+  return Response.json(cursor?.startsWith('gt.')?rows.filter(row=>row.id>cursor.slice(3)):rows);
+}
+
 async function openDirectory(t, fetchOverride) {
   const app = await createApp(t, fetchOverride);
   await app.run('setSession(fixtures.session(1))');
@@ -267,7 +274,7 @@ test('Accepting a request immediately removes it from nearby pending requests', 
   const { byId, tick } = await openDirectory(t, (url, opts) => {
     if (!url.includes('/friendships')) return;
     if (opts.method === 'PATCH') status = 'accepted';
-    return Response.json([{ id: uid(88), requester_id: uid(6), recipient_id: uid(1), status }]);
+    return friendshipPage(url,[{ id: uid(88), requester_id: uid(6), recipient_id: uid(1), status }]);
   });
   byId('nearbyPanel').open = true;
   byId('requestsOnly').checked = true;
@@ -289,7 +296,7 @@ test('Requester contact cap preserves pending acceptance and offers explicit ret
       if(limited)return Response.json({code:'P0001',message:'Free: daily new contact limit reached'},{status:400});
       status='accepted';
     }
-    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
   });
   byId('nearbyPanel').open=true;
   byId('requestsOnly').checked=true;
@@ -320,7 +327,7 @@ test('Zero-row friendship acceptance is reconciled without replaying the write',
       return Response.json([]);
     }
     reads++;
-    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
   });
   byId('nearbyPanel').open=true;
   byId('requestsOnly').checked=true;
@@ -351,7 +358,7 @@ test('Stale withdrawal cannot delete a friendship accepted in another tab', asyn
       if(status==='pending')status=null;
       return new Response(null,{status:204});
     }
-    return Response.json(status?[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status}]:[]);
+    return friendshipPage(url,status?[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status}]:[]);
   });
   await tick(400);
   const buttons=()=>byId('peopleResults').querySelectorAll('button');
@@ -388,7 +395,7 @@ test('Failed friendship refresh preserves known pending relation', async t => {
     if(!url.includes('/friendships'))return;
     if(opts.method==='PATCH'){writes++;fail=true;return Response.json([]);}
     if(fail)return Response.json({message:'fixture refresh unavailable'},{status:503});
-    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
   });
   byId('nearbyPanel').open=true;
   byId('requestsOnly').checked=true;
@@ -409,7 +416,7 @@ test('Concurrent friendship controls cannot send conflicting writes and retained
     if(!url.includes('/friendships'))return;
     if(opts.method==='PATCH'){writes.push('PATCH');return delayed.promise;}
     if(opts.method==='DELETE'){writes.push('DELETE');status=null;return new Response(null,{status:204});}
-    return Response.json(status?[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]:[]);
+    return friendshipPage(url,status?[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]:[]);
   });
   const first=run('friendControls(fixtures.profile(6,"Bravo"))').children;
   const second=run('friendControls(fixtures.profile(6,"Bravo"))').children;
@@ -432,7 +439,7 @@ test('Lost friendship acceptance response reconciles by reading and never replay
     if(!url.includes('/friendships'))return;
     if(opts.method==='PATCH'){writes++;status='accepted';throw Error('NetworkError');}
     reads++;
-    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
   });
   const before=reads;
   await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
@@ -493,7 +500,7 @@ test('A stalled reconciliation read preserves the previous relation, unlocks and
     if(!url.includes('/friendships'))return;
     if(opts.method==='PATCH'){stalled=true;return new Response(null,{status:204});}
     if(stalled){signal=opts.signal;return delayed.promise;}
-    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
   });
   const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
   await tick();await tick(15000);await pending;
@@ -937,7 +944,7 @@ test('Friendship snapshot reads beyond the first REST page and scopes every requ
     assert.equal(query.get('or'),'('+'requester_id.eq.'+uid(1)+',recipient_id.eq.'+uid(1)+')');
     assert.equal(query.get('order'),'id.asc');
     assert.equal(query.get('limit'),'200');
-    return Response.json(query.has('id')?[tail]:full);
+    return friendshipPage(url,query.has('id')?[tail]:full);
   });
   assert.equal(run('friendships.length'),201);
   assert.equal(run('relation(fixtures.profile(6,"Bravo")).status'),'accepted');
@@ -950,7 +957,7 @@ test('A malformed or foreign friendship page never replaces the last valid accou
   let next=null;
   const {run,byId}=await openDirectory(t,url=>{
     if(!url.includes('/friendships'))return;
-    if(!next)return Response.json([known]);
+    if(!next)return friendshipPage(url,[known]);
     return Response.json(new URL(url).searchParams.has('id')?next:full);
   });
   for(const bad of [
@@ -974,7 +981,7 @@ test('Friendship pages share one deadline and late second pages cannot publish a
   let delayed=false,secondSignal;
   const {run,tick}=await openDirectory(t,(url,opts)=>{
     if(!url.includes('/friendships'))return;
-    if(!delayed)return Response.json([known]);
+    if(!delayed)return friendshipPage(url,[known]);
     if(new URL(url).searchParams.has('id')){secondSignal=opts.signal;return second.promise;}
     return first.promise;
   });
@@ -987,4 +994,23 @@ test('Friendship pages share one deadline and late second pages cannot publish a
   second.resolve(Response.json([]));await tick();
   assert.equal(run('friendships.length'),1);
   assert.equal(run('friendships[0].id'),known.id);
+});
+
+
+test('Friendship snapshot does not mistake a server-capped short page for the end', async t => {
+  const rows=[
+    {id:uid(1000),requester_id:uid(1),recipient_id:uid(2000),status:'pending'},
+    {id:uid(1001),requester_id:uid(6),recipient_id:uid(1),status:'accepted'},
+    {id:uid(1002),requester_id:uid(7),recipient_id:uid(1),status:'pending'}
+  ];
+  const paths=[];
+  const {run}=await openDirectory(t,url=>{
+    if(!url.includes('/friendships'))return;
+    const cursor=new URL(url).searchParams.get('id');
+    paths.push(cursor);
+    return Response.json(rows.filter(row=>!cursor||row.id>cursor.slice(3)).slice(0,1));
+  });
+  assert.equal(run('friendships.length'),3);
+  assert.equal(run('relation(fixtures.profile(6,"Bravo")).status'),'accepted');
+  assert.ok(paths.some(cursor=>cursor==='gt.'+uid(1002)), 'Empty terminal keyset page requested');
 });
