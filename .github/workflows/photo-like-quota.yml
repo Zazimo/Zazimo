@@ -4,6 +4,7 @@ on:
     paths:
       - 'supabase/drafts/photo_like_quota_after_insert.sql'
       - 'tests/sql/photo-like-quota.sql'
+      - 'tests/sql/photo-like-http.test.py'
       - '.github/workflows/photo-like-quota.yml'
   workflow_dispatch:
 permissions:
@@ -11,7 +12,7 @@ permissions:
 jobs:
   isolated:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
@@ -77,3 +78,5 @@ jobs:
           end
           $check$;
           SQL
+      - name: Real PostgREST photo-like contract (disposable CI)
+        run: python3 tests/sql/photo-like-http.test.py

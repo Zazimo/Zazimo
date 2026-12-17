@@ -5,7 +5,8 @@ create role authenticated nologin;
 create schema auth;
 create schema private;
 create function auth.uid() returns uuid language sql stable as $uid$
- select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+ select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),
+   nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid
 $uid$;
 grant usage on schema auth to authenticated;
 create function public.fixture_id(n integer) returns uuid language sql immutable as $id$
@@ -21,11 +22,19 @@ alter table public.profile_photo_likes enable row level security;
 grant select,delete on public.profile_photo_likes to authenticated;
 grant insert(user_id,profile_id) on public.profile_photo_likes to authenticated;
 create policy read_likes on public.profile_photo_likes for select to authenticated using (user_id=auth.uid() or profile_id=auth.uid());
-create policy insert_likes on public.profile_photo_likes for insert to authenticated with check (user_id=auth.uid() and exists(select 1 from public.profiles p where p.id=profile_id and p.avatar_path is not null));
+-- Production-like pair predicate and policy (catalog inspected 2026-12-17).
+create table public.user_blocks(blocker_id uuid not null,blocked_id uuid not null,primary key(blocker_id,blocked_id));
+create function private.visit_pair_allowed(a uuid,b uuid) returns boolean language sql stable security definer set search_path='' as $pair$
+ select (select auth.uid()) in (a,b) and not exists(select 1 from public.user_blocks where (blocker_id=a and blocked_id=b) or (blocker_id=b and blocked_id=a))
+$pair$;
+grant usage on schema private to authenticated;
+revoke all on function private.visit_pair_allowed(uuid,uuid) from public,anon;
+grant execute on function private.visit_pair_allowed(uuid,uuid) to authenticated;
+create policy insert_likes on public.profile_photo_likes for insert to authenticated with check (user_id=auth.uid() and private.visit_pair_allowed(user_id,profile_id) and exists(select 1 from public.profiles p where p.id=profile_id and p.avatar_path is not null));
 create policy delete_likes on public.profile_photo_likes for delete to authenticated using (user_id=auth.uid());
 
--- Function body copied from live catalog 2026-12-16; fixture omits unrelated
--- block/suspension checks. Test the actual quota logic and trigger timing.
+-- Function body copied from live catalog 2026-12-16. The fixture models the
+-- inspected like-specific RLS and grants; it is not the complete hosted schema.
 create or replace function private.guard_photo_like_quota()
  returns trigger language plpgsql security definer set search_path to ''
 as $function$
