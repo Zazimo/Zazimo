@@ -289,6 +289,38 @@ def run_conditional_withdrawal_cases():
             "explicit accepted friendship removal preserves historical charge")
 
 
+def run_friendship_snapshot_cases():
+    # Seed only the disposable fixture, not Auth accounts. A member can have
+    # more than 200 incoming requests accumulated over time. Add a foreign
+    # pair and one outgoing request to exercise the exact browser query.
+    actor, peer = 6000, 9000
+    sql("insert into public.friendships(id,requester_id,recipient_id) "
+        "select private.fixture_id(6100+i),private.fixture_id(7000+i),"
+        "private.fixture_id(6000) from generate_series(0,199) i; "
+        "insert into public.friendships(id,requester_id,recipient_id) values "
+        f"('{uid(6300)}','{uid(actor)}','{uid(peer)}'),"
+        f"('{uid(6150+1000)}','{uid(9001)}','{uid(9002)}')")
+    query = ("/friendships?select=id,requester_id,recipient_id,status"
+             f"&or=(requester_id.eq.{uid(actor)},recipient_id.eq.{uid(actor)})"
+             "&order=id.asc&limit=200")
+    status, first = request(query, jwt=token(actor))
+    require(status == 200 and len(first) == 200, "first ordered friendship snapshot page")
+    require([row["id"] for row in first] == [uid(6100+i) for i in range(200)],
+            "first page sorted and limited to actor's actual rows")
+    require(all(row["recipient_id"] == uid(actor) and row["status"] == "pending"
+                for row in first), "incoming pending friendships included")
+    status, second = request(query + "&id=gt." + first[-1]["id"], jwt=token(actor))
+    require(status == 200 and len(second) == 1 and second[0]["id"] == uid(6300),
+            "keyset page finds outgoing friendship after the first page")
+    require(second[0]["requester_id"] == uid(actor) and second[0]["recipient_id"] == uid(peer),
+            "outgoing friendship included")
+    require(request(query + "&id=gt." + second[-1]["id"], jwt=token(actor)) == (200, []),
+            "keyset pagination ends without exposing unrelated pair")
+    require(request(query, jwt=token(9001)) == (200, []),
+            "foreign actor cannot use account filter to read another member's friendships")
+    require(count(actor) == 0, "snapshot reads never consume contact quota")
+
+
 def main():
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("PGHOST") == "127.0.0.1"
             and os.getenv("PGDATABASE") == "zazimo_unified_contact_test"
@@ -322,6 +354,7 @@ def main():
         run_cases()
         run_catalog_acl_cases()
         run_conditional_withdrawal_cases()
+        run_friendship_snapshot_cases()
         print(f"Unified contact PostgREST regression: {checks} checks passed")
     except Exception:
         subprocess.run(["docker","logs","--tail","30",CONTAINER],check=False,timeout=10)
