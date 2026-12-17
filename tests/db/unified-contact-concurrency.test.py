@@ -263,3 +263,23 @@ for actor_id, action in ((1100, dm(1100,1115)), (1116, accept(1100,1116))):
 assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(1100)}' and recipient_id='{uid(1115)}'").stdout.strip()=="0"
 assert psql(f"select status from public.friendships where requester_id='{uid(1100)}' and recipient_id='{uid(1116)}'").stdout.strip()=="pending"
 print("PASS: Premium expiring inside a transaction cannot bypass DM or acceptance quota")
+
+# INSERT is not acceptance. The production permissive pair policy can
+# otherwise authorize an already accepted row or a blocked pending request
+# independently of the intended sender/pending policy.
+psql("begin;" + actor(1200) + pending(1200,1201) + "commit;")
+assert count(1200)==0 and count(1201)==0
+direct = psql(transaction(1200,
+    f"insert into public.friendships(requester_id,recipient_id,status) values('{uid(1200)}','{uid(1202)}','accepted');"),
+    check=False)
+assert direct.returncode != 0 and "Friendship must start pending" in direct.stderr, direct.stderr
+psql(f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(1203)}','{uid(1200)}')")
+blocked = psql(transaction(1200,pending(1200,1203)),check=False)
+assert blocked.returncode != 0 and "Contact not permitted" in blocked.stderr, blocked.stderr
+spoofed = psql(transaction(1204,pending(1200,1204)),check=False)
+assert spoofed.returncode != 0 and "Invalid requester" in spoofed.stderr, spoofed.stderr
+assert psql(f"select count(*) from public.friendships where requester_id='{uid(1200)}'").stdout.strip()=="1"
+assert count(1200)==0 and count(1203)==0 and count(1204)==0
+psql(transaction(1201,accept(1200,1201)))
+assert count(1200)==1 and count(1201)==0
+print("PASS: pending-only insertion, blocked/spoofed request denial and normal recipient acceptance")
