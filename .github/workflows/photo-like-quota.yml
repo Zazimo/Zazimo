@@ -40,6 +40,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: psql --no-psqlrc --set ON_ERROR_STOP=1 --file tests/sql/photo-like-quota.sql
+      - name: Refuse busy-table migration before catalog changes and retry
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import select
+          import subprocess
+
+          psql = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"]
+          migration = psql + ["-f", "supabase/drafts/photo_like_quota_after_insert.sql"]
+          def snapshot():
+              return subprocess.check_output(psql + ["-c", """
+                  select pg_get_triggerdef(t.oid), pg_get_functiondef(t.tgfoid)
+                  from pg_trigger t where t.tgrelid='public.profile_photo_likes'::regclass
+                    and t.tgname='photo_like_quota'
+              """], text=True, timeout=10)
+          before = snapshot()
+          assert "AFTER INSERT" in before and "clock_timestamp" in before
+          with subprocess.Popen(psql, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                text=True) as holder:
+              try:
+                  holder.stdin.write("begin; lock table public.profile_photo_likes in row exclusive mode;\n")
+                  holder.stdin.write("\\echo LOCK_HELD\n")
+                  holder.stdin.flush()
+                  assert select.select([holder.stdout], [], [], 10)[0], "Lock holder not ready"
+                  assert holder.stdout.readline().strip() == "LOCK_HELD"
+                  denied = subprocess.run(migration, capture_output=True, text=True, timeout=10)
+                  assert denied.returncode != 0, "Busy migration unexpectedly succeeded"
+                  assert 'could not obtain lock on relation' in denied.stderr, denied.stderr
+                  assert snapshot() == before, "Refused migration changed catalog"
+              finally:
+                  if holder.poll() is None:
+                      holder.stdin.write("rollback;\n\\q\n")
+                      holder.stdin.flush()
+                      holder.wait(timeout=10)
+          subprocess.run(migration, check=True, timeout=20)
+          assert snapshot() == before, "Idempotent retry changed quota guard"
+          print("PASS: busy-table migration fails closed, catalog unchanged, retry succeeds")
+          PY
       - name: Competing last-slot writes across two PostgreSQL sessions
         shell: bash
         run: |
