@@ -1,7 +1,8 @@
 """PostgREST wire-contract checks for the direct-message ACL draft.
 Disposable GitHub CI only; fixture UUIDs and keys are not accounts.
-Tests the actual applied migration, simplified RLS and the deployed photo RPC shape.
-Does not emulate every production entitlement or anti-spam trigger.
+Tests the actual applied migration, participant/block/suspension RLS snapshot
+and the deployed photo RPC shape. Does not emulate every production entitlement
+or anti-spam trigger.
 """
 import base64
 import hashlib
@@ -142,6 +143,49 @@ def run_cases():
                 "Combined read receipt and forbidden mutation denied")
         require(request(path, jwt=b)[1] == rows,
                 "Forbidden combined patch leaves whole message unchanged")
+    # Snapshot of deployed INSERT pair guard and restrictive suspension RLS.
+    # Blocking stops new sends in either direction, not reads of old messages.
+    for blocker, blocked in ((A, B), (B, A)):
+        sql(f"insert into public.user_blocks values('{blocker}','{blocked}')")
+        try:
+            require(request("/direct_messages", {**message, "id": batch_id}, a)[0] == 403,
+                    "Blocked pair cannot send forward")
+            require(request("/direct_messages", {**message, "id": batch_id,
+                            "sender_id": B, "recipient_id": A}, b)[0] == 403,
+                    "Blocked pair cannot send in reverse")
+            require(request("/rpc/send_chat_photo", {"mid": PHOTO, "target": B,
+                            "caption": "📷 blocked photo", "picture": "fixture"}, a)[0] == 403,
+                    "Blocked pair cannot send a photo")
+            require(request("/direct_messages", {"sender_id": A, "recipient_id": B,
+                            "body": "🛰 Live-Standort: fixture"}, a)[0] == 403,
+                    "Blocked pair cannot send GPS invitation")
+            require(request(path, jwt=b)[1] == rows,
+                    "Existing message remains readable under deployed policy")
+            require(sql("select count(*)=1 from public.direct_messages") == "t",
+                    "Blocked attempts leave no new messages")
+            require(sql("select count(*)=0 from public.chat_photos") == "t",
+                    "Blocked photo attempt leaves no attachment")
+        finally:
+            sql(f"delete from public.user_blocks where blocker_id='{blocker}' and blocked_id='{blocked}'")
+    sql(f"insert into private.account_suspensions values('{A}',null,now()+interval '1 hour')")
+    try:
+        require(request("/direct_messages", {**message, "id": batch_id}, a)[0] == 403,
+                "Suspended sender cannot insert text")
+        require(request("/rpc/send_chat_photo", {"mid": PHOTO, "target": B,
+                        "caption": "📷 suspended photo", "picture": "fixture"}, a)[0] == 403,
+                "Suspended sender cannot insert photo")
+        require(sql("select count(*)=1 from public.direct_messages") == "t",
+                "Suspended sender attempts leave no message")
+    finally:
+        sql(f"delete from private.account_suspensions where user_id='{A}'")
+    sql(f"insert into private.account_suspensions values('{B}',null,now()+interval '1 hour')")
+    try:
+        require(request(path, {"read_at": "2026-01-01T00:00:00Z"}, b, "PATCH")[0] == 204,
+                "Suspended recipient cannot match a writable receipt row")
+        require(request(path, jwt=b)[1] == rows,
+                "Suspended receipt leaves existing message unchanged")
+    finally:
+        sql(f"delete from private.account_suspensions where user_id='{B}'")
     require(request(path + "&read_at=is.null", {"read_at": "2026-01-01T00:00:00Z"}, b,
                     "PATCH")[0] == 204, "App recipient read update works")
     require(request(path, jwt=a)[1][0]["read_at"] is not None, "Read receipt persists")
@@ -481,6 +525,30 @@ def main():
     sql("""begin;
       create or replace function public.fixture_uid() returns uuid language sql stable
         as $$ select auth.uid() $$;
+      -- Copy only the relevant deployed policy contract (catalog 2026-12-17).
+      create schema private;
+      create table public.user_blocks(blocker_id uuid not null, blocked_id uuid not null,
+        primary key(blocker_id,blocked_id));
+      create table private.account_suspensions(user_id uuid not null, revoked_at timestamptz,
+        expires_at timestamptz not null);
+      create function private.message_allowed(a uuid,b uuid) returns boolean
+        language sql stable security definer set search_path to ''
+        as $ select not exists(select 1 from public.user_blocks where
+          (blocker_id=a and blocked_id=b) or (blocker_id=b and blocked_id=a)) $;
+      create function private.account_is_suspended() returns boolean
+        language sql stable security definer set search_path to ''
+        as $ select exists(select 1 from private.account_suspensions s
+          where s.user_id=auth.uid() and s.revoked_at is null and s.expires_at>now()) $;
+      revoke all on function private.message_allowed(uuid,uuid),private.account_is_suspended() from public;
+      grant usage on schema private to authenticated;
+      grant execute on function private.message_allowed(uuid,uuid),private.account_is_suspended() to authenticated;
+      alter policy send_chat on public.direct_messages with check
+        (sender_id=public.fixture_uid() and private.message_allowed(sender_id,recipient_id));
+      create policy suspension_insert_guard on public.direct_messages as restrictive
+        for insert to authenticated with check (not (select private.account_is_suspended()));
+      create policy suspension_update_guard on public.direct_messages as restrictive
+        for update to authenticated using (not (select private.account_is_suspended()))
+        with check (not (select private.account_is_suspended()));
       create table public.chat_photos(message_id uuid primary key references public.direct_messages(id) on delete cascade,
         author uuid not null, viewer uuid not null, jpeg text not null);
       alter table public.chat_photos enable row level security;
