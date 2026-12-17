@@ -464,6 +464,48 @@ test('An old account completion cannot unlock a new account friendship mutation'
   assert.equal(run('friendshipMutation'),null);
 });
 
+test('A stalled friendship write releases the mutation lock after a deadline, reconciles and ignores late completion', async t => {
+  const delayed=Promise.withResolvers();
+  let writes=0,reads=0,signal;
+  const {run,tick,byId}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes++;signal=opts.signal;return delayed.promise;}
+    reads++;return Response.json([]);
+  });
+  const before=reads;
+  const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();assert.equal(writes,1);
+  await tick(15000);await pending;
+  assert.equal(signal.aborted,true);
+  assert.equal(run('friendshipMutation'),null);
+  assert.ok(reads>before);
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  const after=reads;
+  delayed.resolve(new Response(null,{status:201}));await tick();
+  assert.equal(writes,1);
+  assert.equal(reads,after);
+});
+
+test('A stalled reconciliation read preserves the previous relation, unlocks and ignores a late row', async t => {
+  const delayed=Promise.withResolvers();
+  let stalled=false,signal;
+  const {run,tick,byId}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){stalled=true;return new Response(null,{status:204});}
+    if(stalled){signal=opts.signal;return delayed.promise;}
+    return Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
+  });
+  const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();await tick(15000);await pending;
+  assert.equal(signal.aborted,true);
+  assert.equal(run('friendshipMutation'),null);
+  assert.equal(run('friendships[0].status'),'pending');
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  delayed.resolve(Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'accepted'}]));
+  await tick();
+  assert.equal(run('friendships[0].status'),'pending');
+});
+
 test('Closing nearby search, losing the connection or changing accounts discards delayed results', async t => {
   for (const reason of ['collapse', 'offline', 'switch']) {
     const delayed = Promise.withResolvers();

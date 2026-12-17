@@ -1569,6 +1569,20 @@ let friendships=[];
 let friendshipLoadGeneration=0;
 // One mutation per account: controls can exist in several rendered cards.
 let friendshipMutation=null;
+// Bound both the shared token-refresh wait and the request/body read. Aborting
+// does not prove that the server rolled back a write; reconciliation is read-only.
+async function friendshipRequest(path,options,canSend){
+ const controller=new AbortController();
+ let live=true,timer;
+ const deadline=new Promise((_,reject)=>{
+  timer=setTimeout(()=>{live=false;reject(Error(memberNotice("friendUnknown")));controller.abort();},15000);
+ });
+ try{
+  return await Promise.race([
+   api(path,{...options,signal:controller.signal},()=>live&&canSend()),deadline
+  ]);
+ }finally{live=false;clearTimeout(timer);}
+}
 async function loadFriendships(){
  const generation=++friendshipLoadGeneration,user=session?.user?.id;
  // Account changes clear this cache in resetMemberDirectory. A failed
@@ -1576,7 +1590,7 @@ async function loadFriendships(){
  if(!user){friendships=[];return false;}
  const current=()=>generation===friendshipLoadGeneration&&session?.user?.id===user;
  try{
-  const rows=await api("/rest/v1/friendships?select=id,requester_id,recipient_id,status",{},current);
+  const rows=await friendshipRequest("/rest/v1/friendships?select=id,requester_id,recipient_id,status",{},current);
   if(!current())return false;
   if(!Array.isArray(rows))throw Error(memberNotice("friendUnknown"));
   friendships=rows;
@@ -1605,10 +1619,10 @@ function friendControls(p){
    let writeError=null;
    try{
     try{
-    if(action==="send")await api("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
-    else if(action==="accept")await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq.pending",{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
+    if(action==="send")await friendshipRequest("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
+    else if(action==="accept")await friendshipRequest("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq.pending",{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
     // A stale pending-request control must never delete a newly accepted friendship.
-    else await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq."+encodeURIComponent(f.status),{method:"DELETE"},canSend);
+    else await friendshipRequest("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq."+encodeURIComponent(f.status),{method:"DELETE"},canSend);
     }catch(error){writeError=error;}
     if(!current())return;
     // A lost response does not imply failure. Reconcile by reading only;
