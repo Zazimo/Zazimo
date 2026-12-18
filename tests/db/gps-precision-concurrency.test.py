@@ -88,6 +88,9 @@ functions = """SELECT string_agg(p.oid::text||':'||md5(pg_get_functiondef(p.oid)
 original_functions = sql(functions)
 assert original_functions
 for ddl, reason in (
+    ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER TABLE public.live_location_shares OWNER TO fixture_gps_owner", "GPS precision migration must run as share table owner"),
+    ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER FUNCTION private.update_live_location(uuid,double precision,double precision,double precision) OWNER TO fixture_gps_owner", "GPS legacy update owner must match share table owner"),
+    ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER FUNCTION private.approximate_location_1km(double precision,double precision) OWNER TO fixture_gps_owner", "GPS reviewed quantizer required"),
     ("ALTER TABLE public.user_blocks DISABLE TRIGGER revoke_gps_on_block", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
@@ -124,6 +127,9 @@ for ddl, reason in (
     assert sql(functions) == original_functions
     assert sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
     assert sql("SELECT has_any_column_privilege('authenticated','public.live_location_shares','SELECT')") == "f"
+assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_owner')") == "t"
+assert sql("SELECT pg_get_userbyid(relowner)=current_user FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
+assert sql("SELECT pg_get_userbyid(proowner)=current_user FROM pg_proc WHERE oid='private.update_live_location(uuid,double precision,double precision,double precision)'::regprocedure") == "t"
 assert sql("SELECT to_regprocedure('private.fixture_gps_shadow()') IS NULL") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.live_location_shares'::regclass AND NOT tgisinternal)") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_rewrite WHERE ev_class='public.live_location_shares'::regclass)") == "t"

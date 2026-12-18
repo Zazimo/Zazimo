@@ -27,7 +27,34 @@ insert into public.live_location_shares(id,sender_id,recipient_id,latitude,longi
 \ir ../../db/live-location-block-revocation-draft.sql
 revoke all on function private.read_live_location(uuid) from public,anon,authenticated;
 \ir ../../supabase/drafts/approximate_location_1km.sql
+-- Model the existing legacy implementation and deliberately broad ACL.
+-- The draft must replace the body and normalize this ACL atomically.
+create function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
+returns boolean language sql security definer set search_path='' as $select false$;
+grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to public,anon;
+grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to authenticated with grant option;
 \ir ../../supabase/drafts/enforce_live_location_precision.sql
+-- Check the migration's output before any fixture grant can mask a defect.
+do $precision_acl_fixture$
+declare signature text; routine oid;
+begin
+ foreach signature in array array[
+  'private.update_live_location(uuid,double precision,double precision,double precision)',
+  'private.set_live_location_precision(uuid,boolean,bigint)',
+  'public.set_live_location_precision(uuid,boolean,bigint)',
+  'private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)',
+  'public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)',
+  'private.read_live_location_v2(uuid)',
+  'public.read_live_location_v2(uuid)'
+ ] loop
+  routine:=to_regprocedure(signature);
+  assert routine is not null,signature;
+  assert (select pg_get_userbyid(proowner)=current_user from pg_proc where oid=routine),signature;
+  assert not has_function_privilege('anon',routine,'EXECUTE'),signature;
+  assert has_function_privilege('authenticated',routine,'EXECUTE'),signature;
+  assert not has_function_privilege('authenticated',routine,'EXECUTE WITH GRANT OPTION'),signature;
+ end loop;
+end $precision_acl_fixture$;
 -- Mimic the existing public invoker RPC and its actual client grants.
 create function public.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
 returns boolean language sql set search_path='' as $$select private.update_live_location(share,lat,lon,accuracy)$$;

@@ -14,6 +14,24 @@ lock table public.live_location_shares in access exclusive mode nowait;
 do $preflight$
 declare role_name text;
 begin
+ -- New SECURITY DEFINER routines are owned by the migration executor.
+ -- CREATE OR REPLACE also preserves an existing routine's owner.
+ -- Refuse mismatched ownership instead of installing an unexpected
+ -- privilege boundary (or silently changing ownership).
+ if not exists (
+  select 1 from pg_catalog.pg_class c
+  where c.oid='public.live_location_shares'::pg_catalog.regclass
+    and pg_catalog.pg_get_userbyid(c.relowner)=current_user
+ ) then
+  raise exception 'GPS precision migration must run as share table owner';
+ end if;
+ if exists (
+  select 1 from pg_catalog.pg_proc p
+  where p.oid=pg_catalog.to_regprocedure('private.update_live_location(uuid,double precision,double precision,double precision)')
+    and p.proowner<>(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
+ ) then
+  raise exception 'GPS legacy update owner must match share table owner';
+ end if;
  if not exists(select 1 from pg_class where oid='public.live_location_shares'::regclass and relrowsecurity) then
   raise exception 'GPS RLS required';
  end if;
@@ -126,6 +144,7 @@ begin
   select 1 from pg_catalog.pg_proc p
   where p.oid=pg_catalog.to_regprocedure('private.approximate_location_1km(double precision,double precision)')
     and pg_catalog.md5(p.prosrc)='b69541ff66972efbc49aa12c021f2ddb'
+    and p.proowner=(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
     and p.provolatile='i' and not p.prosecdef and not p.proisstrict
     and p.proparallel='u' and p.proretset
     and p.prolang=(select oid from pg_catalog.pg_language where lanname='plpgsql')
@@ -251,7 +270,11 @@ end $$;
 create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
 returns boolean language sql security definer set search_path='' as $$
  select private.update_live_location_v2(share,lat,lon,accuracy,null)
-$$;
+$;
+-- CREATE OR REPLACE preserves prior grants; a first install may also
+-- inherit default PUBLIC EXECUTE. Normalize the implementation ACL.
+revoke all on function private.update_live_location(uuid,double precision,double precision,double precision) from public,anon,authenticated;
+grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to authenticated;
 create function public.update_live_location_v2(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
 returns boolean language sql set search_path='' as $$
  select private.update_live_location_v2(share,lat,lon,accuracy,expected_revision)
@@ -264,9 +287,9 @@ grant execute on function private.update_live_location_v2(uuid,double precision,
 create function public.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
 returns boolean language sql set search_path=''
 as $$select private.set_live_location_precision(share,precise,expected_revision)$$;
-revoke all on function public.set_live_location_precision(uuid,boolean,bigint) from public,anon;
+revoke all on function public.set_live_location_precision(uuid,boolean,bigint) from public,anon,authenticated;
 grant execute on function public.set_live_location_precision(uuid,boolean,bigint) to authenticated;
-revoke all on function private.set_live_location_precision(uuid,boolean,bigint) from public,anon;
+revoke all on function private.set_live_location_precision(uuid,boolean,bigint) from public,anon,authenticated;
 grant execute on function private.set_live_location_precision(uuid,boolean,bigint) to authenticated;
 -- Return the stored mode and the existing authorized coordinate read from
 -- one snapshot, without breaking the old read RPC contract.
@@ -281,6 +304,31 @@ returns table(latitude double precision,longitude double precision,accuracy_m do
 language sql stable set search_path='' as $$select * from private.read_live_location_v2(share)$$;
 revoke all on function private.read_live_location_v2(uuid),public.read_live_location_v2(uuid) from public,anon,authenticated;
 grant execute on function private.read_live_location_v2(uuid),public.read_live_location_v2(uuid) to authenticated;
+-- Check effective privileges, not just direct grants. Inherited/default
+-- grants must not expose these new consent and coordinate RPCs to anon
+-- or allow an app role to delegate their EXECUTE permission.
+do $precision_acl$
+begin
+ if exists (
+  select 1 from (values
+   ('private.update_live_location(uuid,double precision,double precision,double precision)'),
+   ('private.set_live_location_precision(uuid,boolean,bigint)'),
+   ('public.set_live_location_precision(uuid,boolean,bigint)'),
+   ('private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)'),
+   ('public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)'),
+   ('private.read_live_location_v2(uuid)'),
+   ('public.read_live_location_v2(uuid)')
+  ) expected(signature)
+  left join pg_catalog.pg_proc p on p.oid=pg_catalog.to_regprocedure(expected.signature)
+  where not coalesce(
+   p.proowner=(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
+   and not pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
+   and pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')
+   and not pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE WITH GRANT OPTION'),false)
+ ) then
+  raise exception 'GPS precision RPC owner or effective ACL mismatch';
+ end if;
+end $precision_acl$;
 commit;
 
 -- Release gate: add explicit opt-in UX; test permissions, mode races, purge and
