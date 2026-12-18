@@ -8,6 +8,8 @@ import hashlib
 import hmac
 import json
 import os
+from pathlib import Path
+import sys
 import subprocess
 import time
 import urllib.error
@@ -231,7 +233,144 @@ def run_cases():
             "Purge removes only inaccessible fixture rows")
 
 
+def run_precision_cases():
+    """Exercise the actual v2 contract through PostgREST's JWT and schema cache."""
+    a, b, c = token(A), token(B), token(C)
+    missing = token()
+    invalid = token(A, "wrong-fixture-signing-key-123456789")
+    lat, lon = 48.137154, 11.576124
+    def read_v2(share, jwt):
+        return rpc("read_live_location_v2", {"share": share}, jwt)
+    def consent(share, precise, revision, jwt):
+        return rpc("set_live_location_precision", {
+            "share": share, "precise": precise, "expected_revision": revision}, jwt)
+    def fix(share, revision, jwt):
+        return rpc("update_live_location_v2", {
+            "share": share, "lat": lat, "lon": lon, "accuracy": 5,
+            "expected_revision": revision}, jwt)
+    def legacy_fix(share, jwt):
+        return rpc("update_live_location", {
+            "share": share, "lat": lat, "lon": lon, "accuracy": 5}, jwt)
+    def assert_row(share, jwt, mode, revision, exact=None):
+        rows = read_v2(share, jwt)
+        require(len(rows) == 1, "Exactly one authorized v2 row")
+        row = rows[0]
+        require(set(row) == {"latitude", "longitude", "accuracy_m", "updated_at",
+                             "expires_at", "precision_mode", "precision_revision"},
+                "Exact v2 response shape")
+        require(row["precision_mode"] == mode and row["precision_revision"] == revision,
+                "Expected server consent epoch and mode")
+        if exact is None:
+            require(all(row[k] is None for k in ("latitude", "longitude", "accuracy_m")),
+                    "No coordinates before a fix or after consent change")
+        elif exact:
+            require((row["latitude"], row["longitude"], row["accuracy_m"]) == (lat, lon, 5),
+                    "Exact fix only at explicitly approved revision")
+        else:
+            require(row["latitude"] != lat and row["longitude"] != lon and
+                    abs(row["latitude"] - lat) < 0.006 and abs(row["longitude"] - lon) < 0.01
+                    and row["accuracy_m"] == 1000, "Coarsened fix, never raw input")
+        return row
+
+    require(sql("select count(*)=0 from public.live_location_shares where "
+                "latitude is not null or longitude is not null or accuracy_m is not null") == "t",
+            "Migration clears existing exact coordinates")
+    for name, body in (
+        ("read_live_location_v2", {"share": A}),
+        ("set_live_location_precision", {"share": A, "precise": True, "expected_revision": 0}),
+        ("update_live_location_v2", {"share": A, "lat": lat, "lon": lon, "accuracy": 5,
+                                     "expected_revision": 0}),
+    ):
+        denied(name, body, None, (401, 403, 404))
+        denied(name, body, invalid, (401,))
+    for duration in (60, 240, 480, 720, 1440):
+        denied("start_live_location", {"target": B, "duration_minutes": duration},
+               a, (400,), "Premium required")
+    for duration in (15, 60, 240, 480, 720, 1440):
+        premium = start(A, duration, b)
+        require(sql(f"select expires_at-started_at=make_interval(mins=>{duration}) "
+                    f"from public.live_location_shares where id='{premium}'") == "t", "Premium duration")
+        assert_row(premium, b, "approximate", 0)
+        require(rpc("stop_live_location", {"share": premium}, b) is True, "Premium stop")
+
+    share = start(B, 15, a)
+    require(sql(f"select expires_at-started_at=interval '15 minutes' "
+                f"from public.live_location_shares where id='{share}'") == "t", "Free duration")
+    for jwt in (a, b):
+        assert_row(share, jwt, "approximate", 0)
+    for jwt in (c, missing):
+        require(read_v2(share, jwt) == [], "Unrelated or missing identity cannot read v2")
+        require(consent(share, True, 0, jwt) is False, "Unrelated or missing identity cannot consent")
+    for jwt in (b, c):
+        require(consent(share, True, 0, jwt) is False and fix(share, 0, jwt) is False,
+                "Only sender may consent or write")
+        require(share not in recovery(jwt), "Only sender may recover share")
+    for jwt in (None, a, b):
+        for method, path, body in (
+            ("GET", "/live_location_shares?select=precision_mode,precision_revision,latitude", None),
+            ("PATCH", "/live_location_shares?id=eq." + share, {"precision_mode": "precise"}),
+        ):
+            status, _ = request(path, body, jwt, method)
+            require(status in (401, 403, 404), "Direct table precision access denied")
+    require(legacy_fix(share, a) is True, "Old client may write approximate fix")
+    coarse = assert_row(share, b, "approximate", 0, False)
+    require(read(share, b)[0]["latitude"] == coarse["latitude"], "Legacy read is also coarsened")
+    require(share in recovery(a), "Sender recovery includes active share without coordinates")
+    require(consent(share, True, 0, a) is True, "Explicit opt-in accepted")
+    assert_row(share, b, "precise", 1)
+    require(legacy_fix(share, a) is False and fix(share, 0, a) is False,
+            "Legacy and stale-revision precise writes denied")
+    require(fix(share, 1, a) is True, "Precise fix with correct consent epoch")
+    for jwt in (a, b):
+        assert_row(share, jwt, "precise", 1, True)
+    require(consent(share, False, 1, b) is False, "Recipient cannot change consent")
+    require(consent(share, False, 1, a) is True, "Sender can downgrade")
+    assert_row(share, b, "approximate", 2)
+    require(read(share, b)[0]["latitude"] is None, "Legacy read also clears precise fix")
+    require(sql(f"select latitude is null and longitude is null and accuracy_m is null and "
+                f"updated_at is null from public.live_location_shares where id='{share}'") == "t",
+            "Downgrade atomically clears stored exact fix")
+    require(fix(share, 1, a) is False and consent(share, True, 0, a) is False,
+            "Delayed exact fix and old opt-in cannot undo downgrade")
+    require(fix(share, 2, a) is True, "New revision can write approximate fix")
+    assert_row(share, b, "approximate", 2, False)
+    require(consent(share, True, 2, a) is True and fix(share, 3, a) is True,
+            "New explicit opt-in may write fresh precise fix")
+    require(rpc("stop_live_location", {"share": share}, b) is False, "Recipient cannot stop")
+    require(rpc("stop_live_location", {"share": share}, a) is True, "Sender stops precise grant")
+    require(read_v2(share, b) == [] and read(share, b) == [] and share not in recovery(a),
+            "Stopped grant hidden from both read APIs and recovery")
+    require(fix(share, 3, a) is False and consent(share, True, 3, a) is False,
+            "Stopped share cannot accept updates or consent")
+    require(sql(f"select latitude is null and longitude is null and accuracy_m is null "
+                f"from public.live_location_shares where id='{share}'") == "t", "Stop clears exact fix")
+
+    expired = start(B, 15, a)
+    require(consent(expired, True, 0, a) is True and fix(expired, 1, a) is True, "Expiry fixture")
+    sql(f"update public.live_location_shares set expires_at=clock_timestamp() where id='{expired}'")
+    require(read_v2(expired, b) == [] and expired not in recovery(a), "Expiry hides exact fix")
+    require(fix(expired, 1, a) is False and consent(expired, False, 1, a) is False,
+            "Expired consent and update denied")
+
+    blocked = start(B, 15, a)
+    require(consent(blocked, True, 0, a) is True and fix(blocked, 1, a) is True, "Block fixture")
+    status, _ = request("/user_blocks", {"blocker_id": B, "blocked_id": A}, b)
+    require(status == 201, "Recipient can block via authenticated REST")
+    require(read_v2(blocked, b) == [] and read_v2(blocked, a) == [], "Block revokes both reads")
+    require(fix(blocked, 1, a) is False and consent(blocked, True, 1, a) is False, "Blocked writes denied")
+    status, _ = request("/user_blocks?blocker_id=eq." + B + "&blocked_id=eq." + A, jwt=b, method="DELETE")
+    require(status == 204, "Recipient can unblock")
+    require(read_v2(blocked, b) == [] and blocked not in recovery(a), "Unblock does not restore exact fix")
+    require(sql(f"select latitude is null and longitude is null and accuracy_m is null "
+                f"from public.live_location_shares where id='{blocked}'") == "t", "Block clears exact fix")
+    sql("select private.purge_expired_live_locations()")
+    require(sql(f"select count(*) from public.live_location_shares "
+                f"where id in ('{share}','{expired}','{blocked}')") == "0", "Purge removes retired precision grants")
+
+
 def main():
+    require(sys.argv[1:] in ([], ["--precision"]), "Unknown HTTP fixture argument")
+    precision = sys.argv[1:] == ["--precision"]
     require(os.getenv("PGHOST") == "127.0.0.1" and os.getenv("PGDATABASE") == "zazimo_gps_test"
             and os.getenv("PGUSER") == "postgres" and os.getenv("PGPASSWORD") == "local-gps-fixture-only"
             and os.getenv("GITHUB_ACTIONS") == "true", "Refusing non-CI database")
@@ -269,6 +408,14 @@ def main():
           nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid
       $$;
       commit;""")
+    if precision:
+        # Apply the real candidate before the schema cache starts. No hosted
+        # service or privileged application JWT is needed.
+        root = Path(__file__).resolve().parents[2]
+        for name in ("approximate_location_1km.sql", "enforce_live_location_precision.sql"):
+            subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1",
+                            "-f", str(root / "supabase" / "drafts" / name)],
+                           check=True, timeout=30)
     command = ["docker", "run", "--rm", "-d", "--name", CONTAINER, "--network", "host",
                "-e", f"PGRST_DB_URI=postgres://gps_http_authenticator:{PASSWORD}@127.0.0.1:{port}/zazimo_gps_test",
                "-e", "PGRST_DB_SCHEMAS=public", "-e", "PGRST_DB_ANON_ROLE=anon",
@@ -286,8 +433,12 @@ def main():
             time.sleep(1)
         else:
             raise RuntimeError("PostgREST did not become ready")
-        run_cases()
-        print(f"GPS PostgREST HTTP regression: {checks} checks passed")
+        if precision:
+            run_precision_cases()
+            print(f"GPS precision PostgREST HTTP regression: {checks} checks passed")
+        else:
+            run_cases()
+            print(f"GPS PostgREST HTTP regression: {checks} checks passed")
     except Exception:
         subprocess.run(["docker", "logs", "--tail", "30", CONTAINER], check=False, timeout=10)
         raise
