@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-const source=html.slice(html.indexOf('async function api(path'),html.indexOf('let profileRefreshFlight'))+'\n'+html.slice(html.indexOf('let chatReadObserver='),html.indexOf('let messageLoadGeneration='));
+const source=html.slice(html.indexOf('async function ensureFreshSession('),html.indexOf('let profileRefreshFlight'))+'\n'+html.slice(html.indexOf('let chatReadObserver='),html.indexOf('let messageLoadGeneration='));
 for(const scenario of ['switch','unchanged','hidden','blocked']){
  test('read receipt waiting for refresh: '+scenario,async()=>{
   let release,notify;
   const sent=[],card={dataset:{chatId:'42'}};
   const context={
-   API:'',session:{user:{id:'A'},access_token:'first',refresh_token:'refresh',expires_at:1},
+   API:'',logoutInProgress:false,retryRefreshAt:0,session:{user:{id:'A'},access_token:'first',refresh_token:'refresh',expires_at:1},
    sessionRefreshPromise:new Promise(resolve=>release=resolve),
    document:{hidden:false,getElementById:()=>({value:'friend',classList:{contains:()=>false}})},
    IntersectionObserver:class{constructor(cb){notify=cb} observe(){} unobserve(){} disconnect(){}},

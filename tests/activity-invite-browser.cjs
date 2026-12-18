@@ -10,18 +10,26 @@ async function inviteFlow(browser, variant) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   // No external resources, authentication, user data or API writes.
-  await page.route('**/*', route => route.request().isNavigationRequest() &&
-    new URL(route.request().url()).origin === 'https://app.invalid'
-    ? route.fulfill({ contentType: 'text/html', body: html }) : route.abort());
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'https://app.invalid') return route.abort();
+    if (route.request().isNavigationRequest()) return route.fulfill({ contentType:'text/html', body:html });
+    if (['/auth-security.js','/password-policy.js'].includes(url.pathname)) {
+      return route.fulfill({path:join(__dirname, '..', url.pathname.slice(1))});
+    }
+    return route.abort();
+  });
   await page.addInitScript(mode => {
     const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
       organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
     const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, signedIn:false };
     window.fetch = async url => {
       const {pathname,searchParams} = new URL(url, location.href);
+      const user = {id:'member',email:'member@example.invalid',factors:[]};
+      if (pathname === '/auth/v1/user') return Response.json(user);
       if (pathname === '/auth/v1/token') {
         log.signedIn = true;
-        return Response.json({ user:{ id:'member', email:'member@example.invalid' }, access_token:'synthetic' });
+        return Response.json({ user, access_token:'synthetic', refresh_token:'synthetic-refresh', expires_in:3600 });
       }
       if (pathname === '/auth/v1/logout') log.signedIn = false;
       if (!log.signedIn && ['/rest/v1/events','/rest/v1/event_participants','/rest/v1/profiles','/rest/v1/event_comments'].includes(pathname)) {
@@ -97,7 +105,7 @@ async function inviteFlow(browser, variant) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for (const variant of ['allowed','unavailable','ordinary']) await inviteFlow(browser, variant);
   } finally { await browser.close(); }
