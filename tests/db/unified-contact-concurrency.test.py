@@ -169,6 +169,35 @@ for ddl, reason in (
     assert psql("select count(*) from pg_roles where rolname='quota_ledger_fixture'").stdout.strip() == "0"
 print("PASS: ledger direct/indirect ACL, RLS, owner and pair-key drift refused atomically")
 
+# The candidate relies on a single undirected friendship pair, even while
+# pending. A similarly named index or uniqueness on only one orientation
+# is not sufficient. Failed installs must restore the original index/guards.
+friend_pair_state = """
+select pg_get_indexdef(i.indexrelid)||':'||i.indisvalid::text||':'||i.indisready::text
+from pg_index i where i.indexrelid='public.friendships_pair'::regclass
+"""
+original_friend_pair = psql(friend_pair_state).stdout.strip()
+assert original_friend_pair
+for replacement in (
+    "",
+    "create index friendships_pair on public.friendships(least(requester_id,recipient_id),greatest(requester_id,recipient_id))",
+    "create unique index friendships_pair on public.friendships(requester_id,recipient_id)",
+    "create unique index friendships_pair on public.friendships(least(requester_id,recipient_id),greatest(requester_id,recipient_id)) where status='accepted'",
+    "create unique index friendships_pair on public.friendships(least(requester_id,recipient_id),greatest(requester_id,recipient_id),status)",
+):
+    refused = install_candidate("-c", "begin; drop index public.friendships_pair; " + replacement,
+                                "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and "requires immediate unique undirected friendship pair index" in refused.stderr, refused.stderr
+    assert psql(friend_pair_state).stdout.strip() == original_friend_pair
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+# Index identity is structural, not tied to its name.
+renamed = install_candidate("-c", "begin; alter index public.friendships_pair rename to quota_pair_fixture",
+                            "-f", str(candidate), "-c", "rollback")
+assert renamed.returncode == 0, renamed.stderr
+assert psql(friend_pair_state).stdout.strip() == original_friend_pair
+print("PASS: missing, nonunique, directional, partial and status-scoped friendship pair indexes refuse candidate; renamed equivalent accepted")
+
 def uid(n):
     return f"00000000-0000-4000-8000-{n:012d}"
 

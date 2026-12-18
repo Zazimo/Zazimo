@@ -39,6 +39,23 @@ begin
   ) then
     raise exception 'Contact quota migration requires enabled original friend request rate guard';
   end if;
+  -- Crossed requests must resolve to one row, independent of requester
+  -- orientation and status. The candidate relies on the existing immediate
+  -- undirected pair index for both identity and concurrent INSERT behavior.
+  -- Refuse drift rather than creating an index or repairing real rows here.
+  if not exists (
+    select 1 from pg_catalog.pg_index i
+    where i.indrelid='public.friendships'::pg_catalog.regclass
+      and i.indisunique and i.indimmediate and i.indisvalid
+      and i.indisready and i.indislive and i.indpred is null
+      and i.indnkeyatts=2
+      and pg_catalog.lower(pg_catalog.pg_get_indexdef(i.indexrelid,1,false))
+        ='least(requester_id, recipient_id)'
+      and pg_catalog.lower(pg_catalog.pg_get_indexdef(i.indexrelid,2,false))
+        ='greatest(requester_id, recipient_id)'
+  ) then
+    raise exception 'Contact quota requires immediate unique undirected friendship pair index';
+  end if;
   -- The ledger is the quota authority. Direct writes (including DELETE or
   -- TRUNCATE), a client-reachable owner, or removal of pair uniqueness
   -- would defeat the guarded RPC/trigger path. Refuse drift, not repair it.
