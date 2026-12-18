@@ -137,7 +137,8 @@ begin
       where l.user_id=owner_id and l.created_at>decision_at-interval '24 hours')>=5
   then raise exception 'Free: daily new contact limit reached'; end if;
   insert into private.new_contact_log(user_id,recipient_id,created_at)
-    values(owner_id,peer_id,decision_at) on conflict do nothing;
+    values(owner_id,peer_id,decision_at)
+    on conflict (user_id,recipient_id) do nothing;
 end $record_contact$;
 
 -- Acquire the pair lock before an attempted insert, but charge only rows

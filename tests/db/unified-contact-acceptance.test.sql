@@ -474,4 +474,51 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.push_delivery_queue WHERE subscription_id=private.fixture_id(13006)),'sixth contact photo enqueues no push');
  PERFORM private.assert_ok(NOT has_function_privilege('anon','public.send_chat_photo(uuid,uuid,text,text)','EXECUTE'),'anonymous photo RPC denied');
 END $photo_test$;
+
+-- Only a duplicate of the same ledger pair is idempotent. An unrelated
+-- uniqueness conflict must abort the complete DM/acceptance rather than
+-- silently admitting an uncharged contact. The partial index is synthetic
+-- schema drift, limited to a fresh fixture owner and rolled back below.
+SAVEPOINT unrelated_ledger_conflict;
+CREATE UNIQUE INDEX fixture_unrelated_contact_unique
+ ON private.new_contact_log(user_id)
+ WHERE user_id='00000000-0000-4000-8000-000000003800'::uuid;
+DO $ledger_conflict$
+DECLARE u uuid:=private.fixture_id(3800); p uuid:=private.fixture_id(3801);
+        q uuid:=private.fixture_id(3802); r uuid:=private.fixture_id(3803);
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,p,'first');
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,r);
+ BEGIN
+  INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,q,'unrelated conflict');
+  RAISE EXCEPTION 'Unexpected uncharged DM';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ PERFORM private.assert_ok(NOT EXISTS(SELECT 1 FROM public.direct_messages
+  WHERE sender_id=u AND recipient_id=q),'unrelated ledger conflict rolls back DM');
+ PERFORM set_config('request.jwt.claim.sub',r::text,true);
+ BEGIN
+  UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=r;
+  RAISE EXCEPTION 'Unexpected uncharged acceptance';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ PERFORM private.assert_ok((SELECT status='pending' FROM public.friendships
+  WHERE requester_id=u AND recipient_id=r),'unrelated ledger conflict preserves pending request');
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.new_contact_log
+  WHERE user_id=u),'unrelated ledger conflict does not alter existing charge');
+END $ledger_conflict$;
+DROP INDEX private.fixture_unrelated_contact_unique;
+DO $ledger_retry$
+DECLARE u uuid:=private.fixture_id(3800); q uuid:=private.fixture_id(3802);
+        r uuid:=private.fixture_id(3803);
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(u,q,'valid retry');
+ PERFORM set_config('request.jwt.claim.sub',r::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=r;
+ PERFORM private.assert_ok((SELECT count(*)=3 FROM private.new_contact_log
+  WHERE user_id=u),'valid retry charges both previously rejected contacts');
+END $ledger_retry$;
+ROLLBACK TO SAVEPOINT unrelated_ledger_conflict;
+RELEASE SAVEPOINT unrelated_ledger_conflict;
+
 ROLLBACK;
