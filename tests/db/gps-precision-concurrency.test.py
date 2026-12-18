@@ -110,6 +110,8 @@ for ddl, reason in (
     ("GRANT EXECUTE ON FUNCTION private.approximate_location_1km(double precision,double precision) TO authenticated", "GPS reviewed quantizer required"),
     ("ALTER TABLE public.live_location_shares DISABLE ROW LEVEL SECURITY", "GPS RLS required"),
     ("GRANT SELECT(latitude) ON public.live_location_shares TO authenticated", "GPS direct ACL must be repaired first"),
+    ("CREATE ROLE fixture_gps_reader NOLOGIN; GRANT SELECT(latitude) ON public.live_location_shares TO fixture_gps_reader; GRANT fixture_gps_reader TO authenticated WITH INHERIT FALSE", "GPS elevated app role membership must be removed first"),
+    ("CREATE ROLE fixture_gps_bypass NOLOGIN BYPASSRLS; GRANT fixture_gps_bypass TO anon WITH INHERIT FALSE", "GPS elevated app role membership must be removed first"),
 ):
     rejected = subprocess.run(PSQL + ["-c", "BEGIN; " + ddl, "-f", str(candidate)],
                               capture_output=True, text=True, timeout=15)
@@ -121,7 +123,8 @@ for ddl, reason in (
 assert sql("SELECT to_regprocedure('private.fixture_noop_block()') IS NULL") == "t"
 assert sql("SELECT to_regclass('public.fixture_gps_export') IS NULL") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_publication WHERE pubname='fixture_gps_export')") == "t"
-print("PASS: precision migration rejects twenty-two drifted guard/RPC/ACL/RLS/export/quantizer configurations atomically")
+assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('fixture_gps_reader','fixture_gps_bypass'))") == "t"
+print("PASS: precision migration rejects drifted guard/RPC/ACL/RLS/export/quantizer and elevated role membership configurations atomically")
 
 # A partial old installation or unexpected overload must be rejected before
 # column DDL, not silently adopted with old ownership or execute grants.

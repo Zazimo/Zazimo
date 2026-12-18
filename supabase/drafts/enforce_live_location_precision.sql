@@ -23,6 +23,23 @@ begin
    raise exception 'GPS direct ACL must be repaired first';
   end if;
  end loop;
+ -- Match the release audit's effective role boundary. NOINHERIT does
+ -- not prevent SET ROLE into a role with direct coordinate access.
+ if exists (
+  select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles p
+  cross join pg_catalog.pg_class c
+  where a.rolname in ('anon','authenticated')
+    and c.oid='public.live_location_shares'::pg_catalog.regclass
+    and pg_catalog.pg_has_role(a.oid,p.oid,'MEMBER')
+    and (p.rolsuper or p.rolbypassrls or p.rolcreaterole or p.oid=c.relowner
+      or (p.oid<>a.oid and (
+        pg_catalog.has_table_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        or pg_catalog.has_any_column_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+        or coalesce(pg_catalog.has_function_privilege(p.oid,pg_catalog.to_regprocedure('private.purge_expired_live_locations()'),'EXECUTE'),false)
+      )))
+ ) then
+  raise exception 'GPS elevated app role membership must be removed first';
+ end if;
  -- Precision is RPC-only. Direct table ACL alone does not detect a
  -- definer-owned view or a logical replication publication exporting fixes.
  -- Refuse the migration instead of silently changing those dependencies.
