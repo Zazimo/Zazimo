@@ -39,7 +39,7 @@ for ddl in (
     assert rejected.returncode != 0, rejected.stdout
     assert "Contact quota migration requires enabled original BEFORE INSERT row guard" in rejected.stderr, rejected.stderr
     assert psql(guard_state_sql).stdout.strip() == original_guard
-    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert')").stdout.strip() == "3"
+    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert','unified_contact_pending_recheck')").stdout.strip() == "4"
 print("PASS: candidate migration fails closed on disabled/missing pair-lock trigger and rolls back")
 
 # The separate 30/24h pending-request guard is also a release dependency.
@@ -70,7 +70,7 @@ for ddl in (
     assert "Contact quota migration requires enabled original friend request rate guard" in rejected.stderr, rejected.stderr
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
     assert psql(guard_state_sql).stdout.strip() == original_guard
-    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert')").stdout.strip() == "3"
+    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert','unified_contact_pending_recheck')").stdout.strip() == "4"
 print("PASS: missing, disabled, replica-only, misbound and conditional request-rate guards refuse migration")
 
 # Verify the preflight cannot race a concurrent writer/trigger DDL and
@@ -101,7 +101,7 @@ for table in ("direct_messages", "friendships"):
         refused = install_candidate("-c", "begin", "-f", str(candidate), "-c", "commit")
         assert refused.returncode != 0 and "could not obtain lock" in refused.stderr, refused.stderr
         assert psql(guard_state_sql).stdout.strip() == original_guard
-        assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert')").stdout.strip() == "3"
+        assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert','unified_contact_pending_recheck')").stdout.strip() == "4"
     finally:
         if holder.poll() is None:
             holder.stdin.write("rollback;\n\\q\n")
@@ -476,3 +476,74 @@ revoke_while_dm_waits(1730,1731,"new-contact:"+uid(1730),
 revoke_while_dm_waits(1740,1741,"new-contact:"+uid(1740),
     f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(1741)}','{uid(1740)}')",
     "owner lock wait (established contact blocked)", established=True)
+
+# A reverse pending request can wait on the undirected pair's unique index
+# after the BEFORE guard and INSERT policy have already checked the block.
+# Simulate a concurrent removal and optional block in the same transaction.
+# The AFTER guard must reject a newly forbidden INSERT, but not a valid retry.
+def pending_after_unique_wait(original, requester, blocked):
+    psql(transaction(original,pending(original,requester)))
+    holder = subprocess.Popen(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    )
+    app = "quota_pending_unique_wait_" + str(requester)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            setup = (
+                f"begin; delete from public.friendships where requester_id='{uid(original)}' "
+                f"and recipient_id='{uid(requester)}'; "
+            )
+            if blocked:
+                setup += (
+                    "insert into public.user_blocks(blocker_id,blocked_id) "
+                    f"values('{uid(original)}','{uid(requester)}'); "
+                )
+            holder.stdin.write(setup + "select 'ready';\n")
+            holder.stdin.flush()
+            assert holder.stdout.readline().strip() == "ready"
+            future = pool.submit(
+                psql, "set application_name='"+app+"'; "+
+                transaction(requester,"set local role authenticated;"+pending(requester,original)),
+                check=False,
+            )
+            deadline = time.monotonic()+5
+            waiting = False
+            while time.monotonic()<deadline and not future.done():
+                waiting = psql(
+                    "select exists(select 1 from pg_stat_activity where application_name='"+
+                    app+"' and wait_event_type='Lock' and wait_event='transactionid')"
+                ).stdout.strip()=="t"
+                if waiting:
+                    break
+                time.sleep(0.05)
+            assert waiting, "pending request did not reach unique-index transaction wait"
+            holder.stdin.write("commit;\n\\q\n")
+            holder.stdin.flush()
+            holder.wait(timeout=5)
+        finally:
+            if holder.poll() is None:
+                holder.stdin.write("rollback;\n\\q\n")
+                holder.stdin.flush()
+                holder.wait(timeout=5)
+        assert holder.returncode==0
+        outcome = future.result(timeout=15)
+    rows = psql(
+        f"select status from public.friendships where requester_id='{uid(requester)}' "
+        f"and recipient_id='{uid(original)}'"
+    ).stdout.strip()
+    if blocked:
+        assert outcome.returncode!=0 and "Contact not permitted" in outcome.stderr, outcome.stderr
+        assert rows=="" and spam_count(requester)==0
+        print("PASS: pending request rechecks block after unique-index wait; no phantom spam charge")
+    else:
+        assert outcome.returncode==0, outcome.stderr
+        assert rows=="pending" and spam_count(requester)==1
+        print("PASS: unblocked pending request can finish after unique-index wait")
+    assert count(requester)==count(original)==0
+    assert spam_count(original)==1
+
+pending_after_unique_wait(1750,1751,True)
+pending_after_unique_wait(1760,1761,False)
+

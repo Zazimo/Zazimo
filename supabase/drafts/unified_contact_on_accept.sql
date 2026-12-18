@@ -222,6 +222,14 @@ execute function private.charge_inserted_contacts();
 drop trigger if exists unified_contact_pending_insert on public.friendships;
 create trigger unified_contact_pending_insert before insert on public.friendships
 for each row execute function private.guard_pending_friend_insert();
+-- A unique-index conflict with an uncommitted delete can delay INSERT
+-- after both the BEFORE trigger and RLS have evaluated permissions.
+-- Recheck actual inserts in a fresh volatile-trigger snapshot. A denial
+-- rolls back the friendship, earlier spam charge and transactional push.
+-- The BEFORE guard remains in place for attempted inserts and status checks.
+drop trigger if exists unified_contact_pending_recheck on public.friendships;
+create trigger unified_contact_pending_recheck after insert on public.friendships
+for each row execute function private.guard_pending_friend_insert();
 drop trigger if exists unified_contact_on_accept on public.friendships;
 create trigger unified_contact_on_accept after update of status on public.friendships
 for each row execute function private.guard_accepted_friend_contact();

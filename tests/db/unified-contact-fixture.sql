@@ -75,7 +75,7 @@ BEGIN
     pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
  OR (SELECT definition FROM quota_original_friend_guard) IS DISTINCT FROM
     pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure)
- OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert'))
+ OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert','unified_contact_pending_recheck'))
  OR to_regprocedure('private.record_established_contact(uuid,uuid)') IS NOT NULL THEN
   RAISE EXCEPTION 'Candidate DDL rollback did not restore original guard';
  END IF;
@@ -94,7 +94,7 @@ BEGIN
     (SELECT oid FROM pg_trigger WHERE tgrelid='public.friendships'::regclass
      AND tgname='friend_request_rate')
  OR (SELECT definition FROM quota_original_friend_guard)=pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure)
- OR (SELECT count(*) FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert'))<>3
+ OR (SELECT count(*) FROM pg_trigger WHERE tgname IN ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert','unified_contact_pending_recheck'))<>4
  OR (SELECT definition FROM quota_original_guard)=pg_get_functiondef('private.guard_new_contacts()'::regprocedure)
  THEN RAISE EXCEPTION 'Candidate did not retain existing guard binding or duplicated triggers';
  END IF;
