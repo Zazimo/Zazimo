@@ -537,7 +537,7 @@ revoke_while_dm_waits(1740,1741,"new-contact:"+uid(1740),
 # after the BEFORE guard and INSERT policy have already checked the block.
 # Simulate a concurrent removal and optional block in the same transaction.
 # The AFTER guard must reject a newly forbidden INSERT, but not a valid retry.
-def pending_after_unique_wait(original, requester, blocked):
+def pending_after_unique_wait(original, requester, blocked, suspended=False):
     psql(transaction(original,pending(original,requester)))
     holder = subprocess.Popen(
         ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"],
@@ -555,6 +555,11 @@ def pending_after_unique_wait(original, requester, blocked):
                 setup += (
                     "insert into public.user_blocks(blocker_id,blocked_id) "
                     f"values('{uid(original)}','{uid(requester)}'); "
+                )
+            if suspended:
+                setup += (
+                    "insert into private.account_suspensions(user_id,revoked_at,expires_at) "
+                    f"values('{uid(requester)}',null,clock_timestamp()+interval '1 hour'); "
                 )
             holder.stdin.write(setup + "select 'ready';\n")
             holder.stdin.flush()
@@ -589,10 +594,11 @@ def pending_after_unique_wait(original, requester, blocked):
         f"select status from public.friendships where requester_id='{uid(requester)}' "
         f"and recipient_id='{uid(original)}'"
     ).stdout.strip()
-    if blocked:
+    if blocked or suspended:
         assert outcome.returncode!=0 and "Contact not permitted" in outcome.stderr, outcome.stderr
         assert rows=="" and spam_count(requester)==0
-        print("PASS: pending request rechecks block after unique-index wait; no phantom spam charge")
+        reason = "suspension" if suspended else "block"
+        print("PASS: pending request rechecks "+reason+" after unique-index wait; no phantom spam charge")
     else:
         assert outcome.returncode==0, outcome.stderr
         assert rows=="pending" and spam_count(requester)==1
@@ -602,6 +608,7 @@ def pending_after_unique_wait(original, requester, blocked):
 
 pending_after_unique_wait(1750,1751,True)
 pending_after_unique_wait(1760,1761,False)
+pending_after_unique_wait(1860,1861,False,suspended=True)
 
 # Conflict-skipped pending invitations must not spend the independent spam
 # budget. These requests use the actual authenticated fixture role.
