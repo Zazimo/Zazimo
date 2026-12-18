@@ -119,7 +119,7 @@ message_allowed_state = "select pg_get_functiondef('private.message_allowed(uuid
 original_message_allowed = psql(message_allowed_state).stdout.strip()
 for ddl in (
     "create or replace function private.message_allowed(a uuid,b uuid) returns boolean "
-    "language sql stable security definer set search_path='' as $select true$",
+    "language sql stable security definer set search_path='' as 'select true'",
     "alter function private.message_allowed(uuid,uuid) security invoker",
     "alter function private.message_allowed(uuid,uuid) immutable",
     "alter function private.message_allowed(uuid,uuid) set search_path to public",
