@@ -21,9 +21,19 @@ const cors={
 async function handle(route,user){
  const req=route.request(),method=req.method();
  if(req.url()===url)return route.fulfill({contentType:'text/html',body:html});
+ for(const script of ['auth-security.js','password-policy.js']){
+  if(req.url()===url+script)return route.fulfill({
+   contentType:'text/javascript',body:readFileSync(new URL('../'+script,import.meta.url),'utf8')
+  });
+ }
  const {pathname,searchParams:q}=new URL(req.url());
  const reply=(data,status=200)=>route.fulfill({status,headers:cors,json:data});
  if(method==='OPTIONS')return route.fulfill({status:204,headers:cors});
+ if(pathname==='/auth/v1/user'){
+  assert.equal(method,'GET');
+  assert.equal(req.headers().authorization,'Bearer test-'+user.id);
+  return reply({id:user.id,email:user.display_name.toLowerCase()+'@example.invalid',factors:[]});
+ }
  if(pathname==='/auth/v1/token'){
   const email=user.display_name.toLowerCase()+'@example.invalid';
   assert.equal(q.get('grant_type'),'password');
@@ -89,7 +99,7 @@ async function handle(route,user){
 }
 
 async function client(user,options){
- const browser=await chromium.launch({channel:'chrome'});
+ const browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{channel:'chrome'});
  browsers.push(browser);
  const ctx=await browser.newContext({...options,locale:'sk-SK',serviceWorkers:'block',reducedMotion:'reduce'});
  await ctx.route('**/*',async route=>{
