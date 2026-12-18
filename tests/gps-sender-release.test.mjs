@@ -9,6 +9,7 @@ async function runGpsSenderTests(html){
  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  const uuid="12345678-1234-1234-1234-123456789abc",peer="abcdefab-1234-1234-1234-123456789abc";
+ function choosePrecise(h){const choice=h.document.getElementById("liveLocationPrecise");choice.checked=true;choice.dispatchEvent({type:"change"});}
  function harness(){
   const nodes=new Map(),timers=new Map(),calls=[],handlers={},responses=new Map();
   let nextTimer=0,watch=null,cleared=0,now=100000;const fixes=[];
@@ -693,7 +694,7 @@ async function runGpsSenderTests(html){
   check(Math.abs(payload.lat-48)<0.005&&Math.abs(payload.lon-11)<0.008,"Approximate fix remains within about one cell");
  }
  {
-  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  const h=harness();choosePrecise(h);
   const consent=deferred();h.responses.set("set_live_location_precision",()=>consent.promise);
   h.responses.set("update_live_location_v2",async()=>true);
   const pending=h.api.start();await flush();
@@ -717,28 +718,57 @@ async function runGpsSenderTests(html){
   check(downgraded.lat!==48&&downgraded.accuracy===1000,"After downgrade subsequent network samples are approximate");
  }
  {
-  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  const h=harness();choosePrecise(h);
   h.responses.set("set_live_location_precision",async()=>false);await h.api.start();
   check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Rejected precise consent never collects or invites");
   check(h.calls.some(x=>x.key==="stop_live_location"),"Rejected precise consent revokes the grant");
  }
  {
-  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  const h=harness();choosePrecise(h);
   h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
   const fix=h.watch().success;h.responses.set("set_live_location_precision",async()=>false);
   check(!await h.document.getElementById("liveLocationDowngrade").onclick(),"Unconfirmed downgrade fails closed");
   await fix(h.pos());check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Failed downgrade never resumes precise transmission");
  }
  {
-  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  const h=harness();choosePrecise(h);
   h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
   h.navigator.onLine=false;
   check(!await h.document.getElementById("liveLocationDowngrade").onclick(),"Offline downgrade cannot claim server confirmation");
   check(!h.watch(),"Offline downgrade stops local precise collection immediately");
  }
  {
-  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;h.api.reset("charlie");
+  const h=harness();choosePrecise(h);h.api.reset("charlie");
   check(!h.document.getElementById("liveLocationPrecise").checked,"Account switch clears precise opt-in");
+ }
+ {
+  // A browser-restored checked property is not a fresh consent action.
+  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  await h.api.start();await h.watch().success(h.pos());
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Restored checkbox without a change event cannot enable precise sharing");
+ }
+ for(const change of ["silent recipient","recipient event","hide","offline","pagehide","pageshow"]){
+  const h=harness();choosePrecise(h);
+  if(change==="silent recipient"||change==="recipient event"){
+   const select=h.document.getElementById("messageRecipient");select.value="other";
+   if(change==="recipient event")select.dispatchEvent({type:"change"});
+  }
+  if(change==="hide"){h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();}
+  if(change==="offline"){h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;h.handlers.online();}
+  if(change==="pagehide")h.handlers.pagehide({persisted:true});
+  if(change==="pageshow")h.handlers.pageshow({persisted:true});
+  await flush();
+  if(change!=="silent recipient")check(!h.document.getElementById("liveLocationPrecise").checked,"Context transition clears opt-in: "+change);
+  await h.api.start();check(!!h.watch(),"A new approximate start is still available: "+change);
+  await h.watch().success(h.pos());
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Context transition cannot carry precise consent: "+change);
+  check(JSON.parse(h.calls.find(x=>x.key==="update_live_location").options.body).accuracy===1000,"New share uses coarsened transport: "+change);
+ }
+ {
+  const h=harness();choosePrecise(h);
+  const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});
+  choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  check(h.watch()&&h.api.state().share.precision==="precise","Fresh explicit opt-in after recipient change remains possible");
  }
  return checks;
 }
