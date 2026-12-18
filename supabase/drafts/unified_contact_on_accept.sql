@@ -93,13 +93,22 @@ end $quota_preflight$;
 -- Retain the original BEFORE trigger binding and serialize pending requests
 -- before insertion. Charge only actual inserts in the AFTER recheck below:
 -- ON CONFLICT DO NOTHING fires BEFORE triggers even when no request is sent.
--- Match the existing trusted null-JWT path pending release compatibility review.
+-- Preserve the existing privileged null-JWT path pending compatibility review,
+-- but a client role without a subject is not a trusted writer.
 create or replace function private.guard_friend_request_rate()
 returns trigger language plpgsql security definer set search_path=''
 as $friend_rate$
 declare uid uuid:=auth.uid();
 begin
-  if uid is null then return new; end if;
+  if uid is null then
+    -- SECURITY DEFINER changes current_user, not the outer SET ROLE.
+    -- Reject missing subjects from application roles even if RLS drifts.
+    if pg_catalog.current_setting('role',true) in ('anon','authenticated')
+      or session_user in ('anon','authenticated') then
+      raise exception 'Authentication required for friend request' using errcode='42501';
+    end if;
+    return new;
+  end if;
   if new.requester_id is distinct from uid then
     raise exception 'Invalid requester';
   end if;
@@ -227,6 +236,14 @@ declare actor uuid:=auth.uid(); decision_at timestamptz;
 begin
   if new.status is distinct from 'pending' then
     raise exception 'Friendship must start pending' using errcode='42501';
+  end if;
+  -- Repeat at the final row boundary: a later trigger or definer caller
+  -- must not convert a client request into a trusted null-subject write.
+  if actor is null and (
+    pg_catalog.current_setting('role',true) in ('anon','authenticated')
+    or session_user in ('anon','authenticated')
+  ) then
+    raise exception 'Authentication required for friend request' using errcode='42501';
   end if;
   if actor is not null and new.requester_id is distinct from actor then
     raise exception 'Invalid requester';

@@ -521,4 +521,55 @@ END $ledger_retry$;
 ROLLBACK TO SAVEPOINT unrelated_ledger_conflict;
 RELEASE SAVEPOINT unrelated_ledger_conflict;
 
+
+-- A null JWT subject from a client role is not the privileged maintenance
+-- path. Temporarily weaken only the disposable RLS/ACL to isolate trigger
+-- enforcement from the ordinary production policy, then restore it.
+SAVEPOINT missing_friend_subject;
+CREATE POLICY fixture_missing_subject ON public.friendships FOR INSERT TO anon,authenticated WITH CHECK (true);
+GRANT USAGE ON SCHEMA private TO anon;
+GRANT INSERT(requester_id,recipient_id,status) ON public.friendships TO anon;
+SELECT set_config('request.jwt.claim.sub','',true);
+SELECT set_config('request.jwt.claims','{}',true);
+SET LOCAL ROLE authenticated;
+DO $missing_subject$
+BEGIN
+ BEGIN
+  INSERT INTO public.friendships(requester_id,recipient_id) VALUES(private.fixture_id(3900),private.fixture_id(3901));
+  RAISE EXCEPTION 'Unexpected missing subject success';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Authentication required for friend request' THEN RAISE; END IF;
+ END;
+END $missing_subject$;
+RESET ROLE;
+SET LOCAL ROLE anon;
+DO $missing_subject$
+BEGIN
+ BEGIN
+  INSERT INTO public.friendships(requester_id,recipient_id) VALUES(private.fixture_id(3900),private.fixture_id(3902));
+  RAISE EXCEPTION 'Unexpected anonymous subject success';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Authentication required for friend request' THEN RAISE; END IF;
+ END;
+END $missing_subject$;
+RESET ROLE;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3900);
+BEGIN
+ PERFORM private.assert_ok(NOT EXISTS(SELECT 1 FROM public.friendships WHERE requester_id=u),
+  'null-subject client writes leave no requests');
+ PERFORM private.assert_ok(NOT EXISTS(SELECT 1 FROM private.friend_request_log WHERE user_id=u),
+  'null-subject client writes leave no spam charges');
+ -- Preserve the existing trusted owner path; this does not authorize
+ -- an application role without a JWT subject or establish a contact.
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(3903));
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM public.friendships WHERE requester_id=u AND status='pending'),
+  'privileged null-subject pending insert remains compatible');
+ PERFORM private.assert_ok(NOT EXISTS(SELECT 1 FROM private.new_contact_log WHERE user_id=u)
+  AND NOT EXISTS(SELECT 1 FROM private.friend_request_log WHERE user_id=u),
+  'privileged null-subject path retains existing accounting');
+END $missing_subject$;
+ROLLBACK TO SAVEPOINT missing_friend_subject;
+RELEASE SAVEPOINT missing_friend_subject;
+
 ROLLBACK;
