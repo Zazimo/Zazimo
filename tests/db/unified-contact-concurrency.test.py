@@ -113,6 +113,27 @@ for table in ("direct_messages", "friendships"):
     assert psql(guard_state_sql).stdout.strip() == original_guard
 print("PASS: atomic migration rejects autocommit and busy writer tables; retry succeeds after release")
 
+# CREATE OR REPLACE keeps third-party grants and function owners.
+# Reproduce inherited and SET ROLE paths in a transaction; the candidate
+# must refuse both, plus an unexpected owner, with no persistent changes.
+acl_probe = "select has_function_privilege('authenticated','private.record_established_contact(uuid,uuid)','EXECUTE')"
+assert psql(acl_probe).stdout.strip() == "f"
+for ddl in (
+    "create role quota_acl_fixture noinherit; grant quota_acl_fixture to authenticated; "
+    "grant execute on function private.record_established_contact(uuid,uuid) to quota_acl_fixture",
+    "create role quota_acl_fixture; grant quota_acl_fixture to anon with inherit false, set true; "
+    "grant execute on function private.record_established_contact(uuid,uuid) to quota_acl_fixture",
+    "create role quota_acl_fixture; alter function private.record_established_contact(uuid,uuid) owner to quota_acl_fixture",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0, refused.stdout
+    assert "Contact quota helper owner or effective ACL mismatch" in refused.stderr, refused.stderr
+    assert psql("select count(*) from pg_roles where rolname='quota_acl_fixture'").stdout.strip() == "0"
+    assert psql(acl_probe).stdout.strip() == "f"
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: inherited/SET ROLE helper execution and mismatched owner refuse candidate atomically")
+
 def uid(n):
     return f"00000000-0000-4000-8000-{n:012d}"
 

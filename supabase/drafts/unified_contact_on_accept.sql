@@ -252,6 +252,38 @@ drop trigger if exists unified_contact_on_accept on public.friendships;
 create trigger unified_contact_on_accept after update on public.friendships
 for each row when (old.status is distinct from new.status)
 execute function private.guard_accepted_friend_contact();
+-- CREATE OR REPLACE preserves existing owners and grants. Revoking only
+-- PUBLIC/anon/authenticated does not remove grants through other roles.
+-- Fail the entire candidate transaction if any client-reachable role can
+-- invoke a ledger helper or acquire a SECURITY DEFINER owner identity.
+do $quota_acl$
+begin
+  if exists (
+    select 1
+    from (values
+      ('private.record_established_contact(uuid,uuid)'),
+      ('private.guard_new_contacts()'),
+      ('private.charge_inserted_contacts()'),
+      ('private.guard_friend_request_rate()'),
+      ('private.guard_pending_friend_insert()'),
+      ('private.guard_accepted_friend_contact()')
+    ) expected(signature)
+    left join pg_catalog.pg_proc p on p.oid=pg_catalog.to_regprocedure(expected.signature)
+    where not coalesce(
+      p.prosecdef and p.proconfig=array['search_path=""']
+      and pg_catalog.pg_get_userbyid(p.proowner)=current_user
+      and not exists (
+        select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+        where a.rolname in ('anon','authenticated')
+          and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+          and (reachable.oid=p.proowner or reachable.rolsuper
+               or pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+      ),false)
+  ) then
+    raise exception 'Contact quota helper owner or effective ACL mismatch';
+  end if;
+end $quota_acl$;
+
 -- Existing free_new_contact_guard BEFORE INSERT and friend_request_rate are
 -- intentionally retained. No initiation reservations are installed.
 -- Before release, verify trusted-writer compatibility, other rate-limit triggers,
