@@ -60,6 +60,21 @@ begin
  ) then
   raise exception 'GPS publication must be removed first';
  end if;
+ -- Unreviewed row or statement triggers can retain OLD exact fixes,
+ -- overwrite NEW coordinates or suppress the consent downgrade. Rewrite
+ -- rules can also replace a write or purge. Refuse even disabled objects
+ -- rather than silently accepting a future enable. Internal FK triggers
+ -- remain allowed (account deletion must still cascade).
+ if exists (
+  select 1 from pg_catalog.pg_trigger t
+  where t.tgrelid='public.live_location_shares'::pg_catalog.regclass
+    and not t.tgisinternal
+ ) or exists (
+  select 1 from pg_catalog.pg_rewrite r
+  where r.ev_class='public.live_location_shares'::pg_catalog.regclass
+ ) then
+  raise exception 'GPS share triggers and rewrite rules must be reviewed first';
+ end if;
  -- A same-named disabled, conditional, INSERT-only or misbound trigger
  -- cannot guarantee permanent revocation after block/unblock.
  if not exists(

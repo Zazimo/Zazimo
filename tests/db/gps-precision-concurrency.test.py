@@ -108,6 +108,10 @@ for ddl, reason in (
     ("CREATE OR REPLACE FUNCTION private.approximate_location_1km(p_lat double precision,p_lon double precision) RETURNS TABLE(latitude double precision,longitude double precision) LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $fixture$BEGIN RETURN QUERY SELECT p_lat,p_lon; END;$fixture$", "GPS reviewed quantizer required"),
     ("ALTER FUNCTION private.approximate_location_1km(double precision,double precision) VOLATILE", "GPS reviewed quantizer required"),
     ("GRANT EXECUTE ON FUNCTION private.approximate_location_1km(double precision,double precision) TO authenticated", "GPS reviewed quantizer required"),
+    ("CREATE FUNCTION private.fixture_gps_shadow() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN OLD; END;$fixture$; CREATE TRIGGER fixture_gps_shadow BEFORE UPDATE ON public.live_location_shares FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_shadow()", "GPS share triggers and rewrite rules must be reviewed first"),
+    ("CREATE FUNCTION private.fixture_gps_shadow() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN OLD; END;$fixture$; CREATE TRIGGER fixture_gps_shadow BEFORE UPDATE ON public.live_location_shares FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_shadow(); ALTER TABLE public.live_location_shares DISABLE TRIGGER fixture_gps_shadow", "GPS share triggers and rewrite rules must be reviewed first"),
+    ("CREATE RULE fixture_gps_keep AS ON UPDATE TO public.live_location_shares DO INSTEAD NOTHING", "GPS share triggers and rewrite rules must be reviewed first"),
+    ("CREATE RULE fixture_gps_keep AS ON DELETE TO public.live_location_shares DO INSTEAD NOTHING", "GPS share triggers and rewrite rules must be reviewed first"),
     ("ALTER TABLE public.live_location_shares DISABLE ROW LEVEL SECURITY", "GPS RLS required"),
     ("GRANT SELECT(latitude) ON public.live_location_shares TO authenticated", "GPS direct ACL must be repaired first"),
     ("CREATE ROLE fixture_gps_reader NOLOGIN; GRANT SELECT(latitude) ON public.live_location_shares TO fixture_gps_reader; GRANT fixture_gps_reader TO authenticated WITH INHERIT FALSE", "GPS elevated app role membership must be removed first"),
@@ -120,11 +124,14 @@ for ddl, reason in (
     assert sql(functions) == original_functions
     assert sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
     assert sql("SELECT has_any_column_privilege('authenticated','public.live_location_shares','SELECT')") == "f"
+assert sql("SELECT to_regprocedure('private.fixture_gps_shadow()') IS NULL") == "t"
+assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.live_location_shares'::regclass AND NOT tgisinternal)") == "t"
+assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_rewrite WHERE ev_class='public.live_location_shares'::regclass)") == "t"
 assert sql("SELECT to_regprocedure('private.fixture_noop_block()') IS NULL") == "t"
 assert sql("SELECT to_regclass('public.fixture_gps_export') IS NULL") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_publication WHERE pubname='fixture_gps_export')") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('fixture_gps_reader','fixture_gps_bypass'))") == "t"
-print("PASS: precision migration rejects drifted guard/RPC/ACL/RLS/export/quantizer and elevated role membership configurations atomically")
+print("PASS: precision migration rejects drifted guard/RPC/ACL/RLS/export/quantizer and elevated role membership/share trigger/rewrite configurations atomically")
 
 # A partial old installation or unexpected overload must be rejected before
 # column DDL, not silently adopted with old ownership or execute grants.
