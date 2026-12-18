@@ -306,33 +306,33 @@ END $identity_ledger$;
 -- Restore the original helper and all synthetic rows at the savepoint.
 SAVEPOINT quota_null_permission;
 DO $null_permission$
-DECLARE u uuid:=private.fixture_id(3600); p uuid:=private.fixture_id(3601);
+DECLARE u uuid:=private.fixture_id(3700); p uuid:=private.fixture_id(3701);
         args text;
 BEGIN
  PERFORM set_config('request.jwt.claim.sub',u::text,true);
  INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
  INSERT INTO public.direct_messages(sender_id,recipient_id,body)
- VALUES(u,private.fixture_id(3602),'established before dependency drift');
+ VALUES(u,private.fixture_id(3702),'established before dependency drift');
  SELECT pg_catalog.pg_get_function_arguments('private.message_allowed(uuid,uuid)'::regprocedure) INTO args;
  EXECUTE format('CREATE OR REPLACE FUNCTION private.message_allowed(%s) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='''' AS %L',
    args,'SELECT NULL::boolean');
  PERFORM private.assert_ok(private.message_allowed(u,p) IS NULL,'simulated indeterminate authorization');
  BEGIN
    INSERT INTO public.direct_messages(sender_id,recipient_id,body)
-   VALUES(u,private.fixture_id(3603),'new contact denied');
+   VALUES(u,private.fixture_id(3703),'new contact denied');
    RAISE EXCEPTION 'Unexpected NULL-authorized new DM';
  EXCEPTION WHEN insufficient_privilege THEN
    IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
  END;
  BEGIN
    INSERT INTO public.direct_messages(sender_id,recipient_id,body)
-   VALUES(u,private.fixture_id(3602),'existing contact denied');
+   VALUES(u,private.fixture_id(3702),'existing contact denied');
    RAISE EXCEPTION 'Unexpected NULL-authorized existing DM';
  EXCEPTION WHEN insufficient_privilege THEN
    IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
  END;
  BEGIN
-   INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(3604));
+   INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(3704));
    RAISE EXCEPTION 'Unexpected NULL-authorized friend request';
  EXCEPTION WHEN insufficient_privilege THEN
    IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
