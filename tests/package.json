@@ -1,0 +1,11 @@
+{
+  "name": "zazimo-auth-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test password-policy.test.cjs mfa-postgres.cjs auth-settings.test.cjs && node auth-browser.cjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
+    "playwright": "1.62.1"
+  }
+}
