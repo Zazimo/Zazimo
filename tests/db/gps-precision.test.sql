@@ -26,6 +26,33 @@ insert into public.live_location_shares(id,sender_id,recipient_id,latitude,longi
 -- Exercise the actual #11 block revocation and stale-read implementation.
 \ir ../../db/live-location-block-revocation-draft.sql
 revoke all on function private.read_live_location(uuid) from public,anon,authenticated;
+-- Same reviewed stop/purge dependencies as the disposable base GPS fixture.
+CREATE OR REPLACE FUNCTION private.purge_expired_live_locations()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare removed integer;
+begin
+ delete from public.live_location_shares
+ where expires_at <= now() or stopped_at is not null;
+ get diagnostics removed = row_count;
+ return removed;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.stop_live_location(share uuid)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+ update public.live_location_shares set stopped_at=now(),latitude=null,longitude=null,accuracy_m=null
+ where id=share and sender_id=auth.uid() and stopped_at is null;
+ return found;
+end $function$;
+revoke all on function private.purge_expired_live_locations(),private.stop_live_location(uuid) from public,anon,authenticated;
+grant execute on function private.stop_live_location(uuid) to authenticated;
 \ir ../../supabase/drafts/approximate_location_1km.sql
 -- Model the existing legacy implementation and deliberately broad ACL.
 -- The draft must replace the body and normalize this ACL atomically.
