@@ -21,6 +21,9 @@ CREATE UNIQUE INDEX friendships_pair ON public.friendships(least(requester_id,re
 CREATE TABLE public.premium_entitlements(user_id uuid PRIMARY KEY,valid_until timestamptz NOT NULL);
 CREATE TABLE private.new_contact_log(user_id uuid NOT NULL,recipient_id uuid NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(user_id,recipient_id));
 CREATE TABLE private.friend_request_log(user_id uuid NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+-- Match the private, RLS-enabled production ledgers before migration.
+ALTER TABLE private.new_contact_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE private.friend_request_log ENABLE ROW LEVEL SECURITY;
 CREATE TABLE public.user_blocks(blocker_id uuid,blocked_id uuid);
 CREATE TABLE private.account_suspensions(user_id uuid,revoked_at timestamptz,expires_at timestamptz);
 CREATE FUNCTION private.message_allowed(a uuid,b uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$

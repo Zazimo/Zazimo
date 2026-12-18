@@ -11,7 +11,9 @@
 -- NOWAIT avoids queuing a migration behind active user writes. The explicit
 -- LOCK also rejects accidental autocommit execution before any function changes.
 -- Bound subsequent DDL lock upgrades (including DROP TRIGGER).
-lock table public.direct_messages, public.friendships in share row exclusive mode nowait;
+lock table public.direct_messages, public.friendships,
+  private.new_contact_log, private.friend_request_log
+  in share row exclusive mode nowait;
 set local lock_timeout = '2s';
 do $quota_preflight$
 begin
@@ -36,6 +38,38 @@ begin
       and not t.tgisinternal and t.tgqual is null and t.tgnargs=0
   ) then
     raise exception 'Contact quota migration requires enabled original friend request rate guard';
+  end if;
+  -- The ledger is the quota authority. Direct writes (including DELETE or
+  -- TRUNCATE), a client-reachable owner, or removal of pair uniqueness
+  -- would defeat the guarded RPC/trigger path. Refuse drift, not repair it.
+  if exists (
+    select 1
+    from (values ('private.new_contact_log'), ('private.friend_request_log')) expected(relation)
+    left join pg_catalog.pg_class c on c.oid=pg_catalog.to_regclass(expected.relation)
+    where not coalesce(
+      c.relkind='r' and c.relrowsecurity
+      and pg_catalog.pg_get_userbyid(c.relowner)=current_user
+      and not exists (
+        select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+        where a.rolname in ('anon','authenticated')
+          and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+          and (reachable.oid=c.relowner or reachable.rolsuper or reachable.rolcreaterole
+            or pg_catalog.has_table_privilege(reachable.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or pg_catalog.has_any_column_privilege(reachable.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+      ),false)
+  ) then
+    raise exception 'Contact quota ledger owner, RLS or effective ACL mismatch';
+  end if;
+  if not exists (
+    select 1 from pg_catalog.pg_constraint c
+    where c.conrelid='private.new_contact_log'::pg_catalog.regclass
+      and c.contype='p' and c.convalidated and not c.condeferrable
+      and pg_catalog.cardinality(c.conkey)=2
+      and (select count(*) from pg_catalog.pg_attribute a
+        where a.attrelid=c.conrelid and not a.attisdropped
+          and a.attname in ('user_id','recipient_id') and a.attnum=any(c.conkey))=2
+  ) then
+    raise exception 'Contact quota ledger requires nondeferrable pair primary key';
   end if;
 end $quota_preflight$;
 

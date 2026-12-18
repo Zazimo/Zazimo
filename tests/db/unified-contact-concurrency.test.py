@@ -86,7 +86,7 @@ outside = install_candidate("-f", str(candidate))
 assert outside.returncode != 0 and "transaction" in outside.stderr.lower(), outside.stderr
 assert psql(guard_state_sql).stdout.strip() == original_guard
 
-for table in ("direct_messages", "friendships"):
+for table in ("public.direct_messages", "public.friendships", "private.new_contact_log", "private.friend_request_log"):
     # Interactive psql holds a writer-compatible table lock until explicitly
     # rolled back. The readiness marker avoids timing-dependent sleeps.
     holder = subprocess.Popen(
@@ -95,7 +95,7 @@ for table in ("direct_messages", "friendships"):
         text=True,
     )
     try:
-        holder.stdin.write(f"begin; lock table public.{table} in row exclusive mode; select 'ready';\n")
+        holder.stdin.write(f"begin; lock table {table} in row exclusive mode; select 'ready';\n")
         holder.stdin.flush()
         assert holder.stdout.readline().strip() == "ready"
         refused = install_candidate("-c", "begin", "-f", str(candidate), "-c", "commit")
@@ -133,6 +133,41 @@ for ddl in (
     assert psql(guard_state_sql).stdout.strip() == original_guard
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
 print("PASS: inherited/SET ROLE helper execution and mismatched owner refuse candidate atomically")
+
+# The quota authority itself must be private and idempotent. Verify a
+# failed migration restores the actual table catalog, ACL and primary key.
+ledger_state = """
+select string_agg(c.oid::text||':'||c.relowner::text||':'||c.relrowsecurity::text
+  ||':'||coalesce(c.relacl::text,''),',' order by c.oid)
+from pg_class c where c.oid in ('private.new_contact_log'::regclass,
+  'private.friend_request_log'::regclass)
+"""
+pair_key = "select pg_get_constraintdef(oid) from pg_constraint where conrelid='private.new_contact_log'::regclass and contype='p'"
+original_ledger = psql(ledger_state).stdout.strip()
+original_key = psql(pair_key).stdout.strip()
+for ddl, reason in (
+    ("grant delete on private.new_contact_log to authenticated", "ledger owner, RLS or effective ACL mismatch"),
+    ("grant truncate on private.friend_request_log to anon", "ledger owner, RLS or effective ACL mismatch"),
+    ("grant update(created_at) on private.new_contact_log to authenticated", "ledger owner, RLS or effective ACL mismatch"),
+    ("create role quota_ledger_fixture; grant quota_ledger_fixture to anon with inherit false, set true; "
+     "grant select on private.new_contact_log to quota_ledger_fixture", "ledger owner, RLS or effective ACL mismatch"),
+    ("alter table private.friend_request_log disable row level security", "ledger owner, RLS or effective ACL mismatch"),
+    ("create role quota_ledger_fixture; alter table private.new_contact_log owner to quota_ledger_fixture",
+     "ledger owner, RLS or effective ACL mismatch"),
+    ("alter table private.new_contact_log drop constraint new_contact_log_pkey",
+     "ledger requires nondeferrable pair primary key"),
+    ("alter table private.new_contact_log drop constraint new_contact_log_pkey; "
+     "alter table private.new_contact_log add primary key(user_id,recipient_id) deferrable",
+     "ledger requires nondeferrable pair primary key"),
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and reason in refused.stderr, refused.stderr
+    assert psql(ledger_state).stdout.strip() == original_ledger
+    assert psql(pair_key).stdout.strip() == original_key
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+    assert psql("select count(*) from pg_roles where rolname='quota_ledger_fixture'").stdout.strip() == "0"
+print("PASS: ledger direct/indirect ACL, RLS, owner and pair-key drift refused atomically")
 
 def uid(n):
     return f"00000000-0000-4000-8000-{n:012d}"
