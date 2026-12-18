@@ -113,6 +113,24 @@ for table in ("public.direct_messages", "public.friendships", "private.new_conta
     assert psql(guard_state_sql).stdout.strip() == original_guard
 print("PASS: atomic migration rejects autocommit and busy writer tables; retry succeeds after release")
 
+# Every contact path relies on the existing block authorization helper.
+# Reject a permissive body or incorrect execution/planner configuration.
+message_allowed_state = "select pg_get_functiondef('private.message_allowed(uuid,uuid)'::regprocedure)"
+original_message_allowed = psql(message_allowed_state).stdout.strip()
+for ddl in (
+    "create or replace function private.message_allowed(a uuid,b uuid) returns boolean "
+    "language sql stable security definer set search_path='' as $select true$",
+    "alter function private.message_allowed(uuid,uuid) security invoker",
+    "alter function private.message_allowed(uuid,uuid) immutable",
+    "alter function private.message_allowed(uuid,uuid) set search_path to public",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and "requires reviewed message_allowed dependency" in refused.stderr, refused.stderr
+    assert psql(message_allowed_state).stdout.strip() == original_message_allowed
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: permissive or drifted block authorization helper refuses candidate atomically")
+
 # CREATE OR REPLACE keeps third-party grants and function owners.
 # Reproduce inherited and SET ROLE paths in a transaction; the candidate
 # must refuse both, plus an unexpected owner, with no persistent changes.

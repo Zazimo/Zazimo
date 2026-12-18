@@ -39,6 +39,22 @@ begin
   ) then
     raise exception 'Contact quota migration requires enabled original friend request rate guard';
   end if;
+  -- All four authorization boundaries depend on this existing helper.
+  -- Refuse unknown bodies or planner/security drift rather than installing
+  -- a contact quota that silently accepts a blocked pair.
+  if not exists (
+    select 1 from pg_catalog.pg_proc p
+    join pg_catalog.pg_language l on l.oid=p.prolang
+    where p.oid=pg_catalog.to_regprocedure('private.message_allowed(uuid,uuid)')
+      and p.prokind='f' and p.prorettype='boolean'::pg_catalog.regtype
+      and not p.proretset and p.prosecdef and p.provolatile='s'
+      and not p.proisstrict and l.lanname='sql'
+      and p.proconfig=array['search_path=""']
+      and pg_catalog.pg_get_userbyid(p.proowner)=current_user
+      and pg_catalog.md5(p.prosrc)='7f9986d924710aa2ec02fdcf3605886d'
+  ) then
+    raise exception 'Contact quota requires reviewed message_allowed dependency';
+  end if;
   -- Crossed requests must resolve to one row, independent of requester
   -- orientation and status. The candidate relies on the existing immediate
   -- undirected pair index for both identity and concurrent INSERT behavior.
