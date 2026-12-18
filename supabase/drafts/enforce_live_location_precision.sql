@@ -270,7 +270,7 @@ end $$;
 create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
 returns boolean language sql security definer set search_path='' as $$
  select private.update_live_location_v2(share,lat,lon,accuracy,null)
-$;
+$$;
 -- CREATE OR REPLACE preserves prior grants; a first install may also
 -- inherit default PUBLIC EXECUTE. Normalize the implementation ACL.
 revoke all on function private.update_live_location(uuid,double precision,double precision,double precision) from public,anon,authenticated;

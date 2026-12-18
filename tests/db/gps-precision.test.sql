@@ -30,7 +30,7 @@ revoke all on function private.read_live_location(uuid) from public,anon,authent
 -- Model the existing legacy implementation and deliberately broad ACL.
 -- The draft must replace the body and normalize this ACL atomically.
 create function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
-returns boolean language sql security definer set search_path='' as $select false$;
+returns boolean language sql security definer set search_path='' as $$select false$$;
 grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to public,anon;
 grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to authenticated with grant option;
 \ir ../../supabase/drafts/enforce_live_location_precision.sql
