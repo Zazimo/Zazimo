@@ -122,7 +122,8 @@ begin
    ('private.start_live_location(uuid,integer)','bb5ef48778bc7ff1498335b7e9099021','v'),
    ('private.my_active_live_locations()','a88aa90a0278a7468bc60553f0a3299f','s'),
    ('private.revoke_gps_on_block()','cda899517472e48d9766cccf2e651b40','v'),
-   ('private.read_live_location(uuid)','e00187158687cd3bf65967c35debd6bc','s')
+   ('private.read_live_location(uuid)','e00187158687cd3bf65967c35debd6bc','s'),
+   ('private.stop_live_location(uuid)','dfd4487023ab6e8e035ca734d436b3a3','v')
   ) as expected(signature,body_md5,volatility)
   left join pg_catalog.pg_proc p on p.oid=pg_catalog.to_regprocedure(expected.signature)
   where not coalesce(
@@ -141,6 +142,26 @@ begin
    false)
  ) then
   raise exception 'GPS reviewed base RPCs required';
+ end if;
+ -- A successful consent migration must not sit on a drifted cleanup RPC.
+ -- Purge is deliberately invoker-only and callable only by maintenance.
+ -- Match the reviewed release-check fingerprint and execution attributes.
+ if not exists (
+  select 1 from pg_catalog.pg_proc p
+  where p.oid=pg_catalog.to_regprocedure('private.purge_expired_live_locations()')
+    and pg_catalog.md5(p.prosrc)='1d79d7dff4b2d7cbe8f1ee1c2b0cd808'
+    and not p.prosecdef and p.provolatile='v' and not p.proisstrict
+    and p.proparallel='u' and not p.proretset
+    and p.prolang=(select oid from pg_catalog.pg_language where lanname='plpgsql')
+    and p.proconfig=array['search_path=""']
+    and not exists (
+     select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+     where a.rolname in ('anon','authenticated')
+       and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+       and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE')
+    )
+ ) then
+  raise exception 'GPS reviewed maintenance purge required';
  end if;
  -- The quantizer is installed separately. A same-signature helper that
  -- returns raw input would defeat approximate mode at the storage boundary.

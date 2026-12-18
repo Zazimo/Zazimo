@@ -84,6 +84,8 @@ functions = """SELECT string_agg(p.oid::text||':'||md5(pg_get_functiondef(p.oid)
  to_regprocedure('private.read_live_location(uuid)'),
  to_regprocedure('private.start_live_location(uuid,integer)'),
  to_regprocedure('private.my_active_live_locations()'),
+ to_regprocedure('private.stop_live_location(uuid)'),
+ to_regprocedure('private.purge_expired_live_locations()'),
  to_regprocedure('private.approximate_location_1km(double precision,double precision)'))"""
 original_functions = sql(functions)
 assert original_functions
@@ -105,6 +107,11 @@ for ddl, reason in (
     ("ALTER FUNCTION private.read_live_location(uuid) VOLATILE", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.start_live_location(uuid,integer) SECURITY INVOKER", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.my_active_live_locations() RESET search_path", "GPS reviewed base RPCs required"),
+    ("CREATE OR REPLACE FUNCTION private.stop_live_location(share uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fixture$BEGIN RETURN true; END;$fixture$", "GPS reviewed base RPCs required"),
+    ("ALTER FUNCTION private.stop_live_location(uuid) SECURITY INVOKER", "GPS reviewed base RPCs required"),
+    ("ALTER FUNCTION private.purge_expired_live_locations() SECURITY DEFINER", "GPS reviewed maintenance purge required"),
+    ("ALTER FUNCTION private.purge_expired_live_locations() RESET search_path", "GPS reviewed maintenance purge required"),
+    ("GRANT EXECUTE ON FUNCTION private.purge_expired_live_locations() TO authenticated", "GPS reviewed maintenance purge required"),
     ("CREATE VIEW public.fixture_gps_export AS SELECT latitude FROM public.live_location_shares", "GPS dependent views must be reviewed first"),
     ("CREATE MATERIALIZED VIEW public.fixture_gps_export AS SELECT latitude FROM public.live_location_shares", "GPS dependent views must be reviewed first"),
     ("CREATE PUBLICATION fixture_gps_export FOR TABLE public.live_location_shares", "GPS publication must be removed first"),
