@@ -83,7 +83,8 @@ functions = """SELECT string_agg(p.oid::text||':'||md5(pg_get_functiondef(p.oid)
  to_regprocedure('private.revoke_gps_on_block()'),
  to_regprocedure('private.read_live_location(uuid)'),
  to_regprocedure('private.start_live_location(uuid,integer)'),
- to_regprocedure('private.my_active_live_locations()'))"""
+ to_regprocedure('private.my_active_live_locations()'),
+ to_regprocedure('private.approximate_location_1km(double precision,double precision)'))"""
 original_functions = sql(functions)
 assert original_functions
 for ddl, reason in (
@@ -100,6 +101,13 @@ for ddl, reason in (
     ("ALTER FUNCTION private.read_live_location(uuid) VOLATILE", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.start_live_location(uuid,integer) SECURITY INVOKER", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.my_active_live_locations() RESET search_path", "GPS reviewed base RPCs required"),
+    ("CREATE VIEW public.fixture_gps_export AS SELECT latitude FROM public.live_location_shares", "GPS dependent views must be reviewed first"),
+    ("CREATE MATERIALIZED VIEW public.fixture_gps_export AS SELECT latitude FROM public.live_location_shares", "GPS dependent views must be reviewed first"),
+    ("CREATE PUBLICATION fixture_gps_export FOR TABLE public.live_location_shares", "GPS publication must be removed first"),
+    ("CREATE PUBLICATION fixture_gps_export FOR ALL TABLES", "GPS publication must be removed first"),
+    ("CREATE OR REPLACE FUNCTION private.approximate_location_1km(p_lat double precision,p_lon double precision) RETURNS TABLE(latitude double precision,longitude double precision) LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $fixture$BEGIN RETURN QUERY SELECT p_lat,p_lon; END;$fixture$", "GPS reviewed quantizer required"),
+    ("ALTER FUNCTION private.approximate_location_1km(double precision,double precision) VOLATILE", "GPS reviewed quantizer required"),
+    ("GRANT EXECUTE ON FUNCTION private.approximate_location_1km(double precision,double precision) TO authenticated", "GPS reviewed quantizer required"),
     ("ALTER TABLE public.live_location_shares DISABLE ROW LEVEL SECURITY", "GPS RLS required"),
     ("GRANT SELECT(latitude) ON public.live_location_shares TO authenticated", "GPS direct ACL must be repaired first"),
 ):
@@ -111,7 +119,9 @@ for ddl, reason in (
     assert sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
     assert sql("SELECT has_any_column_privilege('authenticated','public.live_location_shares','SELECT')") == "f"
 assert sql("SELECT to_regprocedure('private.fixture_noop_block()') IS NULL") == "t"
-print("PASS: precision migration rejects fifteen drifted guard/RPC/ACL/RLS configurations atomically")
+assert sql("SELECT to_regclass('public.fixture_gps_export') IS NULL") == "t"
+assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_publication WHERE pubname='fixture_gps_export')") == "t"
+print("PASS: precision migration rejects twenty-two drifted guard/RPC/ACL/RLS/export/quantizer configurations atomically")
 
 for table in ("user_blocks", "live_location_shares"):
     holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

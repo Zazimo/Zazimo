@@ -23,6 +23,26 @@ begin
    raise exception 'GPS direct ACL must be repaired first';
   end if;
  end loop;
+ -- Precision is RPC-only. Direct table ACL alone does not detect a
+ -- definer-owned view or a logical replication publication exporting fixes.
+ -- Refuse the migration instead of silently changing those dependencies.
+ if exists (
+  select 1 from pg_catalog.pg_depend d
+  join pg_catalog.pg_rewrite r on r.oid=d.objid
+  join pg_catalog.pg_class v on v.oid=r.ev_class
+  where d.classid='pg_catalog.pg_rewrite'::pg_catalog.regclass
+    and d.refclassid='pg_catalog.pg_class'::pg_catalog.regclass
+    and d.refobjid='public.live_location_shares'::pg_catalog.regclass
+    and v.relkind in ('v','m')
+ ) then
+  raise exception 'GPS dependent views must be reviewed first';
+ end if;
+ if exists (
+  select 1 from pg_catalog.pg_publication_tables
+  where schemaname='public' and tablename='live_location_shares'
+ ) then
+  raise exception 'GPS publication must be removed first';
+ end if;
  -- A same-named disabled, conditional, INSERT-only or misbound trigger
  -- cannot guarantee permanent revocation after block/unblock.
  if not exists(
@@ -67,6 +87,21 @@ begin
    false)
  ) then
   raise exception 'GPS reviewed base RPCs required';
+ end if;
+ -- The quantizer is installed separately. A same-signature helper that
+ -- returns raw input would defeat approximate mode at the storage boundary.
+ if not exists (
+  select 1 from pg_catalog.pg_proc p
+  where p.oid=pg_catalog.to_regprocedure('private.approximate_location_1km(double precision,double precision)')
+    and pg_catalog.md5(p.prosrc)='b69541ff66972efbc49aa12c021f2ddb'
+    and p.provolatile='i' and not p.prosecdef and not p.proisstrict
+    and p.proparallel='u' and p.proretset
+    and p.prolang=(select oid from pg_catalog.pg_language where lanname='plpgsql')
+    and p.proconfig=array['search_path=""']
+    and not pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
+    and not pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')
+ ) then
+  raise exception 'GPS reviewed quantizer required';
  end if;
 end $preflight$;
 -- Do not apply over an earlier staging draft: reset/review that isolated
