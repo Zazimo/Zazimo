@@ -39,13 +39,14 @@ begin
   end if;
 end $quota_preflight$;
 
--- Retain the existing independent pending-request policy and trigger.
+-- Retain the original BEFORE trigger binding and serialize pending requests
+-- before insertion. Charge only actual inserts in the AFTER recheck below:
+-- ON CONFLICT DO NOTHING fires BEFORE triggers even when no request is sent.
 -- Match the existing trusted null-JWT path pending release compatibility review.
--- For authenticated writes, serialize and timestamp at the actual decision.
 create or replace function private.guard_friend_request_rate()
 returns trigger language plpgsql security definer set search_path=''
 as $friend_rate$
-declare uid uuid:=auth.uid(); decision_at timestamptz;
+declare uid uuid:=auth.uid();
 begin
   if uid is null then return new; end if;
   if new.requester_id is distinct from uid then
@@ -55,12 +56,6 @@ begin
     then raise exception 'Friend request rate requires read committed isolation'; end if;
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended('friend-rate:'||uid::text,0));
-  decision_at := pg_catalog.clock_timestamp();
-  if (select count(*) from private.friend_request_log l
-      where l.user_id=uid and l.created_at>decision_at-interval '24 hours')>=30
-    then raise exception 'Friend request daily limit reached'; end if;
-  insert into private.friend_request_log(user_id,created_at)
-    values(uid,decision_at);
   return new;
 end $friend_rate$;
 revoke all on function private.guard_friend_request_rate() from public,anon,authenticated;
@@ -155,11 +150,12 @@ end $$;
 -- policy. Enforce the same invariants independently of RLS, including for
 -- privileged paths and future policy drift: every friendship starts pending,
 -- and a pending request cannot bypass the block check.
--- Keep the existing independent request-rate trigger and its accounting.
+-- The BEFORE rate trigger acquires the per-requester lock. Its charge is
+-- deferred to the actual INSERT event, after the fresh authorization check.
 create or replace function private.guard_pending_friend_insert()
 returns trigger language plpgsql security definer set search_path=''
 as $pending_friend$
-declare actor uuid:=auth.uid();
+declare actor uuid:=auth.uid(); decision_at timestamptz;
 begin
   if new.status is distinct from 'pending' then
     raise exception 'Friendship must start pending' using errcode='42501';
@@ -169,6 +165,24 @@ begin
   end if;
   if not private.message_allowed(new.requester_id,new.recipient_id) then
     raise exception 'Contact not permitted' using errcode='42501';
+  end if;
+  if tg_when='AFTER' and actor is not null then
+    -- Re-acquire the lock defensively (normally already held from BEFORE).
+    -- Evaluate the rolling window after any unique-index wait.
+    if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted')
+      then raise exception 'Friend request rate requires read committed isolation'; end if;
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('friend-rate:'||actor::text,0));
+    -- If the lock was not held, do not rely on pre-wait authorization.
+    if not private.message_allowed(new.requester_id,new.recipient_id) then
+      raise exception 'Contact not permitted' using errcode='42501';
+    end if;
+    decision_at:=pg_catalog.clock_timestamp();
+    if (select count(*) from private.friend_request_log l
+        where l.user_id=actor and l.created_at>decision_at-interval '24 hours')>=30
+      then raise exception 'Friend request daily limit reached'; end if;
+    insert into private.friend_request_log(user_id,created_at)
+      values(actor,decision_at);
   end if;
   return new;
 end $pending_friend$;
@@ -224,9 +238,9 @@ create trigger unified_contact_pending_insert before insert on public.friendship
 for each row execute function private.guard_pending_friend_insert();
 -- A unique-index conflict with an uncommitted delete can delay INSERT
 -- after both the BEFORE trigger and RLS have evaluated permissions.
--- Recheck actual inserts in a fresh volatile-trigger snapshot. A denial
--- rolls back the friendship, earlier spam charge and transactional push.
--- The BEFORE guard remains in place for attempted inserts and status checks.
+-- Recheck actual inserts in a fresh volatile-trigger snapshot and charge
+-- only them. A denial rolls back the friendship and transactional push.
+-- The BEFORE guards remain in place for serialization, identity and status.
 drop trigger if exists unified_contact_pending_recheck on public.friendships;
 create trigger unified_contact_pending_recheck after insert on public.friendships
 for each row execute function private.guard_pending_friend_insert();

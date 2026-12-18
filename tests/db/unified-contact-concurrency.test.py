@@ -547,3 +547,39 @@ def pending_after_unique_wait(original, requester, blocked):
 pending_after_unique_wait(1750,1751,True)
 pending_after_unique_wait(1760,1761,False)
 
+# Conflict-skipped pending invitations must not spend the independent spam
+# budget. These requests use the actual authenticated fixture role.
+def pending_ignore(a,b):
+    return pending(a,b).rstrip(";") + " on conflict do nothing;"
+
+psql(transaction(1770,"set local role authenticated;"+pending(1770,1771)))
+psql(transaction(1770,"set local role authenticated;"+pending_ignore(1770,1771)*3))
+assert spam_count(1770)==1 and count(1770)==0
+psql(transaction(1770,"set local role authenticated;"+ "".join(pending(1770,n) for n in range(1780,1809))))
+assert spam_count(1770)==30
+# Retry of an existing row is still a no-op at the cap; a new request is not.
+psql(transaction(1770,"set local role authenticated;"+pending_ignore(1770,1771)))
+refused=psql(transaction(1770,"set local role authenticated;"+pending_ignore(1770,1809)),check=False)
+assert refused.returncode!=0 and "Friend request daily limit reached" in refused.stderr, refused.stderr
+assert spam_count(1770)==30 and count(1770)==0
+assert psql(f"select count(*) from public.friendships where requester_id='{uid(1770)}'").stdout.strip()=="30"
+print("PASS: duplicate pending no-op does not spend quota; actual request still denied at cap")
+
+# A mixed multi-row INSERT charges only the inserted rows. If the batch
+# exceeds the remaining budget all rows and spam charges roll back.
+psql(transaction(1810,"set local role authenticated;"+ "".join(pending(1810,n) for n in range(1811,1840))))
+mixed=f"insert into public.friendships(requester_id,recipient_id,status) values ('{uid(1810)}','{uid(1811)}','pending'),('{uid(1810)}','{uid(1840)}','pending'),('{uid(1810)}','{uid(1841)}','pending') on conflict do nothing;"
+refused=psql(transaction(1810,"set local role authenticated;"+mixed),check=False)
+assert refused.returncode!=0 and "Friend request daily limit reached" in refused.stderr, refused.stderr
+assert spam_count(1810)==29 and count(1810)==0
+assert psql(f"select count(*) from public.friendships where requester_id='{uid(1810)}'").stdout.strip()=="29"
+psql(transaction(1810,"set local role authenticated;"+pending_ignore(1810,1811)+pending_ignore(1810,1840)))
+assert spam_count(1810)==30
+print("PASS: mixed pending batch rolls back atomically at cap and a valid retry charges once")
+
+# Concurrent conflict-skipping attempts for the same pair are serialized.
+success(concurrent(transaction(1850,"set local role authenticated;"+pending_ignore(1850,1851)),
+                   transaction(1850,"set local role authenticated;"+pending_ignore(1850,1851))))
+assert spam_count(1850)==1 and count(1850)==0
+assert psql(f"select count(*) from public.friendships where requester_id='{uid(1850)}'").stdout.strip()=="1"
+print("PASS: concurrent duplicate pending requests charge exactly once")
