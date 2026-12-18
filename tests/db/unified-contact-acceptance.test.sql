@@ -145,6 +145,47 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=private.fixture_id(1010)),'30 pending requests and cancellation spend no established-contact quota');
 END $$;
 
+-- A suspension prevents initiating friend requests, just like sending DMs.
+-- This fixture exercises the authenticated role and the server trigger,
+-- even when the deployed-style friendship RLS does not check suspension.
+DO $pending_suspension_setup$
+BEGIN
+ INSERT INTO private.account_suspensions VALUES
+  (private.fixture_id(3600),NULL,clock_timestamp()+interval '1 hour'),
+  (private.fixture_id(3601),NULL,clock_timestamp()-interval '1 hour'),
+  (private.fixture_id(3602),clock_timestamp(),clock_timestamp()+interval '1 hour');
+END $pending_suspension_setup$;
+SET LOCAL ROLE authenticated;
+DO $pending_suspension$
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(3600)::text,true);
+ BEGIN
+  INSERT INTO public.friendships(requester_id,recipient_id)
+   VALUES(private.fixture_id(3600),private.fixture_id(3610));
+  RAISE EXCEPTION 'Unexpected suspended request';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
+ END;
+ PERFORM private.assert_ok(NOT EXISTS(SELECT 1 FROM public.friendships
+  WHERE requester_id=private.fixture_id(3600)),'active suspension prevents pending request');
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(3601)::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id)
+  VALUES(private.fixture_id(3601),private.fixture_id(3610));
+ PERFORM set_config('request.jwt.claim.sub',private.fixture_id(3602)::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id)
+  VALUES(private.fixture_id(3602),private.fixture_id(3610));
+END $pending_suspension$;
+RESET ROLE;
+DO $pending_suspension_ledger$
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.friend_request_log
+  WHERE user_id=private.fixture_id(3600)),'suspended request leaves no spam charge');
+ PERFORM private.assert_ok((SELECT count(*)=2 FROM private.friend_request_log
+  WHERE user_id IN (private.fixture_id(3601),private.fixture_id(3602))),'expired and revoked suspensions permit ordinary pending requests');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log
+  WHERE user_id IN (private.fixture_id(3600),private.fixture_id(3601),private.fixture_id(3602))),'pending suspension tests leave established quota intact');
+END $pending_suspension_ledger$;
+
 -- PostgreSQL UPDATE OF fires based on the SET target list, not the actual
 -- final row. Exercise a synthetic future BEFORE trigger in this disposable
 -- transaction. An indirect pending->accepted change must still authenticate

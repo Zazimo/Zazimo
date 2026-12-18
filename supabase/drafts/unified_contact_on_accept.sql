@@ -197,7 +197,10 @@ begin
   if actor is not null and new.requester_id is distinct from actor then
     raise exception 'Invalid requester';
   end if;
-  if not private.message_allowed(new.requester_id,new.recipient_id) then
+  if not private.message_allowed(new.requester_id,new.recipient_id)
+    or exists(select 1 from private.account_suspensions s
+      where s.user_id=new.requester_id and s.revoked_at is null
+        and s.expires_at>pg_catalog.clock_timestamp()) then
     raise exception 'Contact not permitted' using errcode='42501';
   end if;
   if tg_when='AFTER' and actor is not null then
@@ -208,7 +211,10 @@ begin
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended('friend-rate:'||actor::text,0));
     -- If the lock was not held, do not rely on pre-wait authorization.
-    if not private.message_allowed(new.requester_id,new.recipient_id) then
+    if not private.message_allowed(new.requester_id,new.recipient_id)
+    or exists(select 1 from private.account_suspensions s
+      where s.user_id=new.requester_id and s.revoked_at is null
+        and s.expires_at>pg_catalog.clock_timestamp()) then
       raise exception 'Contact not permitted' using errcode='42501';
     end if;
     decision_at:=pg_catalog.clock_timestamp();
