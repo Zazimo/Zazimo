@@ -145,6 +145,53 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=private.fixture_id(1010)),'30 pending requests and cancellation spend no established-contact quota');
 END $$;
 
+-- PostgreSQL UPDATE OF fires based on the SET target list, not the actual
+-- final row. Exercise a synthetic future BEFORE trigger in this disposable
+-- transaction. An indirect pending->accepted change must still authenticate
+-- the recipient, charge the requester once and reject a sixth contact.
+CREATE FUNCTION private.fixture_indirect_acceptance() RETURNS trigger
+ LANGUAGE plpgsql SET search_path='' AS $indirect$
+BEGIN
+ IF old.status='pending' THEN new.status:='accepted'; END IF;
+ RETURN new;
+END $indirect$;
+CREATE TRIGGER fixture_indirect_acceptance BEFORE UPDATE OF requester_id
+ ON public.friendships FOR EACH ROW
+ EXECUTE FUNCTION private.fixture_indirect_acceptance();
+DO $indirect$
+DECLARE u uuid:=private.fixture_id(3400); peer uuid; i integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ FOR i IN 3401..3406 LOOP
+  INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(i));
+ END LOOP;
+ -- Privileged fixture writer with a requester JWT simulates a drifted
+ -- server-side update path; the quota trigger must enforce actor identity.
+ peer:=private.fixture_id(3401);
+ BEGIN
+  UPDATE public.friendships SET requester_id=requester_id WHERE requester_id=u AND recipient_id=peer;
+  RAISE EXCEPTION 'Unexpected indirect self-acceptance';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Only recipient can accept' THEN RAISE; END IF; END;
+ PERFORM private.assert_ok((SELECT status='pending' FROM public.friendships WHERE requester_id=u AND recipient_id=peer),'indirect requester self-acceptance denied');
+ FOR i IN 3401..3405 LOOP
+  peer:=private.fixture_id(i);
+  PERFORM set_config('request.jwt.claim.sub',peer::text,true);
+  UPDATE public.friendships SET requester_id=requester_id WHERE requester_id=u AND recipient_id=peer;
+ END LOOP;
+ PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=u),'five indirect acceptances charge requester');
+ PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id BETWEEN private.fixture_id(3401) AND private.fixture_id(3406)),'indirect acceptance never charges recipients');
+ peer:=private.fixture_id(3406);
+ PERFORM set_config('request.jwt.claim.sub',peer::text,true);
+ BEGIN
+  UPDATE public.friendships SET requester_id=requester_id WHERE requester_id=u AND recipient_id=peer;
+  RAISE EXCEPTION 'Unexpected indirect sixth acceptance';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Free: daily new contact limit reached' THEN RAISE; END IF; END;
+ PERFORM private.assert_ok((SELECT status='pending' FROM public.friendships WHERE requester_id=u AND recipient_id=peer),'indirect sixth acceptance rolls back status');
+ PERFORM private.assert_ok((SELECT count(*)=5 FROM private.new_contact_log WHERE user_id=u),'indirect sixth acceptance leaves ledger intact');
+END $indirect$;
+DROP TRIGGER fixture_indirect_acceptance ON public.friendships;
+DROP FUNCTION private.fixture_indirect_acceptance();
+
 -- Production trigger interaction snapshot (catalog inspected 2026-12-16).
 -- Minimal synthetic dependency tables, all created inside this rollback-only
 -- transaction. No hosted subscriptions, push calls or accounts are involved.

@@ -245,8 +245,13 @@ drop trigger if exists unified_contact_pending_recheck on public.friendships;
 create trigger unified_contact_pending_recheck after insert on public.friendships
 for each row execute function private.guard_pending_friend_insert();
 drop trigger if exists unified_contact_on_accept on public.friendships;
-create trigger unified_contact_on_accept after update of status on public.friendships
-for each row execute function private.guard_accepted_friend_contact();
+-- Watch the actual final status transition, not the UPDATE target list.
+-- A BEFORE UPDATE trigger can change status even when the caller's SET
+-- clause does not mention it. Keep acceptance identity/ledger checks in
+-- the AFTER trigger so an indirect transition cannot bypass them.
+create trigger unified_contact_on_accept after update on public.friendships
+for each row when (old.status is distinct from new.status)
+execute function private.guard_accepted_friend_contact();
 -- Existing free_new_contact_guard BEFORE INSERT and friend_request_rate are
 -- intentionally retained. No initiation reservations are installed.
 -- Before release, verify trusted-writer compatibility, other rate-limit triggers,
