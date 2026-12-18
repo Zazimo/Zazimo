@@ -192,6 +192,73 @@ END $indirect$;
 DROP TRIGGER fixture_indirect_acceptance ON public.friendships;
 DROP FUNCTION private.fixture_indirect_acceptance();
 
+-- Defense against future column-grant or RLS drift: even if a client can
+-- edit friendship identity/status, it cannot repoint a pending invitation
+-- or accepted relationship without a new, authorized accounting event.
+-- These permissive grants/policy are local to the rollback-only fixture.
+GRANT UPDATE(id,requester_id,recipient_id) ON public.friendships TO authenticated;
+CREATE POLICY fixture_friend_update_drift ON public.friendships
+ FOR UPDATE TO authenticated USING(auth.uid() IN (requester_id,recipient_id))
+ WITH CHECK(auth.uid() IN (requester_id,recipient_id));
+SET LOCAL ROLE authenticated;
+DO $identity_drift$
+DECLARE u uuid:=private.fixture_id(3500); p uuid:=private.fixture_id(3501);
+        q uuid:=private.fixture_id(3502); row_id uuid; n integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p) RETURNING id INTO row_id;
+ BEGIN
+  UPDATE public.friendships SET recipient_id=q WHERE id=row_id;
+  RAISE EXCEPTION 'Unexpected pending recipient rewrite';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Friendship identity is immutable' THEN RAISE; END IF;
+ END;
+ PERFORM private.assert_ok((SELECT status='pending' AND recipient_id=p FROM public.friendships WHERE id=row_id),'pending identity rewrite refused');
+ PERFORM set_config('request.jwt.claim.sub',p::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE id=row_id;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ PERFORM private.assert_ok(n=1,'normal recipient acceptance survives identity protection');
+ BEGIN
+  UPDATE public.friendships SET requester_id=q WHERE id=row_id;
+  RAISE EXCEPTION 'Unexpected accepted requester rewrite';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Friendship identity is immutable' THEN RAISE; END IF;
+ END;
+ BEGIN
+  UPDATE public.friendships SET id=private.fixture_id(3599) WHERE id=row_id;
+  RAISE EXCEPTION 'Unexpected accepted row ID rewrite';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Friendship identity is immutable' THEN RAISE; END IF;
+ END;
+ BEGIN
+  UPDATE public.friendships SET status='pending' WHERE id=row_id;
+  RAISE EXCEPTION 'Unexpected accepted to pending transition';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Invalid friendship transition' THEN RAISE; END IF;
+ END;
+ UPDATE public.friendships SET status='accepted' WHERE id=row_id;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ PERFORM private.assert_ok(n=1,'unchanged status remains a harmless no-op');
+ PERFORM private.assert_ok((SELECT status='accepted' AND requester_id=u AND recipient_id=p FROM public.friendships WHERE id=row_id),'identity and status preserved after refused updates');
+ -- Existing delete/re-request path remains valid; the pair is not charged twice.
+ DELETE FROM public.friendships WHERE id=row_id;
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+ PERFORM set_config('request.jwt.claim.sub',p::text,true);
+ UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=p;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ PERFORM private.assert_ok(n=1,'ordinary delete and re-request can be accepted');
+END $identity_drift$;
+RESET ROLE;
+DROP POLICY fixture_friend_update_drift ON public.friendships;
+REVOKE UPDATE(id,requester_id,recipient_id) ON public.friendships FROM authenticated;
+DO $identity_ledger$
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.new_contact_log WHERE user_id=private.fixture_id(3500) AND recipient_id=private.fixture_id(3501)),'identity guard and re-request leave exactly one established charge');
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.new_contact_log WHERE user_id IN (private.fixture_id(3500),private.fixture_id(3501),private.fixture_id(3502))),'refused friendship rewrites leave no phantom charges');
+ PERFORM private.assert_ok((SELECT count(*)=2 FROM private.friend_request_log WHERE user_id=private.fixture_id(3500)),'two actual requests consume exactly two spam charges');
+END $identity_ledger$;
+
 -- Production trigger interaction snapshot (catalog inspected 2026-12-16).
 -- Minimal synthetic dependency tables, all created inside this rollback-only
 -- transaction. No hosted subscriptions, push calls or accounts are involved.

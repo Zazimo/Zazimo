@@ -226,13 +226,22 @@ returns trigger language plpgsql security definer set search_path=''
 as $$
 declare actor uuid:=auth.uid();
 begin
-  if old.status is distinct from 'pending' or new.status is distinct from 'accepted'
-    then return new; end if;
+  -- The pair and row ID are immutable, even when a future policy, column
+  -- grant or privileged writer would allow a status-unchanged UPDATE.
+  -- Repointing a pending request bypasses its spam charge; repointing an
+  -- accepted relationship grants a new contact without a quota decision.
+  if new.id is distinct from old.id
+    or new.requester_id is distinct from old.requester_id
+    or new.recipient_id is distinct from old.recipient_id then
+    raise exception 'Friendship identity is immutable' using errcode='42501';
+  end if;
+  if old.status is not distinct from new.status then return new; end if;
+  if old.status is distinct from 'pending' or new.status is distinct from 'accepted' then
+    raise exception 'Invalid friendship transition' using errcode='42501';
+  end if;
   if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted')
     then raise exception 'Contact quota requires read committed isolation'; end if;
-  if actor is null or actor is distinct from old.recipient_id or
-    new.requester_id is distinct from old.requester_id or
-    new.recipient_id is distinct from old.recipient_id or new.id is distinct from old.id
+  if actor is null or actor is distinct from old.recipient_id
     then raise exception 'Only recipient can accept'; end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
     'contact-pair:'||least(new.requester_id,new.recipient_id)::text||':'||
@@ -279,12 +288,16 @@ drop trigger if exists unified_contact_pending_recheck on public.friendships;
 create trigger unified_contact_pending_recheck after insert on public.friendships
 for each row execute function private.guard_pending_friend_insert();
 drop trigger if exists unified_contact_on_accept on public.friendships;
--- Watch the actual final status transition, not the UPDATE target list.
--- A BEFORE UPDATE trigger can change status even when the caller's SET
--- clause does not mention it. Keep acceptance identity/ledger checks in
--- the AFTER trigger so an indirect transition cannot bypass them.
+-- Watch final row identity and status, not the UPDATE target list.
+-- A BEFORE UPDATE trigger can change either even when the caller's SET
+-- clause does not mention it. Keep validation in the AFTER trigger.
 create trigger unified_contact_on_accept after update on public.friendships
-for each row when (old.status is distinct from new.status)
+for each row when (
+  old.status is distinct from new.status or
+  old.id is distinct from new.id or
+  old.requester_id is distinct from new.requester_id or
+  old.recipient_id is distinct from new.recipient_id
+)
 execute function private.guard_accepted_friend_contact();
 -- CREATE OR REPLACE preserves existing owners and grants. Revoking only
 -- PUBLIC/anon/authenticated does not remove grants through other roles.
