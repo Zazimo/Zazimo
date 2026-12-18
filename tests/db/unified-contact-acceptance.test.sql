@@ -300,6 +300,59 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=2 FROM private.friend_request_log WHERE user_id=private.fixture_id(3500)),'two actual requests consume exactly two spam charges');
 END $identity_ledger$;
 
+-- Authorization must fail closed if a dependency returns SQL NULL.
+-- Test the trigger boundary as the fixture owner, deliberately bypassing
+-- RLS; otherwise RLS could mask a permissive SECURITY DEFINER guard.
+-- Restore the original helper and all synthetic rows at the savepoint.
+SAVEPOINT quota_null_permission;
+DO $null_permission$
+DECLARE u uuid:=private.fixture_id(3600); p uuid:=private.fixture_id(3601);
+        args text;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body)
+ VALUES(u,private.fixture_id(3602),'established before dependency drift');
+ SELECT pg_catalog.pg_get_function_arguments('private.message_allowed(uuid,uuid)'::regprocedure) INTO args;
+ EXECUTE format('CREATE OR REPLACE FUNCTION private.message_allowed(%s) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='''' AS %L',
+   args,'SELECT NULL::boolean');
+ PERFORM private.assert_ok(private.message_allowed(u,p) IS NULL,'simulated indeterminate authorization');
+ BEGIN
+   INSERT INTO public.direct_messages(sender_id,recipient_id,body)
+   VALUES(u,private.fixture_id(3603),'new contact denied');
+   RAISE EXCEPTION 'Unexpected NULL-authorized new DM';
+ EXCEPTION WHEN insufficient_privilege THEN
+   IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
+ END;
+ BEGIN
+   INSERT INTO public.direct_messages(sender_id,recipient_id,body)
+   VALUES(u,private.fixture_id(3602),'existing contact denied');
+   RAISE EXCEPTION 'Unexpected NULL-authorized existing DM';
+ EXCEPTION WHEN insufficient_privilege THEN
+   IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
+ END;
+ BEGIN
+   INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,private.fixture_id(3604));
+   RAISE EXCEPTION 'Unexpected NULL-authorized friend request';
+ EXCEPTION WHEN insufficient_privilege THEN
+   IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
+ END;
+ PERFORM set_config('request.jwt.claim.sub',p::text,true);
+ BEGIN
+   UPDATE public.friendships SET status='accepted' WHERE requester_id=u AND recipient_id=p;
+   RAISE EXCEPTION 'Unexpected NULL-authorized acceptance';
+ EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM<>'Contact not permitted' THEN RAISE; END IF;
+ END;
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM public.direct_messages WHERE sender_id=u),'NULL-denied new and established DMs roll back');
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.new_contact_log WHERE user_id=u),'NULL-denied operations do not charge contacts');
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.friend_request_log WHERE user_id=u),'NULL-denied pending request does not charge spam quota');
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM public.friendships WHERE requester_id=u AND recipient_id=p AND status='pending'),'NULL-denied acceptance remains pending');
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM public.friendships WHERE requester_id=u),'NULL-denied request leaves no friendship');
+END $null_permission$;
+ROLLBACK TO SAVEPOINT quota_null_permission;
+RELEASE SAVEPOINT quota_null_permission;
+
 -- Production trigger interaction snapshot (catalog inspected 2026-12-16).
 -- Minimal synthetic dependency tables, all created inside this rollback-only
 -- transaction. No hosted subscriptions, push calls or accounts are involved.

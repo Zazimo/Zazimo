@@ -172,6 +172,8 @@ begin
     if uid is null or pair.sender_id is distinct from uid then
       raise exception 'Invalid sender';
     end if;
+    -- Only an explicit TRUE permits the operation; a NULL authorization
+    -- result must fail closed, including for privileged writes bypassing RLS.
     -- The INSERT policy can see a snapshot taken before the pair-lock wait.
     -- New contacts can also wait for the owner lock after that policy check.
     -- Recheck after both waits for every actually inserted pair, including
@@ -179,7 +181,7 @@ begin
     -- suspension of the sender (not the recipient).
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended('new-contact:'||uid::text,0));
-    if not private.message_allowed(uid,pair.recipient_id)
+    if private.message_allowed(uid,pair.recipient_id) is distinct from true
       or exists(select 1 from private.account_suspensions s
         where s.user_id=uid and s.revoked_at is null
           and s.expires_at>pg_catalog.clock_timestamp())
@@ -214,7 +216,7 @@ begin
   if actor is not null and new.requester_id is distinct from actor then
     raise exception 'Invalid requester';
   end if;
-  if not private.message_allowed(new.requester_id,new.recipient_id)
+  if private.message_allowed(new.requester_id,new.recipient_id) is distinct from true
     or exists(select 1 from private.account_suspensions s
       where s.user_id=new.requester_id and s.revoked_at is null
         and s.expires_at>pg_catalog.clock_timestamp()) then
@@ -228,7 +230,7 @@ begin
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended('friend-rate:'||actor::text,0));
     -- If the lock was not held, do not rely on pre-wait authorization.
-    if not private.message_allowed(new.requester_id,new.recipient_id)
+    if private.message_allowed(new.requester_id,new.recipient_id) is distinct from true
     or exists(select 1 from private.account_suspensions s
       where s.user_id=new.requester_id and s.revoked_at is null
         and s.expires_at>pg_catalog.clock_timestamp()) then
@@ -274,7 +276,7 @@ begin
   -- helper re-acquires this transaction-scoped lock without waiting.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
     'new-contact:'||new.requester_id::text,0));
-  if not private.message_allowed(new.requester_id,new.recipient_id)
+  if private.message_allowed(new.requester_id,new.recipient_id) is distinct from true
     or exists(select 1 from private.account_suspensions s
       where s.user_id in (new.requester_id,new.recipient_id)
         and s.revoked_at is null and s.expires_at>pg_catalog.clock_timestamp())
