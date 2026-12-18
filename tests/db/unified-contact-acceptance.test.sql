@@ -569,6 +569,60 @@ BEGIN
   AND NOT EXISTS(SELECT 1 FROM private.friend_request_log WHERE user_id=u),
   'privileged null-subject path retains existing accounting');
 END $missing_subject$;
+-- Model a later BEFORE trigger losing the subject after the ordinary
+-- BEFORE checks have accepted a valid requester. The permissive fixture
+-- policy ensures the AFTER recheck, not RLS, rejects the actual insert.
+CREATE FUNCTION private.fixture_clear_friend_subject() RETURNS trigger
+LANGUAGE plpgsql SET search_path='' AS $clear_subject$
+BEGIN
+ IF new.requester_id='00000000-0000-4000-8000-000000003910'::uuid THEN
+  PERFORM pg_catalog.set_config('request.jwt.claim.sub','',true);
+  PERFORM pg_catalog.set_config('request.jwt.claims','{}',true);
+  RAISE NOTICE 'Fixture: valid subject cleared by later BEFORE trigger';
+ END IF;
+ RETURN new;
+END $clear_subject$;
+CREATE TRIGGER zz_fixture_clear_friend_subject BEFORE INSERT ON public.friendships
+FOR EACH ROW EXECUTE FUNCTION private.fixture_clear_friend_subject();
+SET LOCAL ROLE authenticated;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3910); p uuid:=private.fixture_id(3911);
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ PERFORM private.assert_ok(auth.uid()=u,'valid client subject before late trigger');
+ BEGIN
+  INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+  RAISE EXCEPTION 'Unexpected late missing subject success';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Authentication required for friend request' THEN RAISE; END IF;
+ END;
+END $missing_subject$;
+RESET ROLE;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3910);
+BEGIN
+ PERFORM private.assert_ok(NOT EXISTS(SELECT 1 FROM public.friendships WHERE requester_id=u)
+  AND NOT EXISTS(SELECT 1 FROM private.friend_request_log WHERE user_id=u),
+  'late missing subject rolls back actual pending request and spam ledger');
+END $missing_subject$;
+DROP TRIGGER zz_fixture_clear_friend_subject ON public.friendships;
+DROP FUNCTION private.fixture_clear_friend_subject();
+SET LOCAL ROLE authenticated;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3910); p uuid:=private.fixture_id(3911);
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+END $missing_subject$;
+RESET ROLE;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3910);
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM public.friendships WHERE requester_id=u AND status='pending')
+  AND (SELECT count(*)=1 FROM private.friend_request_log WHERE user_id=u)
+  AND NOT EXISTS(SELECT 1 FROM private.new_contact_log WHERE user_id=u),
+  'explicit valid retry charges spam only once after late missing subject rejection');
+END $missing_subject$;
 ROLLBACK TO SAVEPOINT missing_friend_subject;
 RELEASE SAVEPOINT missing_friend_subject;
 
