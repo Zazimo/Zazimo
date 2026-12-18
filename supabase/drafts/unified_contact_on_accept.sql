@@ -167,12 +167,26 @@ returns trigger language plpgsql security definer set search_path=''
 as $$
 declare pair record; uid uuid:=auth.uid();
 begin
+  -- A later BEFORE INSERT trigger can rewrite the recipient after the
+  -- original guard took its pair lock. Serialize the actual final pairs
+  -- before acquiring any owner lock; normally these locks are already held.
+  -- Never charge or authorize a different pair using the attempted row.
   for pair in select distinct sender_id,recipient_id from inserted_messages
     order by sender_id,recipient_id
   loop
     if uid is null or pair.sender_id is distinct from uid then
       raise exception 'Invalid sender';
     end if;
+    if pair.recipient_id is null or pair.recipient_id=uid then
+      raise exception 'Invalid contact pair';
+    end if;
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+      'contact-pair:'||least(uid,pair.recipient_id)::text||':'||
+      greatest(uid,pair.recipient_id)::text,0));
+  end loop;
+  for pair in select distinct sender_id,recipient_id from inserted_messages
+    order by sender_id,recipient_id
+  loop
     -- Only an explicit TRUE permits the operation; a NULL authorization
     -- result must fail closed, including for privileged writes bypassing RLS.
     -- The INSERT policy can see a snapshot taken before the pair-lock wait.

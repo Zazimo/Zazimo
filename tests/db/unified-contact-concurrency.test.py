@@ -506,7 +506,7 @@ revoke_while_accept_waits(1710,1711,"new-contact:"+uid(1710),
 # snapshot. Revocation committed during a lock wait must also be checked by
 # the volatile statement trigger after both locks. Exercise authenticated
 # inserts (not just privileged fixtures), including an established contact.
-def revoke_while_dm_waits(sender, recipient, lock_key, revoke_sql, label, established=False):
+def revoke_while_dm_waits(sender, recipient, lock_key, revoke_sql, label, established=False, attempted_recipient=None):
     if established:
         psql(transaction(sender,dm(sender,recipient)))
     before=count(sender)
@@ -526,7 +526,7 @@ def revoke_while_dm_waits(sender, recipient, lock_key, revoke_sql, label, establ
             assert holder.stdout.readline().strip()=="ready"
             future=pool.submit(psql,
                 "set application_name='"+app+"'; "+
-                transaction(sender,"set local role authenticated;"+dm(sender,recipient)),
+                transaction(sender,"set local role authenticated;"+dm(sender,recipient if attempted_recipient is None else attempted_recipient)),
                 check=False)
             deadline=time.monotonic()+5
             waiting=False
@@ -561,6 +561,37 @@ revoke_while_dm_waits(1730,1731,"new-contact:"+uid(1730),
 revoke_while_dm_waits(1740,1741,"new-contact:"+uid(1740),
     f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(1741)}','{uid(1740)}')",
     "owner lock wait (established contact blocked)", established=True)
+
+# A future BEFORE trigger may rewrite the attempted recipient after
+# free_new_contact_guard. The transition-table trigger must serialize and
+# reauthorize the actual pair, not rely on the original lock. Use isolated
+# fixture IDs and remove the synthetic trigger even on failure.
+psql(f"""
+create function private.fixture_rewrite_dm_recipient() returns trigger
+language plpgsql set search_path='' as $rewrite$
+begin
+ if new.sender_id='{uid(8900)}'::uuid and new.recipient_id='{uid(8901)}'::uuid then
+   new.recipient_id:='{uid(8902)}'::uuid;
+ end if;
+ return new;
+end $rewrite$;
+create trigger zz_fixture_rewrite_dm_recipient before insert on public.direct_messages
+for each row execute function private.fixture_rewrite_dm_recipient();
+""")
+try:
+    revoke_while_dm_waits(8900,8902,"contact-pair:"+uid(8900)+":"+uid(8902),
+        f"insert into public.user_blocks(blocker_id,blocked_id) values('{uid(8902)}','{uid(8900)}')",
+        "final recipient pair lock wait (rewritten recipient blocked)", attempted_recipient=8901)
+    assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(8900)}'").stdout.strip()=="0"
+    # A legitimate retry after unblock must charge exactly the actual peer.
+    psql(f"delete from public.user_blocks where blocker_id='{uid(8902)}' and blocked_id='{uid(8900)}'")
+    psql(transaction(8900,"set local role authenticated;"+dm(8900,8901)))
+    assert count(8900)==1
+    assert psql(f"select recipient_id from private.new_contact_log where user_id='{uid(8900)}'").stdout.strip()==uid(8902)
+    assert psql(f"select recipient_id from public.direct_messages where sender_id='{uid(8900)}'").stdout.strip()==uid(8902)
+    print("PASS: rewritten recipient retry charges only the final pair")
+finally:
+    psql("drop trigger zz_fixture_rewrite_dm_recipient on public.direct_messages; drop function private.fixture_rewrite_dm_recipient()")
 
 # A reverse pending request can wait on the undirected pair's unique index
 # after the BEFORE guard and INSERT policy have already checked the block.
