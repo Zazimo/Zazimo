@@ -123,6 +123,41 @@ assert sql("SELECT to_regclass('public.fixture_gps_export') IS NULL") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_publication WHERE pubname='fixture_gps_export')") == "t"
 print("PASS: precision migration rejects twenty-two drifted guard/RPC/ACL/RLS/export/quantizer configurations atomically")
 
+# A partial old installation or unexpected overload must be rejected before
+# column DDL, not silently adopted with old ownership or execute grants.
+# Simulate a clean RPC namespace within a transaction on the disposable
+# fixture, then introduce one conflicting routine at a time. On failure,
+# the original installed definitions and ACL must be restored by rollback.
+precision_routines = """SELECT string_agg(p.oid::text||':'||md5(pg_get_functiondef(p.oid))
+ ||':'||p.proowner::text||':'||coalesce(p.proacl::text,''),',' ORDER BY p.oid)
+ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname IN ('public','private') AND p.proname IN
+ ('set_live_location_precision','update_live_location_v2','read_live_location_v2')"""
+installed_routines = sql(precision_routines)
+assert installed_routines
+drop_routines = """
+DROP FUNCTION public.set_live_location_precision(uuid,boolean,bigint);
+DROP FUNCTION public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint);
+DROP FUNCTION public.read_live_location_v2(uuid);
+DROP FUNCTION private.set_live_location_precision(uuid,boolean,bigint);
+DROP FUNCTION private.read_live_location_v2(uuid);
+DROP FUNCTION private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint);
+"""
+conflicts = (
+    "",  # an attempted repeat installation
+    drop_routines + "CREATE FUNCTION public.read_live_location_v2(share text) RETURNS text LANGUAGE sql AS $fixture$SELECT share$fixture$",
+    drop_routines + "CREATE FUNCTION private.set_live_location_precision(share uuid,precise boolean,expected_revision bigint) RETURNS boolean LANGUAGE sql AS $fixture$SELECT true$fixture$",
+    drop_routines + "CREATE FUNCTION public.update_live_location_v2(share uuid) RETURNS boolean LANGUAGE sql AS $fixture$SELECT true$fixture$",
+)
+for conflict in conflicts:
+    rejected = subprocess.run(PSQL + ["-c", "BEGIN; " + (conflict or "SELECT 1"), "-f", str(candidate)],
+                              capture_output=True, text=True, timeout=15)
+    assert rejected.returncode != 0 and "GPS precision RPC namespace must be clean before first install" in rejected.stderr, rejected.stderr
+    assert sql(precision_routines) == installed_routines
+    assert sql(catalog) == original and sql(functions) == original_functions
+assert sql("SELECT to_regprocedure('public.read_live_location_v2(text)') IS NULL AND to_regprocedure('public.update_live_location_v2(uuid)') IS NULL") == "t"
+print("PASS: precision migration rejects repeat/partial/overloaded RPC installations atomically")
+
 for table in ("user_blocks", "live_location_shares"):
     holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)

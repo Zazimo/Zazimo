@@ -103,6 +103,18 @@ begin
  ) then
   raise exception 'GPS reviewed quantizer required';
  end if;
+ -- A first install must not reuse an old precision RPC or overload.
+ -- CREATE OR REPLACE preserves the existing owner and privileges; an
+ -- overload can also make PostgREST select an unexpected implementation.
+ -- Fail closed on any matching name in either exposed/implementation schema.
+ if exists (
+  select 1 from pg_catalog.pg_proc p
+  join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+  where n.nspname in ('public','private')
+    and p.proname in ('set_live_location_precision','update_live_location_v2','read_live_location_v2')
+ ) then
+  raise exception 'GPS precision RPC namespace must be clean before first install';
+ end if;
 end $preflight$;
 -- Do not apply over an earlier staging draft: reset/review that isolated
 -- schema first. The initial production migration must not silently reuse
@@ -118,7 +130,7 @@ update public.live_location_shares
 set latitude=null, longitude=null, accuracy_m=null, updated_at=null
 where precision_mode='approximate' and (latitude is not null or longitude is not null or accuracy_m is not null);
 
-create or replace function private.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
+create function private.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
 returns boolean language plpgsql security definer set search_path=''
 as $$
 begin
@@ -160,7 +172,7 @@ begin
   return found;
 end $$;
 
-create or replace function private.update_live_location_v2(
+create function private.update_live_location_v2(
   share uuid, lat double precision, lon double precision,
   accuracy double precision, expected_revision bigint
 ) returns boolean language plpgsql security definer set search_path=''
@@ -208,7 +220,7 @@ create or replace function private.update_live_location(share uuid,lat double pr
 returns boolean language sql security definer set search_path='' as $$
  select private.update_live_location_v2(share,lat,lon,accuracy,null)
 $$;
-create or replace function public.update_live_location_v2(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
+create function public.update_live_location_v2(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
 returns boolean language sql set search_path='' as $$
  select private.update_live_location_v2(share,lat,lon,accuracy,expected_revision)
 $$;
@@ -217,7 +229,7 @@ revoke all on function private.update_live_location_v2(uuid,double precision,dou
 grant execute on function private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint),
  public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint) to authenticated;
 -- New authenticated RPC; private function retains the authorization check.
-create or replace function public.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
+create function public.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
 returns boolean language sql set search_path=''
 as $$select private.set_live_location_precision(share,precise,expected_revision)$$;
 revoke all on function public.set_live_location_precision(uuid,boolean,bigint) from public,anon;
@@ -226,13 +238,13 @@ revoke all on function private.set_live_location_precision(uuid,boolean,bigint) 
 grant execute on function private.set_live_location_precision(uuid,boolean,bigint) to authenticated;
 -- Return the stored mode and the existing authorized coordinate read from
 -- one snapshot, without breaking the old read RPC contract.
-create or replace function private.read_live_location_v2(share uuid)
+create function private.read_live_location_v2(share uuid)
 returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text,precision_revision bigint)
 language sql stable security definer set search_path='' as $$
  select r.latitude,r.longitude,r.accuracy_m,r.updated_at,r.expires_at,s.precision_mode,s.precision_revision
  from public.live_location_shares s cross join lateral private.read_live_location(s.id) r where s.id=share
 $$;
-create or replace function public.read_live_location_v2(share uuid)
+create function public.read_live_location_v2(share uuid)
 returns table(latitude double precision,longitude double precision,accuracy_m double precision,updated_at timestamptz,expires_at timestamptz,precision_mode text,precision_revision bigint)
 language sql stable set search_path='' as $$select * from private.read_live_location_v2(share)$$;
 revoke all on function private.read_live_location_v2(uuid),public.read_live_location_v2(uuid) from public,anon,authenticated;
