@@ -416,6 +416,8 @@ def main():
             subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1",
                             "-f", str(root / "supabase" / "drafts" / name)],
                            check=True, timeout=30)
+        subprocess.run([sys.executable, str(root / "tests/db/live-location-release-check.test.py"),
+                        "--precision"], check=True, timeout=120)
     command = ["docker", "run", "--rm", "-d", "--name", CONTAINER, "--network", "host",
                "-e", f"PGRST_DB_URI=postgres://gps_http_authenticator:{PASSWORD}@127.0.0.1:{port}/zazimo_gps_test",
                "-e", "PGRST_DB_SCHEMAS=public", "-e", "PGRST_DB_ANON_ROLE=anon",

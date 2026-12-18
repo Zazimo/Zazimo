@@ -2,7 +2,14 @@
 -- All rows must pass before publishing the frontend. A failed block_trigger
 -- before migration is expected and is a release blocker, not a reason to bypass it.
 -- This does not replace dedicated Supabase Free/Premium and physical-device tests.
-with expected_rpc(signature,security_definer) as (
+-- Default BASE gate; integrated candidate requires the explicit phase:
+-- BEGIN READ ONLY; SET LOCAL zazimo.gps_release_phase = 'precision';
+-- <this query>; ROLLBACK;
+-- Require every row to pass. Base-only success is not precision approval.
+with release_phase as (
+ select coalesce(nullif(current_setting('zazimo.gps_release_phase',true),''),'base') as name
+), expected_rpc(signature,security_definer) as (
+ select * from (
  values
  ('public.start_live_location(uuid,integer)',false),
  ('public.my_active_live_locations()',false),
@@ -14,14 +21,25 @@ with expected_rpc(signature,security_definer) as (
  ('private.update_live_location(uuid,double precision,double precision,double precision)',true),
  ('private.read_live_location(uuid)',true),
  ('private.stop_live_location(uuid)',true)
+ ) base_rpc(signature,security_definer)
+ union all select * from (values
+ ('private.set_live_location_precision(uuid,boolean,bigint)',true),
+ ('public.set_live_location_precision(uuid,boolean,bigint)',false),
+ ('private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)',true),
+ ('public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)',false),
+ ('private.read_live_location_v2(uuid)',true),
+ ('public.read_live_location_v2(uuid)',false)
+ ) precision_rpc(signature,security_definer)
+ where (select name from release_phase)='precision'
 ), rpc as (
  select e.signature, coalesce(
   p.prosecdef=e.security_definer
   -- Same body with altered planner attributes can still change semantics:
   -- IMMUTABLE may cache location reads; STRICT skips nullable accuracy updates.
-  and p.provolatile=case when e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)') then 's'::"char" else 'v'::"char" end
+  and p.provolatile=case when e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','private.read_live_location_v2(uuid)','public.read_live_location_v2(uuid)') then 's'::"char" else 'v'::"char" end
   and p.prolang=(select oid from pg_language where lanname=case
-   when not e.security_definer or e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)') then 'sql' else 'plpgsql' end)
+   when not e.security_definer or e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','private.read_live_location_v2(uuid)')
+    or (e.signature='private.update_live_location(uuid,double precision,double precision,double precision)' and (select name from release_phase)='precision') then 'sql' else 'plpgsql' end)
   and not p.proisstrict and p.proparallel='u'
   -- PostgREST resolves named inputs and serializes named outputs. Matching
   -- the signature and source alone does not establish that HTTP contract.
@@ -30,14 +48,19 @@ with expected_rpc(signature,security_definer) as (
    when 'start_live_location' then array['target','duration_minutes']
    when 'update_live_location' then array['share','lat','lon','accuracy']
    when 'stop_live_location' then array['share']
+   when 'set_live_location_precision' then array['share','precise','expected_revision']
+   when 'update_live_location_v2' then array['share','lat','lon','accuracy','expected_revision']
+   when 'read_live_location_v2' then array['share','latitude','longitude','accuracy_m','updated_at','expires_at','precision_mode','precision_revision']
    when 'read_live_location' then array['share','latitude','longitude','accuracy_m','updated_at','expires_at']
    when 'my_active_live_locations' then array['share_id','recipient_id','expires_at','updated_at'] end
   and coalesce(p.proargmodes::text,'')=case p.proname
    when 'read_live_location' then '{i,t,t,t,t,t}'
+   when 'read_live_location_v2' then '{i,t,t,t,t,t,t,t}'
    when 'my_active_live_locations' then '{t,t,t,t}' else '' end
   and pg_get_function_result(p.oid)=case p.proname
    when 'start_live_location' then 'uuid'
    when 'read_live_location' then 'TABLE(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamp with time zone, expires_at timestamp with time zone)'
+   when 'read_live_location_v2' then 'TABLE(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamp with time zone, expires_at timestamp with time zone, precision_mode text, precision_revision bigint)'
    when 'my_active_live_locations' then 'TABLE(share_id uuid, recipient_id uuid, expires_at timestamp with time zone, updated_at timestamp with time zone)'
    else 'boolean' end
   and p.pronargdefaults=case when p.proname='update_live_location' then 1 else 0 end
@@ -48,7 +71,7 @@ with expected_rpc(signature,security_definer) as (
    where other.pronamespace=p.pronamespace and other.proname=p.proname and other.oid<>p.oid
     and (has_function_privilege('authenticated',other.oid,'EXECUTE')
       or has_function_privilege('anon',other.oid,'EXECUTE')))
-  and p.proretset=(e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','public.my_active_live_locations()','public.read_live_location(uuid)'))
+  and p.proretset=(e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','public.my_active_live_locations()','public.read_live_location(uuid)','private.read_live_location_v2(uuid)','public.read_live_location_v2(uuid)'))
   and (not e.security_definer or p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares')))
   and has_schema_privilege('authenticated',p.pronamespace,'USAGE')
   and p.proconfig=array['search_path=""']
@@ -58,7 +81,9 @@ with expected_rpc(signature,security_definer) as (
 ), reviewed_rpc(signature,body_md5) as (
  -- Exact reviewed migration and deployed fixture bodies: drift check, not a cryptographic signature.
  -- Update with the reviewed migration and rerun disposable PostgreSQL CI.
- values
+ select signature,case when signature='private.update_live_location(uuid,double precision,double precision,double precision)'
+  and (select name from release_phase)='precision' then '1b19400cc929c3c18007b030d29cfb39' else body_md5 end
+ from (values
  ('private.start_live_location(uuid,integer)','bb5ef48778bc7ff1498335b7e9099021'),
  ('private.my_active_live_locations()','a88aa90a0278a7468bc60553f0a3299f'),
  ('private.revoke_gps_on_block()','cda899517472e48d9766cccf2e651b40'),
@@ -71,6 +96,17 @@ with expected_rpc(signature,security_definer) as (
  ('public.start_live_location(uuid,integer)','9c1f1953cc1f11b99787984560412c9b'),
  ('public.stop_live_location(uuid)','ba7a6e7549da971c49eb12b7b345457d'),
  ('public.update_live_location(uuid,double precision,double precision,double precision)','a4385ed1f0732d8bfe6e3eb722be27e5')
+ ) base_body(signature,body_md5)
+ union all select * from (values
+ ('private.set_live_location_precision(uuid,boolean,bigint)','5bd6e82f7aeb46697df68b6b5c46edd5'),
+ ('public.set_live_location_precision(uuid,boolean,bigint)','a8ce09076dbb2a7572c57c4ef525fb3d'),
+ ('private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)','b56b3faedb8ddd8d043e98bc73fa09a3'),
+ ('public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)','5ce8e168ebdda3061f2340880e361b65'),
+ ('private.read_live_location_v2(uuid)','2eb2da700a6685ad30d42e7de81c6ccf'),
+ ('public.read_live_location_v2(uuid)','565e0983cdb4a16dadb6f04c93d618a8'),
+ ('private.approximate_location_1km(double precision,double precision)','b69541ff66972efbc49aa12c021f2ddb')
+ ) precision_body(signature,body_md5)
+ where (select name from release_phase)='precision'
 ), revision as (
  select e.signature,coalesce(md5(p.prosrc)=e.body_md5,false) as ok
  from reviewed_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
@@ -181,7 +217,7 @@ with expected_rpc(signature,security_definer) as (
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present with reviewed HTTP contract, planner attributes, role ACL, schema USAGE, definer owner and exact search_path')
   from rpc
  union all select 'reviewed_rpc_revision',coalesce(bool_and(ok),false),
-  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All twelve reviewed GPS RPC bodies installed')
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All reviewed GPS RPC bodies for selected phase installed')
   from revision
  union all select 'purge_rpc_acl', coalesce((
   select not p.prosecdef and p.proconfig=array['search_path=""']
@@ -259,5 +295,80 @@ with expected_rpc(signature,security_definer) as (
    select 1 from public.user_blocks b where
     (b.blocker_id=s.sender_id and b.blocked_id=s.recipient_id) or
     (b.blocker_id=s.recipient_id and b.blocked_id=s.sender_id))
+ -- The explicit phase prevents accidentally approving an uninstalled
+ -- precision migration. An unknown phase fails instead of falling back.
+ union all select 'precision_schema',(select name from release_phase)='precision'
+ and not exists(
+  select 1 from (values
+   ('precision_mode','text','''approximate''::text'),
+   ('precision_revision','bigint','0')
+  ) expected(name,type_name,default_expr)
+  left join pg_attribute a on a.attrelid=to_regclass('public.live_location_shares')
+    and a.attname=expected.name and a.attnum>0 and not a.attisdropped
+  left join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+  where not coalesce(format_type(a.atttypid,a.atttypmod)=expected.type_name
+   and a.attnotnull and a.attgenerated='' and a.attidentity=''
+   and (pg_get_expr(d.adbin,d.adrelid)=expected.default_expr
+    or (expected.name='precision_revision' and pg_get_expr(d.adbin,d.adrelid)='0::bigint')),false)
+ )
+ and not exists(
+  select 1 from (values
+   ('live_location_precision_mode_check','(precision_mode = ANY (ARRAY[''approximate''::text, ''precise''::text]))'),
+   ('live_location_precision_revision_check','(precision_revision >= 0)')
+  ) expected(name,expression)
+  where not exists(select 1 from pg_constraint c
+   where c.conrelid=to_regclass('public.live_location_shares') and c.conname=expected.name
+    and c.contype='c' and c.convalidated
+    and pg_get_expr(c.conbin,c.conrelid)=expected.expression)
+ ),'Explicit precision phase, non-null approximate/zero defaults and validated mode/revision checks'
+ where (select name from release_phase)<>'base'
+ union all select 'precision_rpc_boundary',coalesce((
+  select not p.prosecdef and p.provolatile='i' and not p.proisstrict and p.proparallel='u'
+   and p.prokind='f' and p.proretset and p.pronargdefaults=0
+   and p.proargnames=array['p_lat','p_lon','latitude','longitude']
+   and p.proargmodes::text='{i,i,t,t}'
+   and pg_get_function_result(p.oid)='TABLE(latitude double precision, longitude double precision)'
+   and p.prolang=(select oid from pg_language where lanname='plpgsql')
+   and p.proconfig=array['search_path=""']
+   and p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares'))
+   and not exists(select 1 from pg_roles a cross join pg_roles reachable
+    where a.rolname in ('anon','authenticated') and pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+  from pg_proc p where p.oid=to_regprocedure('private.approximate_location_1km(double precision,double precision)')
+ ),false)
+ and not exists(
+  select 1 from expected_rpc e join pg_proc p on p.oid=to_regprocedure(e.signature)
+  cross join pg_roles a cross join pg_roles reachable
+  where (p.proname in ('set_live_location_precision','update_live_location_v2','read_live_location_v2')
+    or e.signature='private.update_live_location(uuid,double precision,double precision,double precision)')
+   and a.rolname in ('anon','authenticated') and pg_has_role(a.oid,reachable.oid,'MEMBER')
+   and (p.proowner<>(select relowner from pg_class where oid=to_regclass('public.live_location_shares'))
+     or (a.rolname='anon' and has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+     or has_function_privilege(reachable.oid,p.oid,'EXECUTE WITH GRANT OPTION'))
+ ),'Restricted quantizer and precision RPC owners; no anonymous or delegation path including SET ROLE'
+ where (select name from release_phase)='precision'
+ union all select 'precision_write_paths',not exists(select 1 from pg_trigger
+  where tgrelid=to_regclass('public.live_location_shares') and not tgisinternal)
+ and not exists(select 1 from pg_rewrite where ev_class=to_regclass('public.live_location_shares')),
+ 'No unreviewed GPS table trigger or rewrite rule, including disabled ones'
+ where (select name from release_phase)='precision'
+ union all select 'precision_stored_fixes',not exists(
+  select 1 from public.live_location_shares s
+  cross join lateral (select to_jsonb(s)->>'precision_mode' as mode,to_jsonb(s)->>'precision_revision' as revision) m
+  where not coalesce(m.mode in ('approximate','precise') and m.revision ~ '^[0-9]+$'
+    and (m.mode<>'precise' or m.revision<>'0')
+    and case when m.mode='approximate' then
+      case when s.latitude is null and s.longitude is null then s.accuracy_m is null
+      when s.latitude between -90 and 90 and s.longitude between -180 and 180 then
+       s.accuracy_m=1000
+       -- Independently check cell centers, without calling a possibly drifted
+       -- quantizer. Tolerance covers floating-point representation only.
+       and abs((s.latitude+90)*20038/180.0 - floor((s.latitude+90)*20038/180.0)-0.5)<1e-8
+       and abs((s.longitude+180)*greatest(1,round(40075.0*cos(radians(s.latitude))))/360.0
+         - floor((s.longitude+180)*greatest(1,round(40075.0*cos(radians(s.latitude))))/360.0)-0.5)<1e-8
+      else false end
+    else true end,false)
+ ),'Approximate stored fixes are grid centers with coarse accuracy; precise consent has a positive revision (no coordinates returned)'
+ where (select name from release_phase)='precision'
 )
 select check_name,passed,detail from checks order by check_name;

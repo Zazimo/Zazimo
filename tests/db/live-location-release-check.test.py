@@ -4,6 +4,7 @@ No Supabase accounts, production connection, or pg_cron extension required.
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 if os.environ.get("PGHOST") != "127.0.0.1" or os.environ.get("PGDATABASE") != "zazimo_gps_test":
     raise SystemExit("Refusing to run outside the isolated GPS CI database")
@@ -296,6 +297,32 @@ grant update(latitude,longitude,accuracy_m,updated_at,stopped_at) on public.live
     ("stale_cron", "update cron.job_run_details set start_time=start_time-interval '1 hour';", {"cron_recent_runs"}),
     ("failed_cron", "update cron.job_run_details set status='failed' where start_time=(select max(start_time) from cron.job_run_details);", {"cron_recent_runs"}),
 ]
+if sys.argv[1:] not in ([], ["--precision"]):
+    raise SystemExit("Unknown release check mode")
+precision = sys.argv[1:] == ["--precision"]
+if precision:
+    setup += "\nset local zazimo.gps_release_phase='precision';\n"
+    cases = [
+        ("precision_baseline", "", set()),
+        ("precision_legacy_gate_cannot_pass", "set local zazimo.gps_release_phase='base';", {"gps_rpc_acl", "reviewed_rpc_revision"}),
+        ("precision_wrong_phase", "set local zazimo.gps_release_phase='typo';", {"gps_rpc_acl", "reviewed_rpc_revision", "precision_schema"}),
+        ("precision_wrong_default", "alter table public.live_location_shares alter column precision_mode set default 'precise';", {"precision_schema"}),
+        ("precision_missing_constraint", "alter table public.live_location_shares drop constraint live_location_precision_mode_check;", {"precision_schema"}),
+        ("precision_unvalidated_revision", "alter table public.live_location_shares drop constraint live_location_precision_revision_check; alter table public.live_location_shares add constraint live_location_precision_revision_check check (precision_revision>=0) not valid;", {"precision_schema"}),
+        ("precision_anon_role_path", "create role gps_fixture_precision nologin; grant execute on function public.read_live_location_v2(uuid) to gps_fixture_precision; grant gps_fixture_precision to anon with inherit false, set true;", {"precision_rpc_boundary"}),
+        ("precision_quantizer_role_path", "create role gps_fixture_precision nologin; grant execute on function private.approximate_location_1km(double precision,double precision) to gps_fixture_precision; grant gps_fixture_precision to authenticated with inherit false, set true;", {"precision_rpc_boundary"}),
+        ("precision_delegation", "grant execute on function public.set_live_location_precision(uuid,boolean,bigint) to authenticated with grant option;", {"precision_rpc_boundary"}),
+        ("precision_immutable_read", "alter function public.read_live_location_v2(uuid) immutable;", {"gps_rpc_acl"}),
+        ("precision_exact_fix_disguised", "update public.live_location_shares set latitude=48.137154,longitude=11.576124,accuracy_m=1000,updated_at=started_at where id='00000000-0000-4000-8000-000000000013';", {"precision_stored_fixes"}),
+        ("precision_valid_grid", "update public.live_location_shares s set latitude=q.latitude,longitude=q.longitude,accuracy_m=1000,updated_at=started_at from private.approximate_location_1km(48.137154,11.576124) q where s.id='00000000-0000-4000-8000-000000000013';", set()),
+        ("precision_zero_consent", "update public.live_location_shares set precision_mode='precise',precision_revision=0 where id='00000000-0000-4000-8000-000000000013';", {"precision_stored_fixes"}),
+        ("precision_rewrite", "create rule gps_fixture_no_delete as on delete to public.live_location_shares do instead nothing;", {"precision_write_paths"}),
+        ("precision_legacy_body_drift", """
+create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
+returns boolean language sql security definer set search_path='' as $$select true$$;
+""", {"reviewed_rpc_revision"}),
+        ("precision_base_cron_drift", "update cron.job set active=false;", {"cron_configuration"}),
+    ]
 for name, mutation, expected in cases:
     result = subprocess.run(
         ["psql", "-X", "-qAt", "-F", "|", "-v", "ON_ERROR_STOP=1"],
@@ -305,7 +332,8 @@ for name, mutation, expected in cases:
     if result.returncode:
         raise AssertionError(f"{name}: psql failed: {result.stderr}")
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
-    if len(rows) != 16 or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
+    expected_count = 20 if precision and name not in ("precision_legacy_gate_cannot_pass", "precision_wrong_phase") else (17 if name == "precision_wrong_phase" else 16)
+    if len(rows) != expected_count or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
     failed = {row[0] for row in rows if row[1] == "f"}
     if failed != expected:
