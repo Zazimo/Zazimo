@@ -98,7 +98,7 @@ async function checkActivityMap(browser, width) {
     };
   });
   await page.goto('https://zazimo.test/');
-  await page.locator('.hero button[onclick="showForm()"]').click();
+  await page.locator('.hero #heroCreate').click();
   await page.fill('#name', 'Treffen am Kartenpunkt');
   await page.fill('#place', 'Alter Treffpunkt');
   await page.selectOption('#category', 'Sport');
@@ -254,7 +254,7 @@ async function check(browser, width) {
   // Guests see the demos and their own legacy draft, without requesting online activities.
   await cards.locator('h3').filter({ hasText: /^Lokal$/ }).waitFor();
   assert.deepEqual(await titles(), ['Darts Abend', 'Gemeinsame Wanderung', 'Lokal']);
-  await page.locator('.hero button[onclick="showForm()"]').click();
+  await page.locator('.hero #heroCreate').click();
   assert.equal(await page.inputValue('#category'), 'Sport');
   assert.equal(await page.inputValue('#subcategory'), 'Bogenschießen');
   assert.deepEqual(feedRequests, []);
@@ -321,7 +321,7 @@ async function check(browser, width) {
   assert.equal(stored[0].subcategory, 'Bogenschießen');
   assert.deepEqual(stored[1], saved);
   // The new sport must survive a guest save and remain searchable by its translated label alone.
-  await page.locator('.hero button[onclick="showForm()"]').click();
+  await page.locator('.hero #heroCreate').click();
   await page.fill('#name', 'Na piesku');
   for (const field of ['place', 'date', 'description']) await page.fill('#' + field, saved[field]);
   await page.selectOption('#category', 'Sport');

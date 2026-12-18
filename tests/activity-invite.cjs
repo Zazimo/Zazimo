@@ -4,34 +4,50 @@ const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
 const source=fs.readFileSync(path.join(__dirname,"..","index.html"),"utf8");
+const authSource=fs.readFileSync(path.join(__dirname,"..","auth-security.js"),"utf8");
 
 function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  const begin=source.indexOf('const eventListColumns=');
  const end=source.indexOf('const avatarSignedCache=',begin);
  assert.ok(begin>=0&&end>begin);
- const line=prefix=>source.split("\n").find(x=>x.startsWith(prefix));
  const fields={};
- const el=id=>fields[id]??={value:"",open:false,hidden:true,textContent:"",classList:{add(){},toggle(){}},
-  close(){this.open=false;},focus(){this.focused=true;},removeAttribute(){},replaceChildren(){this.textContent="";}};
+ const element=()=>Object.assign(new EventTarget(),{value:"",open:false,hidden:true,textContent:"",classList:{add(){},toggle(){}},
+  append(){},reportValidity:()=>true,close(){this.open=false;},focus(){this.focused=true;},removeAttribute(){},replaceChildren(){this.textContent="";}});
+ const el=id=>fields[id]??=element();
  const location=new URL("https://example.invalid/app/"+search);
  const history={state:{keep:true},replaceState(state,_,path){this.state=state;location.href=new URL(path,location).href;}};
- const calls=[],shown=[],account={user:{id:"recipient"},access_token:"dummy"};
+ const calls=[],shown=[],account={user:{id:"recipient",email:"recipient@example.invalid",factors:[]},access_token:"dummy",refresh_token:"dummy-refresh"};
+ const authOrigin="https://auth.example.invalid";
+ const authRequests=[];
  const noop=()=>{};
  const context={
-  document:{getElementById:el,querySelectorAll:()=>[]},URLSearchParams,URL,location,history,navigator:{onLine:true},
+  document:Object.assign(new EventTarget(),{getElementById:el,createElement:element,querySelectorAll:()=>[]}),
+  addEventListener:noop,Event,AbortSignal,URLSearchParams,URL,location,history,navigator:{onLine:true},
+  API:authOrigin,logoutInProgress:false,retryRefreshAt:0,headers:token=>token?{Authorization:"Bearer "+token}:{},
+  fetch:async(url,options)=>{
+   const route=url.slice(authOrigin.length);
+   authRequests.push([options.method,url,options.headers.Authorization]);
+   if(route==="/auth/v1/token?grant_type=password"&&options.method==="POST"){
+    calls.push(route);
+    return {ok:true,status:200,json:async()=>({...account,user:{id:account.user.id}})};
+   }
+   if(route==="/auth/v1/user"&&options.method==="GET"&&options.headers.Authorization==="Bearer "+account.access_token){
+    return {ok:true,status:200,json:async()=>account.user};
+   }
+   throw Error("Unexpected synthetic request");
+  },
   currentLanguage:"en",session:null,remoteActivities:[],participants:[],participantRefreshGeneration:0,
   feedCalls:[],rendered:[],refreshProfiles:noop,
   fetchAllRestRows:async path=>{context.feedCalls.push(path);return [];},
   render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,memberWarningsRequest:0,receivedLikesRequest:0,
-  historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop},sessionKey:"dummy",
+  historyPanel:{},unreadRefreshTimer:null,localStorage:{getItem:()=>null,setItem:noop,removeItem:noop},
   AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
   resetMemberDirectory:noop,resetNotificationView:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
   syncUserState:noop,syncMessageCount:noop,
   stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
   api:async(p,opts,active)=>{
-   if(p.startsWith("/auth/")){calls.push(p);return account;}
    if(p.startsWith("/rest/v1/events?")){calls.push(p);return respond(p,active);}
    return [];
   },
@@ -42,8 +58,25 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  };
  const categoryStart=source.indexOf("function normalizeActivityCategory("),categoryEnd=source.indexOf("function loadActivities(",categoryStart);
  assert.ok(categoryStart>=0&&categoryEnd>categoryStart);
- vm.runInNewContext(source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
- return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
+ const sessionStart=source.indexOf("async function setSession("),sessionEnd=source.indexOf("const sampleActivities=",sessionStart);
+ assert.ok(sessionStart>=0&&sessionEnd>sessionStart);
+ vm.runInNewContext(source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(sessionStart,sessionEnd),context);
+ vm.runInContext(authSource,context,{filename:"auth-security.js"});
+ async function login(){
+  el("email").value=account.user.email;
+  el("password").value="synthetic-login";
+  const submit=new Event("submit",{cancelable:true});
+  el("authForm").onsubmit(submit);
+  assert.ok(submit.defaultPrevented);
+  await tick();
+  assert.deepEqual(authRequests,[
+   ["POST",authOrigin+"/auth/v1/token?grant_type=password",undefined],
+   ["GET",authOrigin+"/auth/v1/user","Bearer "+account.access_token]
+  ]);
+  assert.deepEqual(context.session?.user,account.user);
+  assert.equal(context.session?.access_token,account.access_token);
+ }
+ return {...context,context,el,account,calls,shown,login,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -52,8 +85,8 @@ test("fresh sign-in opens the exact shared activity without a poll",async()=>{
  const h=harness(async()=>[{id:"fixture-2",title:"Synthetic invite",capacity:4}]);
  await h.resolveLinkedActivity();
  assert.equal(h.calls.length,0);
- await h.authenticate("login");
- assert.equal(h.status.textContent,"Erfolgreich angemeldet.");
+ await h.login();
+ assert.equal(h.status.textContent,"");
  assert.match(h.calls[1],/\/rest\/v1\/events\?select=.*&id=eq\.fixture-2&limit=1$/);
  await new Promise(setImmediate);
  assert.deepEqual(h.shown.map(row=>[row.id,row.name]),[["fixture-2","Synthetic invite"]]);
@@ -74,7 +107,7 @@ test("invisible activity and another event never substitute for the requested on
 
 test("sign-in without an invite does not fetch a linked activity",async()=>{
  const h=harness(async()=>[],"");
- await h.authenticate("login");
+ await h.login();
  assert.equal(h.calls.length,1);
 });
 
@@ -120,7 +153,7 @@ test("a guest cannot open cached data, keeps the invitation and sees it once aft
  assert.equal(h.dialog.open,false);
  h.action.onclick();
  assert.equal(h.el("email").focused,true);
- await h.authenticate("login");await tick();
+ await h.login();await tick();
  assert.deepEqual(h.shown.map(item=>item.name),["Signed in"]);
  h.close();
  assert.equal(h.location.search,"?keep=yes");
@@ -133,14 +166,14 @@ test("no public match offers sign-in without revealing the event or running an a
  const h=harness(async()=>[]);
  h.openGuestLinkedActivity([]);
  assert.equal(h.action.textContent,"Sign in");assert.equal(h.calls.length,0);
- h.action.onclick();await h.authenticate("login");await tick();
+ h.action.onclick();await h.login();await tick();
  assert.equal(h.notice.textContent,"This activity is unavailable.");
  assert.equal(h.action.textContent,"Try again");
 });
 test("manual retry after an offline login uses the latest account and a single request",async()=>{
  const h=harness(async()=>[{id:"fixture-2",title:"Online"}]);
  h.navigator.onLine=false;
- await h.authenticate("login");
+ await h.login();
  assert.equal(h.action.hidden,false);
  assert.equal(h.calls.length,1);
  h.navigator.onLine=true;
@@ -233,7 +266,7 @@ test("guest browsing without an invite makes no event reads and offers a localiz
 test("manual login loads the online list immediately and logout clears cards and old actions",async()=>{
  const h=harness(async()=>[],"");
  h.context.fetchAllRestRows=async path=>{h.feedCalls.push(path);return [{id:"synthetic",title:"Signed in only"}];};
- await h.authenticate("login");await tick();
+ await h.login();await tick();
  assert.equal(h.feedCalls.length,1);
  assert.match(h.feedCalls[0],/^\/rest\/v1\/events\?select=/);
  assert.equal(h.rendered.at(-1)[0],"synthetic");
