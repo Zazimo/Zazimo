@@ -101,6 +101,7 @@ for ddl, reason in (
     ("ALTER FUNCTION private.revoke_gps_on_block() SECURITY INVOKER", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.revoke_gps_on_block() RESET search_path", "GPS reviewed base RPCs required"),
     ("GRANT EXECUTE ON FUNCTION private.revoke_gps_on_block() TO authenticated", "GPS reviewed base RPCs required"),
+    ("CREATE ROLE fixture_gps_helper NOLOGIN; GRANT EXECUTE ON FUNCTION private.revoke_gps_on_block() TO fixture_gps_helper; GRANT fixture_gps_helper TO authenticated WITH INHERIT FALSE", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.read_live_location(uuid) VOLATILE", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.start_live_location(uuid,integer) SECURITY INVOKER", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.my_active_live_locations() RESET search_path", "GPS reviewed base RPCs required"),
@@ -111,6 +112,7 @@ for ddl, reason in (
     ("CREATE OR REPLACE FUNCTION private.approximate_location_1km(p_lat double precision,p_lon double precision) RETURNS TABLE(latitude double precision,longitude double precision) LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $fixture$BEGIN RETURN QUERY SELECT p_lat,p_lon; END;$fixture$", "GPS reviewed quantizer required"),
     ("ALTER FUNCTION private.approximate_location_1km(double precision,double precision) VOLATILE", "GPS reviewed quantizer required"),
     ("GRANT EXECUTE ON FUNCTION private.approximate_location_1km(double precision,double precision) TO authenticated", "GPS reviewed quantizer required"),
+    ("CREATE ROLE fixture_gps_helper NOLOGIN; GRANT EXECUTE ON FUNCTION private.approximate_location_1km(double precision,double precision) TO fixture_gps_helper; GRANT fixture_gps_helper TO anon WITH INHERIT FALSE", "GPS reviewed quantizer required"),
     ("CREATE FUNCTION private.fixture_gps_shadow() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN OLD; END;$fixture$; CREATE TRIGGER fixture_gps_shadow BEFORE UPDATE ON public.live_location_shares FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_shadow()", "GPS share triggers and rewrite rules must be reviewed first"),
     ("CREATE FUNCTION private.fixture_gps_shadow() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN OLD; END;$fixture$; CREATE TRIGGER fixture_gps_shadow BEFORE UPDATE ON public.live_location_shares FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_shadow(); ALTER TABLE public.live_location_shares DISABLE TRIGGER fixture_gps_shadow", "GPS share triggers and rewrite rules must be reviewed first"),
     ("CREATE RULE fixture_gps_keep AS ON UPDATE TO public.live_location_shares DO INSTEAD NOTHING", "GPS share triggers and rewrite rules must be reviewed first"),
@@ -173,6 +175,32 @@ for conflict in conflicts:
     assert sql(catalog) == original and sql(functions) == original_functions
 assert sql("SELECT to_regprocedure('public.read_live_location_v2(text)') IS NULL AND to_regprocedure('public.update_live_location_v2(uuid)') IS NULL") == "t"
 print("PASS: precision migration rejects repeat/partial/overloaded RPC installations atomically")
+
+# Exercise the postflight from a clean precision namespace. Default privileges
+# can grant new functions to a third-party role even after direct revocations.
+# NOINHERIT does not eliminate the membership path. Neither an anonymous
+# EXECUTE path nor a client-reachable grant option may survive installation.
+# All fixture DDL is rolled back on the expected error before COMMIT.
+legacy_routine = """SELECT md5(pg_get_functiondef(p.oid))||':'||coalesce(p.proacl::text,'')
+ FROM pg_proc p WHERE p.oid=to_regprocedure('private.update_live_location(uuid,double precision,double precision,double precision)')"""
+original_legacy = sql(legacy_routine)
+for client, grant in (("anon", "EXECUTE"), ("authenticated", "EXECUTE WITH GRANT OPTION")):
+    # SQL GRANT places WITH GRANT OPTION after TO, not after EXECUTE.
+    option = " WITH GRANT OPTION" if grant.endswith("OPTION") else ""
+    drift = (drop_routines + "ALTER TABLE public.live_location_shares "
+             "DROP COLUMN precision_mode, DROP COLUMN precision_revision; "
+             "CREATE ROLE fixture_gps_helper NOLOGIN; "
+             f"GRANT fixture_gps_helper TO {client} WITH INHERIT FALSE; "
+             "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS "
+             f"TO fixture_gps_helper{option};")
+    rejected = subprocess.run(PSQL + ["-c", "BEGIN; " + drift, "-f", str(candidate)],
+                              capture_output=True, text=True, timeout=15)
+    assert rejected.returncode != 0 and "GPS precision RPC owner or effective ACL mismatch" in rejected.stderr, rejected.stderr
+    assert sql(precision_routines) == installed_routines
+    assert sql(legacy_routine) == original_legacy
+    assert sql(catalog) == original and sql(functions) == original_functions
+    assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_helper')") == "t"
+print("PASS: precision migration rejects SET ROLE helper and inherited default RPC grant paths atomically")
 
 for table in ("user_blocks", "live_location_shares"):
     holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

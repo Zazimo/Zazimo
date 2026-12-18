@@ -132,8 +132,12 @@ begin
    and p.proconfig=array['search_path=""']
    and p.proowner=(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
    and (expected.signature<>'private.revoke_gps_on_block()'
-    or (not pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
-    and not pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE'))),
+    or not exists (
+     select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+     where a.rolname in ('anon','authenticated')
+       and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+       and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE')
+    )),
    false)
  ) then
   raise exception 'GPS reviewed base RPCs required';
@@ -149,8 +153,12 @@ begin
     and p.proparallel='u' and p.proretset
     and p.prolang=(select oid from pg_catalog.pg_language where lanname='plpgsql')
     and p.proconfig=array['search_path=""']
-    and not pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
-    and not pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not exists (
+     select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+     where a.rolname in ('anon','authenticated')
+       and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+       and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE')
+    )
  ) then
   raise exception 'GPS reviewed quantizer required';
  end if;
@@ -324,7 +332,13 @@ begin
    p.proowner=(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
    and not pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
    and pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')
-   and not pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE WITH GRANT OPTION'),false)
+   and not exists (
+    select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+    where a.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and ((a.rolname='anon' and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+        or pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE WITH GRANT OPTION'))
+   ),false)
  ) then
   raise exception 'GPS precision RPC owner or effective ACL mismatch';
  end if;
