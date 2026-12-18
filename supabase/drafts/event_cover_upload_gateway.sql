@@ -47,6 +47,16 @@ begin
     and (q.day_started_at<=t-interval '24 hours' or q.day_count<20)
   returning true into accepted;
   if not coalesce(accepted,false) then return null; end if;
+  -- A quota-row wait may have outlived the initial ownership/scope check.
+  -- Revalidate the actual event row after that wait. FOR SHARE prevents
+  -- ownership or scope changes until this reservation transaction ends and
+  -- rejects a changed row under transaction-wide snapshots. As before, an
+  -- attempt already reserved is consumed even if no upload path is returned.
+  -- The separate publication check remains mandatory after Storage upload.
+  perform 1 from public.events e where e.id=p_event_id
+      and e.organizer_id=p_user_id and e.group_id is null
+      for share;
+  if not found then return null; end if;
   -- Generate the path on the server. Never accept a client-selected storage
   -- name or reuse a retired path. Storage also refuses duplicate objects.
   for attempt in 1..3 loop

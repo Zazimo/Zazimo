@@ -118,6 +118,42 @@ check_upload_race 4 10 burst
 check_upload_race 1 19 daily
 [[ "$(sql "set role service_role; select public.reserve_event_cover_upload('$upload_b','$event_b') is not null;")" == t ]] || { echo 'Independent uploader denied by another account quota' >&2; exit 1; }
 
+# An upload may wait on the quota row after its first ownership check.
+# A concurrent committed ownership/scope change must deny the old caller,
+# while the already reserved expensive-work attempt is still counted.
+check_upload_authorization_wait() {
+  local mutation="$1" restore="$2" label="$3" holder caller ready=false locked=false result
+  sql "update private.event_cover_upload_limits set burst_started_at=clock_timestamp(),burst_count=1,day_started_at=clock_timestamp(),day_count=1 where user_id='$upload_a';" >/dev/null
+  mkfifo "$quota_dir/auth-$label.in"
+  docker exec -i "$cid" psql -X -qAt -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 <"$quota_dir/auth-$label.in" >"$quota_dir/auth-$label.holder" 2>&1 &
+  holder=$!
+  exec 3>"$quota_dir/auth-$label.in"
+  printf '%s\n' "begin; select user_id from private.event_cover_upload_limits where user_id='$upload_a' for update; update public.events set $mutation where id='$event_a'; select 'ready';" >&3
+  for _ in $(seq 1 50); do
+    if grep -qx ready "$quota_dir/auth-$label.holder"; then ready=true; break; fi
+    sleep .1
+  done
+  [[ "$ready" == true ]] || { cat "$quota_dir/auth-$label.holder" >&2; exit 1; }
+  docker exec -e PGAPPNAME=cover-upload-authorization-wait "$cid" psql -X -qAt -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 -c "set lock_timeout='15s'; set role service_role; select public.reserve_event_cover_upload('$upload_a','$event_a') is not null;" >"$quota_dir/auth-$label.caller" 2>&1 &
+  caller=$!
+  for _ in $(seq 1 50); do
+    if [[ "$(sql "select exists(select 1 from pg_stat_activity where application_name='cover-upload-authorization-wait' and wait_event_type='Lock');")" == t ]]; then locked=true; break; fi
+    sleep .1
+  done
+  [[ "$locked" == true ]] || { cat "$quota_dir/auth-$label.caller" >&2; exit 1; }
+  printf 'commit;\n\\q\n' >&3
+  exec 3>&-
+  wait "$holder" || { cat "$quota_dir/auth-$label.holder" >&2; exit 1; }
+  wait "$caller" || { cat "$quota_dir/auth-$label.caller" >&2; exit 1; }
+  result="$(cat "$quota_dir/auth-$label.caller")"
+  [[ "$result" == f ]] || { echo "Stale upload authorization after $label change: $result" >&2; exit 1; }
+  [[ "$(sql "select burst_count||':'||day_count from private.event_cover_upload_limits where user_id='$upload_a';")" == 2:2 ]] || { echo "Unexpected quota charge after $label change" >&2; exit 1; }
+  sql "update public.events set $restore where id='$event_a';" >/dev/null
+  echo "Concurrent cover upload rejects $label change during quota wait"
+}
+check_upload_authorization_wait "organizer_id='$upload_b'" "organizer_id='$upload_a'" ownership
+check_upload_authorization_wait "group_id='20000000-0000-4000-8000-000000000001'" "group_id=null" group
+
 # Both per-account ledgers must disappear when a synthetic account is deleted.
 sql "delete from auth.users where id='$upload_a';" >/dev/null
 [[ "$(sql "select not exists(select 1 from private.event_cover_read_limits where user_id='$upload_a') and not exists(select 1 from private.event_cover_upload_limits where user_id='$upload_a') and exists(select 1 from private.event_cover_read_limits where user_id='$upload_b') and exists(select 1 from private.event_cover_upload_limits where user_id='$upload_b');")" == t ]] || { echo 'Account quota cascade/isolation failed' >&2; exit 1; }
