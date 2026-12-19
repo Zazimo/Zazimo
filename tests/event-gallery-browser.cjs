@@ -100,7 +100,7 @@ async function check(browser, width) {
     return {names,exact:Array.from(exact),oversize,declared,abandoned,cancelled};
   });
   assert.deepEqual(safety.names.slice(0,9),['_evil.png','_.._outside.png','_CON.jpg','_nul.png','_AUX.png','photo.PNG','Photo (2).png','a_b.png','photo']);
-  assert.ok(safety.names[9].endsWith('.png') && safety.names[9].length <= 244);
+  assert.ok(safety.names[9].endsWith('.png') && safety.names[9].length <= 244 && Buffer.byteLength(safety.names[9],'utf8') <= 220);
   assert.deepEqual(safety.exact,[1,2,3]);
   assert.ok(safety.oversize && safety.declared && safety.abandoned && safety.cancelled);
 

@@ -602,7 +602,14 @@ function safeEventPhotoName(name){
   // Keep the extension while bounding name size for common filesystems.
   const dot=clean.lastIndexOf("."),extension=dot>0&&clean.length-dot<=12?clean.slice(dot):"";
   let base=extension?clean.slice(0,dot):clean;
-  base=Array.from(base).slice(0,100).join("").replace(/[ .]+$/,"")||"photo";
+  // Bound UTF-8 bytes as well as UTF-16 length, leaving room for the
+  // extension, reserved-name prefix and duplicate-name suffix in a ZIP.
+  const encoder=new TextEncoder();let shortened="",byteCount=0;
+  for(const char of Array.from(base).slice(0,100)){
+    const size=encoder.encode(char).length;if(byteCount+size>180)break;
+    shortened+=char;byteCount+=size;
+  }
+  base=shortened.replace(/[ .]+$/,"")||"photo";
   // Windows reserves device names even with an extension.
   if(/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)(?:[ .]|$)/i.test(base))base="_"+base;
   return base+extension;
@@ -629,7 +636,7 @@ async function readEventAttachmentBytes(response,limit,current){
       if(!current())throw Error("Download context changed");
       if(done){complete=true;break;}
       if(!(value instanceof Uint8Array)||value.byteLength>limit-total)throw new RangeError("Attachment size limit");
-      chunks.push(value);total+=value.byteLength;
+      if(value.byteLength){chunks.push(value);total+=value.byteLength;}
     }
     if(!total)throw Error("Empty attachment");
     const bytes=new Uint8Array(total);let offset=0;
