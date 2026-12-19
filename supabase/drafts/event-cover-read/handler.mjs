@@ -1,10 +1,11 @@
 // Staging-only read gateway: viewers cannot choose the path or URL lifetime.
 export const COVER_TTL_SECONDS=60;
+export const READ_TIMEOUT_MS=10000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SUFFIX=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
 const validPath=(path,id)=>typeof path==='string'&&path.startsWith(id+'/')&&SUFFIX.test(path.slice(id.length+1));
 const bucket='event-cover-photos';
-export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fetch}){
+export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fetch,now=()=>performance.now()}){
  if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
@@ -25,8 +26,11 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
   try{
    // One end-to-end upstream deadline, including both metadata checks. A
    // disconnected caller must not keep the authorization/signing chain alive.
-   const signal=AbortSignal.any([req.signal,AbortSignal.timeout(10000)]);
-   const ensureActive=()=>{if(signal.aborted)throw Error('Read interrupted');};
+   const deadline=now()+READ_TIMEOUT_MS;
+   const signal=AbortSignal.any([req.signal,AbortSignal.timeout(READ_TIMEOUT_MS)]);
+   // A resolved response or synchronous JSON work can delay timer delivery.
+   // Never sign or return a link after the monotonic request budget expires.
+   const ensureActive=()=>{if(signal.aborted||now()>=deadline)throw Error('Read interrupted');};
    const fetchInternal=async(path,options)=>{
     ensureActive();
     const response=await request(baseUrl+path,{...options,redirect:'error',signal});
