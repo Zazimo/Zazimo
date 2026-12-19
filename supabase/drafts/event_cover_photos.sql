@@ -86,10 +86,12 @@ create function private.event_cover_link() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare linked boolean;
 begin
-  -- RLS checks the metadata mutation first. Recheck ownership before privileged
-  -- storage lookups; a failed check rolls back the metadata and registry together.
-  if not exists (select 1 from public.events e where e.id=new.event_id
-      and e.group_id is null and e.organizer_id=(select auth.uid())) then
+  -- The outer RLS check can observe an older owner/scope. Lock the
+  -- qualifying event row and recheck after concurrent updates; retain the
+  -- lock through any registry wait and until publication commits.
+  perform 1 from public.events e where e.id=new.event_id
+      and e.group_id is null and e.organizer_id=(select auth.uid()) for share;
+  if not found then
     raise exception 'Cover publication not permitted' using errcode='42501';
   end if;
   if not private.event_cover_path_valid(new.object_path)
@@ -159,8 +161,10 @@ create function public.retire_event_cover(p_path text) returns boolean
 language plpgsql security definer set search_path='' as $$
 begin
   if not private.event_cover_path_valid(p_path) then return false; end if;
-  if not exists(select 1 from public.events e where e.id::text=split_part(p_path,'/',1)
-      and e.group_id is null and e.organizer_id=(select auth.uid())) then return false; end if;
+  -- Keep ownership/scope valid through the retirement transaction.
+  perform 1 from public.events e where e.id=split_part(p_path,'/',1)::uuid
+      and e.group_id is null and e.organizer_id=(select auth.uid()) for share;
+  if not found then return false; end if;
   if not exists(select 1 from storage.objects o where o.bucket_id='event-cover-photos'
       and o.name=p_path) then return false; end if;
   return private.event_cover_try_retire(p_path);
