@@ -617,6 +617,21 @@ async function runGpsSenderTests(html){
   check(!h.calls.some(x=>x.key==="update_live_location"),"Stopped share rejects late heartbeat");
  }
  {
+  for(const denial of [false,true]){
+   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+   check(h.fixes.length===1,"Heartbeat is pending before backgrounding");
+   h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();
+   if(denial)h.fixes[0].error({code:1});else h.fixes[0].success(h.pos());
+   await flush();
+   check(!h.calls.some(x=>x.key==="update_live_location"||x.key==="stop_live_location"),"Obsolete heartbeat cannot send a fix or revoke after backgrounding");
+   check(!!h.watch(),"Consent survives obsolete heartbeat result");
+   h.advance(30000);h.fire(30000);
+   check(h.fixes.length===2,"Fresh heartbeat is available on return to foreground");
+   h.fixes[1].success(h.pos());await flush();
+   check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Fresh heartbeat transmits normally");
+  }
+ }
+ {
   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
   h.api.reset("bob");h.api.reset("alice");await h.api.start();
   h.fixes[0].success(h.pos());await flush();

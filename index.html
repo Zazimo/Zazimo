@@ -1330,8 +1330,8 @@ function scheduleHeartbeat(){
   if(Date.now()>=startedShare.expires){void endLiveShare();return;}
   scheduleHeartbeat();
   if(document.hidden||!navigator.onLine||logoutInProgress||blockedIds.includes(recipient)||startedShare.precisionChanging||heartbeatPending||gpsUpdatePending||Date.now()-lastGpsSentAt<30000||typeof navigator.geolocation.getCurrentPosition!=="function")return;
-  const epoch=liveNetworkEpoch;
-  const current=()=>heartbeatActive()&&!document.hidden&&navigator.onLine&&!logoutInProgress&&!blockedIds.includes(recipient)&&liveNetworkEpoch===epoch;
+  const epoch=liveNetworkEpoch,visibilityEpoch=liveVisibilityEpoch,revision=startedShare.revision;
+  const current=()=>heartbeatActive()&&!document.hidden&&navigator.onLine&&!logoutInProgress&&!blockedIds.includes(recipient)&&liveNetworkEpoch===epoch&&liveVisibilityEpoch===visibilityEpoch&&!startedShare.precisionChanging&&startedShare.revision===revision;
   heartbeatPending=true;
   try{
    navigator.geolocation.getCurrentPosition(pos=>{heartbeatPending=false;if(current())void handleFix(pos,current);},error=>{heartbeatPending=false;if(current()&&error?.code===1)handleGpsError(error);},{enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:15000});
