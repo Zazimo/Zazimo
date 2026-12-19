@@ -143,6 +143,52 @@ begin
  ) then
   raise exception 'GPS reviewed base RPCs required';
  end if;
+ -- Legacy public wrappers are the HTTP boundary, including the stop
+ -- acknowledgement and the old update route. A valid private implementation
+ -- alone cannot protect callers from a drifted wrapper or callable overload.
+ -- Validate the same reviewed wrapper bodies as the release check, before DDL.
+ if exists (
+  select 1
+  from (values
+   ('public.start_live_location(uuid,integer)','9c1f1953cc1f11b99787984560412c9b',false,array['target','duration_minutes']),
+   ('public.my_active_live_locations()','127828d8b6f6576a17fef5df4d331885',true,array['share_id','recipient_id','expires_at','updated_at']),
+   ('public.read_live_location(uuid)','85883e2201be7e5531bb8f688cfb952f',true,array['share','latitude','longitude','accuracy_m','updated_at','expires_at']),
+   ('public.stop_live_location(uuid)','ba7a6e7549da971c49eb12b7b345457d',false,array['share']),
+   ('public.update_live_location(uuid,double precision,double precision,double precision)','a4385ed1f0732d8bfe6e3eb722be27e5',false,array['share','lat','lon','accuracy'])
+  ) expected(signature,body_md5,returns_set,arg_names)
+  left join pg_catalog.pg_proc p on p.oid=pg_catalog.to_regprocedure(expected.signature)
+  where not coalesce(
+   pg_catalog.md5(p.prosrc)=expected.body_md5
+   and p.prokind='f' and not p.prosecdef and p.provolatile='v'
+   and not p.proisstrict and p.proparallel='u'
+   and p.proretset=expected.returns_set and p.proargnames=expected.arg_names
+   and p.prolang=(select oid from pg_catalog.pg_language where lanname='sql')
+   and p.proconfig=array['search_path=""']
+   and p.proowner=(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
+   and p.pronargdefaults=case when p.proname='update_live_location' then 1 else 0 end
+   and pg_catalog.pg_get_expr(p.proargdefaults,0) is not distinct from
+     case when p.proname='update_live_location' then 'NULL::double precision' end
+   and pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')
+   and pg_catalog.has_schema_privilege('authenticated',p.pronamespace,'USAGE')
+   and not exists (
+    select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+    where a.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and (reachable.oid=p.proowner
+       or (a.rolname='anon' and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+       or pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE WITH GRANT OPTION'))
+   )
+   and not exists (
+    select 1 from pg_catalog.pg_proc other
+    cross join pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+    where other.pronamespace=p.pronamespace and other.proname=p.proname and other.oid<>p.oid
+      and a.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and pg_catalog.has_function_privilege(reachable.oid,other.oid,'EXECUTE')
+   ),false)
+ ) then
+  raise exception 'GPS reviewed public RPC wrappers required';
+ end if;
  -- A successful consent migration must not sit on a drifted cleanup RPC.
  -- Purge is deliberately invoker-only and callable only by maintenance.
  -- Match the reviewed release-check fingerprint and execution attributes.

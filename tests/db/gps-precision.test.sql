@@ -60,6 +60,41 @@ create function private.update_live_location(share uuid,lat double precision,lon
 returns boolean language sql security definer set search_path='' as $$select false$$;
 grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to public,anon;
 grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to authenticated with grant option;
+-- Exact reviewed public wrapper definitions from the base disposable fixture.
+CREATE OR REPLACE FUNCTION public.my_active_live_locations()
+ RETURNS TABLE(share_id uuid, recipient_id uuid, expires_at timestamp with time zone, updated_at timestamp with time zone)
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$
+ select * from private.my_active_live_locations()
+$function$;
+
+CREATE OR REPLACE FUNCTION public.read_live_location(share uuid)
+ RETURNS TABLE(latitude double precision, longitude double precision, accuracy_m double precision, updated_at timestamp with time zone, expires_at timestamp with time zone)
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select * from private.read_live_location(share)$function$;
+
+CREATE OR REPLACE FUNCTION public.start_live_location(target uuid, duration_minutes integer)
+ RETURNS uuid
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select private.start_live_location(target,duration_minutes)$function$;
+
+CREATE OR REPLACE FUNCTION public.stop_live_location(share uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select private.stop_live_location(share)$function$;
+
+CREATE OR REPLACE FUNCTION public.update_live_location(share uuid, lat double precision, lon double precision, accuracy double precision DEFAULT NULL::double precision)
+ RETURNS boolean
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$select private.update_live_location(share,lat,lon,accuracy)$function$;
+
+revoke execute on function public.start_live_location(uuid,integer),public.my_active_live_locations(),public.read_live_location(uuid),public.update_live_location(uuid,double precision,double precision,double precision),public.stop_live_location(uuid) from public,anon;
+grant execute on function public.start_live_location(uuid,integer),public.my_active_live_locations(),public.read_live_location(uuid),public.update_live_location(uuid,double precision,double precision,double precision),public.stop_live_location(uuid) to authenticated;
 -- Legacy stops clear coordinates but may leave a fix timestamp behind.
 -- Verify both timestamp-only and exact-coordinate rows are sanitized.
 update public.live_location_shares set updated_at=clock_timestamp()
@@ -103,9 +138,7 @@ begin
   assert not has_function_privilege('authenticated',routine,'EXECUTE WITH GRANT OPTION'),signature;
  end loop;
 end $precision_acl_fixture$;
--- Mimic the existing public invoker RPC and its actual client grants.
-create function public.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
-returns boolean language sql set search_path='' as $$select private.update_live_location(share,lat,lon,accuracy)$$;
+-- The reviewed public wrapper was installed before migration.
 revoke all on function private.update_live_location(uuid,double precision,double precision,double precision),
  public.update_live_location(uuid,double precision,double precision,double precision) from public,anon,authenticated;
 grant execute on function private.update_live_location(uuid,double precision,double precision,double precision),
