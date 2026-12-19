@@ -1,0 +1,100 @@
+// Browse the normal attendee UI with synthetic Auth, event and private Storage responses.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+
+const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const viewer = id(1), host = id(2), trip = id(3);
+const holders = [host, id(4)], originals = [
+  Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64'),
+  Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC', 'base64')
+];
+const name = i => id(i + 5) + '-Group-photo.png';
+
+async function check(browser, width) {
+  const page = await browser.newPage({viewport:{width,height:844}, locale:'de-DE',
+    serviceWorkers:'block', acceptDownloads:true});
+  page.setDefaultTimeout(7500);
+  const errors = [];
+  let refuseSigning = false;
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin === 'https://zazimo.test' && url.pathname === '/') {
+      return route.fulfill({path:path.join(__dirname, '..', 'index.html')});
+    }
+    const p = url.pathname;
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204, headers:{'access-control-allow-origin':'https://zazimo.test','access-control-allow-methods':'GET, POST','access-control-allow-headers':'apikey, authorization, content-type'}});
+    if (p === '/storage/v1/object/list/event-attachments') {
+      assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
+      const prefix = req.postDataJSON().prefix;
+      if (prefix === trip) return route.fulfill({json:holders.map(name => ({name}))});
+      const i = holders.indexOf(prefix.split('/')[1]);
+      return route.fulfill({json:i < 0 ? [] : [{id:id(i + 7), name:name(i)}]});
+    }
+    if (req.method() === 'POST' && p.startsWith('/storage/v1/object/sign/event-attachments/')) {
+      assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
+      const i = holders.indexOf(p.split('/').at(-2));
+      assert.ok(i >= 0);
+      assert.equal(p.split('/').at(-1), name(i));
+      if (refuseSigning) return route.fulfill({status:503, json:{message:'Offline fixture'}});
+      return route.fulfill({json:{signedURL:'/object/sign/event-attachments/mock-' + i}});
+    }
+    const signed = p.match(/^\/storage\/v1\/object\/sign\/event-attachments\/mock-(0|1)$/);
+    if (signed) return route.fulfill({contentType:'image/png', body:originals[Number(signed[1])]});
+    if (p.startsWith('/rest/v1/')) return route.fulfill({json:[]});
+    return route.abort();
+  });
+  await page.goto('https://zazimo.test/');
+  await page.evaluate(({viewer,host,trip}) => {
+    session = {user:{id:viewer}, access_token:'synthetic-free-session'};
+    participants = [{event_id:trip,user_id:viewer}];
+    showDetails({id:trip,name:'Synthetic meetup',organizer_id:host,
+      date:new Date().toISOString(),capacity:4});
+  }, {viewer,host,trip});
+  await page.locator('#eventChatOpen').click();
+  await page.getByRole('button', {name:'Fotogalerie', exact:true}).click();
+  const gallery = page.locator('dialog[data-event-files]'), status = gallery.getByRole('status');
+  const firstOriginal = gallery.getByRole('button', {name:'Original herunterladen', exact:true}).first();
+  const takeDownload = async button => {
+    const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+    assert.equal(await download.failure(), null);
+    await status.getByText('Download gestartet.', {exact:true}).waitFor();
+    return download;
+  };
+  const photo = await takeDownload(firstOriginal);
+  assert.equal(photo.suggestedFilename(), 'Group-photo.png');
+  assert.deepEqual(await readFile(await photo.path()), originals[0]);
+
+  await gallery.getByRole('button', {name:'Alle angezeigten Fotos auswählen', exact:true}).click();
+  const checkboxes = gallery.getByRole('checkbox');
+  assert.equal(await checkboxes.count(), 2);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(), 2);
+  const zip = await takeDownload(gallery.getByRole('button', {name:'Auswahl als ZIP herunterladen', exact:true}));
+  assert.equal(zip.suggestedFilename(), 'ZAZIMO-Fotos.zip');
+  const members = JSON.parse(execFileSync('python3', ['-c', [
+    'import base64, json, sys, zipfile',
+    'with zipfile.ZipFile(sys.argv[1]) as archive:',
+    '    assert archive.testzip() is None',
+    '    print(json.dumps([(m.filename, base64.b64encode(archive.read(m)).decode()) for m in archive.infolist()]))'
+  ].join('\n'), await zip.path()], {encoding:'utf8'}));
+  assert.deepEqual(members, originals.map((bytes, i) => [
+    i ? 'Group-photo (2).png' : 'Group-photo.png', bytes.toString('base64')
+  ]));
+
+  refuseSigning = true;
+  await firstOriginal.click();
+  await status.getByText('Download fehlgeschlagen.', {exact:true}).waitFor();
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log('Free attendee original and ZIP downloads passed at ' + width + 'px');
+}
+
+(async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  try {
+    for (const width of [390,1280]) await check(browser, width);
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
