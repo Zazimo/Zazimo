@@ -315,6 +315,19 @@ def run_precision_cases():
     require(legacy_fix(share, a) is True, "Old client may write approximate fix")
     coarse = assert_row(share, b, "approximate", 0, False)
     require(read(share, b)[0]["latitude"] == coarse["latitude"], "Legacy read is also coarsened")
+    # Current clients quantize before transport and bind even approximate
+    # updates to the consent epoch. Re-quantization must preserve the cell.
+    require(rpc("update_live_location_v2", {
+        "share": share, "lat": coarse["latitude"], "lon": coarse["longitude"],
+        "accuracy": 1000, "expected_revision": 0}, a) is True,
+            "Versioned approximate write at initial revision")
+    current_coarse = assert_row(share, b, "approximate", 0, False)
+    require((current_coarse["latitude"], current_coarse["longitude"]) ==
+            (coarse["latitude"], coarse["longitude"]),
+            "Client-side quantized cell survives server quantization")
+    require(fix(share, 1, a) is False, "Unconfirmed approximate revision rejected")
+    require(read_v2(share, b) == [current_coarse],
+            "Rejected approximate revision changes neither coordinates nor timestamp")
     require(share in recovery(a), "Sender recovery includes active share without coordinates")
     require(consent(share, True, 0, a) is True, "Explicit opt-in accepted")
     assert_row(share, b, "precise", 1)
