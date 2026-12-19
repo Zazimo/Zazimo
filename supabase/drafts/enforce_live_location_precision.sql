@@ -393,10 +393,10 @@ revoke all on function private.write_live_location_fix(uuid,double precision,dou
 -- V2 always requires an explicit revision, including approximate mode.
 -- NULL is not a versioned write and must not silently select legacy behavior.
 create function private.update_live_location_v2(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
-returns boolean language sql security definer set search_path='' as $
+returns boolean language sql security definer set search_path='' as $versioned_fix$
  select case when expected_revision is null then false
         else private.write_live_location_fix(share,lat,lon,accuracy,expected_revision) end
-$;
+$versioned_fix$;
 -- Keep the existing RPC shape and privileges for approximate-only clients.
 create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
 returns boolean language sql security definer set search_path='' as $$
