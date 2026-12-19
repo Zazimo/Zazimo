@@ -18,7 +18,7 @@ async function runGpsSenderTests(html){
   document.getElementById("messageRecipient").value=peer;
   document.getElementById("liveLocationDuration").value="15";
   document.getElementById("liveLocationDuration").options=[15,60,240,480,720,1440].map(n=>({value:String(n),disabled:false}));
-  const navigator={onLine:true,geolocation:{watchPosition(success,error){watch={success,error};return 0;},clearWatch(){watch=null;cleared++;},getCurrentPosition(success,error,options){fixes.push({success,error,options});}}};
+  const navigator={onLine:true,geolocation:{watchPosition(success,error,options){watch={success,error,options};return 0;},clearWatch(){watch=null;cleared++;},getCurrentPosition(success,error,options){fixes.push({success,error,options});}}};
   const window={addEventListener(name,fn){handlers[name]=fn;}};
   const Controller=globalThis.AbortController||class {signal={aborted:false};abort(){this.signal.aborted=true;}};
   const env={document,window,navigator,confirm:()=>true,AbortController:Controller,now:()=>now,
@@ -554,8 +554,9 @@ async function runGpsSenderTests(html){
    await h.watch().success(fix);
   }
   check(!h.calls.some(x=>x.key==="update_live_location"),"Invalid or stale browser fixes never reach server");
-  await h.watch().success({...h.pos(),timestamp:85000});
-  check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Fresh cached fix at 15-second boundary accepted");
+  h.advance(15000);
+  await h.watch().success({...h.pos(),timestamp:100000});
+  check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Post-consent fix at 15-second age boundary accepted");
  }
  {
   const h=harness(),d=deferred();await h.api.start();
@@ -590,6 +591,25 @@ async function runGpsSenderTests(html){
    check(!!h.watch()&&!!h.api.state().share,"Obsolete watch response must not revoke consented share");
    h.responses.set(route,async()=>true);await h.watch().success(h.pos());
    check(h.calls.filter(x=>x.key===route).length===2,"Fresh foreground watch fix can transmit without stale throttle");
+   await h.api.stop();
+  }
+ }
+ {
+  // A recent cached sample from before invitation acknowledgement is not consented.
+  for(const precise of [false,true]){
+   const h=harness(),d=deferred();
+   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+   const route=precise?"update_live_location_v2":"update_live_location";
+   h.responses.set(route,async()=>true);h.responses.set("direct_messages",()=>d.promise);
+   const pending=h.api.start();await flush();const cached=h.pos();h.advance(1000);
+   check(!h.watch(),"No collection while invitation awaits acknowledgement");
+   d.resolve(null);await pending;
+   check(h.watch()?.options.maximumAge===0,"New grant requests an uncached fix");
+   await h.watch().success(cached);
+   check(!h.calls.some(x=>x.key===route),"Pre-acknowledgement sample never transmits: precise="+precise);
+   check(!!h.watch()&&!!h.api.state().share,"Rejecting old sample preserves grant");
+   await h.watch().success(h.pos());
+   check(h.calls.filter(x=>x.key===route).length===1,"Fresh post-acknowledgement fix transmits");
    await h.api.stop();
   }
  }

@@ -1316,7 +1316,10 @@ liveStop.disabled=false;
 await boundedLiveRequest("/rest/v1/direct_messages",{sender_id:user,recipient_id:recipient,body:"🛰 Live-Standort: "+id},()=>current()&&liveShare===startedShare&&!startedShare.stopRequested&&!liveStopPending&&Date.now()<startedShare.expires&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch&&!document.hidden&&!logoutInProgress&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient);
 if(!current()||liveShare!==startedShare||startedShare.stopRequested||liveStopPending)return;
 if(Date.now()>=startedShare.expires||!navigator.onLine||liveNetworkEpoch!==start.networkEpoch||document.hidden||logoutInProgress||blockedIds.includes(recipient)||document.getElementById("messageRecipient").value!==recipient){await endLiveShare();return;}
-liveWatch=navigator.geolocation.watchPosition(handleFix,handleGpsError,{enableHighAccuracy:startedShare.precision==="precise",maximumAge:15000,timeout:20000});syncLivePrecisionControls();
+// The invitation acknowledgement is the first point at which sampling is allowed.
+// A cached fix acquired earlier is not part of this grant, even if very recent.
+startedShare.resumeSampleFloor=Date.now();
+liveWatch=navigator.geolocation.watchPosition(handleFix,handleGpsError,{enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:20000});syncLivePrecisionControls();
 // A stationary device need not emit watchPosition events. Ask for a new fix
 // only while foregrounded and online, and never overlap an outstanding fix.
 let heartbeatPending=false;
