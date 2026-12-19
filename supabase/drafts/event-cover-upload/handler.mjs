@@ -91,7 +91,7 @@ async function boundedBody(req,timeoutMs,signal){
   reader.releaseLock();
  }
 }
-export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS,requestTimeoutMs=REQUEST_TIMEOUT_MS}){
+export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS,requestTimeoutMs=REQUEST_TIMEOUT_MS,now=()=>performance.now()}){
  if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
@@ -115,8 +115,11 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
   const declared=req.headers.get('content-length');
   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)<1))return reply(400,'invalid_length');
   if(declared!==null&&Number(declared)>MAX_BYTES)return reply(413,'image_too_large');
+  const deadline=now()+requestTimeoutMs;
   const signal=AbortSignal.any([req.signal,AbortSignal.timeout(requestTimeoutMs)]);
-  const ensureActive=()=>{if(req.signal.aborted)throw new RequestError(400,'upload_interrupted');if(signal.aborted)throw new RequestError(408,'upload_timeout');};
+  // Synchronous JPEG decoding/encoding can delay the timeout event itself.
+  // Check monotonic elapsed time before dispatching any subsequent write.
+  const ensureActive=()=>{if(req.signal.aborted)throw new RequestError(400,'upload_interrupted');if(signal.aborted||now()>=deadline)throw new RequestError(408,'upload_timeout');};
   const fetchInternal=async(path,options)=>{
    ensureActive();
    const response=await request(baseUrl+path,{...options,redirect:'error',signal});
@@ -144,7 +147,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    const bytes=await boundedBody(req,bodyTimeoutMs,signal);
    ensureActive();
    let canonical;
-   try{canonical=canonicalizeJpeg(bytes,codec);}catch{return reply(422,'invalid_jpeg');}
+   try{canonical=canonicalizeJpeg(bytes,codec);}catch{ensureActive();return reply(422,'invalid_jpeg');}
    ensureActive();
    // No client Storage write rights, no upsert, no public bucket, no metadata.
    const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','x-upsert':'false'},body:canonical});
@@ -152,6 +155,6 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    // Publication remains a separate owner-checked compare-and-set operation;
    // an account/ownership change or lost response leaves only a private orphan.
    return Response.json({object_path:path},{status:201,headers});
-  }catch(e){if(req.signal.aborted)return reply(400,'upload_interrupted');if(signal.aborted)return reply(408,'upload_timeout');if(e instanceof RequestError)return reply(e.status,e.message);return reply(503,'upload_unavailable');}
+  }catch(e){if(req.signal.aborted)return reply(400,'upload_interrupted');if(signal.aborted||now()>=deadline)return reply(408,'upload_timeout');if(e instanceof RequestError)return reply(e.status,e.message);return reply(503,'upload_unavailable');}
  };
 }
