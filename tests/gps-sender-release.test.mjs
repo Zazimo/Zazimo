@@ -807,6 +807,8 @@ async function runGpsSenderTests(html){
   late.resolve(false);await oldFix;
   check(h.watch()&&h.api.state().share.precision==="approximate","Old precise response cannot revoke successful downgrade");
   h.advance(10000);
+  await previousWatch.success(h.pos());
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Queued retired watch sample cannot transmit even after old request settles");
   await h.watch().success(preAck);
   check(!h.calls.some(x=>x.key==="update_live_location"),"Pre-acknowledgement sample is rejected after downgrade");
   await h.watch().success(h.pos());
@@ -820,6 +822,16 @@ async function runGpsSenderTests(html){
   check(!h.watch(),"Sampling paused during downgrade");
   check(await h.api.stop(),"Explicit stop remains available during downgrade");
   ack.resolve(true);check(!await pending&&!h.watch()&&!h.api.state().share,"Late downgrade acknowledgement cannot restart a stopped grant");
+ }
+ for(const transition of ["hidden","watch failure"]){
+  const h=harness();choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  const ack=deferred();h.responses.set("set_live_location_precision",()=>ack.promise);
+  const pending=h.document.getElementById("liveLocationDowngrade").onclick();await flush();
+  if(transition==="hidden"){h.document.hidden=true;h.handlers.visibilitychange();}
+  else h.navigator.geolocation.watchPosition=()=>{throw Error("Watch unavailable");};
+  ack.resolve(true);
+  check(!await pending&&!h.watch()&&!h.api.state().share,"Downgrade fails closed if sampling cannot safely resume: "+transition);
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Failed resume revokes server share: "+transition);
  }
  {
   const h=harness();choosePrecise(h);

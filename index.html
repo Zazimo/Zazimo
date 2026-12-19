@@ -1265,7 +1265,7 @@ async function downgradeLivePrecision(){
   share.precision="approximate";share.revision=revision+1;
   // Consent changed while awaiting the RPC. Resume only this still-active
   // grant, with a new low-accuracy watch and no cached pre-downgrade samples.
-  if(Date.now()>=share.expires){await endLiveShare();return false;}
+  if(Date.now()>=share.expires||document.hidden||!navigator.onLine){await endLiveShare();return false;}
   share.resumeSampling();
   liveStatus.textContent=livePrecisionText(4);
   return true;
