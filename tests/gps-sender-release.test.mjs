@@ -594,6 +594,29 @@ async function runGpsSenderTests(html){
   }
  }
  {
+  // The browser may deliver a cached/queued position only after foregrounding
+  // or reconnecting; dispatch epochs alone cannot identify its acquisition time.
+  for(const precise of [false,true])for(const transition of ["visibility","network"]){
+   const h=harness();
+   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+   const route=precise?"update_live_location_v2":"update_live_location";
+   h.responses.set(route,async()=>true);await h.api.start();
+   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+   h.advance(1000);
+   if(transition==="visibility"){h.document.hidden=true;h.handlers.visibilitychange();}
+   else{h.navigator.onLine=false;h.handlers.offline();}
+   const cached=h.pos();h.advance(1000);
+   if(transition==="visibility"){h.document.hidden=false;h.handlers.visibilitychange();}
+   else{h.navigator.onLine=true;h.handlers.online();}
+   await flush();await h.watch().success(cached);
+   check(!h.calls.some(x=>x.key===route),"Cached pre-resume position must not transmit: "+transition+" precise="+precise);
+   check(!!h.watch()&&!!h.api.state().share,"Rejecting a cached position preserves consent");
+   await h.watch().success(h.pos());
+   check(h.calls.filter(x=>x.key===route).length===1,"Newly acquired position transmits after resume");
+   await h.api.stop();
+  }
+ }
+ {
   const h=harness();await h.api.start();await h.watch().success(h.pos());h.advance(30000);h.fire(30000);
   check(h.fixes.length===1&&h.fixes[0].options.maximumAge===0,"Stationary foreground share requests a fresh heartbeat");
   h.fixes[0].success(h.pos());await flush();
