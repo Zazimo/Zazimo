@@ -578,6 +578,7 @@ async function runGpsSenderTests(html){
    if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
    const route=precise?"update_live_location_v2":"update_live_location";
    h.responses.set(route,()=>d.promise);await h.api.start();
+   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
    h.document.hidden=true;await h.watch().success(h.pos());
    check(!h.calls.some(x=>x.key===route),"Hidden watch callback must not transmit");
    h.document.hidden=false;const pending=h.watch().success(h.pos());await flush();
@@ -618,7 +619,8 @@ async function runGpsSenderTests(html){
  }
  {
   for(const denial of [false,true]){
-   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+   const h=harness();await h.api.start();h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+   h.advance(30000);h.fire(30000);
    check(h.fixes.length===1,"Heartbeat is pending before backgrounding");
    h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();
    if(denial)h.fixes[0].error({code:1});else h.fixes[0].success(h.pos());
