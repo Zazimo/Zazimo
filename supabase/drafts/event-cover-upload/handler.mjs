@@ -51,6 +51,7 @@ class RequestError extends Error{constructor(status,code){super(code);this.statu
 // authenticated worker and its quota reservation alive indefinitely.
 export const BODY_TIMEOUT_MS=10000;
 export const REQUEST_TIMEOUT_MS=30000;
+export const MAX_UPLOAD_JSON_BYTES=128*1024;
 async function boundedBody(req,timeoutMs,signal){
  const length=req.headers.get('content-length');
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)<1))throw new RequestError(400,'invalid_length');
@@ -126,7 +127,32 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    ensureActive();
    return response;
   };
-  const readJson=async response=>{const value=await response.json();ensureActive();return value;};
+  // Auth and reservation responses are small. Bound decoded bytes before
+  // parsing, even if Content-Length is missing or describes compressed data.
+  const readJson=async response=>{
+   ensureActive();
+   if(!response.body)throw Error('Missing response body');
+   const reader=response.body.getReader(),bytes=new Uint8Array(MAX_UPLOAD_JSON_BYTES);
+   let used=0,complete=false;
+   try{
+    const declared=response.headers.get('content-length');
+    if(declared!==null&&Number(declared)>bytes.length)throw Error('Response too large');
+    while(true){
+     ensureActive();
+     const {done,value}=await reader.read();
+     ensureActive();
+     if(done){complete=true;break;}
+     if(!(value instanceof Uint8Array)||value.byteLength>bytes.length-used)throw Error('Response too large');
+     bytes.set(value,used);used+=value.byteLength;
+    }
+    const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,used)));
+    ensureActive();
+    return value;
+   }finally{
+    if(!complete)void reader.cancel().catch(()=>{});
+    reader.releaseLock();
+   }
+  };
   try{
    // Supabase Auth verifies the bearer token. Ignore any identity in request data.
    const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:{apikey:anonKey,Authorization:authorization}});

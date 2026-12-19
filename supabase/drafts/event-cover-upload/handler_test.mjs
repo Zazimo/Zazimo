@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import jpeg from "npm:jpeg-js@0.4.4";
-import {createHandler,canonicalizeJpeg,inspectJpeg,MAX_BYTES,MAX_SIDE} from "./handler.mjs";
+import {createHandler,canonicalizeJpeg,inspectJpeg,MAX_BYTES,MAX_SIDE,MAX_UPLOAD_JSON_BYTES} from "./handler.mjs";
 const event='10000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000001',path=event+'/aaaaaaaa-0000-4000-8000-000000000001.jpg';
 const baseUrl='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
 const makeJpeg=(width=8,height=4)=>{
@@ -9,11 +9,13 @@ const makeJpeg=(width=8,height=4)=>{
  return Uint8Array.from(jpeg.encode({width,height,data},80).data);
 };
 const valid=makeJpeg();
-function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg,bodyTimeoutMs,requestTimeoutMs,onCall,now}={}){
+function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg,bodyTimeoutMs,requestTimeoutMs,onCall,now,respond}={}){
  const calls=[];
  const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,bodyTimeoutMs,requestTimeoutMs,now,request:async(url,opt)=>{
   calls.push({url,opt});assert.equal(opt.redirect,'error');
   if(onCall)await onCall(url,opt,calls.length);
+  const override=respond?.(calls.length);
+  if(override)return override;
   if(url.endsWith('/auth/v1/user'))return Response.json(auth,{status:authStatus});
   if(url.endsWith('/reserve_event_cover_upload'))return Response.json(reservation);
   if(url.includes('/storage/v1/object/'))return Response.json({ok:true},{status:storageStatus});
@@ -173,11 +175,11 @@ Deno.test('disconnect during Auth or reservation JSON parsing fails closed',asyn
   const controller=new AbortController();let calls=0;
   const request=async()=>{
    const n=++calls;
-   // Model a delivered response whose parse finishes after disconnect.
-   return {ok:true,status:200,json:async()=>{
-    if(n===stopAt){controller.abort();return null;}
-    return {id:user,role:'authenticated'};
-   }};
+   // Model a response stream whose read finishes after disconnect.
+   if(n!==stopAt)return Response.json({id:user,role:'authenticated'});
+   return new Response(new ReadableStream({pull(c){
+    controller.abort();c.enqueue(new TextEncoder().encode('null'));c.close();
+   }}));
   };
   const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec:{decode(){assert.fail('aborted request decoded');}},request});
   const r=await handler(streamRequest(valid,{},controller.signal));
@@ -199,4 +201,36 @@ Deno.test('elapsed budget after Storage response never returns a successful path
  let tick=0;
  const f=fixture({now:()=>tick,onCall:(_url,_opt,n)=>{if(n===3)tick=30000;}});
  const r=await f.send();assert.equal(r.status,408);assert.deepEqual(await r.json(),{message:'upload_timeout'});assert.equal(f.calls.length,3);
+});
+
+Deno.test('oversized upstream Auth or reservation streams fail closed and cancel',async()=>{
+ for(const stage of [1,2]){
+  let canceled=false,sent=0;
+  const f=fixture({respond:n=>n===stage?new Response(new ReadableStream({
+   pull(c){sent++;c.enqueue(new Uint8Array(MAX_UPLOAD_JSON_BYTES/2+1));},
+   cancel(){canceled=true;}
+  })):null});
+  const r=await f.send();assert.equal(r.status,503);assert.deepEqual(await r.json(),{message:'upload_unavailable'});
+  assert.equal(f.calls.length,stage);assert.equal(canceled,true);assert.ok(sent>=2);
+ }
+});
+Deno.test('upstream JSON byte boundary and malformed responses cannot bypass upload guard',async()=>{
+ const auth=JSON.stringify({id:user,role:'authenticated'});
+ const exact=auth+' '.repeat(MAX_UPLOAD_JSON_BYTES-auth.length);
+ const good=fixture({respond:n=>n===1?new Response(exact):null});
+ assert.equal((await good.send()).status,201);assert.equal(good.calls.length,3);
+ for(const stage of [1,2]){
+  for(const kind of ['declared','utf8','missing','json']){
+   let canceled=false;
+   const f=fixture({respond:n=>{
+    if(n!==stage)return null;
+    if(kind==='declared')return new Response(new ReadableStream({cancel(){canceled=true;}}),{headers:{'content-length':String(MAX_UPLOAD_JSON_BYTES+1)}});
+    if(kind==='utf8')return new Response(new Uint8Array([34,255,34]));
+    if(kind==='missing')return new Response(null);
+    return new Response('{');
+   }});
+   const r=await f.send();assert.equal(r.status,503);assert.deepEqual(await r.json(),{message:'upload_unavailable'});assert.equal(f.calls.length,stage);
+   if(kind==='declared')assert.equal(canceled,true);
+  }
+ }
 });
