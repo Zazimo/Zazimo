@@ -39,6 +39,7 @@ with release_phase as (
   and p.provolatile=case when e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','private.read_live_location_v2(uuid)','public.read_live_location_v2(uuid)') then 's'::"char" else 'v'::"char" end
   and p.prolang=(select oid from pg_language where lanname=case
    when not e.security_definer or e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','private.read_live_location_v2(uuid)')
+    or e.signature='private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)'
     or (e.signature='private.update_live_location(uuid,double precision,double precision,double precision)' and (select name from release_phase)='precision') then 'sql' else 'plpgsql' end)
   and not p.proisstrict and p.proparallel='u'
   -- PostgREST resolves named inputs and serializes named outputs. Matching
@@ -82,7 +83,7 @@ with release_phase as (
  -- Exact reviewed migration and deployed fixture bodies: drift check, not a cryptographic signature.
  -- Update with the reviewed migration and rerun disposable PostgreSQL CI.
  select signature,case when signature='private.update_live_location(uuid,double precision,double precision,double precision)'
-  and (select name from release_phase)='precision' then '1b19400cc929c3c18007b030d29cfb39' else body_md5 end
+  and (select name from release_phase)='precision' then '608ab7f5ce24b89899d8937ba50092a4' else body_md5 end
  from (values
  ('private.start_live_location(uuid,integer)','bb5ef48778bc7ff1498335b7e9099021'),
  ('private.my_active_live_locations()','a88aa90a0278a7468bc60553f0a3299f'),
@@ -100,7 +101,8 @@ with release_phase as (
  union all select * from (values
  ('private.set_live_location_precision(uuid,boolean,bigint)','5bd6e82f7aeb46697df68b6b5c46edd5'),
  ('public.set_live_location_precision(uuid,boolean,bigint)','a8ce09076dbb2a7572c57c4ef525fb3d'),
- ('private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)','b56b3faedb8ddd8d043e98bc73fa09a3'),
+ ('private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)','b8e0c5777b9551f5700ac838757cbb04'),
+ ('private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint)','b56b3faedb8ddd8d043e98bc73fa09a3'),
  ('public.update_live_location_v2(uuid,double precision,double precision,double precision,bigint)','5ce8e168ebdda3061f2340880e361b65'),
  ('private.read_live_location_v2(uuid)','2eb2da700a6685ad30d42e7de81c6ccf'),
  ('public.read_live_location_v2(uuid)','565e0983cdb4a16dadb6f04c93d618a8'),
@@ -336,6 +338,20 @@ with release_phase as (
       and has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
   from pg_proc p where p.oid=to_regprocedure('private.approximate_location_1km(double precision,double precision)')
  ),false)
+ and coalesce((
+  select not p.prosecdef and p.provolatile='v' and not p.proisstrict and p.proparallel='u'
+   and p.prokind='f' and not p.proretset and p.pronargdefaults=0
+   and p.proargnames=array['share','lat','lon','accuracy','expected_revision'] and p.proargmodes is null
+   and pg_get_function_result(p.oid)='boolean'
+   and p.prolang=(select oid from pg_language where lanname='plpgsql')
+   and p.proconfig=array['search_path=""']
+   and p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares'))
+   and not exists(select 1 from pg_proc other cross join pg_roles a cross join pg_roles reachable
+    where other.proname='write_live_location_fix' and other.pronamespace in ('public'::regnamespace,'private'::regnamespace)
+     and a.rolname in ('anon','authenticated') and pg_has_role(a.oid,reachable.oid,'MEMBER')
+     and has_function_privilege(reachable.oid,other.oid,'EXECUTE'))
+  from pg_proc p where p.oid=to_regprocedure('private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint)')
+ ),false)
  and not exists(
   select 1 from expected_rpc e join pg_proc p on p.oid=to_regprocedure(e.signature)
   cross join pg_roles a cross join pg_roles reachable
@@ -345,7 +361,7 @@ with release_phase as (
    and (p.proowner<>(select relowner from pg_class where oid=to_regclass('public.live_location_shares'))
      or (a.rolname='anon' and has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
      or has_function_privilege(reachable.oid,p.oid,'EXECUTE WITH GRANT OPTION'))
- ),'Restricted quantizer and precision RPC owners; no anonymous or delegation path including SET ROLE'
+ ),'Restricted quantizer/internal writer and precision RPC owners; no anonymous or delegation path including SET ROLE'
  where (select name from release_phase)='precision'
  union all select 'precision_write_paths',not exists(select 1 from pg_trigger
   where tgrelid=to_regclass('public.live_location_shares') and not tgisinternal)

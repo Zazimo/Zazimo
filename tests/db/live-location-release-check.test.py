@@ -311,6 +311,13 @@ if precision:
         ("precision_unvalidated_revision", "alter table public.live_location_shares drop constraint live_location_precision_revision_check; alter table public.live_location_shares add constraint live_location_precision_revision_check check (precision_revision>=0) not valid;", {"precision_schema"}),
         ("precision_anon_role_path", "create role gps_fixture_precision nologin; grant execute on function public.read_live_location_v2(uuid) to gps_fixture_precision; grant gps_fixture_precision to anon with inherit false, set true;", {"precision_rpc_boundary"}),
         ("precision_quantizer_role_path", "create role gps_fixture_precision nologin; grant execute on function private.approximate_location_1km(double precision,double precision) to gps_fixture_precision; grant gps_fixture_precision to authenticated with inherit false, set true;", {"precision_rpc_boundary"}),
+        ("precision_writer_role_path", "create role gps_fixture_precision nologin; grant execute on function private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint) to gps_fixture_precision; grant gps_fixture_precision to authenticated with inherit false, set true;", {"precision_rpc_boundary"}),
+        ("precision_writer_direct_grant", "grant execute on function private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint) to authenticated;", {"precision_rpc_boundary"}),
+        ("precision_writer_definer", "alter function private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint) security definer;", {"precision_rpc_boundary"}),
+        ("precision_writer_body_drift", """
+create or replace function private.write_live_location_fix(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
+returns boolean language plpgsql security invoker set search_path='' as $fixture$begin return true; end$fixture$;
+""", {"reviewed_rpc_revision"}),
         ("precision_delegation", "grant execute on function public.set_live_location_precision(uuid,boolean,bigint) to authenticated with grant option;", {"precision_rpc_boundary"}),
         ("precision_immutable_read", "alter function public.read_live_location_v2(uuid) immutable;", {"gps_rpc_acl"}),
         ("precision_exact_fix_disguised", "update public.live_location_shares set latitude=48.137154,longitude=11.576124,accuracy_m=1000,updated_at=started_at where id='00000000-0000-4000-8000-000000000013';", {"precision_stored_fixes"}),
