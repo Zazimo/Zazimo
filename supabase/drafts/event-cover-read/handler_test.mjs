@@ -240,3 +240,34 @@ Deno.test('deadline between upstream headers and JSON reader discards unread bod
   assert.deepEqual(await r.json(),{message:'cover_unavailable'});
  }
 });
+
+Deno.test('noncooperative read transport and response stream settle on caller abort',async()=>{
+ for(const phase of ['fetch','body']){
+  for(const stopAt of [1,2,3,4,5]){
+   const controller=new AbortController();let calls=0,canceled=false,release,entered;
+   const ready=new Promise(resolve=>{entered=resolve;});
+   const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
+   const request=async()=>{
+    const n=++calls;
+    if(n!==stopAt)return Response.json(payloads[n-1]);
+    const response=new Response(new ReadableStream({
+     pull(){entered();return new Promise(()=>{});},
+     cancel(){canceled=true;return new Promise(()=>{});}
+    },{highWaterMark:0}));
+    if(phase==='body')return response;
+    return new Promise(resolve=>{release=()=>resolve(response);entered();});
+   };
+   const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request});
+   const pending=handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event},signal:controller.signal}));
+   await ready;controller.abort();
+   let timer;
+   try{
+    const response=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('abort did not settle')),1000);})]);
+    assert.equal(response.status,503);assert.deepEqual(await response.json(),{message:'cover_unavailable'});
+    assert.equal(calls,stopAt);
+    if(phase==='fetch'){release();await new Promise(resolve=>setTimeout(resolve,0));}
+    assert.equal(canceled,true);assert.equal(calls,stopAt);
+   }finally{clearTimeout(timer);}
+  }
+ }
+});

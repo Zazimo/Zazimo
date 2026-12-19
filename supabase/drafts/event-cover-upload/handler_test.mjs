@@ -301,3 +301,29 @@ Deno.test('deadline between upstream headers and JSON reader discards unread bod
   assert.deepEqual(await response.json(),{message:'upload_timeout'});
  }
 });
+
+Deno.test('noncooperative upload upstream fetch and JSON streams settle on caller abort',async()=>{
+ for(const [phase,stopAt] of [['fetch',1],['fetch',2],['fetch',3],['body',1],['body',2]]){
+  const controller=new AbortController();let canceled=false,release,entered;
+  const ready=new Promise(resolve=>{entered=resolve;});
+  const f=fixture({respond(n){
+   if(n!==stopAt)return;
+   const response=new Response(new ReadableStream({
+    pull(){entered();return new Promise(()=>{});},
+    cancel(){canceled=true;return new Promise(()=>{});}
+   },{highWaterMark:0}));
+   if(phase==='body')return response;
+   return new Promise(resolve=>{release=()=>resolve(response);entered();});
+  }});
+  const pending=f.handler(streamRequest(valid,{},controller.signal));
+  await ready;controller.abort();
+  let timer;
+  try{
+   const response=await Promise.race([pending,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('abort did not settle')),1000);})]);
+   assert.equal(response.status,400);assert.deepEqual(await response.json(),{message:'upload_interrupted'});
+   assert.equal(f.calls.length,stopAt);
+   if(phase==='fetch'){release();await new Promise(resolve=>setTimeout(resolve,0));}
+   assert.equal(canceled,true);assert.equal(f.calls.length,stopAt);
+  }finally{clearTimeout(timer);}
+ }
+});

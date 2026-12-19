@@ -1,3 +1,4 @@
+import {waitForCoverOperation} from '../_shared/event-cover-staging.mjs';
 // Portable, dependency-injected handler for a staging-only Edge Function draft.
 export const MAX_BYTES=2*1024*1024;
 export const MAX_SIDE=1024;
@@ -135,7 +136,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
   const ensureActive=()=>{if(req.signal.aborted)throw new RequestError(400,'upload_interrupted');if(signal.aborted||now()>=deadline)throw new RequestError(408,'upload_timeout');};
   const fetchInternal=async(path,options,discardBody=false)=>{
    ensureActive();
-   const response=await request(baseUrl+path,{...options,redirect:'error',signal});
+   const response=await waitForCoverOperation(signal,()=>request(baseUrl+path,{...options,redirect:'error',signal}),discardResponse);
    try{ensureActive();}catch(e){discardResponse(response);throw e;}
    if(discardBody||!response.ok)discardResponse(response);
    return response;
@@ -153,7 +154,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
     if(declared!==null&&Number(declared)>bytes.length)throw Error('Response too large');
     while(true){
      ensureActive();
-     const {done,value}=await reader.read();
+     const {done,value}=await waitForCoverOperation(signal,()=>reader.read());
      ensureActive();
      if(done){complete=true;break;}
      if(!(value instanceof Uint8Array)||value.byteLength>bytes.length-used)throw Error('Response too large');

@@ -10,3 +10,27 @@ export function stagingCoverConfig(get) {
  if(!origins.length||origins.some(x=>{try{return !x.startsWith('https://')||new URL(x).origin!==x}catch{return true}}))throw Error('Explicit HTTPS event cover staging origins required');
  return {baseUrl,anonKey,serviceKey,origins};
 }
+
+// An injected transport or a delivered response stream may ignore abort.
+// Keep at most one listener per active operation, settle promptly on abort,
+// and discard late response bodies without awaiting remote cancellation.
+export function waitForCoverOperation(signal, start, discardLate=()=>{}) {
+ return new Promise((resolve,reject)=>{
+  if(signal.aborted){reject(Error('Cover request interrupted'));return;}
+  let settled=false;
+  const finish=(callback,value)=>{
+   if(settled)return false;
+   settled=true;
+   signal.removeEventListener('abort',abort);
+   callback(value);
+   return true;
+  };
+  const abort=()=>finish(reject,Error('Cover request interrupted'));
+  signal.addEventListener('abort',abort,{once:true});
+  try{
+   Promise.resolve(start()).then(value=>{
+    if(!finish(resolve,value)){try{discardLate(value);}catch{}}
+   },error=>{finish(reject,error);});
+  }catch(error){finish(reject,error);}
+ });
+}

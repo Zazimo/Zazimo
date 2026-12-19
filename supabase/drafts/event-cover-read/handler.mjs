@@ -1,3 +1,4 @@
+import {waitForCoverOperation} from '../_shared/event-cover-staging.mjs';
 // Staging-only read gateway: viewers cannot choose the path or URL lifetime.
 export const COVER_TTL_SECONDS=60;
 export const READ_TIMEOUT_MS=10000;
@@ -38,7 +39,7 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    const ensureActive=()=>{if(signal.aborted||now()>=deadline)throw Error('Read interrupted');};
    const fetchInternal=async(path,options)=>{
     ensureActive();
-    const response=await request(baseUrl+path,{...options,redirect:'error',signal});
+    const response=await waitForCoverOperation(signal,()=>request(baseUrl+path,{...options,redirect:'error',signal}),discardResponse);
     try{ensureActive();}catch(e){discardResponse(response);throw e;}
     if(!response.ok)discardResponse(response);
     return response;
@@ -58,7 +59,7 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
      if(declared!==null&&Number(declared)>MAX_READ_JSON_BYTES)throw Error('Response too large');
      while(true){
       ensureActive();
-      const {done,value}=await reader.read();
+      const {done,value}=await waitForCoverOperation(signal,()=>reader.read());
       ensureActive();
       if(done){complete=true;break;}
       if(!(value instanceof Uint8Array)||value.byteLength>bytes.length-used)throw Error('Response too large');
