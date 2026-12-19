@@ -154,6 +154,53 @@ check_upload_authorization_wait() {
 check_upload_authorization_wait "organizer_id='$upload_b'" "organizer_id='$upload_a'" ownership
 check_upload_authorization_wait "group_id='20000000-0000-4000-8000-000000000001'" "group_id=null" group
 
+# A full window expires while a caller is actually waiting for its row.
+# Move the fixture's old start to the boundary only after observing the
+# wait; the old pre-wait clock would reject these otherwise valid attempts.
+check_quota_expiry_wait() {
+  local table="$1" full="$2" expired="$3" call="$4" assertion="$5" label="$6"
+  local holder caller ready=false locked=false
+  sql "update private.$table set $full where user_id='$upload_a';" >/dev/null
+  mkfifo "$quota_dir/time-$label.in"
+  docker exec -i "$cid" psql -X -qAt -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 <"$quota_dir/time-$label.in" >"$quota_dir/time-$label.holder" 2>&1 &
+  holder=$!
+  exec 3>"$quota_dir/time-$label.in"
+  printf '%s\n' "begin; select user_id from private.$table where user_id='$upload_a' for update; select 'ready';" >&3
+  for _ in $(seq 1 50); do
+    if grep -qx ready "$quota_dir/time-$label.holder"; then ready=true; break; fi
+    sleep .1
+  done
+  [[ "$ready" == true ]] || { cat "$quota_dir/time-$label.holder" >&2; exit 1; }
+  docker exec -e PGAPPNAME=cover-quota-expiry-wait "$cid" psql -X -qAt -U postgres -d zazimo_cover_ci --set ON_ERROR_STOP=1 -c "set lock_timeout='15s'; set role service_role; select $call;" >"$quota_dir/time-$label.caller" 2>&1 &
+  caller=$!
+  for _ in $(seq 1 50); do
+    if [[ "$(sql "select exists(select 1 from pg_stat_activity where application_name='cover-quota-expiry-wait' and wait_event_type='Lock');")" == t ]]; then locked=true; break; fi
+    sleep .1
+  done
+  [[ "$locked" == true ]] || { cat "$quota_dir/time-$label.caller" >&2; exit 1; }
+  printf '%s\n' "update private.$table set $expired where user_id='$upload_a'; select clock_timestamp(); commit;" >&3
+  printf '\\q\n' >&3
+  exec 3>&-
+  wait "$holder" || { cat "$quota_dir/time-$label.holder" >&2; exit 1; }
+  wait "$caller" || { cat "$quota_dir/time-$label.caller" >&2; exit 1; }
+  [[ "$(cat "$quota_dir/time-$label.caller")" == t ]] || { echo "Expired $label quota denied after lock wait" >&2; exit 1; }
+  local release_at
+  release_at="$(tail -n 1 "$quota_dir/time-$label.holder")"
+  assertion="${assertion//\$release_at/$release_at}"
+  [[ "$(sql "select ($assertion) from private.$table where user_id='$upload_a';")" == t ]] || { echo "Incorrect or backdated $label quota after lock wait" >&2; exit 1; }
+  echo "Concurrent cover $label quota uses post-lock decision time"
+}
+check_quota_expiry_wait event_cover_read_limits \
+  "window_started_at=clock_timestamp(),attempt_count=120" \
+  "window_started_at=clock_timestamp()-interval '60 seconds'" \
+  "public.reserve_event_cover_read('$upload_a')" \
+  "attempt_count=1 and window_started_at>='\$release_at'::timestamptz" read
+check_quota_expiry_wait event_cover_upload_limits \
+  "burst_started_at=clock_timestamp(),burst_count=5,day_started_at=clock_timestamp(),day_count=20" \
+  "burst_started_at=clock_timestamp()-interval '15 minutes',day_started_at=clock_timestamp()-interval '24 hours'" \
+  "public.reserve_event_cover_upload('$upload_a','$event_a') is not null" \
+  "burst_count=1 and day_count=1 and burst_started_at=day_started_at and burst_started_at>='\$release_at'::timestamptz" upload
+
 # Both per-account ledgers must disappear when a synthetic account is deleted.
 sql "delete from auth.users where id='$upload_a';" >/dev/null
 [[ "$(sql "select not exists(select 1 from private.event_cover_read_limits where user_id='$upload_a') and not exists(select 1 from private.event_cover_upload_limits where user_id='$upload_a') and exists(select 1 from private.event_cover_read_limits where user_id='$upload_b') and exists(select 1 from private.event_cover_upload_limits where user_id='$upload_b');")" == t ]] || { echo 'Account quota cascade/isolation failed' >&2; exit 1; }

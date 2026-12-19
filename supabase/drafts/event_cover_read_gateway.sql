@@ -33,20 +33,28 @@ revoke all on private.event_cover_read_limits from public,anon,authenticated,ser
 create function public.reserve_event_cover_read(p_user_id uuid)
 returns boolean language plpgsql security definer set search_path='' as $quota$
 declare
-  t timestamptz:=clock_timestamp();
-  accepted boolean;
+  t timestamptz;
+  created boolean;
 begin
   if p_user_id is null then return false; end if;
-  insert into private.event_cover_read_limits as q(user_id,window_started_at,attempt_count)
-    values(p_user_id,t,1)
-  on conflict(user_id) do update set
-    window_started_at=case when q.window_started_at<=t-interval '60 seconds'
+  -- Establish the row if absent, then serialize before sampling time.
+  -- An UPSERT timestamp captured before a unique/row-lock wait can deny
+  -- an already expired window or backdate the next one.
+  insert into private.event_cover_read_limits(user_id,window_started_at,attempt_count)
+    values(p_user_id,clock_timestamp(),1)
+  on conflict(user_id) do nothing returning true into created;
+  perform 1 from private.event_cover_read_limits q
+    where q.user_id=p_user_id for update;
+  if not found then return false; end if;
+  t:=clock_timestamp();
+  update private.event_cover_read_limits as q set
+    window_started_at=case when coalesce(created,false) or q.window_started_at<=t-interval '60 seconds'
       then t else q.window_started_at end,
-    attempt_count=case when q.window_started_at<=t-interval '60 seconds'
+    attempt_count=case when coalesce(created,false) or q.window_started_at<=t-interval '60 seconds'
       then 1 else q.attempt_count+1 end
-  where q.window_started_at<=t-interval '60 seconds' or q.attempt_count<120
-  returning true into accepted;
-  return coalesce(accepted,false);
+  where q.user_id=p_user_id and
+    (coalesce(created,false) or q.window_started_at<=t-interval '60 seconds' or q.attempt_count<120);
+  return found;
 end $quota$;
 revoke all on function public.reserve_event_cover_read(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.reserve_event_cover_read(uuid) to service_role;

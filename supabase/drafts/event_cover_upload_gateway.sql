@@ -28,25 +28,32 @@ revoke all on private.event_cover_upload_limits from public,anon,authenticated,s
 create function public.reserve_event_cover_upload(p_user_id uuid,p_event_id uuid)
 returns text language plpgsql security definer set search_path='' as $$
 declare
-  t timestamptz:=clock_timestamp();
-  accepted boolean;
+  t timestamptz;
+  created boolean;
   candidate text;
 begin
   -- Only callable by the service-role gateway, which obtains p_user_id from
   -- Supabase Auth's verified user response, never from a client-supplied ID.
   if not exists(select 1 from public.events e where e.id=p_event_id
       and e.organizer_id=p_user_id and e.group_id is null) then return null; end if;
-  insert into private.event_cover_upload_limits as q(user_id,burst_started_at,burst_count,day_started_at,day_count)
-  values(p_user_id,t,1,t,1)
-  on conflict(user_id) do update set
-    burst_started_at=case when q.burst_started_at<=t-interval '15 minutes' then t else q.burst_started_at end,
-    burst_count=case when q.burst_started_at<=t-interval '15 minutes' then 1 else q.burst_count+1 end,
-    day_started_at=case when q.day_started_at<=t-interval '24 hours' then t else q.day_started_at end,
-    day_count=case when q.day_started_at<=t-interval '24 hours' then 1 else q.day_count+1 end
-  where (q.burst_started_at<=t-interval '15 minutes' or q.burst_count<5)
-    and (q.day_started_at<=t-interval '24 hours' or q.day_count<20)
-  returning true into accepted;
-  if not coalesce(accepted,false) then return null; end if;
+  -- Serialize the quota decision before sampling the wall clock.
+  -- A unique/row-lock wait must not backdate a newly opened window.
+  insert into private.event_cover_upload_limits(user_id,burst_started_at,burst_count,day_started_at,day_count)
+  values(p_user_id,clock_timestamp(),1,clock_timestamp(),1)
+  on conflict(user_id) do nothing returning true into created;
+  perform 1 from private.event_cover_upload_limits q
+    where q.user_id=p_user_id for update;
+  if not found then return null; end if;
+  t:=clock_timestamp();
+  update private.event_cover_upload_limits as q set
+    burst_started_at=case when coalesce(created,false) or q.burst_started_at<=t-interval '15 minutes' then t else q.burst_started_at end,
+    burst_count=case when coalesce(created,false) or q.burst_started_at<=t-interval '15 minutes' then 1 else q.burst_count+1 end,
+    day_started_at=case when coalesce(created,false) or q.day_started_at<=t-interval '24 hours' then t else q.day_started_at end,
+    day_count=case when coalesce(created,false) or q.day_started_at<=t-interval '24 hours' then 1 else q.day_count+1 end
+  where q.user_id=p_user_id and
+    (coalesce(created,false) or q.burst_started_at<=t-interval '15 minutes' or q.burst_count<5)
+    and (coalesce(created,false) or q.day_started_at<=t-interval '24 hours' or q.day_count<20);
+  if not found then return null; end if;
   -- A quota-row wait may have outlived the initial ownership/scope check.
   -- Revalidate the actual event row after that wait. FOR SHARE prevents
   -- ownership or scope changes until this reservation transaction ends and
