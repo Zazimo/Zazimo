@@ -114,6 +114,13 @@ for ddl, reason in (
     ("ALTER FUNCTION private.my_active_live_locations() RESET search_path", "GPS reviewed base RPCs required"),
     ("CREATE OR REPLACE FUNCTION private.stop_live_location(share uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fixture$BEGIN RETURN true; END;$fixture$", "GPS reviewed base RPCs required"),
     ("ALTER FUNCTION private.stop_live_location(uuid) SECURITY INVOKER", "GPS reviewed base RPCs required"),
+    ("REVOKE EXECUTE ON FUNCTION private.read_live_location(uuid) FROM authenticated", "GPS reviewed private RPC invocation contract required"),
+    ("REVOKE USAGE ON SCHEMA private FROM authenticated", "GPS reviewed private RPC invocation contract required"),
+    ("GRANT EXECUTE ON FUNCTION private.start_live_location(uuid,integer) TO anon", "GPS reviewed private RPC invocation contract required"),
+    ("GRANT EXECUTE ON FUNCTION private.stop_live_location(uuid) TO authenticated WITH GRANT OPTION", "GPS reviewed private RPC invocation contract required"),
+    ("CREATE ROLE fixture_gps_helper NOLOGIN; GRANT EXECUTE ON FUNCTION private.my_active_live_locations() TO fixture_gps_helper; GRANT fixture_gps_helper TO anon WITH INHERIT FALSE", "GPS reviewed private RPC invocation contract required"),
+    ("CREATE FUNCTION private.update_live_location(share text) RETURNS boolean LANGUAGE sql AS $fixture$SELECT true$fixture$", "GPS reviewed private RPC invocation contract required"),
+    ("CREATE FUNCTION private.read_live_location(share text) RETURNS text LANGUAGE sql AS $fixture$SELECT share$fixture$", "GPS reviewed private RPC invocation contract required"),
     ("CREATE OR REPLACE FUNCTION public.stop_live_location(share uuid) RETURNS boolean LANGUAGE sql SET search_path='' AS $fixture$SELECT true$fixture$", "GPS reviewed public RPC wrappers required"),
     ("ALTER FUNCTION public.read_live_location(uuid) SECURITY DEFINER", "GPS reviewed public RPC wrappers required"),
     ("REVOKE EXECUTE ON FUNCTION public.start_live_location(uuid,integer) FROM authenticated", "GPS reviewed public RPC wrappers required"),
@@ -156,6 +163,8 @@ assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.liv
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_rewrite WHERE ev_class='public.live_location_shares'::regclass)") == "t"
 assert sql("SELECT to_regprocedure('private.fixture_noop_block()') IS NULL") == "t"
 assert sql("SELECT to_regprocedure('public.stop_live_location(text)') IS NULL") == "t"
+assert sql("SELECT to_regprocedure('private.update_live_location(text)') IS NULL AND to_regprocedure('private.read_live_location(text)') IS NULL") == "t"
+assert sql("SELECT has_schema_privilege('authenticated','private','USAGE')") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_helper')") == "t"
 assert sql("SELECT to_regclass('public.fixture_gps_export') IS NULL") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_publication WHERE pubname='fixture_gps_export')") == "t"

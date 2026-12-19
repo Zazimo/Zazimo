@@ -143,6 +143,52 @@ begin
  ) then
   raise exception 'GPS reviewed base RPCs required';
  end if;
+ -- The public invoker wrappers also depend on executable private routines.
+ -- Reject missing privileges (which would break start/read/stop/recovery)
+ -- and unreviewed privilege/overload paths before altering the schema.
+ -- The legacy private update itself is replaced and normalized below.
+ if exists (
+  select 1 from (values
+   ('private.start_live_location(uuid,integer)','plpgsql',false,array['target','duration_minutes']),
+   ('private.my_active_live_locations()','sql',true,array['share_id','recipient_id','expires_at','updated_at']),
+   ('private.read_live_location(uuid)','sql',true,array['share','latitude','longitude','accuracy_m','updated_at','expires_at']),
+   ('private.stop_live_location(uuid)','plpgsql',false,array['share'])
+  ) expected(signature,language_name,returns_set,arg_names)
+  left join pg_catalog.pg_proc p on p.oid=pg_catalog.to_regprocedure(expected.signature)
+  where not coalesce(
+   p.prokind='f' and p.proretset=expected.returns_set and p.proargnames=expected.arg_names
+   and p.pronargdefaults=0
+   and p.prolang=(select oid from pg_catalog.pg_language where lanname=expected.language_name)
+   and pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')
+   and pg_catalog.has_schema_privilege('authenticated',p.pronamespace,'USAGE')
+   and not exists (
+    select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+    where a.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and ((a.rolname='anon' and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+       or pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE WITH GRANT OPTION'))
+   ),false)
+ ) or exists (
+  select 1 from pg_catalog.pg_proc other
+  join pg_catalog.pg_namespace n on n.oid=other.pronamespace
+  cross join pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+  where n.nspname='private'
+   and other.proname in ('start_live_location','my_active_live_locations','read_live_location','stop_live_location','update_live_location')
+   and not exists (
+    select 1 from (values
+     ('private.start_live_location(uuid,integer)'),
+     ('private.my_active_live_locations()'),
+     ('private.read_live_location(uuid)'),
+     ('private.stop_live_location(uuid)'),
+     ('private.update_live_location(uuid,double precision,double precision,double precision)')
+    ) reviewed(signature) where other.oid=pg_catalog.to_regprocedure(reviewed.signature)
+   )
+   and a.rolname in ('anon','authenticated')
+   and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+   and pg_catalog.has_function_privilege(reachable.oid,other.oid,'EXECUTE')
+ ) then
+  raise exception 'GPS reviewed private RPC invocation contract required';
+ end if;
  -- Legacy public wrappers are the HTTP boundary, including the stop
  -- acknowledgement and the old update route. A valid private implementation
  -- alone cannot protect callers from a drifted wrapper or callable overload.
