@@ -45,6 +45,11 @@ async function check(browser, width) {
     }
     const signed = p.match(/^\/storage\/v1\/object\/sign\/event-attachments\/mock-(0|1|2)$/);
     if (signed) return route.fulfill({contentType:'image/png', body:originals[Number(signed[1])]});
+    if (req.method() === 'POST' && p.startsWith('/storage/v1/object/event-attachments/')) {
+      assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
+      assert.ok(p.startsWith('/storage/v1/object/event-attachments/' + trip + '/' + viewer + '/'));
+      return route.fulfill({json:{Key:'synthetic-upload'}});
+    }
     if (p.startsWith('/rest/v1/')) return route.fulfill({json:[]});
     return route.abort();
   });
@@ -52,6 +57,14 @@ async function check(browser, width) {
   await page.evaluate(({viewer,host,trip}) => {
     session = {user:{id:viewer}, access_token:'synthetic-free-session'};
     participants = [{event_id:trip,user_id:viewer}];
+    // Capture the actual API context guard before token refresh could dispatch.
+    window.galleryRequests=[];
+    const originalApi=api;
+    api=function(path,options,canSend,...rest){
+      if(path.startsWith('/storage/v1/object/')&&path.includes('event-attachments'))
+        window.galleryRequests.push({path,guard:canSend,signal:options?.signal});
+      return originalApi(path,options,canSend,...rest);
+    };
     showDetails({id:trip,name:'Synthetic meetup',organizer_id:host,
       date:new Date().toISOString(),capacity:4});
   }, {viewer,host,trip});
@@ -107,6 +120,24 @@ async function check(browser, width) {
   refuseSigning = true;
   await firstOriginal.click();
   await status.getByText('Download fehlgeschlagen.', {exact:true}).waitFor();
+  refuseSigning = false;
+  const snapshot = await page.evaluate(() => {
+    const calls=window.galleryRequests;
+    const valid=calls.every(c=>typeof c.guard==="function"&&c.signal instanceof AbortSignal);
+    const listAndPreview=calls.filter(c=>c.path.includes('/list/')||c.path.includes('/sign/'));
+    return {valid, count:listAndPreview.length};
+  });
+  assert.ok(snapshot.valid && snapshot.count>=7);
+  await page.evaluate(()=>{window.oldGalleryRequests=window.galleryRequests.filter(c=>c.path.includes('/list/'));});
+  await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+  await page.waitForFunction(()=>window.galleryRequests.filter(c=>c.path.includes('/list/')).length>=8);
+  assert.equal(await page.evaluate(()=>window.oldGalleryRequests.every(c=>!c.guard())),true);
+  await gallery.locator('input[type=file]').setInputFiles({name:'new.png',mimeType:'image/png',buffer:originals[0]});
+  await gallery.getByRole('button',{name:'Datei hochladen',exact:true}).click();
+  await status.getByText('Datei gespeichert.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.galleryRequests.some(c=>c.path.startsWith('/storage/v1/object/event-attachments/')&&typeof c.guard==='function'&&c.signal instanceof AbortSignal)),true);
+  await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
+  await page.waitForFunction(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted));
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Free attendee original and ZIP downloads passed at ' + width + 'px');
