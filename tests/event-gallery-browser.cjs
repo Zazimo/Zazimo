@@ -124,6 +124,38 @@ async function check(browser, width) {
   assert.ok(safety.names[9].endsWith('.png') && safety.names[9].length <= 244 && Buffer.byteLength(safety.names[9],'utf8') <= 220);
   assert.deepEqual(safety.exact,[1,2,3]);
   assert.ok(safety.oversize && safety.declared && safety.abandoned && safety.cancelled);
+  // Exercise the actual per-refresh queue with more work than the limit.
+  // Held requests cannot cause new signed reads after a refresh is retired.
+  const queueCheck=await page.evaluate(async()=>{
+    const scope=new AbortController(),queue=createEventAttachmentReadQueue(scope.signal,()=>!scope.signal.aborted);
+    const releases=[],started=[];let running=0,peak=0;
+    const jobs=Array.from({length:9},(_,i)=>queue(async()=>{
+      started.push(i);peak=Math.max(peak,++running);
+      await new Promise(resolve=>releases.push(resolve));
+      running--;return i;
+    }));
+    const settled=Promise.allSettled(jobs);
+    await Promise.resolve();
+    const before=started.slice();
+    scope.abort();
+    for(const release of releases)release();
+    const outcomes=await settled;
+    const retired=await Promise.allSettled([queue(()=>{started.push(99);})]);
+    const fresh=new AbortController(),next=createEventAttachmentReadQueue(fresh.signal,()=>true);
+    let active=0,healthyPeak=0;
+    const values=await Promise.all(Array.from({length:11},(_,i)=>next(async()=>{
+      healthyPeak=Math.max(healthyPeak,++active);
+      await Promise.resolve();active--;return i;
+    })));
+    return {before,started,peak,healthyPeak,values,rejected:outcomes.filter(x=>x.status==='rejected').length,retired:retired[0].status};
+  });
+  assert.deepEqual(queueCheck.before,[0,1,2,3]);
+  assert.deepEqual(queueCheck.started,[0,1,2,3]);
+  assert.equal(queueCheck.peak,4);
+  assert.equal(queueCheck.rejected,5);
+  assert.equal(queueCheck.retired,'rejected');
+  assert.equal(queueCheck.healthyPeak,4);
+  assert.deepEqual(queueCheck.values,Array.from({length:11},(_,i)=>i));
 
   refuseSigning = true;
   await firstOriginal.click();
