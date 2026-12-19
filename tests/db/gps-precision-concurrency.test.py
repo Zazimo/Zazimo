@@ -180,7 +180,7 @@ precision_routines = """SELECT string_agg(p.oid::text||':'||md5(pg_get_functiond
  ||':'||p.proowner::text||':'||coalesce(p.proacl::text,''),',' ORDER BY p.oid)
  FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
  WHERE n.nspname IN ('public','private') AND p.proname IN
- ('set_live_location_precision','update_live_location_v2','read_live_location_v2')"""
+ ('set_live_location_precision','update_live_location_v2','read_live_location_v2','write_live_location_fix')"""
 installed_routines = sql(precision_routines)
 assert installed_routines
 drop_routines = """
@@ -190,12 +190,14 @@ DROP FUNCTION public.read_live_location_v2(uuid);
 DROP FUNCTION private.set_live_location_precision(uuid,boolean,bigint);
 DROP FUNCTION private.read_live_location_v2(uuid);
 DROP FUNCTION private.update_live_location_v2(uuid,double precision,double precision,double precision,bigint);
+DROP FUNCTION private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint);
 """
 conflicts = (
     "",  # an attempted repeat installation
     drop_routines + "CREATE FUNCTION public.read_live_location_v2(share text) RETURNS text LANGUAGE sql AS $fixture$SELECT share$fixture$",
     drop_routines + "CREATE FUNCTION private.set_live_location_precision(share uuid,precise boolean,expected_revision bigint) RETURNS boolean LANGUAGE sql AS $fixture$SELECT true$fixture$",
     drop_routines + "CREATE FUNCTION public.update_live_location_v2(share uuid) RETURNS boolean LANGUAGE sql AS $fixture$SELECT true$fixture$",
+    drop_routines + "CREATE FUNCTION private.write_live_location_fix() RETURNS boolean LANGUAGE sql AS $fixture$SELECT true$fixture$",
 )
 for conflict in conflicts:
     rejected = subprocess.run(PSQL + ["-c", "BEGIN; " + (conflict or "SELECT 1"), "-f", str(candidate)],
@@ -231,6 +233,20 @@ for client, grant in (("anon", "EXECUTE"), ("authenticated", "EXECUTE WITH GRANT
     assert sql(catalog) == original and sql(functions) == original_functions
     assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_helper')") == "t"
 print("PASS: precision migration rejects SET ROLE helper and inherited default RPC grant paths atomically")
+
+drift = (drop_routines + "ALTER TABLE public.live_location_shares "
+         "DROP COLUMN precision_mode, DROP COLUMN precision_revision; "
+         "CREATE ROLE fixture_gps_helper NOLOGIN; "
+         "GRANT fixture_gps_helper TO authenticated WITH INHERIT FALSE; "
+         "ALTER DEFAULT PRIVILEGES IN SCHEMA private GRANT EXECUTE ON FUNCTIONS TO fixture_gps_helper;")
+rejected = subprocess.run(PSQL + ["-c", "BEGIN; " + drift, "-f", str(candidate)],
+                          capture_output=True, text=True, timeout=15)
+assert rejected.returncode != 0 and "GPS precision internal writer ACL mismatch" in rejected.stderr, rejected.stderr
+assert sql(precision_routines) == installed_routines
+assert sql(legacy_routine) == original_legacy
+assert sql(catalog) == original and sql(functions) == original_functions
+assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_helper')") == "t"
+print("PASS: internal GPS writer denies inherited default EXECUTE paths atomically")
 
 for table in ("user_blocks", "live_location_shares"):
     holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

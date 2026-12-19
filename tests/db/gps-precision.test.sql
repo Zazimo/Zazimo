@@ -138,6 +138,8 @@ begin
   assert has_function_privilege('authenticated',routine,'EXECUTE'),signature;
   assert not has_function_privilege('authenticated',routine,'EXECUTE WITH GRANT OPTION'),signature;
  end loop;
+ assert not has_function_privilege('anon','private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint)','EXECUTE');
+ assert not has_function_privilege('authenticated','private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint)','EXECUTE');
 end $precision_acl_fixture$;
 -- The reviewed public wrapper was installed before migration.
 revoke all on function private.update_live_location(uuid,double precision,double precision,double precision),
@@ -219,6 +221,13 @@ do $$
 declare x constant uuid:='00000000-0000-4000-8000-000000000010';
 begin
  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not public.update_live_location_v2(x,49,12,4,null), 'NULL revision rejected by public v2';
+ assert not private.update_live_location_v2(x,49,12,4,null), 'NULL revision rejected by private v2';
+ begin
+  perform private.write_live_location_fix(x,49,12,4,null);
+  raise exception 'Internal GPS writer unexpectedly callable';
+ exception when insufficient_privilege then null; end;
+ assert (select latitude is null from public.read_live_location_v2(x)), 'Rejected NULL revision must not create a fix';
  assert public.set_live_location_precision(x,true,3);
  assert (select precision_mode='precise' and precision_revision=4 and latitude is null from public.read_live_location_v2(x));
  assert public.update_live_location_v2(x,48.137154,11.576124,5,4);

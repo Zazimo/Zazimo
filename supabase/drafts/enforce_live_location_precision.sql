@@ -283,7 +283,7 @@ begin
   select 1 from pg_catalog.pg_proc p
   join pg_catalog.pg_namespace n on n.oid=p.pronamespace
   where n.nspname in ('public','private')
-    and p.proname in ('set_live_location_precision','update_live_location_v2','read_live_location_v2')
+    and p.proname in ('set_live_location_precision','update_live_location_v2','read_live_location_v2','write_live_location_fix')
  ) then
   raise exception 'GPS precision RPC namespace must be clean before first install';
  end if;
@@ -345,10 +345,11 @@ begin
   return found;
 end $$;
 
-create function private.update_live_location_v2(
+-- Internal writer: only owner-context wrappers may use the legacy NULL sentinel.
+create function private.write_live_location_fix(
   share uuid, lat double precision, lon double precision,
   accuracy double precision, expected_revision bigint
-) returns boolean language plpgsql security definer set search_path=''
+) returns boolean language plpgsql security invoker set search_path=''
 as $$
 declare s public.live_location_shares%rowtype;
  a record;
@@ -388,10 +389,18 @@ begin
   return found;
 end $$;
 
+revoke all on function private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint) from public,anon,authenticated;
+-- V2 always requires an explicit revision, including approximate mode.
+-- NULL is not a versioned write and must not silently select legacy behavior.
+create function private.update_live_location_v2(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
+returns boolean language sql security definer set search_path='' as $
+ select case when expected_revision is null then false
+        else private.write_live_location_fix(share,lat,lon,accuracy,expected_revision) end
+$;
 -- Keep the existing RPC shape and privileges for approximate-only clients.
 create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
 returns boolean language sql security definer set search_path='' as $$
- select private.update_live_location_v2(share,lat,lon,accuracy,null)
+ select private.write_live_location_fix(share,lat,lon,accuracy,null)
 $$;
 -- CREATE OR REPLACE preserves prior grants; a first install may also
 -- inherit default PUBLIC EXECUTE. Normalize the implementation ACL.
@@ -431,6 +440,22 @@ grant execute on function private.read_live_location_v2(uuid),public.read_live_l
 -- or allow an app role to delegate their EXECUTE permission.
 do $precision_acl$
 begin
+ -- The internal legacy sentinel is not an app-callable RPC, including
+ -- NOINHERIT memberships and unexpected default EXECUTE grants.
+ if not exists (
+  select 1 from pg_catalog.pg_proc p
+  where p.oid=pg_catalog.to_regprocedure('private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint)')
+   and p.proowner=(select relowner from pg_catalog.pg_class where oid='public.live_location_shares'::pg_catalog.regclass)
+   and not p.prosecdef
+   and not exists (
+    select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+    where a.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE')
+   )
+ ) then
+  raise exception 'GPS precision internal writer ACL mismatch';
+ end if;
  if exists (
   select 1 from (values
    ('private.update_live_location(uuid,double precision,double precision,double precision)'),

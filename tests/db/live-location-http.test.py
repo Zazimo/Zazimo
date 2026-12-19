@@ -326,6 +326,7 @@ def run_precision_cases():
             (coarse["latitude"], coarse["longitude"]),
             "Client-side quantized cell survives server quantization")
     require(fix(share, 1, a) is False, "Unconfirmed approximate revision rejected")
+    require(fix(share, None, a) is False, "Explicit NULL revision rejected in approximate v2")
     require(read_v2(share, b) == [current_coarse],
             "Rejected approximate revision changes neither coordinates nor timestamp")
     require(share in recovery(a), "Sender recovery includes active share without coordinates")
@@ -333,6 +334,7 @@ def run_precision_cases():
     assert_row(share, b, "precise", 1)
     require(legacy_fix(share, a) is False and fix(share, 0, a) is False,
             "Legacy and stale-revision precise writes denied")
+    require(fix(share, None, a) is False, "Explicit NULL revision rejected in precise v2")
     require(fix(share, 1, a) is True, "Precise fix with correct consent epoch")
     for jwt in (a, b):
         assert_row(share, jwt, "precise", 1, True)
