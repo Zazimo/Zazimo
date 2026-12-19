@@ -19,7 +19,7 @@ async function check(browser, width) {
     serviceWorkers:'block', acceptDownloads:true});
   page.setDefaultTimeout(7500);
   const errors = [];
-  let refuseSigning = false, uploadRequests = 0;
+  let refuseSigning = false, refuseListing = false, uploadRequests = 0;
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -31,6 +31,7 @@ async function check(browser, width) {
     if (p === '/storage/v1/object/list/event-attachments') {
       assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
       const prefix = req.postDataJSON().prefix;
+      if(refuseListing)return route.fulfill({status:403,json:{message:'Access changed'}});
       if (prefix === trip) return route.fulfill({json:holders.map(name => ({name}))});
       const i = holders.indexOf(prefix.split('/')[1]);
       return route.fulfill({json:i < 0 ? [] : [{id:id(i + 7), name:name(i)}]});
@@ -139,6 +140,28 @@ async function check(browser, width) {
   await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
   await page.waitForFunction(()=>window.galleryRequests.filter(c=>c.path.includes('/list/')).length>=8);
   assert.equal(await page.evaluate(()=>window.oldGalleryRequests.every(c=>!c.guard())),true);
+  // Refresh must retire previously signed capabilities and pending reads,
+  // even when a fresh Storage listing is denied.
+  await gallery.locator('img[src]').first().waitFor({state:'attached'});
+  const oldPhoto=gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first();
+  await oldPhoto.click();
+  await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};window.retiredTile=document.querySelector('dialog[data-event-files] .event-photo-tile');});
+  await oldPhoto.click();
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  refuseListing=true;
+  await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+  await status.getByText('Anhänge konnten nicht geladen werden.',{exact:true}).waitFor();
+  assert.equal(await gallery.locator('img[src],a[href]').count(),0);
+  assert.equal(await page.evaluate(()=>window.retiredTile.querySelectorAll('img[src],a[href]').length),0);
+  assert.equal(await page.evaluate(()=>window.galleryRequests.filter(c=>c.path.includes('/sign/')).every(c=>!c.guard()&&c.signal.aborted)),true);
+  await page.evaluate(()=>window.gallerySignGate.release());
+  await page.waitForFunction(()=>window.gallerySignGate.finished);
+  assert.equal(await page.evaluate(()=>window.retiredTile.querySelectorAll('img[src],a[href]').length),0);
+  await page.evaluate(()=>{window.gallerySignGate=null;});
+  refuseListing=false;
+  await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+  await gallery.locator('img[src]').first().waitFor({state:'attached'});
   // A renamed HTML payload must never be dispatched as an image upload.
   await gallery.locator('input[type=file]').setInputFiles({name:'fake.png',mimeType:'image/png',buffer:Buffer.from('<html>not an image</html>')});
   await gallery.getByRole('button',{name:'Datei hochladen',exact:true}).click();
