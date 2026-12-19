@@ -64,11 +64,12 @@ async function check(browser, width) {
     api=async function(path,options,canSend,...rest){
       if(path.startsWith('/storage/v1/object/')&&path.includes('event-attachments'))
         window.galleryRequests.push({path,guard:canSend,signal:options?.signal});
-      const gate=path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:null;
+      const gate=path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:
+        path.startsWith('/storage/v1/object/sign/event-attachments/')&&JSON.parse(options.body).expiresIn===60?window.gallerySignGate:null;
       const wait=()=>new Promise(resolve=>{gate.release=resolve;gate.entered=true;});
       if(gate?.stage==='before')await wait();
       const result=await originalApi(path,options,canSend,...rest);
-      if(gate?.stage==='after')await wait();
+      if(gate?.stage==='after'){await wait();gate.finished=true;}
       return result;
     };
     showDetails({id:trip,name:'Synthetic meetup',organizer_id:host,
@@ -191,6 +192,32 @@ async function check(browser, width) {
   assert.equal(uploadRequests,3);
   await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   await page.waitForFunction(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted));
+  // Private signed URLs and outstanding actions must not survive navigation
+  // or restoration of a cached page. A new gallery open is explicit.
+  for(const lifecycle of ['pagehide','pageshow']){
+    await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
+    await gallery.locator('img[src]').first().waitFor({state:'attached'});
+    // Create a visible signed link, then hold a second signing response.
+    const openPhoto=gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first();
+    await openPhoto.click();
+    await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
+    await page.evaluate(()=>{window.gallerySignGate={stage:'after'};window.retiredGallery=document.querySelector('dialog[data-event-files]');});
+    await openPhoto.click();
+    await page.waitForFunction(()=>window.gallerySignGate.entered);
+    await page.evaluate(type=>window.dispatchEvent(new PageTransitionEvent(type,{persisted:true})),lifecycle);
+    assert.equal(await gallery.count(),0);
+    assert.equal(await page.evaluate(()=>window.retiredGallery.querySelectorAll('img[src],a[href]').length),0);
+    assert.equal(await page.evaluate(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted)),true);
+    await page.evaluate(()=>window.gallerySignGate.release());
+    await page.waitForFunction(()=>window.gallerySignGate.finished);
+    assert.equal(await page.evaluate(()=>window.retiredGallery.querySelectorAll('img[src],a[href]').length),0);
+    await page.evaluate(()=>{window.gallerySignGate=null;window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));});
+    assert.equal(await gallery.count(),0);
+  }
+  await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
+  const restored=await takeDownload(firstOriginal);
+  assert.deepEqual(await readFile(await restored.path()),originals[0]);
+  await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Free attendee original and ZIP downloads passed at ' + width + 'px');
