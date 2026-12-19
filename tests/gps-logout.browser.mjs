@@ -27,8 +27,8 @@ function installMocks(){
    result=payload?.expected_revision===state.revision;
    if(result){state.precision=payload.precise?"precise":"approximate";state.revision++;}
   }
-  if(path.endsWith("/update_live_location"))result=state.precision==="approximate";
-  if(path.endsWith("/update_live_location_v2"))result=state.precision==="precise"&&payload.expected_revision===state.revision;
+  if(path.endsWith("/update_live_location"))result=false;
+  if(path.endsWith("/update_live_location_v2"))result=payload.expected_revision===state.revision;
   if(path.endsWith("/stop_live_location"))result=state.failStop?null:true;
   if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
    state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]);};
@@ -64,9 +64,9 @@ async function exerciseLogout(){
  // server are mocked; this does not represent a physical mobile device.
  await start();
  await state.oldFix({timestamp:Date.now(),coords:{latitude:48,longitude:11,accuracy:4}});
- const approx=state.calls.find(([p])=>p==="update_live_location")?.[2];
- check(approx&&approx.lat!==48&&approx.lon!==11&&approx.accuracy===1000,"Default precise coordinates reached transport");
- check(!state.calls.some(([p])=>p==="set_live_location_precision"),"Default sharing opted into precise mode");
+ const approx=state.calls.find(([p])=>p==="update_live_location_v2")?.[2];
+ check(approx&&approx.lat!==48&&approx.lon!==11&&approx.accuracy===1000&&approx.expected_revision===0,"Default sample was not coarsened and revision-bound");
+ check(!state.calls.some(([p])=>p==="set_live_location_precision"||p==="update_live_location"),"Default sharing used precise opt-in or legacy transport");
  await endLiveShare();
  state.calls.length=0;
  await start(true);
@@ -100,7 +100,7 @@ async function exerciseLogout(){
  await wait(()=>!liveStopPending);
  check(liveShare?.stopRequested,"Failed navigation stop lost retry context");
  await oldFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
- check(!state.calls.some(([p])=>p==="update_live_location"),"Queued GPS fix transmitted after navigation");
+ check(!state.calls.some(([p])=>p==="update_live_location_v2"),"Queued GPS fix transmitted after navigation");
  state.failStop=false;
  state.recoveryRows=[];
  window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
@@ -122,7 +122,7 @@ async function exerciseLogout(){
  await change;
  await setSession(state.account("alice"));
  await state.oldFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
- check(!state.calls.some(([p])=>p==="update_live_location"),"Stale callback transmitted a fix");
+ check(!state.calls.some(([p])=>p==="update_live_location_v2"),"Stale callback transmitted a fix");
 
  await start();
  session.expires_at=Date.now()/1000+12;
@@ -140,7 +140,7 @@ async function exerciseLogout(){
  byId("logout").click();
  await wait(()=>!logoutInProgress);
  check(!session&&!state.watching&&!liveShare&&!localStorage.getItem(sessionKey),"Retry did not finish logout");
- const flow=state.calls.filter(([p])=>["token","stop_live_location","logout","update_live_location"].includes(p));
+ const flow=state.calls.filter(([p])=>["token","stop_live_location","logout","update_live_location_v2"].includes(p));
  check(flow.map(([p])=>p).join(",")==="token,stop_live_location,stop_live_location,logout","Unexpected order of logout requests");
  check(flow.slice(1).every(([,token])=>token==="Bearer renewed"),"Wrong token during logout");
 

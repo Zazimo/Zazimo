@@ -30,7 +30,7 @@ async function runGpsSenderTests(html){
   responses.set("start_live_location",async()=>uuid);
   responses.set("direct_messages",async()=>null);
   responses.set("stop_live_location",async()=>true);
-  responses.set("update_live_location",async()=>true);
+  responses.set("update_live_location_v2",async()=>true);
   responses.set("recover",async()=>[]);
   responses.set("premium",async()=>[]);
   return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,fixes,fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error('Missing timer '+ms);timers.delete(entry[0]);entry[1].fn();},advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({timestamp:now,coords:{latitude:48,longitude:11,accuracy:4}})};
@@ -55,7 +55,7 @@ async function runGpsSenderTests(html){
   d.resolve([{valid_until:"2099-01-01T00:00:00Z"}]);await pending;await flush();
   check(h.calls.filter(x=>x.key==="premium").length===2,"Reconnect refreshes the entitlement in the visible chat");
   check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Pre-outage Premium result cannot override current Free access");
-  check(!h.calls.some(x=>x.key==="start_live_location"||x.key==="update_live_location"),"Plan refresh never creates a grant or transmits location");
+  check(!h.calls.some(x=>x.key==="start_live_location"||x.key==="update_live_location_v2"),"Plan refresh never creates a grant or transmits location");
  }
  {
   const h=harness();h.responses.set("premium",async()=>[{valid_until:"2099-01-01T00:00:00Z"}]);
@@ -93,7 +93,7 @@ async function runGpsSenderTests(html){
    if(action==="logout")h.api.setLogout();
    check(!request.canSend(),"Token renewal cannot dispatch cancelled GPS start: "+action);
    d.reject(Error("GPS request context changed"));await pending;await flush();
-   check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Invalidated dispatch never sends invitation or GPS: "+action);
+   check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Invalidated dispatch never sends invitation or GPS: "+action);
   }
  }
  {
@@ -106,7 +106,7 @@ async function runGpsSenderTests(html){
   check(!h.calls.find(x=>x.key==="start_live_location").canSend(),"Cancellation also invalidates a deferred dispatch");
   d.resolve(uuid);await pending;
   check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by its exact ID");
-  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Cancelled start never sends invitation or GPS");
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Cancelled start never sends invitation or GPS");
   check(!h.api.state().startDisabled&&h.api.state().status.includes("stopped"),"Confirmed cancellation enables a fresh explicit start");
  }
  {
@@ -117,7 +117,7 @@ async function runGpsSenderTests(html){
   h.document.hidden=false;h.handlers.visibilitychange();
   d.resolve(uuid);await pending;await flush();
   check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Late grant after hide is revoked even after returning to the app");
-  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Hidden pending start sends no invitation or GPS");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Hidden pending start sends no invitation or GPS");
  }
  {
   const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
@@ -136,7 +136,7 @@ async function runGpsSenderTests(html){
   const pending=h.api.start();await flush();
   h.document.hidden=true;
   d.resolve(uuid);await pending;
-  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Hidden state alone prevents invitation and GPS after grant response");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Hidden state alone prevents invitation and GPS after grant response");
   check(!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hidden grant response revokes the exact grant");
  }
  {
@@ -147,7 +147,7 @@ async function runGpsSenderTests(html){
   h.document.hidden=true;
   check(!invite.canSend(),"Hidden state alone invalidates invitation dispatch after token renewal");
   d.resolve(null);await pending;
-  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location"),"Hidden invitation response cannot start GPS before visibilitychange");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Hidden invitation response cannot start GPS before visibilitychange");
   check(!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hidden invitation response revokes the grant");
  }
  {
@@ -167,7 +167,7 @@ async function runGpsSenderTests(html){
   check(h.api.state().start.cancelled,"Conversation switch cancels pending consent even after switching back");
   d.resolve(uuid);await pending;
   check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Late grant for previous conversation is revoked");
-  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"No invitation or location sent after conversation switch");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"No invitation or location sent after conversation switch");
  }
  {
   const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
@@ -230,7 +230,7 @@ async function runGpsSenderTests(html){
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
   await h.api.start();await flush();
   check(h.api.state().status.includes("not confirmed")&&!!root.querySelector(".card"),"Lost response displays recovered grant and unconfirmed status");
-  check(!h.watch()&&!h.calls.some(x=>["direct_messages","update_live_location","stop_live_location"].includes(x.key)),"Recovery never resumes GPS or revokes an unidentified grant automatically");
+  check(!h.watch()&&!h.calls.some(x=>["direct_messages","update_live_location_v2","stop_live_location"].includes(x.key)),"Recovery never resumes GPS or revokes an unidentified grant automatically");
  }
  {
   const h=harness();h.responses.set("start_live_location",async()=>{throw Error("Premium required");});
@@ -242,7 +242,7 @@ async function runGpsSenderTests(html){
   const pending=h.api.start();await flush();await h.api.stop();h.timeout();await pending;
   check(!h.watch()&&!h.api.state().share&&h.api.state().status.includes("not confirmed"),"Timed-out cancellation remains unconfirmed and instructs recovery");
   d.resolve(uuid);await flush();
-  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Late timeout response never starts sharing");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Late timeout response never starts sharing");
  }
  {
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
@@ -298,7 +298,7 @@ async function runGpsSenderTests(html){
   check(JSON.parse(req.options.body).duration_minutes===duration,"Duration forwarded exactly");
   check(h.api.state().share?.expires===100000+duration*60000,"Client deadline starts before RPC");
   check(h.watch()&&h.api.state().watch===0,"Watch handle zero supported");
-  await h.watch().success(h.pos());check(h.calls.some(x=>x.key==="update_live_location"),"GPS update sent");
+  await h.watch().success(h.pos());check(h.calls.some(x=>x.key==="update_live_location_v2"),"GPS update sent");
   h.responses.set("stop_live_location",async()=>false);check(await h.api.stop(),"Absent/already revoked owned share is a confirmed stop");
   check(!h.watch()&&!h.api.state().share&&h.cleared()===1,"Stop clears watcher and share");
  }
@@ -308,19 +308,19 @@ async function runGpsSenderTests(html){
   d.resolve(uuid);await pending;check(!h.watch()&&!h.api.state().share,"A-B-A late start ignored");
  }
  {
-  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
-  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location_v2",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location_v2");
   const stop=h.api.stop();check(!call.canSend(),"Stop prevents queued coordinate request after refresh");await stop;
   d.resolve(true);await pending;check(!h.api.state().share&&!h.watch(),"Late coordinate response cannot revive stopped share");
  }
  {
-  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location_v2",()=>d.promise);
   const pending=h.watch().success(h.pos());await flush();h.timeout();await pending;
   check(!h.api.state().share&&!h.watch(),"Coordinate timeout revokes share");
   check(h.calls.some(x=>x.key==="stop_live_location"),"Timeout requests server revocation");d.resolve(true);
  }
  {
-  const h=harness();await h.api.start();h.responses.set("update_live_location",async()=>({ok:true}));await h.watch().success(h.pos());
+  const h=harness();await h.api.start();h.responses.set("update_live_location_v2",async()=>({ok:true}));await h.watch().success(h.pos());
   check(!h.api.state().share,"Ambiguous GPS update must stop");
  }
  {
@@ -337,18 +337,18 @@ async function runGpsSenderTests(html){
  }
  {
   const h=harness();await h.api.start();h.advance(15*60000);await h.watch().success(h.pos());await flush();
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Expired share cannot send coordinates");check(!h.watch(),"Expiry stops watcher");
+  check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Expired share cannot send coordinates");check(!h.watch(),"Expiry stops watcher");
  }
  {
   const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);const start=h.api.start();await flush();
   h.advance(15*60000);d.resolve(uuid);await start;
   check(!h.watch()&&!h.api.state().share,"Start response after expiry never starts GPS");
-  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Expired start sends no invitation or coordinates");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Expired start sends no invitation or coordinates");
   check(h.calls.some(x=>x.key==="stop_live_location"),"Expired start revokes confirmed grant");
  }
  {
-  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
-  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location_v2",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location_v2");
   h.navigator.onLine=false;h.handlers.offline();
   check(!call.canSend(),"Offline invalidates queued coordinate transmission");
   h.navigator.onLine=true;
@@ -356,15 +356,15 @@ async function runGpsSenderTests(html){
   d.resolve(true);await pending;
   check(h.api.state().share&&h.watch(),"Outage alone does not revoke active grant");
   check(!h.api.state().status.includes("aktiv bis"),"Late coordinate response cannot report success");
-  h.responses.set("update_live_location",async()=>true);await h.watch().success(h.pos());
-  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after reconnect can transmit immediately");
+  h.responses.set("update_live_location_v2",async()=>true);await h.watch().success(h.pos());
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===2,"Fresh fix after reconnect can transmit immediately");
   h.navigator.onLine=false;h.advance(10000);await h.watch().success(h.pos());
-  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Offline fixes never call API");
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===2,"Offline fixes never call API");
  }
  {
   const h=harness();const d=deferred();h.responses.set("direct_messages",()=>d.promise);const start=h.api.start();await flush();
   const invitation=h.calls.find(x=>x.key==="direct_messages");check(!!invitation,"Invitation staged");
-  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location")&&!h.api.state().stopDisabled,"Pending invitation collects no GPS and can be stopped");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2")&&!h.api.state().stopDisabled,"Pending invitation collects no GPS and can be stopped");
   await h.api.stop();check(!invitation.canSend(),"Stopped share cannot send queued invitation");d.resolve(null);await start;
   check(!h.api.state().share&&!h.watch(),"Late invitation cannot restart sharing");
  }
@@ -379,7 +379,7 @@ async function runGpsSenderTests(html){
   const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
   const pending=h.api.start();await flush();d.reject(Error("quota"));
   await pending;
-  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="update_live_location"),"Rejected invitation never collects or sends GPS");
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Rejected invitation never collects or sends GPS");
   check(h.calls.some(x=>x.key==="stop_live_location"),"Rejected invitation revokes the grant");
  }
  {
@@ -437,7 +437,7 @@ async function runGpsSenderTests(html){
   check(!h.watch()&&!h.api.state().share,"Conflicting recovered recipient revokes running GPS");
   check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!root.querySelector(".card"),"Conflicting grant is removed after confirmed revocation");
   await lateFix(h.pos());
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Late fix cannot transmit after recipient mismatch");
+  check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Late fix cannot transmit after recipient mismatch");
  }
  {
   const h=harness(),d=deferred();
@@ -464,7 +464,7 @@ async function runGpsSenderTests(html){
   const lateFix=h.watch().success;
   h.advance(60000);h.fire(60000);await flush();
   await lateFix(h.pos());
-  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location"),"Shortened deadline stops GPS and rejects late fixes");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Shortened deadline stops GPS and rejects late fixes");
  }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
@@ -473,7 +473,7 @@ async function runGpsSenderTests(html){
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(100000).toISOString()}]);
   await h.api.recover();await lateFix(h.pos());
   check(!h.watch()&&!h.api.state().share&&!root.querySelector(".card"),"Expired recovered grant stops GPS immediately");
-  check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!h.calls.some(x=>x.key==="update_live_location"),"Expired recovery revokes local grant without another fix");
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Expired recovery revokes local grant without another fix");
  }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery"),d=deferred();
@@ -553,31 +553,31 @@ async function runGpsSenderTests(html){
   for(const fix of [{...h.pos(),timestamp:undefined},{...h.pos(),timestamp:84999},{...h.pos(),timestamp:100001},{...h.pos(),coords:{latitude:91,longitude:11,accuracy:4}},{...h.pos(),coords:{latitude:48,longitude:181,accuracy:4}},{...h.pos(),coords:{latitude:48,longitude:11,accuracy:NaN}}]){
    await h.watch().success(fix);
   }
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Invalid or stale browser fixes never reach server");
+  check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Invalid or stale browser fixes never reach server");
   h.advance(15000);
   await h.watch().success({...h.pos(),timestamp:100000});
-  check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Post-consent fix at 15-second age boundary accepted");
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===1,"Post-consent fix at 15-second age boundary accepted");
  }
  {
   const h=harness(),d=deferred();await h.api.start();
-  h.responses.set("update_live_location",()=>d.promise);
+  h.responses.set("update_live_location_v2",()=>d.promise);
   const pending=h.watch().success(h.pos());await flush();
-  const call=h.calls.find(x=>x.key==="update_live_location");
+  const call=h.calls.find(x=>x.key==="update_live_location_v2");
   check(call.canSend(),"Fresh GPS fix allowed before transport refresh");
   h.advance(15001);
   check(!call.canSend(),"GPS fix that ages during token refresh cannot be sent");
   d.resolve(true);await pending;
   check(!!h.watch(),"Stale fix does not revoke the active grant");
-  h.responses.set("update_live_location",async()=>true);
+  h.responses.set("update_live_location_v2",async()=>true);
   await h.watch().success(h.pos());
-  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after delayed transport can be sent");
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===2,"Fresh fix after delayed transport can be sent");
  }
  {
   // A queued watch callback and its transport may outlive tab visibility.
   for(const precise of [false,true]){
    const h=harness(),d=deferred();
    if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
-   const route=precise?"update_live_location_v2":"update_live_location";
+   const route="update_live_location_v2";
    h.responses.set(route,()=>d.promise);await h.api.start();
    h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
    h.document.hidden=true;await h.watch().success(h.pos());
@@ -599,7 +599,7 @@ async function runGpsSenderTests(html){
   for(const precise of [false,true]){
    const h=harness(),d=deferred();
    if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
-   const route=precise?"update_live_location_v2":"update_live_location";
+   const route="update_live_location_v2";
    h.responses.set(route,async()=>true);h.responses.set("direct_messages",()=>d.promise);
    const pending=h.api.start();await flush();const cached=h.pos();h.advance(1000);
    check(!h.watch(),"No collection while invitation awaits acknowledgement");
@@ -619,7 +619,7 @@ async function runGpsSenderTests(html){
   for(const precise of [false,true])for(const transition of ["visibility","network"]){
    const h=harness();
    if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
-   const route=precise?"update_live_location_v2":"update_live_location";
+   const route="update_live_location_v2";
    h.responses.set(route,async()=>true);await h.api.start();
    h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
    h.advance(1000);
@@ -640,7 +640,7 @@ async function runGpsSenderTests(html){
   const h=harness();await h.api.start();await h.watch().success(h.pos());h.advance(30000);h.fire(30000);
   check(h.fixes.length===1&&h.fixes[0].options.maximumAge===0,"Stationary foreground share requests a fresh heartbeat");
   h.fixes[0].success(h.pos());await flush();
-  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Stationary heartbeat updates server");
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===2,"Stationary heartbeat updates server");
   h.advance(20000);await h.watch().success(h.pos());h.advance(10000);h.fire(30000);
   check(h.fixes.length===1,"Recent watch fix suppresses redundant heartbeat");
   await h.api.stop();check(![...h.timers.values()].some(t=>t.ms===30000),"Stopping clears heartbeat timer");
@@ -655,10 +655,10 @@ async function runGpsSenderTests(html){
   h.advance(30000);h.fire(30000);check(h.fixes.length===1,"Pending heartbeat is not duplicated");
   h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;
   h.fixes[0].success(h.pos());await flush();
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Pre-outage heartbeat callback cannot transmit after reconnect");
+  check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Pre-outage heartbeat callback cannot transmit after reconnect");
   h.advance(30000);h.fire(30000);check(h.fixes.length===2,"A new heartbeat can follow the rejected callback");
   await h.api.stop();h.fixes[1].success(h.pos());await flush();
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Stopped share rejects late heartbeat");
+  check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Stopped share rejects late heartbeat");
  }
  {
   for(const denial of [false,true]){
@@ -668,19 +668,19 @@ async function runGpsSenderTests(html){
    h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();
    if(denial)h.fixes[0].error({code:1});else h.fixes[0].success(h.pos());
    await flush();
-   check(!h.calls.some(x=>x.key==="update_live_location"||x.key==="stop_live_location"),"Obsolete heartbeat cannot send a fix or revoke after backgrounding");
+   check(!h.calls.some(x=>x.key==="update_live_location_v2"||x.key==="stop_live_location"),"Obsolete heartbeat cannot send a fix or revoke after backgrounding");
    check(!!h.watch(),"Consent survives obsolete heartbeat result");
    h.advance(30000);h.fire(30000);
    check(h.fixes.length===2,"Fresh heartbeat is available on return to foreground");
    h.fixes[1].success(h.pos());await flush();
-   check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Fresh heartbeat transmits normally");
+   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===1,"Fresh heartbeat transmits normally");
   }
  }
  {
   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
   h.api.reset("bob");h.api.reset("alice");await h.api.start();
   h.fixes[0].success(h.pos());await flush();
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Heartbeat callback cannot cross A-B-A session transition");
+  check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Heartbeat callback cannot cross A-B-A session transition");
  }
  {
   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
@@ -689,8 +689,8 @@ async function runGpsSenderTests(html){
  }
  {
   const h=harness(),d=deferred();await h.api.start();h.advance(30000);h.fire(30000);
-  h.responses.set("update_live_location",()=>d.promise);h.fixes[0].success(h.pos());await flush();
-  const req=h.calls.find(x=>x.key==="update_live_location");check(req.canSend(),"Foreground heartbeat can reach transport");
+  h.responses.set("update_live_location_v2",()=>d.promise);h.fixes[0].success(h.pos());await flush();
+  const req=h.calls.find(x=>x.key==="update_live_location_v2");check(req.canSend(),"Foreground heartbeat can reach transport");
   h.document.hidden=true;check(!req.canSend(),"Heartbeat queued during refresh cannot transmit while hidden");
   d.resolve(true);await flush();
   check(!!h.watch(),"Hidden heartbeat does not revoke a consented share");
@@ -708,11 +708,11 @@ async function runGpsSenderTests(html){
   const pending=h.api.start();await flush();h.api.block(peer);h.api.unblock();d.resolve(uuid);await pending;
   check(!h.watch()&&!h.api.state().share,"Block during pending start permanently invalidates that consent even after unblock");
   check(h.calls.some(x=>x.key==="stop_live_location"),"Confirmed grant after block is revoked");
-  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Blocked start sends no invitation or GPS");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Blocked start sends no invitation or GPS");
  }
  {
-  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
-  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location_v2",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location_v2");
   h.api.block(peer);check(!h.watch()&&!call.canSend(),"Confirmed block immediately clears watch and invalidates queued coordinates");
   await flush();h.api.unblock();d.resolve(true);await pending;
   check(!h.api.state().share&&!h.watch()&&h.calls.some(x=>x.key==="stop_live_location"),"Unblock and late GPS response cannot revive old share");
@@ -721,11 +721,11 @@ async function runGpsSenderTests(html){
   const h=harness();await h.api.start();h.api.block("other");await flush();
   check(h.watch()&&h.api.state().share,"Unrelated block does not stop GPS");
   h.api.setBlocked(peer);await h.watch().success(h.pos());
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Watch independently rejects a known blocked recipient");
+  check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Watch independently rejects a known blocked recipient");
  }
  {
-  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
-  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location_v2",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location_v2");
   h.api.setLogout();check(!call.canSend(),"Watch transport rejects during logout");
   d.resolve(true);await pending;
  }
@@ -736,7 +736,7 @@ async function runGpsSenderTests(html){
   h.responses.set("stop_live_location",async()=>{throw Error("page frozen");});
   h.handlers.pagehide({persisted:true});await flush();
   check(!h.watch()&&h.api.state().share?.stopRequested,"Pagehide stops collection immediately, even when server stop fails");
-  await fix(h.pos());check(!h.calls.some(x=>x.key==="update_live_location"),"A queued GPS fix cannot be sent after pagehide");
+  await fix(h.pos());check(!h.calls.some(x=>x.key==="update_live_location_v2"),"A queued GPS fix cannot be sent after pagehide");
   h.responses.set("stop_live_location",async()=>true);
   h.handlers.pageshow({persisted:true});await flush();
   check(!h.watch()&&!h.api.state().share,"BFCache restoration retries the unconfirmed stop without restarting GPS");
@@ -748,7 +748,7 @@ async function runGpsSenderTests(html){
   h.handlers.pagehide({persisted:true});
   check(h.api.state().start.cancelled,"Pagehide cancels a pending start");
   d.resolve(uuid);await pending;
-  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Late grant after pagehide cannot send an invitation or collect GPS");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Late grant after pagehide cannot send an invitation or collect GPS");
   check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by ID");
  }
  {
@@ -769,10 +769,24 @@ async function runGpsSenderTests(html){
  }
  {
   const h=harness();await h.api.start();await h.watch().success(h.pos());
-  const payload=JSON.parse(h.calls.find(x=>x.key==="update_live_location").options.body);
-  check(payload.lat!==48&&payload.lon!==11&&payload.accuracy===1000,"Default approximate fix is coarsened before network transport");
-  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Default never opts into precise mode");
+  const payload=JSON.parse(h.calls.find(x=>x.key==="update_live_location_v2").options.body);
+  check(payload.lat!==48&&payload.lon!==11&&payload.accuracy===1000&&payload.expected_revision===0,"Default approximate fix is coarsened and revision-bound before network transport");
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location"),"Default never opts into precise mode");
   check(Math.abs(payload.lat-48)<0.005&&Math.abs(payload.lon-11)<0.008,"Approximate fix remains within about one cell");
+ }
+ {
+  const h=harness();await h.api.start();
+  h.responses.set("update_live_location_v2",async()=>false);
+  await h.watch().success(h.pos());
+  check(!h.watch()&&!h.api.state().share,"Server rejection of approximate consent revision stops sharing");
+  check(h.calls.some(x=>x.key==="stop_live_location")&&!h.calls.some(x=>x.key==="update_live_location"),"Rejected revision never falls back to legacy write");
+ }
+ {
+  const h=harness();await h.api.start();
+  h.responses.set("update_live_location_v2",async()=>{throw Error("RPC unavailable");});
+  await h.watch().success(h.pos());
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Missing versioned RPC never falls back to legacy write");
+  check(await h.api.stop(),"Failed transport leaves explicit stop available");
  }
  {
   const h=harness();choosePrecise(h);
@@ -807,13 +821,16 @@ async function runGpsSenderTests(html){
   late.resolve(false);await oldFix;
   check(h.watch()&&h.api.state().share.precision==="approximate","Old precise response cannot revoke successful downgrade");
   h.advance(10000);
+  const priorWrites=h.calls.filter(x=>x.key==="update_live_location_v2").length;
   await previousWatch.success(h.pos());
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Queued retired watch sample cannot transmit even after old request settles");
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===priorWrites,"Queued retired watch sample cannot transmit even after old request settles");
   await h.watch().success(preAck);
-  check(!h.calls.some(x=>x.key==="update_live_location"),"Pre-acknowledgement sample is rejected after downgrade");
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===priorWrites,"Pre-acknowledgement sample is rejected after downgrade");
+  h.responses.set("update_live_location_v2",async()=>true);
   await h.watch().success(h.pos());
-  const downgraded=JSON.parse(h.calls.filter(x=>x.key==="update_live_location").at(-1).options.body);
-  check(downgraded.lat!==48&&downgraded.accuracy===1000,"After downgrade subsequent network samples are approximate");
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===priorWrites+1,"Fresh downgraded sample reaches versioned RPC");
+  const downgraded=JSON.parse(h.calls.filter(x=>x.key==="update_live_location_v2").at(-1).options.body);
+  check(downgraded.lat!==48&&downgraded.accuracy===1000&&downgraded.expected_revision===2,"After downgrade subsequent network samples are approximate and revision-bound");
  }
  {
   const h=harness();choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
@@ -861,7 +878,7 @@ async function runGpsSenderTests(html){
   // A browser-restored checked property is not a fresh consent action.
   const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
   await h.api.start();await h.watch().success(h.pos());
-  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Restored checkbox without a change event cannot enable precise sharing");
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location"),"Restored checkbox without a change event cannot enable precise sharing");
  }
  for(const change of ["silent recipient","recipient event","hide","offline","pagehide","pageshow"]){
   const h=harness();choosePrecise(h);
@@ -877,8 +894,8 @@ async function runGpsSenderTests(html){
   if(change!=="silent recipient")check(!h.document.getElementById("liveLocationPrecise").checked,"Context transition clears opt-in: "+change);
   await h.api.start();check(!!h.watch(),"A new approximate start is still available: "+change);
   await h.watch().success(h.pos());
-  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Context transition cannot carry precise consent: "+change);
-  check(JSON.parse(h.calls.find(x=>x.key==="update_live_location").options.body).accuracy===1000,"New share uses coarsened transport: "+change);
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location"),"Context transition cannot carry precise consent: "+change);
+  check(JSON.parse(h.calls.find(x=>x.key==="update_live_location_v2").options.body).accuracy===1000,"New share uses coarsened transport: "+change);
  }
  {
   const h=harness();choosePrecise(h);
@@ -1083,7 +1100,7 @@ async function runGpsTransportTests(html){
   const make=new Function("fetch","initial","const API='https://invalid.test';const navigator={onLine:true};const headers=token=>({Authorization:'Bearer '+token});let session=initial;const sessionKey='auth';let uiResets=0,persisted=null;const localStorage={setItem(k,v){persisted=JSON.parse(v);}};async function setSession(s){uiResets++;session=s;}\n"+source+"\nreturn {api,switchAccount(s){session=s;},setLogout(){logoutInProgress=true;},cleanup(){logoutInProgress=true;logoutCleanupSession=session;},session:()=>session,uiResets:()=>uiResets,persisted:()=>persisted};");
   return {app:make(fetch,old),gate,calls};
  }
- const path="/rest/v1/rpc/update_live_location";
+ const path="/rest/v1/rpc/update_live_location_v2";
  {
   const h=harness();let current=true;
   const pending=h.app.api(path,{method:"POST"},()=>current).then(()=>false,()=>true);
