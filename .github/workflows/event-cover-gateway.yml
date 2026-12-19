@@ -1,0 +1,33 @@
+name: Event cover gateway checks
+on:
+  push:
+    paths:
+      - 'supabase/drafts/event-cover-upload/**'
+      - 'supabase/drafts/event-cover-read/**'
+      - 'supabase/drafts/_shared/event-cover-staging*'
+      - 'tests/integration/event-cover-fixture.mjs'
+      - '.github/workflows/event-cover-gateway.yml'
+  pull_request:
+    paths:
+      - 'supabase/drafts/event-cover-upload/**'
+      - 'supabase/drafts/event-cover-read/**'
+      - 'supabase/drafts/_shared/event-cover-staging*'
+      - 'tests/integration/event-cover-fixture.mjs'
+      - '.github/workflows/event-cover-gateway.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno test supabase/drafts/_shared/event-cover-staging_test.mjs
+      - run: deno check supabase/drafts/event-cover-upload/index.ts
+      - run: deno test supabase/drafts/event-cover-upload/handler_test.mjs
+      - run: deno check supabase/drafts/event-cover-read/index.ts
+      - run: deno test supabase/drafts/event-cover-read/handler_test.mjs
