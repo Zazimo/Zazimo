@@ -181,3 +181,27 @@ test('failed polling preserves messages and position, then clears the warning on
   assert.equal(c.list.scrollTop, 320);
   assert.equal(c.writes.length, 1);
 });
+
+// A failed write must not be retried while the reader is hidden or above the end.
+test('failed receipt waits for visible chat end before retry', async () => {
+  const c = chat({write({body}, state) {
+    if (state.writes.length === 1) throw Error('network down');
+    return [body];
+  }});
+  await settle();
+  assert.equal(c.writes.length, 1);
+  c.document.hidden = true;
+  c.list.dispatchEvent(new Event('scroll'));
+  await settle();
+  c.list.scrollTop = 320;
+  c.document.hidden = false;
+  c.document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  assert.equal(c.writes.length, 1);
+  c.list.scrollTop = 400;
+  c.list.dispatchEvent(new Event('scroll'));
+  await settle();
+  assert.equal(c.writes.length, 2);
+  assert.equal(c.notifications, 1);
+  assert.deepEqual(c.bodies(), ['Message 1', 'Message 2']);
+});

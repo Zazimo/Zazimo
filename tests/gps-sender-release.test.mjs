@@ -1,0 +1,1164 @@
+import {readFileSync} from 'node:fs';
+
+async function runGpsSenderTests(html){
+ const start=html.indexOf("let liveShare=null,liveWatch=null"),end=html.indexOf("function attachLiveLocationViewer(",start);
+ if(start<0||end<=start)throw Error("GPS sender module missing");
+ const source=html.slice(start,end);
+ let checks=0;
+ const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
+ const uuid="12345678-1234-1234-1234-123456789abc",peer="abcdefab-1234-1234-1234-123456789abc";
+ function choosePrecise(h){const choice=h.document.getElementById("liveLocationPrecise");choice.checked=true;choice.dispatchEvent({type:"change"});}
+ function harness(){
+  const nodes=new Map(),timers=new Map(),calls=[],handlers={},responses=new Map();
+  let nextTimer=0,watch=null,cleared=0,now=100000;const fixes=[];
+  function element(){const listeners=new Map();return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){for(const node of a)node.remove=()=>{this.children=this.children.filter(child=>child!==node);};this.children.push(...a);},addEventListener(name,fn){listeners.set(name,fn);},dispatchEvent(event){listeners.get(event.type)?.(event);},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
+  const document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},createElement:element,addEventListener(name,fn){handlers[name]=fn;}};
+  document.getElementById("messageRecipient").value=peer;
+  document.getElementById("liveLocationDuration").value="15";
+  document.getElementById("liveLocationDuration").options=[15,60,240,480,720,1440].map(n=>({value:String(n),disabled:false}));
+  const navigator={onLine:true,geolocation:{watchPosition(success,error,options){watch={success,error,options};return 0;},clearWatch(){watch=null;cleared++;},getCurrentPosition(success,error,options){fixes.push({success,error,options});}}};
+  const window={addEventListener(name,fn){handlers[name]=fn;}};
+  const Controller=globalThis.AbortController||class {signal={aborted:false};abort(){this.signal.aborted=true;}};
+  const env={document,window,navigator,confirm:()=>true,AbortController:Controller,now:()=>now,
+   setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},
+   api:async(path,options,canSend)=>{const key=path.includes("premium_entitlements")?"premium":path.includes("my_active_live_locations")?"recover":path.split("/").pop();
+    const item={key,path,options,canSend};calls.push(item);const answer=responses.get(key);if(!answer)throw Error("Unexpected request "+path);return await answer(item);},
+   loadMessages:async()=>{},refreshDailyQuotas:async()=>{},quotaRejection:e=>e?.message==="Free: daily new contact limit reached"?"contact quota reached":"",livePlanText:i=>"plan:"+i};
+  const api=new Function("env", "const {document,window,navigator,confirm,AbortController,setTimeout,clearTimeout,api,loadMessages,refreshDailyQuotas,quotaRejection,livePlanText}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},logoutInProgress=false,blockedIds=[],publicProfiles=[],currentLanguage='en';\n"+source+"\nreturn {start:()=>liveStart.onclick(),stop:endLiveShare,recover:recoverLiveShares,refreshPlan:refreshLiveDurationOptions,fetchRecovery:fetchAllLiveRecovery,reset(user){resetLiveSession();session=user?{user:{id:user}}:null;},state:()=>({share:liveShare,watch:liveWatch,start:liveStartPending,stop:liveStopPending,epoch:liveSessionEpoch,recovered:recoveredLiveStops.size,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled}),requestRecoveredLiveStop,retryRecoveredLiveStops,block(id){blockedIds=[id];observeLiveBlock(id);},unblock(){blockedIds=[];},setBlocked(id){blockedIds=[id];},setLogout(){logoutInProgress=true;}};")(env);
+  responses.set("start_live_location",async()=>uuid);
+  responses.set("direct_messages",async()=>null);
+  responses.set("stop_live_location",async()=>true);
+  responses.set("update_live_location",async()=>true);
+  responses.set("recover",async()=>[]);
+  responses.set("premium",async()=>[]);
+  return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,fixes,fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error('Missing timer '+ms);timers.delete(entry[0]);entry[1].fn();},advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({timestamp:now,coords:{latitude:48,longitude:11,accuracy:4}})};
+ }
+ {
+  const h=harness();await h.api.refreshPlan();
+  check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Free plan only 15");
+  h.responses.set("premium",async()=>[{valid_until:"2099-01-01T00:00:00Z"}]);await h.api.refreshPlan();
+  check(h.document.getElementById("liveLocationDuration").options.every(x=>!x.disabled),"Premium all six durations");
+  check(h.document.getElementById("liveLocationDuration").value==="15","Premium entitlement must not silently increase the default consent duration");
+  h.document.getElementById("liveLocationDuration").value="30";await h.api.start();check(!h.calls.some(x=>x.key==="start_live_location"),"Invalid duration must not reach RPC");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("premium",()=>d.promise);
+  const pending=h.api.refreshPlan();await flush();
+  const old=h.calls.find(x=>x.key==="premium");
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!old.canSend(),"Offline invalidates the entitlement read before dispatch");
+  h.navigator.onLine=true;
+  h.responses.set("premium",async()=>[]);
+  h.handlers.online();await flush();
+  d.resolve([{valid_until:"2099-01-01T00:00:00Z"}]);await pending;await flush();
+  check(h.calls.filter(x=>x.key==="premium").length===2,"Reconnect refreshes the entitlement in the visible chat");
+  check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Pre-outage Premium result cannot override current Free access");
+  check(!h.calls.some(x=>x.key==="start_live_location"||x.key==="update_live_location"),"Plan refresh never creates a grant or transmits location");
+ }
+ {
+  const h=harness();h.responses.set("premium",async()=>[{valid_until:"2099-01-01T00:00:00Z"}]);
+  await h.api.refreshPlan();
+  h.navigator.onLine=false;h.handlers.offline();await flush();
+  check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Offline invalidates previously displayed Premium duration options");
+  check(h.calls.filter(x=>x.key==="premium").length===1,"Offline does not request entitlements");
+  h.navigator.onLine=true;h.handlers.online();await flush();
+  check(h.document.getElementById("liveLocationDuration").options.every(x=>!x.disabled),"Reconnect restores confirmed Premium options");
+  check(h.document.getElementById("liveLocationDuration").value==="15","Reconnect must not silently select a longer consent duration");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const a=h.api.start(),b=h.api.start();await flush();
+  check(h.calls.filter(x=>x.key==="start_live_location").length===1,"Double start deduplicated");
+  check(!h.watch(),"No GPS before confirmation");h.timeout();await a;await b;
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"),"Timeout never starts watch or invitation");
+  check(!h.calls[0].canSend(),"Timed out request cannot send after token refresh");
+  d.resolve(uuid);await flush();check(!h.api.state().share,"Late start success ignored");
+  check(h.api.state().status.includes("not confirmed"),"Unconfirmed start status shown");
+  check(h.calls.some(x=>x.key==="recover"),"An uncertain online start refreshes recovery without a new grant");
+ }
+ {
+  // Model token renewal: cancellation must prevent a not-yet-dispatched start.
+  for(const action of ["stop","switch","hide","block","logout"]){
+   const h=harness(),d=deferred();
+   h.responses.set("start_live_location",()=>d.promise);
+   const pending=h.api.start();await flush();
+   const request=h.calls.find(x=>x.key==="start_live_location");
+   check(request.canSend(),"Start dispatch initially permitted: "+action);
+   if(action==="stop")await h.api.stop();
+   if(action==="switch"){const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});}
+   if(action==="hide"){h.document.hidden=true;h.handlers.visibilitychange();}
+   if(action==="block")h.api.block(peer);
+   if(action==="logout")h.api.setLogout();
+   check(!request.canSend(),"Token renewal cannot dispatch cancelled GPS start: "+action);
+   d.reject(Error("GPS request context changed"));await pending;await flush();
+   check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Invalidated dispatch never sends invitation or GPS: "+action);
+  }
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  check(!h.api.state().stopDisabled,"Pending grant can be cancelled");
+  check(!await h.api.stop(),"Cancel without grant ID is not a confirmed server stop");
+  check(h.api.state().start.cancelled&&h.api.state().startDisabled&&h.api.state().stopDisabled&&!h.watch(),"Cancelled pending grant cannot start a second request or collect coordinates");
+  await h.api.start();check(h.calls.filter(x=>x.key==="start_live_location").length===1,"Cancel waits for the pending grant result");
+  check(!h.calls.find(x=>x.key==="start_live_location").canSend(),"Cancellation also invalidates a deferred dispatch");
+  d.resolve(uuid);await pending;
+  check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by its exact ID");
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Cancelled start never sends invitation or GPS");
+  check(!h.api.state().startDisabled&&h.api.state().status.includes("stopped"),"Confirmed cancellation enables a fresh explicit start");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.document.hidden=true;h.handlers.visibilitychange();
+  check(h.api.state().start.cancelled,"Hiding the app cancels pending GPS consent");
+  h.document.hidden=false;h.handlers.visibilitychange();
+  d.resolve(uuid);await pending;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Late grant after hide is revoked even after returning to the app");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Hidden pending start sends no invitation or GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before hide");
+  h.document.hidden=true;h.handlers.visibilitychange();await flush();
+  check(!invite.canSend(),"Pending invitation cannot dispatch after app is hidden");
+  h.document.hidden=false;h.handlers.visibilitychange();
+  d.resolve(null);await pending;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hide during invitation revokes grant without GPS");
+ }
+ {
+  // Browser visibility state can change before visibilitychange is dispatched.
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.document.hidden=true;
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Hidden state alone prevents invitation and GPS after grant response");
+  check(!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hidden grant response revokes the exact grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before visibility state changes");
+  h.document.hidden=true;
+  check(!invite.canSend(),"Hidden state alone invalidates invitation dispatch after token renewal");
+  d.resolve(null);await pending;
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location"),"Hidden invitation response cannot start GPS before visibilitychange");
+  check(!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Hidden invitation response revokes the grant");
+ }
+ {
+  const h=harness();await h.api.start();
+  h.document.hidden=true;h.handlers.visibilitychange();
+  check(h.watch()&&h.api.state().share?.recipient===peer,"Hiding the app does not cancel an already confirmed share");
+  check(!h.calls.some(x=>x.key==="stop_live_location"),"No unsolicited stop for a confirmed share");
+  await h.api.stop();
+ }
+ {
+  // A -> B -> A while the initial grant is pending cannot restore consent.
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const select=h.document.getElementById("messageRecipient");
+  select.value="other";select.dispatchEvent({type:"change"});
+  select.value=peer;select.dispatchEvent({type:"change"});
+  check(h.api.state().start.cancelled,"Conversation switch cancels pending consent even after switching back");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Late grant for previous conversation is revoked");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"No invitation or location sent after conversation switch");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before conversation switch");
+  const select=h.document.getElementById("messageRecipient");
+  select.value="other";select.dispatchEvent({type:"change"});
+  check(!invite.canSend(),"Pending invitation cannot dispatch after recipient change");
+  d.resolve(null);await pending;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Switch during invitation revokes grant without GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.document.getElementById("messageRecipient").value="other";
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"),"Programmatic recipient change without event still cancels grant");
+ }
+ {
+  const h=harness();await h.api.start();
+  const select=h.document.getElementById("messageRecipient");
+  select.value="other";select.dispatchEvent({type:"change"});
+  check(h.watch()&&h.api.state().share?.recipient===peer,"Established share remains tied to original consenting recipient");
+  await h.api.stop();
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",async()=>[
+   {share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()},
+   {share_id:peer,recipient_id:uuid,expires_at:new Date(102000).toISOString()}
+  ].sort((a,b)=>a.share_id.localeCompare(b.share_id)));
+  await h.api.recover();
+  check(root.children.filter(x=>x.className==="card").length===2,"Both active recovery grants displayed");
+  h.advance(1000);h.fire(1000);
+  check(root.children.filter(x=>x.className==="card").length===1,"Expired recovery card removed without refreshing");
+  h.advance(1000);h.fire(1000);
+  check(!root.querySelector(".card")&&root.textContent==="No active shares.","Last expired card clears recovery list");
+  check(h.calls.length===1&&!h.watch(),"Display expiry never sends GPS, revokes or refetches grants");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()}]);
+  await h.api.recover();
+  const old=[...h.timers.values()].find(t=>t.ms===1000);
+  check(!!old,"Recovery schedules expiry");
+  h.api.reset("bob");h.api.reset("alice");
+  check(![...h.timers.values()].includes(old),"Account reset cancels recovery timer");
+  h.responses.set("recover",async()=>[{share_id:peer,recipient_id:uuid,expires_at:new Date(105000).toISOString()}]);
+  await h.api.recover();h.advance(1000);old.fn();
+  check(!!root.querySelector(".card"),"Old recovery timer cannot mutate replacement account view");
+  const timer=[...h.timers.values()].find(t=>t.ms===4000||t.ms===5000);
+  check(!!timer,"Replacement view has its own expiry timer");
+  await root.querySelector(".card").children[1].onclick();
+  check(!root.querySelector(".card")&&![...h.timers.values()].includes(timer),"Confirmed stop clears the card and expiry timer");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("start_live_location",async()=>{throw Error("Connection reset after commit");});
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.start();await flush();
+  check(h.api.state().status.includes("not confirmed")&&!!root.querySelector(".card"),"Lost response displays recovered grant and unconfirmed status");
+  check(!h.watch()&&!h.calls.some(x=>["direct_messages","update_live_location","stop_live_location"].includes(x.key)),"Recovery never resumes GPS or revokes an unidentified grant automatically");
+ }
+ {
+  const h=harness();h.responses.set("start_live_location",async()=>{throw Error("Premium required");});
+  await h.api.start();await flush();
+  check(h.api.state().status==="Premium required"&&!h.calls.some(x=>x.key==="recover"),"Explicit server rejection remains visible without unnecessary recovery");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();await h.api.stop();h.timeout();await pending;
+  check(!h.watch()&&!h.api.state().share&&h.api.state().status.includes("not confirmed"),"Timed-out cancellation remains unconfirmed and instructs recovery");
+  d.resolve(uuid);await flush();
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Late timeout response never starts sharing");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  h.responses.set("stop_live_location",async()=>{throw Error("network");});
+  const pending=h.api.start();await flush();await h.api.stop();d.resolve(uuid);await pending;
+  check(!h.watch()&&h.api.state().share?.stopRequested&&!h.api.state().stopDisabled&&h.api.state().startDisabled,"Failed revocation of cancelled grant is retryable without GPS");
+  h.responses.set("stop_live_location",async()=>true);
+  check(await h.api.stop()&&!h.api.state().share,"Explicit retry revokes cancelled grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();await h.api.stop();h.api.reset("bob");h.api.reset("alice");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="stop_live_location"),"Cancelled old session cannot revoke or share in new session");
+ }
+ {
+  const h=harness();h.navigator.onLine=false;await h.api.start();
+  check(!h.calls.length&&!h.watch()&&!h.api.state().share,"Offline start never creates a grant or watcher");
+  check(h.api.state().status.includes("Offline"),"Offline start shows network status");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();const call=h.calls[0];
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!call.canSend(),"Offline invalidates start before delayed transport");
+  h.navigator.onLine=true;
+  check(!call.canSend(),"Reconnect cannot reauthorize pre-outage start");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="direct_messages"),"Late start after outage never starts GPS or invitation");
+  check(h.api.state().status.includes("not confirmed")&&!h.api.state().startDisabled,"Start outage remains explicitly unconfirmed");
+  h.responses.set("start_live_location",async()=>uuid);await h.api.start();
+  check(h.watch()&&h.api.state().share?.id===uuid,"New explicit start after reconnect succeeds");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();h.navigator.onLine=false;
+  check(!h.calls[0].canSend(),"Offline flag alone invalidates start");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share,"Offline start response cannot begin GPS");
+ }
+ {
+  const h=harness();h.responses.set("start_live_location",async()=>"bad");await h.api.start();
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"),"Malformed UUID never starts watch or invitation");
+ }
+ {
+  const h=harness();h.responses.set("direct_messages",async()=>{throw Error("Free: daily new contact limit reached");});await h.api.start();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Contact quota rejection revokes the grant without GPS");
+  check(h.api.state().status==="contact quota reached","Confirmed revocation preserves localized quota rejection");
+ }
+ for(const duration of [15,60,240,480,720,1440]){
+  const h=harness();h.document.getElementById("liveLocationDuration").value=String(duration);await h.api.start();
+  const req=h.calls.find(x=>x.key==="start_live_location");
+  check(JSON.parse(req.options.body).duration_minutes===duration,"Duration forwarded exactly");
+  check(h.api.state().share?.expires===100000+duration*60000,"Client deadline starts before RPC");
+  check(h.watch()&&h.api.state().watch===0,"Watch handle zero supported");
+  await h.watch().success(h.pos());check(h.calls.some(x=>x.key==="update_live_location"),"GPS update sent");
+  h.responses.set("stop_live_location",async()=>false);check(await h.api.stop(),"Absent/already revoked owned share is a confirmed stop");
+  check(!h.watch()&&!h.api.state().share&&h.cleared()===1,"Stop clears watcher and share");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);const pending=h.api.start();await flush();
+  h.api.reset("bob");h.api.reset("alice");check(!h.calls[0].canSend(),"A-B-A cannot send old start");
+  d.resolve(uuid);await pending;check(!h.watch()&&!h.api.state().share,"A-B-A late start ignored");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  const stop=h.api.stop();check(!call.canSend(),"Stop prevents queued coordinate request after refresh");await stop;
+  d.resolve(true);await pending;check(!h.api.state().share&&!h.watch(),"Late coordinate response cannot revive stopped share");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();h.timeout();await pending;
+  check(!h.api.state().share&&!h.watch(),"Coordinate timeout revokes share");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Timeout requests server revocation");d.resolve(true);
+ }
+ {
+  const h=harness();await h.api.start();h.responses.set("update_live_location",async()=>({ok:true}));await h.watch().success(h.pos());
+  check(!h.api.state().share,"Ambiguous GPS update must stop");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("stop_live_location",()=>d.promise);
+  const pending=h.api.stop();await flush();h.timeout();check(!await pending,"Unconfirmed stop is not success");
+  check(!h.watch()&&h.api.state().share?.stopRequested&&h.api.state().startDisabled&&!h.api.state().stopDisabled,"Failed stop leaves retry, no GPS");
+  d.resolve(true);h.responses.set("stop_live_location",async()=>false);check(await h.api.stop(),"Explicit retry succeeds");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("stop_live_location",()=>d.promise);const pending=h.api.stop();await flush();
+  h.api.reset("bob");h.api.reset("alice");check(!h.calls.find(x=>x.key==="stop_live_location").canSend(),"A-B-A cannot send stale stop");
+  h.responses.set("start_live_location",async()=>"22345678-1234-1234-1234-123456789abc");await h.api.start();
+  d.resolve(true);await pending;check(h.api.state().share?.id.startsWith("2"),"Stale stop cannot clear new share");
+ }
+ {
+  const h=harness();await h.api.start();h.advance(15*60000);await h.watch().success(h.pos());await flush();
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Expired share cannot send coordinates");check(!h.watch(),"Expiry stops watcher");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);const start=h.api.start();await flush();
+  h.advance(15*60000);d.resolve(uuid);await start;
+  check(!h.watch()&&!h.api.state().share,"Start response after expiry never starts GPS");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Expired start sends no invitation or coordinates");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Expired start revokes confirmed grant");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!call.canSend(),"Offline invalidates queued coordinate transmission");
+  h.navigator.onLine=true;
+  check(!call.canSend(),"Reconnect cannot reauthorize pre-outage coordinates");
+  d.resolve(true);await pending;
+  check(h.api.state().share&&h.watch(),"Outage alone does not revoke active grant");
+  check(!h.api.state().status.includes("aktiv bis"),"Late coordinate response cannot report success");
+  h.responses.set("update_live_location",async()=>true);await h.watch().success(h.pos());
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after reconnect can transmit immediately");
+  h.navigator.onLine=false;h.advance(10000);await h.watch().success(h.pos());
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Offline fixes never call API");
+ }
+ {
+  const h=harness();const d=deferred();h.responses.set("direct_messages",()=>d.promise);const start=h.api.start();await flush();
+  const invitation=h.calls.find(x=>x.key==="direct_messages");check(!!invitation,"Invitation staged");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location")&&!h.api.state().stopDisabled,"Pending invitation collects no GPS and can be stopped");
+  await h.api.stop();check(!invitation.canSend(),"Stopped share cannot send queued invitation");d.resolve(null);await start;
+  check(!h.api.state().share&&!h.watch(),"Late invitation cannot restart sharing");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  check(!h.watch(),"No GPS collection before acknowledged invitation");
+  d.resolve(null);await pending;
+  check(!!h.watch(),"Acknowledged invitation starts the consented watch");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();d.reject(Error("quota"));
+  await pending;
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="update_live_location"),"Rejected invitation never collects or sends GPS");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Rejected invitation revokes the grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();const invitation=h.calls.find(x=>x.key==="direct_messages");
+  h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;
+  check(!invitation.canSend(),"Reconnect cannot reauthorize pre-outage pending invitation");
+  d.resolve(null);await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Unconfirmed invitation after outage revokes without GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();h.advance(15*60000);
+  d.resolve(null);await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Invitation confirmation after expiry cannot start GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();h.timeout();await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Invitation timeout revokes without GPS");
+  d.resolve(null);await flush();
+  check(!h.watch(),"Late acknowledgement after timeout cannot start GPS");
+ }
+ {
+  const h=harness();const ids=Array.from({length:31},(_,i)=>"12345678-1234-1234-1234-"+String(i).padStart(12,"0"));
+  h.responses.set("recover",async call=>(call.path.includes("share_id=gt.")?ids.slice(30):ids.slice(0,30)).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"})));
+  const all=await h.api.fetchRecovery(()=>true);check(all.length===31,"Recovery paginates all rows");
+  check(h.calls[1].path.includes(encodeURIComponent(ids[29])),"Cursor advances");
+  h.responses.set("recover",async()=>[{share_id:"invalid"}]);let rejected=false;try{await h.api.fetchRecovery(()=>true);}catch{rejected=true;}check(rejected,"Invalid recovery cursor rejected");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await h.api.recover();check(!h.watch(),"Recovery never auto-resumes GPS");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  for(const patch of [{recipient_id:null},{recipient_id:"invalid"},{expires_at:null},{expires_at:"invalid"},{expires_at:4102444800000}]){
+   h.responses.set("recover",async()=>[{share_id:peer,recipient_id:peer,expires_at:"2099-01-01",...patch}]);
+   let rejected=false;try{await h.api.fetchRecovery(()=>true);}catch{rejected=true;}
+   check(rejected,"Malformed recovery metadata rejects snapshot");
+   await h.api.recover();
+   check(!root.querySelector(".card")&&root.textContent.includes("Could not load"),"Malformed grant is not presented as an active share");
+   check(h.watch()&&h.api.state().share?.id===uuid,"Malformed snapshot cannot revoke running GPS");
+  }
+  check(!h.calls.some(x=>x.key==="stop_live_location"),"Malformed recovery never initiates revocation");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(!!root.querySelector(".card")&&h.watch(),"Valid retry restores list without restarting GPS");
+  await h.api.stop();
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  const lateFix=h.watch().success;
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(!h.watch()&&!h.api.state().share,"Conflicting recovered recipient revokes running GPS");
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!root.querySelector(".card"),"Conflicting grant is removed after confirmed revocation");
+  await lateFix(h.pos());
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Late fix cannot transmit after recipient mismatch");
+ }
+ {
+  const h=harness(),d=deferred();
+  h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const invite=h.calls.find(x=>x.key==="direct_messages");
+  check(!!invite&&!h.watch(),"Invitation pending before conflicting recovery");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(!invite.canSend()&&!h.watch(),"Recipient mismatch invalidates pending invitation");
+  d.resolve(null);await pending;
+  check(!h.api.state().share&&!h.watch(),"Late invitation response cannot collect GPS after recipient mismatch");
+ }
+ {
+  const h=harness();await h.api.start();
+  const original=h.api.state().share.expires;
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(160000).toISOString()}]);
+  await h.api.recover();
+  check(h.watch()&&h.api.state().share.expires===160000,"Earlier server expiry shortens local GPS consent");
+  check(![...h.timers.values()].some(t=>t.ms===original-100000),"Original expiry timer replaced");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  check(h.api.state().share.expires===160000,"Later recovery cannot extend shortened consent");
+  const lateFix=h.watch().success;
+  h.advance(60000);h.fire(60000);await flush();
+  await lateFix(h.pos());
+  check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location"),"Shortened deadline stops GPS and rejects late fixes");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  const lateFix=h.watch().success;
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(100000).toISOString()}]);
+  await h.api.recover();await lateFix(h.pos());
+  check(!h.watch()&&!h.api.state().share&&!root.querySelector(".card"),"Expired recovered grant stops GPS immediately");
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!h.calls.some(x=>x.key==="update_live_location"),"Expired recovery revokes local grant without another fix");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery"),d=deferred();
+  h.responses.set("recover",()=>d.promise);
+  const pending=h.api.recover();await flush();h.advance(1000);
+  d.resolve([{share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()}]);
+  await pending;
+  check(!root.querySelector(".card")&&root.textContent==="No active shares.","Expired snapshot cannot display an active recovery card");
+  check(!h.watch()&&!h.calls.some(x=>x.key==="stop_live_location"),"Expired unrelated grant does not trigger automatic revocation");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.navigator.onLine=false;await h.api.recover();
+  check(!h.calls.length&&!root.querySelector(".card"),"Offline recovery must not start a network read");
+ }
+ {
+  const h=harness(),late=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();h.responses.set("recover",()=>late.promise);
+  const pending=h.api.recover();await flush();
+  const read=h.calls.at(-1);check(read.key==="recover","Recovery read is pending");
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!read.canSend(),"Offline event invalidates pending recovery read");
+  h.navigator.onLine=true;
+  check(!read.canSend(),"Reconnect cannot reauthorize pre-outage recovery read");
+  late.resolve([]);await pending;
+  check(h.watch()&&h.api.state().share?.id===uuid,"Stale empty recovery cannot revoke a valid share");
+  check(!h.calls.some(x=>x.key==="stop_live_location"),"Outage does not initiate a stop from stale recovery");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();check(!!root.querySelector(".card"),"New online recovery renders current grant");
+  await h.api.stop();
+ }
+ {
+  const h=harness(),late=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",()=>late.promise);const pending=h.api.recover();await flush();
+  h.navigator.onLine=false;
+  check(!h.calls.at(-1).canSend(),"Offline flag alone invalidates recovery read");
+  late.resolve([{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await pending;
+  check(!root.querySelector(".card"),"Offline recovery result cannot render a stale grant");
+ }
+ {
+  const h=harness(),late=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  h.responses.set("recover",()=>late.promise);
+  const reading=h.api.recover();await flush();
+  check(h.calls.at(-1).key==="recover","Recovery already in flight before stop");
+  check(await h.api.stop(),"Confirmed stop while listing active shares");
+  late.resolve([uuid,peer].map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"})));
+  await reading;
+  const cards=root.children.filter(row=>row.className==="card");
+  check(cards.length===1,"Old recovery cannot restore the stopped card");
+  await cards[0].children[1].onclick();
+  check(JSON.parse(h.calls.at(-1).options.body).share===peer,"Unrelated share retains its own stop control");
+  check(!root.querySelector(".card"),"Last confirmed stop clears the recovery list");
+ }
+ {
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  await h.api.start();
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  await h.api.recover();
+  h.responses.set("stop_live_location",async()=>{throw Error("offline");});
+  check(!await h.api.stop()&&!!root.querySelector(".card"),"Unconfirmed stop remains actionable");
+  h.responses.set("stop_live_location",async()=>false);
+  check(await h.api.stop()&&!root.querySelector(".card"),"Primary stop removes the existing recovery card");
+  const late=deferred();h.responses.set("recover",()=>late.promise);
+  const pending=h.api.recover();await flush();h.api.reset("bob");h.api.reset("alice");
+  late.resolve([{share_id:peer,recipient_id:uuid,expires_at:"2099-01-01"}]);await pending;
+  check(!root.querySelector(".card")&&!root.textContent,"A-B-A discards old recovery results");
+ }
+ {
+  const h=harness();const d=deferred();h.responses.set("stop_live_location",()=>d.promise);const a=h.api.requestRecoveredLiveStop(uuid,"alice"),b=h.api.requestRecoveredLiveStop(uuid,"alice");await flush();
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===1,"Recovered stop deduplicates");
+  d.reject(Error("offline"));await Promise.allSettled([a,b]);check(h.api.state().recovered===1,"Failed recovered stop retained for retry");
+  h.responses.set("stop_live_location",async()=>false);check(await h.api.retryRecoveredLiveStops(),"Recovery stop retry succeeds");check(h.api.state().recovered===0,"Confirmed recovery stop clears retry");
+ }
+ {
+  const h=harness();await h.api.start();
+  for(const fix of [{...h.pos(),timestamp:undefined},{...h.pos(),timestamp:84999},{...h.pos(),timestamp:100001},{...h.pos(),coords:{latitude:91,longitude:11,accuracy:4}},{...h.pos(),coords:{latitude:48,longitude:181,accuracy:4}},{...h.pos(),coords:{latitude:48,longitude:11,accuracy:NaN}}]){
+   await h.watch().success(fix);
+  }
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Invalid or stale browser fixes never reach server");
+  h.advance(15000);
+  await h.watch().success({...h.pos(),timestamp:100000});
+  check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Post-consent fix at 15-second age boundary accepted");
+ }
+ {
+  const h=harness(),d=deferred();await h.api.start();
+  h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();
+  const call=h.calls.find(x=>x.key==="update_live_location");
+  check(call.canSend(),"Fresh GPS fix allowed before transport refresh");
+  h.advance(15001);
+  check(!call.canSend(),"GPS fix that ages during token refresh cannot be sent");
+  d.resolve(true);await pending;
+  check(!!h.watch(),"Stale fix does not revoke the active grant");
+  h.responses.set("update_live_location",async()=>true);
+  await h.watch().success(h.pos());
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after delayed transport can be sent");
+ }
+ {
+  // A queued watch callback and its transport may outlive tab visibility.
+  for(const precise of [false,true]){
+   const h=harness(),d=deferred();
+   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+   const route=precise?"update_live_location_v2":"update_live_location";
+   h.responses.set(route,()=>d.promise);await h.api.start();
+   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+   h.document.hidden=true;await h.watch().success(h.pos());
+   check(!h.calls.some(x=>x.key===route),"Hidden watch callback must not transmit");
+   h.document.hidden=false;const pending=h.watch().success(h.pos());await flush();
+   const req=h.calls.find(x=>x.key===route);check(req.canSend(),"Visible watch callback can dispatch");
+   h.document.hidden=true;check(!req.canSend(),"Hidden watch transport must not dispatch before visibility event");
+   h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();
+   check(!req.canSend(),"Watch transport queued before hide cannot resume after foregrounding");
+   d.resolve(false);await pending;
+   check(!!h.watch()&&!!h.api.state().share,"Obsolete watch response must not revoke consented share");
+   h.responses.set(route,async()=>true);await h.watch().success(h.pos());
+   check(h.calls.filter(x=>x.key===route).length===2,"Fresh foreground watch fix can transmit without stale throttle");
+   await h.api.stop();
+  }
+ }
+ {
+  // A recent cached sample from before invitation acknowledgement is not consented.
+  for(const precise of [false,true]){
+   const h=harness(),d=deferred();
+   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+   const route=precise?"update_live_location_v2":"update_live_location";
+   h.responses.set(route,async()=>true);h.responses.set("direct_messages",()=>d.promise);
+   const pending=h.api.start();await flush();const cached=h.pos();h.advance(1000);
+   check(!h.watch(),"No collection while invitation awaits acknowledgement");
+   d.resolve(null);await pending;
+   check(h.watch()?.options.maximumAge===0,"New grant requests an uncached fix");
+   await h.watch().success(cached);
+   check(!h.calls.some(x=>x.key===route),"Pre-acknowledgement sample never transmits: precise="+precise);
+   check(!!h.watch()&&!!h.api.state().share,"Rejecting old sample preserves grant");
+   await h.watch().success(h.pos());
+   check(h.calls.filter(x=>x.key===route).length===1,"Fresh post-acknowledgement fix transmits");
+   await h.api.stop();
+  }
+ }
+ {
+  // The browser may deliver a cached/queued position only after foregrounding
+  // or reconnecting; dispatch epochs alone cannot identify its acquisition time.
+  for(const precise of [false,true])for(const transition of ["visibility","network"]){
+   const h=harness();
+   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+   const route=precise?"update_live_location_v2":"update_live_location";
+   h.responses.set(route,async()=>true);await h.api.start();
+   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+   h.advance(1000);
+   if(transition==="visibility"){h.document.hidden=true;h.handlers.visibilitychange();}
+   else{h.navigator.onLine=false;h.handlers.offline();}
+   const cached=h.pos();h.advance(1000);
+   if(transition==="visibility"){h.document.hidden=false;h.handlers.visibilitychange();}
+   else{h.navigator.onLine=true;h.handlers.online();}
+   await flush();await h.watch().success(cached);
+   check(!h.calls.some(x=>x.key===route),"Cached pre-resume position must not transmit: "+transition+" precise="+precise);
+   check(!!h.watch()&&!!h.api.state().share,"Rejecting a cached position preserves consent");
+   await h.watch().success(h.pos());
+   check(h.calls.filter(x=>x.key===route).length===1,"Newly acquired position transmits after resume");
+   await h.api.stop();
+  }
+ }
+ {
+  const h=harness();await h.api.start();await h.watch().success(h.pos());h.advance(30000);h.fire(30000);
+  check(h.fixes.length===1&&h.fixes[0].options.maximumAge===0,"Stationary foreground share requests a fresh heartbeat");
+  h.fixes[0].success(h.pos());await flush();
+  check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Stationary heartbeat updates server");
+  h.advance(20000);await h.watch().success(h.pos());h.advance(10000);h.fire(30000);
+  check(h.fixes.length===1,"Recent watch fix suppresses redundant heartbeat");
+  await h.api.stop();check(![...h.timers.values()].some(t=>t.ms===30000),"Stopping clears heartbeat timer");
+ }
+ {
+  const h=harness();await h.api.start();h.document.hidden=true;h.advance(30000);h.fire(30000);
+  check(h.fixes.length===0,"Hidden share does not request heartbeat");
+  h.document.hidden=false;h.navigator.onLine=false;h.advance(30000);h.fire(30000);
+  check(h.fixes.length===0,"Offline share does not request heartbeat");
+  h.navigator.onLine=true;h.advance(30000);h.fire(30000);
+  check(h.fixes.length===1,"Foreground online share resumes heartbeat");
+  h.advance(30000);h.fire(30000);check(h.fixes.length===1,"Pending heartbeat is not duplicated");
+  h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;
+  h.fixes[0].success(h.pos());await flush();
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Pre-outage heartbeat callback cannot transmit after reconnect");
+  h.advance(30000);h.fire(30000);check(h.fixes.length===2,"A new heartbeat can follow the rejected callback");
+  await h.api.stop();h.fixes[1].success(h.pos());await flush();
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Stopped share rejects late heartbeat");
+ }
+ {
+  for(const denial of [false,true]){
+   const h=harness();await h.api.start();h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+   h.advance(30000);h.fire(30000);
+   check(h.fixes.length===1,"Heartbeat is pending before backgrounding");
+   h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();
+   if(denial)h.fixes[0].error({code:1});else h.fixes[0].success(h.pos());
+   await flush();
+   check(!h.calls.some(x=>x.key==="update_live_location"||x.key==="stop_live_location"),"Obsolete heartbeat cannot send a fix or revoke after backgrounding");
+   check(!!h.watch(),"Consent survives obsolete heartbeat result");
+   h.advance(30000);h.fire(30000);
+   check(h.fixes.length===2,"Fresh heartbeat is available on return to foreground");
+   h.fixes[1].success(h.pos());await flush();
+   check(h.calls.filter(x=>x.key==="update_live_location").length===1,"Fresh heartbeat transmits normally");
+  }
+ }
+ {
+  const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+  h.api.reset("bob");h.api.reset("alice");await h.api.start();
+  h.fixes[0].success(h.pos());await flush();
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Heartbeat callback cannot cross A-B-A session transition");
+ }
+ {
+  const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+  h.fixes[0].error({code:1});await flush();
+  check(!h.watch()&&!h.api.state().share,"Heartbeat permission denial stops and revokes sharing");
+ }
+ {
+  const h=harness(),d=deferred();await h.api.start();h.advance(30000);h.fire(30000);
+  h.responses.set("update_live_location",()=>d.promise);h.fixes[0].success(h.pos());await flush();
+  const req=h.calls.find(x=>x.key==="update_live_location");check(req.canSend(),"Foreground heartbeat can reach transport");
+  h.document.hidden=true;check(!req.canSend(),"Heartbeat queued during refresh cannot transmit while hidden");
+  d.resolve(true);await flush();
+  check(!!h.watch(),"Hidden heartbeat does not revoke a consented share");
+ }
+ {
+  const h=harness();await h.api.start();const stale=[...h.timers.values()].find(t=>t.ms===30000);
+  h.api.reset("bob");h.api.reset("alice");await h.api.start();
+  stale.fn();h.advance(30000);h.fire(30000);
+  check(h.fixes.length===1,"Stale heartbeat timer cannot clobber new share timer");
+  await h.api.stop();check(![...h.timers.values()].some(t=>t.ms===30000),"New heartbeat timer remains cancellable");
+ }
+
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();h.api.block(peer);h.api.unblock();d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.api.state().share,"Block during pending start permanently invalidates that consent even after unblock");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Confirmed grant after block is revoked");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Blocked start sends no invitation or GPS");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  h.api.block(peer);check(!h.watch()&&!call.canSend(),"Confirmed block immediately clears watch and invalidates queued coordinates");
+  await flush();h.api.unblock();d.resolve(true);await pending;
+  check(!h.api.state().share&&!h.watch()&&h.calls.some(x=>x.key==="stop_live_location"),"Unblock and late GPS response cannot revive old share");
+ }
+ {
+  const h=harness();await h.api.start();h.api.block("other");await flush();
+  check(h.watch()&&h.api.state().share,"Unrelated block does not stop GPS");
+  h.api.setBlocked(peer);await h.watch().success(h.pos());
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Watch independently rejects a known blocked recipient");
+ }
+ {
+  const h=harness();await h.api.start();const d=deferred();h.responses.set("update_live_location",()=>d.promise);
+  const pending=h.watch().success(h.pos());await flush();const call=h.calls.find(x=>x.key==="update_live_location");
+  h.api.setLogout();check(!call.canSend(),"Watch transport rejects during logout");
+  d.resolve(true);await pending;
+ }
+ check(html.includes('if(!blocked){observeLiveBlock(id);if(selected())closeChatLocations();}'),"Confirmed block immediately invalidates GPS and closes recipient map before reload");
+ check(html.includes('for(const id of blockedIds)observeLiveBlock(id);'),"Block reload also invalidates active and pending shares");
+ {
+  const h=harness();await h.api.start();const fix=h.watch().success;
+  h.responses.set("stop_live_location",async()=>{throw Error("page frozen");});
+  h.handlers.pagehide({persisted:true});await flush();
+  check(!h.watch()&&h.api.state().share?.stopRequested,"Pagehide stops collection immediately, even when server stop fails");
+  await fix(h.pos());check(!h.calls.some(x=>x.key==="update_live_location"),"A queued GPS fix cannot be sent after pagehide");
+  h.responses.set("stop_live_location",async()=>true);
+  h.handlers.pageshow({persisted:true});await flush();
+  check(!h.watch()&&!h.api.state().share,"BFCache restoration retries the unconfirmed stop without restarting GPS");
+  check(h.calls.filter(x=>x.key==="stop_live_location").length===2,"Restoration retries precisely the previous grant");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.handlers.pagehide({persisted:true});
+  check(h.api.state().start.cancelled,"Pagehide cancels a pending start");
+  d.resolve(uuid);await pending;
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location"),"Late grant after pagehide cannot send an invitation or collect GPS");
+  check(h.calls.some(x=>x.key==="stop_live_location"&&JSON.parse(x.options.body).share===uuid),"Late acknowledged grant is revoked by ID");
+ }
+ {
+  const h=harness(),d=deferred(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",()=>d.promise);
+  const pending=h.api.recover();await flush();const old=h.calls.at(-1);
+  h.handlers.pagehide({persisted:true});
+  check(!old.canSend(),"Pagehide invalidates the old recovery read");
+  h.responses.set("recover",async()=>[]);
+  h.handlers.pageshow({persisted:true});await flush();
+  d.resolve([{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await pending;await flush();
+  check(!root.querySelector(".card"),"A stale pre-navigation recovery cannot render after BFCache restoration");
+  check(!h.watch(),"Restored page never automatically starts GPS");
+ }
+ {
+  const h=harness();h.handlers.pageshow({persisted:false});await flush();
+  check(!h.calls.length,"Ordinary initial pageshow does not duplicate recovery");
+ }
+ {
+  const h=harness();await h.api.start();await h.watch().success(h.pos());
+  const payload=JSON.parse(h.calls.find(x=>x.key==="update_live_location").options.body);
+  check(payload.lat!==48&&payload.lon!==11&&payload.accuracy===1000,"Default approximate fix is coarsened before network transport");
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Default never opts into precise mode");
+  check(Math.abs(payload.lat-48)<0.005&&Math.abs(payload.lon-11)<0.008,"Approximate fix remains within about one cell");
+ }
+ {
+  const h=harness();choosePrecise(h);
+  const consent=deferred();h.responses.set("set_live_location_precision",()=>consent.promise);
+  h.responses.set("update_live_location_v2",async()=>true);
+  const pending=h.api.start();await flush();
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"),"Precise permission must be confirmed before invitation or collection");
+  const request=JSON.parse(h.calls.find(x=>x.key==="set_live_location_precision").options.body);
+  check(request.precise===true&&request.expected_revision===0,"Precise opt-in uses initial consent revision");
+  consent.resolve(true);await pending;
+  check(!h.document.getElementById("liveLocationPrecise").checked&&h.watch(),"Precise checkbox is one-shot and confirmed share starts");
+  await h.watch().success(h.pos());
+  const fix=JSON.parse(h.calls.find(x=>x.key==="update_live_location_v2").options.body);
+  check(fix.lat===48&&fix.lon===11&&fix.accuracy===4&&fix.expected_revision===1,"Precise fix uses exact coordinates and confirmed epoch");
+  const late=deferred();h.responses.set("update_live_location_v2",()=>late.promise);h.advance(10000);
+  const oldFix=h.watch().success(h.pos());await flush();const old=h.calls.at(-1);
+  h.responses.set("set_live_location_precision",async()=>true);
+  check(await h.document.getElementById("liveLocationDowngrade").onclick(),"Precise sharing can be downgraded");
+  check(!old.canSend(),"Downgrade invalidates old precise transport");
+  late.resolve(false);await oldFix;
+  check(h.watch()&&h.api.state().share.precision==="approximate","Old precise response cannot revoke successful downgrade");
+  h.advance(10000);await h.watch().success(h.pos());
+  const downgraded=JSON.parse(h.calls.filter(x=>x.key==="update_live_location").at(-1).options.body);
+  check(downgraded.lat!==48&&downgraded.accuracy===1000,"After downgrade subsequent network samples are approximate");
+ }
+ {
+  const h=harness();choosePrecise(h);
+  h.responses.set("set_live_location_precision",async()=>false);await h.api.start();
+  check(!h.watch()&&!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Rejected precise consent never collects or invites");
+  check(h.calls.some(x=>x.key==="stop_live_location"),"Rejected precise consent revokes the grant");
+ }
+ {
+  const h=harness();choosePrecise(h);
+  h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  const fix=h.watch().success;h.responses.set("set_live_location_precision",async()=>false);
+  check(!await h.document.getElementById("liveLocationDowngrade").onclick(),"Unconfirmed downgrade fails closed");
+  await fix(h.pos());check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Failed downgrade never resumes precise transmission");
+ }
+ {
+  const h=harness();choosePrecise(h);
+  h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  h.navigator.onLine=false;
+  check(!await h.document.getElementById("liveLocationDowngrade").onclick(),"Offline downgrade cannot claim server confirmation");
+  check(!h.watch(),"Offline downgrade stops local precise collection immediately");
+ }
+ {
+  const h=harness();choosePrecise(h);h.api.reset("charlie");
+  check(!h.document.getElementById("liveLocationPrecise").checked,"Account switch clears precise opt-in");
+ }
+ {
+  // A browser-restored checked property is not a fresh consent action.
+  const h=harness();h.document.getElementById("liveLocationPrecise").checked=true;
+  await h.api.start();await h.watch().success(h.pos());
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Restored checkbox without a change event cannot enable precise sharing");
+ }
+ for(const change of ["silent recipient","recipient event","hide","offline","pagehide","pageshow"]){
+  const h=harness();choosePrecise(h);
+  if(change==="silent recipient"||change==="recipient event"){
+   const select=h.document.getElementById("messageRecipient");select.value="other";
+   if(change==="recipient event")select.dispatchEvent({type:"change"});
+  }
+  if(change==="hide"){h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();}
+  if(change==="offline"){h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;h.handlers.online();}
+  if(change==="pagehide")h.handlers.pagehide({persisted:true});
+  if(change==="pageshow")h.handlers.pageshow({persisted:true});
+  await flush();
+  if(change!=="silent recipient")check(!h.document.getElementById("liveLocationPrecise").checked,"Context transition clears opt-in: "+change);
+  await h.api.start();check(!!h.watch(),"A new approximate start is still available: "+change);
+  await h.watch().success(h.pos());
+  check(!h.calls.some(x=>x.key==="set_live_location_precision"||x.key==="update_live_location_v2"),"Context transition cannot carry precise consent: "+change);
+  check(JSON.parse(h.calls.find(x=>x.key==="update_live_location").options.body).accuracy===1000,"New share uses coarsened transport: "+change);
+ }
+ {
+  const h=harness();choosePrecise(h);
+  const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});
+  choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  check(h.watch()&&h.api.state().share.precision==="precise","Fresh explicit opt-in after recipient change remains possible");
+ }
+ return checks;
+}
+
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+console.log('GPS sender regression checks passed:',await runGpsSenderTests(html));
+
+async function runGpsReceiverTests(html){
+ const start=html.indexOf("function attachLiveLocationViewer("),end=html.indexOf('window.addEventListener("pagehide",closeChatLocations)',start);
+ const hs=html.indexOf("async function boundedLiveRequest("),he=html.indexOf("async function revokeOwnedLiveShare(",hs);
+ if(start<0||end<=start||hs<0||he<=hs)throw Error("GPS viewer or bounded request missing");
+ const eventStart=html.indexOf("function closeChatLocations(){"),eventEnd=html.indexOf("function stopMessageRefresh(){",eventStart);
+ if(eventStart<0||eventEnd<=eventStart)throw Error("GPS viewer lifecycle missing");
+ const source=html.slice(hs,he)+html.slice(start,end)+";\n"+html.slice(eventStart,eventEnd);
+ let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+ const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
+ const uuid="12345678-1234-1234-1234-123456789abc";
+ const Controller=globalThis.AbortController||class{signal={aborted:false};abort(){this.signal.aborted=true;}};
+ function harness(){
+  let now=Date.parse("2026-01-01T00:00:00Z"),nextTimer=0,removed=0,mapLoads=0;let mapResponse=async()=>{};
+  const timers=new Map(),calls=[];
+  function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";}};}
+  const open=el(),body=el(),hideLocation=el(),recipient={value:"bob"},panel={classList:{contains:()=>false}};
+  const handlers={},navigator={onLine:true};
+  const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el,querySelectorAll(){return [open];}};
+  const L={map(){return {setView(){return this;},remove(){removed++;},panTo(){},invalidateSize(){}};},tileLayer(){return {addTo(){}};},marker(){return {addTo(){return this;},setLatLng(){}};}};
+  let respond=async()=>[{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()}];
+  const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
+   setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
+   api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
+  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],lastRenderedConversation='alice:bob';\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  return {hooks,document,navigator,handlers,recipient,calls,timers,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
+ }
+ {
+  const h=harness();await h.hooks.read();check(!h.hooks.state().map&&h.hooks.state().children.length===3,"Authorized GPS response renders link, not third-party map");check(h.mapLoads()===0,"No external map assets before consent");await h.hooks.chooseMap();check(h.hooks.state().map&&h.mapLoads()===1,"Explicit map consent renders map");
+  h.advance(60000);h.fire(60000);check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().opened,"Expiry removes map and link without network");
+  check(h.removed()===1,"Expired map destroyed");
+ }
+ {
+  const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  check(h.hooks.state().disabled,"Pending receiver read disables duplicate fetch");
+  h.fire(15000);await request;check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().disabled,"Receiver timeout clears coordinates and allows retry");
+  check(!h.calls.at(-1).canSend(),"Timed out read cannot send after token refresh");d.resolve(h.row());await flush();check(!h.hooks.state().children.length,"Late receiver result cannot restore map");
+  h.respond(async()=>h.row());await h.hooks.read();check(h.hooks.state().children.length===3,"Retry after timeout succeeds");
+ }
+ {
+  const h=harness();await h.hooks.read();h.respond(async()=>[]);await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Server revocation removes displayed location");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  h.hooks.renewToken();
+  check(h.calls[0].canSend(),"Same-account token renewal does not invalidate authorized GPS read");
+  d.resolve(h.row());await request;
+  check(h.hooks.state().children.length===3&&h.hooks.state().opened,"Receiver retains fresh location across token rotation");
+  h.hooks.renewToken();h.respond(async()=>h.row());await h.hooks.chooseMap();
+  check(h.hooks.state().map&&h.mapLoads()===1,"Explicit map consent works after another same-account token rotation");
+ }
+ for(const patch of [{latitude:91},{longitude:181},{latitude:"48"},{expires_at:"invalid"},{expires_at:"2025-12-31T23:59:59Z"}]){
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().children.length,"Invalid or expired location never remains visible");
+ }
+ {
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row({latitude:null,longitude:null}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.hooks.state().opened,"Missing GPS fix removes old map while preserving retry");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.hooks.close();
+  check(!h.calls[0].canSend(),"Explicit close invalidates queued read");d.resolve(h.row());await request;check(!h.hooks.state().map&&!h.hooks.state().opened,"Closed viewer ignores late data");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.hooks.reset("carol");h.hooks.reset("alice");
+  check(!h.calls[0].canSend(),"Receiver A-B-A invalidates pending API call");d.resolve(h.row());await request;check(!h.hooks.state().map&&!h.hooks.state().opened,"Receiver A-B-A cannot render stale coordinates");
+ }
+ {
+  const h=harness();await h.hooks.read();h.document.hidden=true;await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened,"Hidden viewer clears coordinates");
+  const calls=h.calls.length;await h.hooks.read();check(h.calls.length===calls,"Hidden viewer never reads");
+ }
+ {
+  const h=harness();await h.hooks.read();h.hooks.block();await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened,"Blocked contact clears viewer");
+ }
+ {
+  const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.advance(60000);h.fire(60000);
+  check(!h.hooks.state().map&&!h.calls.at(-1).canSend(),"Expiry invalidates pending receiver refresh");d.resolve(h.row());await request;check(!h.hooks.state().children.length,"Expired read result cannot restore coordinates");
+ }
+ {
+  const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  h.navigator.onLine=false;h.handlers.offline();
+  check(!h.hooks.state().map&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Offline event immediately clears coordinates and links");
+  check(!h.calls.at(-1).canSend(),"Offline event invalidates queued read");
+  d.resolve(h.row());await request;check(!h.hooks.state().children.length,"Late offline response cannot restore map");
+  const calls=h.calls.length;await h.hooks.read();check(h.calls.length===calls,"Offline manual read never reaches API");
+  h.navigator.onLine=true;h.respond(async()=>h.row());await h.hooks.read();check(h.hooks.state().children.length===3,"Explicit reopen after reconnect succeeds");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();h.navigator.onLine=false;
+  check(!h.calls.at(-1).canSend(),"Offline state alone invalidates read before event dispatch");d.resolve(h.row());await request;
+  check(!h.hooks.state().map&&!h.hooks.state().opened,"Offline result rejected even without event");
+ }
+ {
+  const h=harness();const expires_at="2026-01-01T00:05:00Z";
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(h.hooks.state().children.length===3,"Fresh coordinates remain visible");
+  h.advance(120000);h.fire(120000);
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.hooks.state().opened,"Stale timer removes map and link without closing opt-in refresh");
+  check([...h.timers.values()].some(t=>t.ms===300000),"Stale timer preserves grant expiry");
+  h.respond(async()=>h.row({expires_at,updated_at:"2026-01-01T00:00:00Z"}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Server returning same stale fix cannot restore coordinates");
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(h.hooks.state().children.length===3,"New fresh fix restores map");
+  h.hooks.close();check(!h.timers.size,"Closing clears freshness and expiry timers");
+ }
+ for(const updated_at of [null,"invalid","2026-01-01T00:02:00Z","2025-12-31T23:57:59Z"]){
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row({updated_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Untrustworthy or stale fix removes prior coordinates");
+ }
+ {
+  const h=harness();const expires_at="2026-01-01T00:05:00Z";h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  h.advance(119000);const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  h.advance(1000);h.fire(120000);check(!h.hooks.state().children.length&&h.calls.at(-1).canSend(),"Stale timer clears map while pending refresh can finish");
+  d.resolve(h.row({expires_at}));await request;check(h.hooks.state().children.length===3,"Pending fresh response can restore map");
+ }
+ {
+  const h=harness(),d=deferred();const expires_at="2026-01-01T00:05:00Z";
+  h.respond(async()=>h.row({expires_at,updated_at:"2025-12-31T23:58:01Z"}));
+  await h.hooks.read();h.mapRespond(()=>d.promise);const pending=h.hooks.chooseMap();await flush();
+  check(h.mapLoads()===1,"Explicit map choice reaches asset loader");
+  h.advance(1000);h.fire(1000);d.resolve();await pending;
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Fix becoming stale while map assets load cannot render coordinates");
+ }
+ {
+  const h=harness();await h.hooks.read();
+  h.advance(10000);h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));await h.hooks.read();
+  check([...h.timers.values()].some(t=>t.ms===50000),"Receiver cannot extend an already observed grant deadline");
+  h.hooks.close();await h.hooks.read();
+  check([...h.timers.values()].some(t=>t.ms===50000),"Manual reopen cannot extend the grant deadline");
+  h.advance(50000);h.fire(50000);
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Original deadline still clears displayed coordinates");
+  await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"An extended response cannot reopen an expired observed grant");
+ }
+ {
+  const h=harness();await h.hooks.read();
+  h.respond(async()=>h.row({expires_at:"2026-01-01T00:00:20Z"}));await h.hooks.read();
+  check([...h.timers.values()].some(t=>t.ms===20000),"Earlier server deadline shortens receiver consent");
+  h.advance(20000);h.fire(20000);
+  check(!h.hooks.state().children.length,"Earlier deadline clears coordinates");
+ }
+ {
+  const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-03T00:00:00Z"}));await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Receiver rejects a deadline beyond the maximum grant duration");
+ }
+ {
+  const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-02T00:00:00Z"}));await h.hooks.read();
+  check(h.hooks.state().children.length===3&&[...h.timers.values()].some(t=>t.ms===86400000),"Valid 1440-minute grant remains supported");
+ }
+ {
+  const h=harness();await h.hooks.read();check(h.calls[0].path.endsWith("/read_live_location_v2"),"Viewer requires versioned server read");
+  await h.hooks.chooseMap();check(h.hooks.state().map,"Precise map visible only after explicit choice");
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:null,longitude:null}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.removed()===1,"Downgrade removes exact marker, link and prior map consent");
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:48.004,longitude:11.003}));await h.hooks.read();
+  check(h.hooks.state().children[0].href.includes("#map=12/")&&h.hooks.state().children[1].textContent.includes("~1 km")&&!h.hooks.state().map,"Approximate fix has coarse map zoom, explicit label and fresh map opt-in");
+  h.respond(async()=>h.row());await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().map,"Delayed exact response from older revision never restores precise coordinates");
+  h.hooks.close();await h.hooks.read();
+  check(!h.hooks.state().children.length,"Closing and reopening does not forget a newer consent revision");
+ }
+ for(const patch of [{precision_mode:null},{precision_revision:null},{precision_revision:-1},{precision_revision:1.5},{precision_mode:"approximate"}]){
+  const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().map,"Invalid or inconsistent precision metadata clears previous location");
+ }
+ check(html.includes('if(document.hidden){stopChatReads();closeChatLocations();return;}'),"Tab hide event closes all viewers");
+ return checks;
+}
+
+console.log('GPS receiver regression checks passed:',await runGpsReceiverTests(html));
+
+
+// Exercise the real transport guard, not only the GPS module's mock API.
+async function runGpsTransportTests(html){
+ const start=html.indexOf("let logoutInProgress=false"),end=html.indexOf("let profileRefreshFlight",start);
+ if(start<0||end<=start)throw Error("Transport module missing");
+ const source=html.slice(start,end);
+ let checks=0;
+ const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
+ const old={user:{id:"alice"},access_token:"old",refresh_token:"refresh",expires_at:1};
+ const renewed={user:{id:"alice"},access_token:"new",refresh_token:"refresh2",expires_at:4102444800};
+ function harness(){
+  const gate=deferred(),calls=[];
+  const fetch=async(url,options)=>{
+   calls.push({url,options});
+   if(url.includes("/auth/v1/token"))return {ok:true,json:()=>gate.promise};
+   return {ok:true,json:async()=>true};
+  };
+  const make=new Function("fetch","initial","const API='https://invalid.test';const navigator={onLine:true};const headers=token=>({Authorization:'Bearer '+token});let session=initial;const sessionKey='auth';let uiResets=0,persisted=null;const localStorage={setItem(k,v){persisted=JSON.parse(v);}};async function setSession(s){uiResets++;session=s;}\n"+source+"\nreturn {api,switchAccount(s){session=s;},setLogout(){logoutInProgress=true;},cleanup(){logoutInProgress=true;logoutCleanupSession=session;},session:()=>session,uiResets:()=>uiResets,persisted:()=>persisted};");
+  return {app:make(fetch,old),gate,calls};
+ }
+ const path="/rest/v1/rpc/update_live_location";
+ {
+  const h=harness();let current=true;
+  const pending=h.app.api(path,{method:"POST"},()=>current).then(()=>false,()=>true);
+  current=false;h.gate.resolve(renewed);
+  check(await pending,"Invalidated GPS request rejects after token refresh");
+  check(h.calls.length===1,"No coordinate request after invalidation");
+ }
+ {
+  const h=harness();let current=true;
+  const stale=h.app.api(path,{method:"POST"},()=>current).then(()=>false,()=>true);
+  const valid=h.app.api("/rest/v1/rpc/stop_live_location",{method:"POST"},()=>true);
+  current=false;h.gate.resolve(renewed);
+  check(await stale&&await valid===true,"Concurrent refresh distinguishes stale and valid requests");
+  check(h.calls.length===2&&h.calls[1].url.endsWith("/stop_live_location"),"One refresh and one valid RPC only");
+  check(h.calls[1].options.headers.Authorization==="Bearer new","Valid request uses refreshed token");
+  check(h.app.uiResets()===0,"Same-account credential refresh does not reset chat or other signed-in UI");
+  check(h.app.persisted()?.access_token==="new"&&h.app.persisted()?.refresh_token==="refresh2","Rotated credentials are persisted without full UI initialization");
+ }
+ {
+  const h=harness();const pending=h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true);
+  const other={user:{id:"bob"},access_token:"other",expires_at:4102444800};
+  h.app.switchAccount(other);h.gate.resolve(renewed);
+  check(await pending,"Refresh belonging to previous account rejected");
+  check(h.calls.length===1&&h.app.session()===other,"Old refresh cannot overwrite the new session or transmit coordinates");
+ }
+ {
+  const h=harness();const pending=h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true);
+  h.app.setLogout();h.gate.resolve(renewed);
+  check(await pending&&h.calls.length===1,"Logout during refresh prevents the GPS request");
+ }
+ const stopPath="/rest/v1/rpc/stop_live_location";
+ {
+  const h=harness();
+  const update=h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true);
+  h.app.cleanup();
+  const stop=h.app.api(stopPath,{method:"POST"},()=>true);
+  h.gate.resolve(renewed);
+  check(await update&&await stop===true,"Logout completes revocation but cancels an update on the same refresh");
+  check(h.calls.length===2&&h.calls[1].url.endsWith(stopPath)&&h.calls[1].options.headers.Authorization==="Bearer new","Only the stop is sent after renewal");
+  check(await h.app.api(path,{method:"POST"},()=>true).then(()=>false,()=>true)&&h.calls.length===2,"No fresh coordinate request during cleanup");
+ }
+ {
+  const h=harness();h.app.cleanup();
+  const detach=h.app.api("/rest/v1/push_subscriptions?user_id=eq.alice",{method:"DELETE"},()=>true);
+  h.gate.resolve(renewed);
+  check(await detach&&h.calls[1].options.headers.Authorization==="Bearer new","Push-only logout also refreshes credentials");
+ }
+ for(const change of ["replaced","wrong user","invalidated"]){
+  const h=harness();h.app.cleanup();
+  let active=true;
+  const stop=h.app.api(stopPath,{method:"POST"},()=>active).then(()=>false,()=>true);
+  const other={...renewed,user:{id:"bob"}};
+  if(change==="replaced")h.app.switchAccount(other);
+  if(change==="invalidated")active=false;
+  h.gate.resolve(change==="wrong user"?other:renewed);
+  check(await stop&&h.calls.length===1,"No logout cleanup RPC for "+change+" context");
+  if(change!=="invalidated")check(h.app.session()===(change==="replaced"?other:old),"Cleanup leaves account untouched for "+change);
+ }
+ const sessionStart=html.indexOf("async function setSession(s)"),sessionAssignment=html.indexOf("session=s;",sessionStart);
+ const resetBranch=html.slice(sessionStart,sessionAssignment);
+ check(resetBranch.includes("if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();"),"Account changes invalidate GPS session before replacement");
+ for(const hook of ["invalidateMessageLocation()","resetEventComment()","closeDiscussion()","resetAccountMap()"]){
+  check(resetBranch.includes(hook),"GPS merge preserves account privacy hook: "+hook);
+ }
+ const panelStart=html.indexOf("async function openMessagePanel(");
+ check(panelStart>=0&&html.slice(panelStart,panelStart+800).includes("recoverLiveShares();refreshLiveDurationOptions();"),"Shared chat entry restores GPS recovery");
+ return checks;
+}
+console.log("GPS transport and integration wiring checks passed:",await runGpsTransportTests(html));
+
+
+async function runBlockLifecycleTests(html){
+ const start=html.indexOf("let blocksLoadGeneration=0;"),end=html.indexOf("let chatReadObserver=null;",start);
+ if(start<0||end<=start)throw Error("Missing block lifecycle module");
+ const source=html.slice(start,end);
+ let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
+ const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
+ function harness(){
+  const nodes=new Map(),calls=[],observed=[];let click,closed=0,answer;
+  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,{value:id==="messageRecipient"?"bob":"",textContent:"",disabled:false,addEventListener(name,fn){click=fn;}});return nodes.get(id);}};
+  const env={document,api:async(path,options,canSend)=>{calls.push({path,options,canSend});return await answer(path,options);},observeLiveBlock:id=>observed.push(id),closeChatLocations:()=>closed++,navigator:{onLine:true},directoryVisible:()=>false,renderNearbyPage(){},recToggle:{disabled:true,checked:false},refreshMemberRecommendations(){},clearMemberSearch(){},scheduleMemberSearch(){},nearbyPage:null,nearbyFlight:null,renderPeople(){},scheduleNearbySearch(){},memberNotice:i=>"member:"+i,chatText:i=>"chat:"+i};
+  const hooks=new Function("env","const {document,api,observeLiveBlock,closeChatLocations,navigator,directoryVisible,renderNearbyPage,recToggle,refreshMemberRecommendations,clearMemberSearch,scheduleMemberSearch,nearbyPage,nearbyFlight,renderPeople,scheduleNearbySearch,memberNotice,chatText}=env;let session={user:{id:'alice'}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];\n"+source+"\nreturn {load:loadBlocks,reset(id){session={user:{id}};liveSessionEpoch++;blockedIds=[];},blocked:()=>[...blockedIds]};")(env);
+  return {hooks,calls,observed,closed:()=>closed,click:()=>click(),respond:fn=>answer=fn};
+ }
+ {
+  const h=harness(),d=deferred();h.respond((path,options)=>options?.method==="POST"?null:d.promise);
+  const pending=h.click();await flush();
+  check(h.hooks.blocked().includes("bob")&&h.observed.includes("bob")&&h.closed()===1,"Successful block invalidates GPS and closes map before network reload returns");
+  d.resolve([{blocked_id:"bob"}]);await pending;
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const pending=h.hooks.load();await flush();
+  h.hooks.reset("charlie");h.hooks.reset("alice");
+  check(!h.calls[0].canSend(),"Old block read cannot transmit after A-B-A account replacement");
+  d.resolve([{blocked_id:"bob"}]);await pending;
+  check(!h.observed.length&&!h.hooks.blocked().length,"Stale read cannot block or stop a new account's GPS");
+ }
+ {
+  const h=harness(),d=deferred();h.respond(()=>d.promise);const pending=h.click();await flush();
+  h.hooks.reset("charlie");h.hooks.reset("alice");
+  check(!h.calls[0].canSend(),"Old block mutation cannot transmit after account replacement");
+  d.resolve(null);await pending;
+  check(!h.observed.length&&!h.hooks.blocked().length,"Late block mutation cannot affect replacement session");
+ }
+ {
+  const h=harness(),old=deferred();let count=0;h.respond((path,options)=>options?.method==="POST"?null:++count===1?old.promise:[{blocked_id:"bob"}]);
+  const prior=h.hooks.load();await flush();await h.click();old.resolve([]);await prior;
+  check(h.hooks.blocked().includes("bob"),"Pre-block read cannot undo confirmed block");
+ }
+ return checks;
+}
+console.log("GPS block lifecycle wiring checks passed:",await runBlockLifecycleTests(html));
