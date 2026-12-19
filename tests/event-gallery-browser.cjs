@@ -7,11 +7,12 @@ const path = require('node:path');
 
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const viewer = id(1), host = id(2), trip = id(3);
-const holders = [host, id(4)], originals = [
+const holders = [host, id(4), id(8)], originals = [
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64'),
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC', 'base64')
 ];
-const name = i => id(i + 5) + '-Group-photo.png';
+originals.push(Buffer.from(originals[0]));
+const name = i => id(i + 5) + (i===2 ? '-..\\..\\outside.png' : '-Group-photo.png');
 
 async function check(browser, width) {
   const page = await browser.newPage({viewport:{width,height:844}, locale:'de-DE',
@@ -38,11 +39,11 @@ async function check(browser, width) {
       assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
       const i = holders.indexOf(p.split('/').at(-2));
       assert.ok(i >= 0);
-      assert.equal(p.split('/').at(-1), name(i));
+      assert.equal(decodeURIComponent(p.split('/').at(-1)), name(i));
       if (refuseSigning) return route.fulfill({status:503, json:{message:'Offline fixture'}});
       return route.fulfill({json:{signedURL:'/object/sign/event-attachments/mock-' + i}});
     }
-    const signed = p.match(/^\/storage\/v1\/object\/sign\/event-attachments\/mock-(0|1)$/);
+    const signed = p.match(/^\/storage\/v1\/object\/sign\/event-attachments\/mock-(0|1|2)$/);
     if (signed) return route.fulfill({contentType:'image/png', body:originals[Number(signed[1])]});
     if (p.startsWith('/rest/v1/')) return route.fulfill({json:[]});
     return route.abort();
@@ -70,8 +71,8 @@ async function check(browser, width) {
 
   await gallery.getByRole('button', {name:'Alle angezeigten Fotos auswählen', exact:true}).click();
   const checkboxes = gallery.getByRole('checkbox');
-  assert.equal(await checkboxes.count(), 2);
-  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(), 2);
+  assert.equal(await checkboxes.count(), 3);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(), 3);
   const zip = await takeDownload(gallery.getByRole('button', {name:'Auswahl als ZIP herunterladen', exact:true}));
   assert.equal(zip.suggestedFilename(), 'ZAZIMO-Fotos.zip');
   const members = JSON.parse(execFileSync('python3', ['-c', [
@@ -81,8 +82,27 @@ async function check(browser, width) {
     '    print(json.dumps([(m.filename, base64.b64encode(archive.read(m)).decode()) for m in archive.infolist()]))'
   ].join('\n'), await zip.path()], {encoding:'utf8'}));
   assert.deepEqual(members, originals.map((bytes, i) => [
-    i ? 'Group-photo (2).png' : 'Group-photo.png', bytes.toString('base64')
+    i===2 ? '_.._outside.png' : i===1 ? 'Group-photo (2).png' : 'Group-photo.png', bytes.toString('base64')
   ]));
+
+  // Adversarial filenames must remain a single safe archive member, including
+  // on Windows. The readable extension and original bytes are preserved.
+  const safety = await page.evaluate(async () => {
+    const used=new Set();
+    const names=['../evil.png','..\\..\\outside.png','CON.jpg','nul.png','AUX .png','photo.PNG','Photo.png','a\u202eb.png','', '😀'.repeat(200)+'.png'].map(n=>uniqueEventPhotoName(n,used));
+    const exact=await readEventAttachmentBytes(new Response(Uint8Array.of(1,2,3)),3,()=>true);
+    let oversize=false,declared=false,abandoned=false,cancelled=false;
+    const stream=new ReadableStream({start(c){c.enqueue(Uint8Array.of(1,2));c.enqueue(Uint8Array.of(3,4));},cancel(){cancelled=true;}});
+    try{await readEventAttachmentBytes(new Response(stream),3,()=>true);}catch(e){oversize=e instanceof RangeError;}
+    try{await readEventAttachmentBytes(new Response(Uint8Array.of(1),{headers:{'content-length':'1000'}}),3,()=>true);}catch(e){declared=e instanceof RangeError;}
+    let checks=0;
+    try{await readEventAttachmentBytes(new Response(Uint8Array.of(1,2)),3,()=>++checks<3);}catch{abandoned=true;}
+    return {names,exact:Array.from(exact),oversize,declared,abandoned,cancelled};
+  });
+  assert.deepEqual(safety.names.slice(0,9),['_evil.png','_.._outside.png','_CON.jpg','_nul.png','_AUX.png','photo.PNG','Photo (2).png','a_b.png','photo']);
+  assert.ok(safety.names[9].endsWith('.png') && safety.names[9].length <= 244);
+  assert.deepEqual(safety.exact,[1,2,3]);
+  assert.ok(safety.oversize && safety.declared && safety.abandoned && safety.cancelled);
 
   refuseSigning = true;
   await firstOriginal.click();
