@@ -56,21 +56,29 @@ export const MAX_UPLOAD_JSON_BYTES=128*1024;
 function discardResponse(response){
  void response.body?.cancel().catch(()=>{});
 }
-async function boundedBody(req,timeoutMs,signal){
+async function boundedBody(req,timeoutMs,signal,now,requestDeadline){
  const length=req.headers.get('content-length');
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)<1))throw new RequestError(400,'invalid_length');
  if(length!==null&&Number(length)>MAX_BYTES)throw new RequestError(413,'image_too_large');
  if(!req.body)throw new RequestError(400,'image_required');
  const reader=req.body.getReader(),out=new Uint8Array(MAX_BYTES);
+ const bodyDeadline=Math.min(now()+timeoutMs,requestDeadline);
  let used=0, timer, rejectDeadline, stopped=false;
  const deadline=new Promise((_,reject)=>{rejectDeadline=reject;});
  const abort=()=>rejectDeadline(req.signal.aborted?new RequestError(400,'upload_interrupted'):new RequestError(408,'upload_timeout'));
  timer=setTimeout(()=>rejectDeadline(new RequestError(408,'upload_timeout')),timeoutMs);
  signal.addEventListener('abort',abort,{once:true});
+ // A stream of immediately resolved reads can delay timer callbacks. Enforce
+ // both monotonic budgets at every read boundary, including the final EOF.
+ const ensureBodyActive=()=>{
+  if(stopped||req.signal.aborted)throw new RequestError(400,'upload_interrupted');
+  if(signal.aborted||now()>=bodyDeadline)throw new RequestError(408,'upload_timeout');
+ };
  const readAll=async()=>{
   while(!stopped){
+   ensureBodyActive();
    const {done,value}=await reader.read();
-   if(stopped)throw new RequestError(400,'upload_interrupted');
+   ensureBodyActive();
    if(done)break;
    if(!(value instanceof Uint8Array)||value.length>MAX_BYTES-used)throw new RequestError(413,'image_too_large');
    if(length!==null&&value.length>Number(length)-used)throw new RequestError(400,'invalid_length');
@@ -175,7 +183,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    const path=await readJson(reserved);
    if(path===null)return reply(403,'upload_not_allowed_or_limit');
    if(!validPath(path,eventId))return reply(503,'upload_unavailable');
-   const bytes=await boundedBody(req,bodyTimeoutMs,signal);
+   const bytes=await boundedBody(req,bodyTimeoutMs,signal,now,deadline);
    ensureActive();
    let canonical;
    try{canonical=canonicalizeJpeg(bytes,codec);}catch{ensureActive();return reply(422,'invalid_jpeg');}

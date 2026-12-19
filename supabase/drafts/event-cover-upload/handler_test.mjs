@@ -256,3 +256,30 @@ Deno.test('unused upstream error, late and successful Storage response bodies ar
   assert.equal(payload.object_path,expected===201?path:undefined);
  }
 });
+
+Deno.test('monotonic body deadline applies even when immediate reads delay timer delivery',async()=>{
+ for(const lateAt of ['chunk','eof']){
+  for(const [initial,step,expected] of [[0,999,201],[0,1000,408],[29500,499,201],[29500,500,408]]){
+   let tick=0,pulls=0,canceled=false;
+   const f=fixture({bodyTimeoutMs:1000,now:()=>tick,onCall:(_url,_opt,n)=>{if(n===2)tick=initial;}});
+   const body=new ReadableStream({
+    pull(controller){
+     pulls++;
+     if(pulls===1){
+      if(lateAt==='chunk')tick=initial+step;
+      controller.enqueue(valid);
+     }else{
+      if(lateAt==='eof')tick=initial+step;
+      controller.close();
+     }
+    },
+    cancel(){canceled=true;}
+   },{highWaterMark:0});
+   const r=await f.handler(streamRequest(body));
+   assert.equal(r.status,expected,lateAt+' '+initial+' '+step);
+   assert.equal(f.calls.length,expected===201?3:2);
+   assert.deepEqual(await r.json(),expected===201?{object_path:path}:{message:'upload_timeout'});
+   if(expected===408&&lateAt==='chunk'){assert.equal(pulls,1);assert.equal(canceled,true);}
+  }
+ }
+});
