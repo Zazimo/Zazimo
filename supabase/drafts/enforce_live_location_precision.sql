@@ -205,10 +205,11 @@ alter table public.live_location_shares
   add constraint live_location_precision_mode_check check (precision_mode in ('approximate','precise')),
   add constraint live_location_precision_revision_check check (precision_revision>=0);
 
--- Avoid exposing pre-existing precise coordinates under the new default.
+-- Avoid exposing pre-existing precise coordinates or residual fix timestamps
+-- under the new default, including stopped grants with cleared coordinates.
 update public.live_location_shares
 set latitude=null, longitude=null, accuracy_m=null, updated_at=null
-where precision_mode='approximate' and (latitude is not null or longitude is not null or accuracy_m is not null);
+where precision_mode='approximate' and (latitude is not null or longitude is not null or accuracy_m is not null or updated_at is not null);
 
 create function private.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
 returns boolean language plpgsql security definer set search_path=''

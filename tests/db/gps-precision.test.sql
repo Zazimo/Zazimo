@@ -60,7 +60,28 @@ create function private.update_live_location(share uuid,lat double precision,lon
 returns boolean language sql security definer set search_path='' as $$select false$$;
 grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to public,anon;
 grant execute on function private.update_live_location(uuid,double precision,double precision,double precision) to authenticated with grant option;
+-- Legacy stops clear coordinates but may leave a fix timestamp behind.
+-- Verify both timestamp-only and exact-coordinate rows are sanitized.
+update public.live_location_shares set updated_at=clock_timestamp()
+ where id='00000000-0000-4000-8000-000000000010';
+insert into public.live_location_shares(id,sender_id,recipient_id,updated_at,expires_at,stopped_at) values
+ ('00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',clock_timestamp(),now()+interval '15 min',clock_timestamp());
 \ir ../../supabase/drafts/enforce_live_location_precision.sql
+do $legacy_timestamp$
+begin
+ if (select count(*) from public.live_location_shares
+     where id in ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000011')
+       and precision_mode='approximate' and precision_revision=0
+       and latitude is null and longitude is null and accuracy_m is null and updated_at is null)<>2 then
+  raise exception 'Legacy location fix and residual timestamp must both be cleared';
+ end if;
+ if not exists(select 1 from public.live_location_shares
+               where id='00000000-0000-4000-8000-000000000011' and stopped_at is not null) then
+  raise exception 'Legacy stopped grant must remain stopped';
+ end if;
+end $legacy_timestamp$;
+-- Remove the extra disposable fixture before the existing single-row assertions.
+delete from public.live_location_shares where id='00000000-0000-4000-8000-000000000011';
 -- Check the migration's output before any fixture grant can mask a defect.
 do $precision_acl_fixture$
 declare signature text; routine oid;
