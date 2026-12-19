@@ -21,6 +21,8 @@ export function cleanupConfig(env=process.env,args=process.argv.slice(2)){
  return {url:raw,key,limit,apply};
 }
 export const CLEANUP_BUDGET_MS=120000;
+export const CLEANUP_CALL_TIMEOUT_MS=15000;
+export const MAX_CLEANUP_JSON_BYTES=128*1024;
 export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,now=()=>performance.now()}={}){
  if(!Number.isInteger(budgetMs)||budgetMs<1||budgetMs>CLEANUP_BUDGET_MS)throw Error('Invalid cleanup budget');
  const budget=AbortSignal.timeout(budgetMs);
@@ -28,12 +30,34 @@ export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,n
  const expired=()=>budget.aborted||now()>=deadline;
  const call=async(path,method,body)=>{
   if(expired())throw Error('Cleanup budget exceeded');
-  const response=await request(config.url+path,{method,headers:{apikey:config.key,Authorization:'Bearer '+config.key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.any([budget,AbortSignal.timeout(15000)])});
-  if(expired())throw Error('Cleanup budget exceeded');
-  if(!response.ok)throw Error('Cleanup endpoint HTTP '+response.status);
-  const value=await response.json();
-  if(expired())throw Error('Cleanup budget exceeded');
-  return value;
+  const callDeadline=Math.min(deadline,now()+CLEANUP_CALL_TIMEOUT_MS);
+  const signal=AbortSignal.any([budget,AbortSignal.timeout(CLEANUP_CALL_TIMEOUT_MS)]);
+  const ensureActive=()=>{if(expired()||signal.aborted||now()>=callDeadline)throw Error('Cleanup endpoint deadline exceeded');};
+  const response=await request(config.url+path,{method,headers:{apikey:config.key,Authorization:'Bearer '+config.key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal});
+  // Cancel unused streams without waiting for the remote cleanup to finish.
+  try{ensureActive();if(!response.ok)throw Error('Cleanup endpoint HTTP '+response.status);}
+  catch(e){void response.body?.cancel().catch(()=>{});throw e;}
+  if(!response.body)throw Error('Missing cleanup response body');
+  const reader=response.body.getReader(),bytes=new Uint8Array(MAX_CLEANUP_JSON_BYTES);
+  let used=0,complete=false;
+  try{
+   const declared=response.headers.get('content-length');
+   if(declared!==null&&Number(declared)>bytes.length)throw Error('Cleanup response too large');
+   while(true){
+    ensureActive();
+    const {done,value}=await reader.read();
+    ensureActive();
+    if(done){complete=true;break;}
+    if(!(value instanceof Uint8Array)||value.byteLength>bytes.length-used)throw Error('Cleanup response too large');
+    bytes.set(value,used);used+=value.byteLength;
+   }
+   const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,used)));
+   ensureActive();
+   return value;
+  }finally{
+   if(!complete)void reader.cancel().catch(()=>{});
+   reader.releaseLock();
+  }
  };
  const rows=await call('/rest/v1/rpc/event_cover_orphan_candidates','POST',{p_limit:config.limit});
  if(!Array.isArray(rows)||rows.length>config.limit||rows.some(x=>typeof x?.object_path!=='string'||!PATH.test(x.object_path)))throw Error('Invalid candidate response');
