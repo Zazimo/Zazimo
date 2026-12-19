@@ -1,6 +1,7 @@
 // Staging-only read gateway: viewers cannot choose the path or URL lifetime.
 export const COVER_TTL_SECONDS=60;
 export const READ_TIMEOUT_MS=10000;
+export const MAX_READ_JSON_BYTES=128*1024;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SUFFIX=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
 const validPath=(path,id)=>typeof path==='string'&&path.startsWith(id+'/')&&SUFFIX.test(path.slice(id.length+1));
@@ -37,7 +38,34 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
     ensureActive();
     return response;
    };
-   const readJson=async response=>{const value=await response.json();ensureActive();return value;};
+   // Bound actual decoded response bytes, not just Content-Length (which
+   // may be absent or describe compressed bytes). None of these five
+   // endpoints needs a large payload; fail closed on unexpected bodies.
+   const readJson=async response=>{
+    ensureActive();
+    if(!response.body)throw Error('Missing response body');
+    const reader=response.body.getReader();
+    const bytes=new Uint8Array(MAX_READ_JSON_BYTES);
+    let used=0,complete=false;
+    try{
+     const declared=response.headers.get('content-length');
+     if(declared!==null&&Number(declared)>MAX_READ_JSON_BYTES)throw Error('Response too large');
+     while(true){
+      ensureActive();
+      const {done,value}=await reader.read();
+      ensureActive();
+      if(done){complete=true;break;}
+      if(value.byteLength>bytes.length-used)throw Error('Response too large');
+      bytes.set(value,used);used+=value.byteLength;
+     }
+     const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,used)));
+     ensureActive();
+     return parsed;
+    }finally{
+     if(!complete)void reader.cancel().catch(()=>{});
+     reader.releaseLock();
+    }
+   };
    const userHeaders={apikey:anonKey,Authorization:authorization};
    const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:userHeaders});
    if(auth.status===401||auth.status===403)return reply(401,'authentication_required');

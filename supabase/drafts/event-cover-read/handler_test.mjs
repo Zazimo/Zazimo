@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import {createReadHandler,COVER_TTL_SECONDS,READ_TIMEOUT_MS} from './handler.mjs';
+import {createReadHandler,COVER_TTL_SECONDS,READ_TIMEOUT_MS,MAX_READ_JSON_BYTES} from './handler.mjs';
 const event='10000000-0000-4000-8000-000000000001';
 const user='20000000-0000-4000-8000-000000000001';
 const path=event+'/30000000-0000-4000-8000-000000000001.jpg';
 const base='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
 const prefix='/object/sign/event-cover-photos/'+path+'?token=';
+// A real response stream with a deterministic read-time hook, rather than a mock json() method.
+function delayedJson(payload,onRead){
+ return new Response(new ReadableStream({pull(controller){onRead();controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)));controller.close();}},{highWaterMark:0}));
+}
 function fixture({authStatus=200,anonymous=false,auth={id:user,role:'authenticated',is_anonymous:anonymous},first=path,second=first,signStatus=200,signedURL=prefix+'synthetic.jwt',metadataStatus=200,throwNetwork=false,reservation=true,reservationStatus=200}={}){
  const calls=[];let reads=0;
  const request=async(target,options)=>{
@@ -96,7 +100,7 @@ Deno.test('cancellation between upstream response and JSON parsing stops every s
   const request=async()=>{
    const n=++calls;
    // Deliberately ignore the fetch signal to model an already delivered response.
-   return {ok:true,status:200,json:async()=>{if(n===stopAt)controller.abort();return payloads[n-1];}};
+   return delayedJson(payloads[n-1],()=>{if(n===stopAt)controller.abort();});
   };
   const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request});
   const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event},signal:controller.signal}));
@@ -112,10 +116,7 @@ Deno.test('elapsed read deadline stops each upstream response or JSON phase befo
    const request=async()=>{
     const n=++calls;
     if(phase==='response'&&n===stopAt)elapsed=READ_TIMEOUT_MS;
-    return {ok:true,status:200,json:async()=>{
-     if(phase==='json'&&n===stopAt)elapsed=READ_TIMEOUT_MS;
-     return payloads[n-1];
-    }};
+    return delayedJson(payloads[n-1],()=>{if(phase==='json'&&n===stopAt)elapsed=READ_TIMEOUT_MS;});
    };
    const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,now:()=>elapsed});
    const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
@@ -128,11 +129,51 @@ Deno.test('read deadline is shared, not restarted for each operation',async()=>{
  for(const step of [1999,2000]){
   let elapsed=0,calls=0;
   const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
-  const request=async()=>{const n=++calls;return {ok:true,status:200,json:async()=>{elapsed+=step;return payloads[n-1];}};};
+  const request=async()=>{const n=++calls;return delayedJson(payloads[n-1],()=>{elapsed+=step;});};
   const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,now:()=>elapsed});
   const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
   assert.equal(calls,5);
   assert.equal(r.status,step===1999?200:503);
   assert.deepEqual(await r.json(),step===1999?{object_path:path,signedURL:prefix+'synthetic.jwt'}:{message:'cover_unavailable'});
+ }
+});
+
+Deno.test('oversized upstream streams cancel and fail closed at all five stages',async()=>{
+ for(const stopAt of [1,2,3,4,5]){
+  let calls=0,canceled=false,pulls=0;
+  const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
+  const request=async()=>{
+   const n=++calls;
+   if(n!==stopAt)return Response.json(payloads[n-1]);
+   return new Response(new ReadableStream({
+    pull(controller){pulls++;controller.enqueue(new Uint8Array(pulls===1?MAX_READ_JSON_BYTES:1));},
+    cancel(){canceled=true;}
+   },{highWaterMark:0}));
+  };
+  const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request});
+  const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
+  assert.equal(r.status,503);assert.equal(calls,stopAt);assert.equal(pulls,2);assert.equal(canceled,true);
+  assert.deepEqual(await r.json(),{message:'cover_unavailable'});
+ }
+});
+Deno.test('read JSON accepts byte limit exactly, refuses invalid UTF-8 and oversized declared body',async()=>{
+ for(const mode of ['exact','invalid','declared']){
+  let calls=0,canceled=false;
+  const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
+  const request=async()=>{
+   const n=++calls;
+   if(n!==1)return Response.json(payloads[n-1]);
+   if(mode==='exact'){
+    const json=JSON.stringify(payloads[0]);
+    return new Response(json+' '.repeat(MAX_READ_JSON_BYTES-json.length));
+   }
+   if(mode==='invalid')return new Response(new Uint8Array([0x22,0xff,0x22]));
+   return new Response(new ReadableStream({cancel(){canceled=true;}},{highWaterMark:0}),{headers:{'content-length':String(MAX_READ_JSON_BYTES+1)}});
+  };
+  const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request});
+  const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
+  assert.equal(r.status,mode==='exact'?200:503);
+  assert.equal(calls,mode==='exact'?5:1);
+  if(mode==='declared')assert.equal(canceled,true);
  }
 });
