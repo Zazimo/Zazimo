@@ -1,6 +1,9 @@
 // Manual staging-only cleanup. Not a deployed job. Dry-run is the default.
 import {pathToFileURL} from 'node:url';
 const PATH=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
+// Only validated, immutable configuration objects can reach the privileged worker.
+// This also protects future imported callers from bypassing the CLI staging gate.
+const validatedConfigs=new WeakSet();
 export function cleanupConfig(env=process.env,args=process.argv.slice(2)){
  if(args.some(x=>x!=='--apply')||args.length>1)throw Error('Unsupported cleanup option');
  const apply=args.includes('--apply'),ref=env.ZAZIMO_STAGING_PROJECT_REF||'',raw=env.ZAZIMO_STAGING_URL;
@@ -18,12 +21,15 @@ export function cleanupConfig(env=process.env,args=process.argv.slice(2)){
  if(claims?.role!=='service_role'||claims.ref!==ref)throw Error('Matching staging service-role JWT required');
  const limit=Number(env.ZAZIMO_EVENT_COVER_CLEANUP_LIMIT||50);
  if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Cleanup limit must be 1–100');
- return {url:raw,key,limit,apply};
+ const config=Object.freeze({url:raw,key,limit,apply});
+ validatedConfigs.add(config);
+ return config;
 }
 export const CLEANUP_BUDGET_MS=120000;
 export const CLEANUP_CALL_TIMEOUT_MS=15000;
 export const MAX_CLEANUP_JSON_BYTES=128*1024;
 export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,now=()=>performance.now()}={}){
+ if(!validatedConfigs.has(config))throw Error('Validated staging cleanup configuration required');
  if(!Number.isInteger(budgetMs)||budgetMs<1||budgetMs>CLEANUP_BUDGET_MS)throw Error('Invalid cleanup budget');
  const budget=AbortSignal.timeout(budgetMs);
  const deadline=now()+budgetMs;

@@ -125,3 +125,22 @@ test('oversized Storage response remains an ambiguous delete, not a successful d
  assert.equal(result.claimed,1);assert.equal(result.errors,1);assert.equal(result.deleteRequestsSucceeded,0);
  assert.equal(calls.length,3);assert.equal(item.cancelled(),1);
 });
+
+test('imported cleanup cannot bypass staging validation or mutate dry-run consent',async()=>{
+ const dry=cleanupConfig(env,[]);
+ const apply=applyConfig();
+ assert.ok(Object.isFrozen(dry));
+ assert.ok(Object.isFrozen(apply));
+ assert.throws(()=>{dry.apply=true;},TypeError);
+ assert.throws(()=>{apply.url='https://yurqbwylqbzuvpgdcyvv.supabase.co';},TypeError);
+ assert.throws(()=>{apply.key='other-token';},TypeError);
+ assert.throws(()=>{apply.limit=101;},TypeError);
+ let calls=0;
+ const request=async()=>{calls++;return Response.json([]);};
+ for(const forged of [null,{}, {...dry,apply:true}, {...apply}, {...apply,url:'https://yurqbwylqbzuvpgdcyvv.supabase.co'},new Proxy(apply,{})]){
+  await assert.rejects(cleanup(forged,{request}),/Validated staging cleanup configuration required/);
+ }
+ assert.equal(calls,0);
+ assert.equal((await cleanup(dry,{request})).dryRun,true);
+ assert.equal(calls,1);
+});
