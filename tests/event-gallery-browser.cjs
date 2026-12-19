@@ -19,7 +19,7 @@ async function check(browser, width) {
     serviceWorkers:'block', acceptDownloads:true});
   page.setDefaultTimeout(7500);
   const errors = [];
-  let refuseSigning = false;
+  let refuseSigning = false, uploadRequests = 0;
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -48,6 +48,7 @@ async function check(browser, width) {
     if (req.method() === 'POST' && p.startsWith('/storage/v1/object/event-attachments/')) {
       assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
       assert.ok(p.startsWith('/storage/v1/object/event-attachments/' + trip + '/' + viewer + '/'));
+      uploadRequests++;
       return route.fulfill({json:{Key:'synthetic-upload'}});
     }
     if (p.startsWith('/rest/v1/')) return route.fulfill({json:[]});
@@ -60,10 +61,15 @@ async function check(browser, width) {
     // Capture the actual API context guard before token refresh could dispatch.
     window.galleryRequests=[];
     const originalApi=api;
-    api=function(path,options,canSend,...rest){
+    api=async function(path,options,canSend,...rest){
       if(path.startsWith('/storage/v1/object/')&&path.includes('event-attachments'))
         window.galleryRequests.push({path,guard:canSend,signal:options?.signal});
-      return originalApi(path,options,canSend,...rest);
+      const gate=path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:null;
+      const wait=()=>new Promise(resolve=>{gate.release=resolve;gate.entered=true;});
+      if(gate?.stage==='before')await wait();
+      const result=await originalApi(path,options,canSend,...rest);
+      if(gate?.stage==='after')await wait();
+      return result;
     };
     showDetails({id:trip,name:'Synthetic meetup',organizer_id:host,
       date:new Date().toISOString(),capacity:4});
@@ -153,6 +159,36 @@ async function check(browser, width) {
   await gallery.getByRole('button',{name:'Datei hochladen',exact:true}).click();
   await status.getByText('Datei gespeichert.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.galleryRequests.some(c=>c.path.startsWith('/storage/v1/object/event-attachments/')&&typeof c.guard==='function'&&c.signal instanceof AbortSignal)),true);
+  assert.equal(uploadRequests,1);
+  // A selection changed during a delayed API dispatch must not send the old
+  // file. The next selection remains available for an explicit new upload.
+  const input=gallery.locator('input[type=file]');
+  const uploadButton=gallery.getByRole('button',{name:'Datei hochladen',exact:true});
+  const select= name=>input.setInputFiles({name,mimeType:'image/png',buffer:originals[0]});
+  const selectedName=()=>input.evaluate(el=>el.files[0]?.name);
+  await page.evaluate(()=>{window.galleryUploadGate={stage:'before'};});
+  await select('old.png');
+  await uploadButton.click();
+  await page.waitForFunction(()=>window.galleryUploadGate.entered);
+  await select('replacement.png');
+  assert.equal(await page.evaluate(()=>window.galleryRequests.filter(c=>c.path.startsWith('/storage/v1/object/event-attachments/')).at(-1).guard()),false);
+  await page.evaluate(()=>{const gate=window.galleryUploadGate;window.galleryUploadGate=null;gate.release();});
+  await status.getByText('Dateiauswahl geändert. Status des vorherigen Uploads prüfen.',{exact:true}).waitFor();
+  assert.equal(uploadRequests,1);
+  assert.equal(await selectedName(),'replacement.png');
+  // If the previous upload has already been dispatched, its successful
+  // response must not clear a newly selected file.
+  await page.evaluate(()=>{window.galleryUploadGate={stage:'after'};});
+  await uploadButton.click();
+  await page.waitForFunction(()=>window.galleryUploadGate.entered);
+  assert.equal(uploadRequests,2);
+  await select('next.png');
+  await page.evaluate(()=>{const gate=window.galleryUploadGate;window.galleryUploadGate=null;gate.release();});
+  await status.getByText('Datei gespeichert.',{exact:true}).waitFor();
+  assert.equal(await selectedName(),'next.png');
+  await uploadButton.click();
+  await page.waitForFunction(()=>document.querySelector('dialog[data-event-files] input[type=file]').files.length===0);
+  assert.equal(uploadRequests,3);
   await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   await page.waitForFunction(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted));
   assert.deepEqual(errors, []);
