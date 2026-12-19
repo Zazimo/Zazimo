@@ -132,6 +132,23 @@ async function check(browser, width) {
   await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
   await page.waitForFunction(()=>window.galleryRequests.filter(c=>c.path.includes('/list/')).length>=8);
   assert.equal(await page.evaluate(()=>window.oldGalleryRequests.every(c=>!c.guard())),true);
+  // A renamed HTML payload must never be dispatched as an image upload.
+  await gallery.locator('input[type=file]').setInputFiles({name:'fake.png',mimeType:'image/png',buffer:Buffer.from('<html>not an image</html>')});
+  await gallery.getByRole('button',{name:'Datei hochladen',exact:true}).click();
+  await status.getByText('Dateiinhalt passt nicht zum Fotoformat.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.galleryRequests.some(c=>c.path.startsWith('/storage/v1/object/event-attachments/'))),false);
+  const headers = await page.evaluate(async () => {
+    const test=(bytes,ext)=>matchesEventPhotoHeader(new Blob([Uint8Array.from(bytes)]),ext);
+    return Promise.all([
+      test([255,216,255,224],'jpg'), test([255,216,255],'jpeg'),
+      test([137,80,78,71,13,10,26,10],'png'),
+      test([82,73,70,70,0,0,0,0,87,69,66,80],'webp'),
+      test([255,216,255],'png'), test([137,80,78,71],'png'),
+      test([82,73,70,70,0,0,0,0,87,65,86,69],'webp'),
+      test([255,216],'jpg')
+    ]);
+  });
+  assert.deepEqual(headers,[true,true,true,true,false,false,false,false]);
   await gallery.locator('input[type=file]').setInputFiles({name:'new.png',mimeType:'image/png',buffer:originals[0]});
   await gallery.getByRole('button',{name:'Datei hochladen',exact:true}).click();
   await status.getByText('Datei gespeichert.',{exact:true}).waitFor();
