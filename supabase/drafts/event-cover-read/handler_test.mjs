@@ -177,3 +177,28 @@ Deno.test('read JSON accepts byte limit exactly, refuses invalid UTF-8 and overs
   if(mode==='declared')assert.equal(canceled,true);
  }
 });
+
+Deno.test('unused failed and late upstream responses are canceled without waiting for cleanup',async()=>{
+ for(const mode of ['status','late']){
+  for(const stopAt of [1,2,3,4,5]){
+   let calls=0,canceled=false,pulls=0,elapsed=0;
+   const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
+   const statuses=[401,500,403,500,403];
+   const expected=[401,503,404,503,404];
+   const request=async()=>{
+    const n=++calls;
+    if(n!==stopAt)return Response.json(payloads[n-1]);
+    if(mode==='late')elapsed=READ_TIMEOUT_MS;
+    return new Response(new ReadableStream({
+     pull(){pulls++;},
+     cancel(){canceled=true;return new Promise(()=>{});}
+    },{highWaterMark:0}),{status:mode==='status'?statuses[n-1]:200});
+   };
+   const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,now:()=>elapsed});
+   const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
+   assert.equal(r.status,mode==='status'?expected[stopAt-1]:503);
+   assert.equal(calls,stopAt);assert.equal(canceled,true);assert.equal(pulls,0);
+   const payload=await r.json();assert.equal(payload.signedURL,undefined);assert.equal(payload.object_path,undefined);
+  }
+ }
+});

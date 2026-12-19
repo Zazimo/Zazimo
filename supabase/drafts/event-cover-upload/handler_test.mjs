@@ -234,3 +234,25 @@ Deno.test('upstream JSON byte boundary and malformed responses cannot bypass upl
   }
  }
 });
+
+Deno.test('unused upstream error, late and successful Storage response bodies are canceled without waiting',async()=>{
+ for(const [stage,status,late,expected] of [
+  [1,401,false,401],[1,500,false,503],[2,500,false,503],[3,500,false,503],
+  [1,200,true,408],[2,200,true,408],[3,200,true,408],[3,200,false,201]
+ ]){
+  let canceled=false,pulls=0,tick=0;
+  const f=fixture({now:()=>tick,respond:n=>{
+   if(n!==stage)return null;
+   if(late)tick=30000;
+   return new Response(new ReadableStream({
+    pull(){pulls++;},
+    cancel(){canceled=true;return new Promise(()=>{});}
+   },{highWaterMark:0}),{status});
+  }});
+  const r=await f.send();
+  assert.equal(r.status,expected);assert.equal(f.calls.length,stage);
+  assert.equal(canceled,true);assert.equal(pulls,0);
+  const payload=await r.json();
+  assert.equal(payload.object_path,expected===201?path:undefined);
+ }
+});

@@ -52,6 +52,10 @@ class RequestError extends Error{constructor(status,code){super(code);this.statu
 export const BODY_TIMEOUT_MS=10000;
 export const REQUEST_TIMEOUT_MS=30000;
 export const MAX_UPLOAD_JSON_BYTES=128*1024;
+// Discard bodies that are never parsed, without waiting on upstream cleanup.
+function discardResponse(response){
+ void response.body?.cancel().catch(()=>{});
+}
 async function boundedBody(req,timeoutMs,signal){
  const length=req.headers.get('content-length');
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)<1))throw new RequestError(400,'invalid_length');
@@ -121,10 +125,11 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
   // Synchronous JPEG decoding/encoding can delay the timeout event itself.
   // Check monotonic elapsed time before dispatching any subsequent write.
   const ensureActive=()=>{if(req.signal.aborted)throw new RequestError(400,'upload_interrupted');if(signal.aborted||now()>=deadline)throw new RequestError(408,'upload_timeout');};
-  const fetchInternal=async(path,options)=>{
+  const fetchInternal=async(path,options,discardBody=false)=>{
    ensureActive();
    const response=await request(baseUrl+path,{...options,redirect:'error',signal});
-   ensureActive();
+   try{ensureActive();}catch(e){discardResponse(response);throw e;}
+   if(discardBody||!response.ok)discardResponse(response);
    return response;
   };
   // Auth and reservation responses are small. Bound decoded bytes before
@@ -176,7 +181,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    try{canonical=canonicalizeJpeg(bytes,codec);}catch{ensureActive();return reply(422,'invalid_jpeg');}
    ensureActive();
    // No client Storage write rights, no upsert, no public bucket, no metadata.
-   const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','x-upsert':'false'},body:canonical});
+   const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','x-upsert':'false'},body:canonical},true);
    if(!saved.ok)return reply(503,'upload_unavailable');
    // Publication remains a separate owner-checked compare-and-set operation;
    // an account/ownership change or lost response leaves only a private orphan.

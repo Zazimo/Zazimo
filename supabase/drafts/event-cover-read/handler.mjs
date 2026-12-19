@@ -6,6 +6,10 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SUFFIX=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
 const validPath=(path,id)=>typeof path==='string'&&path.startsWith(id+'/')&&SUFFIX.test(path.slice(id.length+1));
 const bucket='event-cover-photos';
+// Discard bodies that are never parsed, without waiting on upstream cleanup.
+function discardResponse(response){
+ void response.body?.cancel().catch(()=>{});
+}
 export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fetch,now=()=>performance.now()}){
  if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
@@ -35,7 +39,8 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    const fetchInternal=async(path,options)=>{
     ensureActive();
     const response=await request(baseUrl+path,{...options,redirect:'error',signal});
-    ensureActive();
+    try{ensureActive();}catch(e){discardResponse(response);throw e;}
+    if(!response.ok)discardResponse(response);
     return response;
    };
    // Bound actual decoded response bytes, not just Content-Length (which
@@ -55,7 +60,7 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
       const {done,value}=await reader.read();
       ensureActive();
       if(done){complete=true;break;}
-      if(value.byteLength>bytes.length-used)throw Error('Response too large');
+      if(!(value instanceof Uint8Array)||value.byteLength>bytes.length-used)throw Error('Response too large');
       bytes.set(value,used);used+=value.byteLength;
      }
      const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,used)));
