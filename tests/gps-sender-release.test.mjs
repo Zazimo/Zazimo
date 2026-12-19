@@ -572,6 +572,27 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(x=>x.key==="update_live_location").length===2,"Fresh fix after delayed transport can be sent");
  }
  {
+  // A queued watch callback and its transport may outlive tab visibility.
+  for(const precise of [false,true]){
+   const h=harness(),d=deferred();
+   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+   const route=precise?"update_live_location_v2":"update_live_location";
+   h.responses.set(route,()=>d.promise);await h.api.start();
+   h.document.hidden=true;await h.watch().success(h.pos());
+   check(!h.calls.some(x=>x.key===route),"Hidden watch callback must not transmit");
+   h.document.hidden=false;const pending=h.watch().success(h.pos());await flush();
+   const req=h.calls.find(x=>x.key===route);check(req.canSend(),"Visible watch callback can dispatch");
+   h.document.hidden=true;check(!req.canSend(),"Hidden watch transport must not dispatch before visibility event");
+   h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();
+   check(!req.canSend(),"Watch transport queued before hide cannot resume after foregrounding");
+   d.resolve(false);await pending;
+   check(!!h.watch()&&!!h.api.state().share,"Obsolete watch response must not revoke consented share");
+   h.responses.set(route,async()=>true);await h.watch().success(h.pos());
+   check(h.calls.filter(x=>x.key===route).length===2,"Fresh foreground watch fix can transmit without stale throttle");
+   await h.api.stop();
+  }
+ }
+ {
   const h=harness();await h.api.start();await h.watch().success(h.pos());h.advance(30000);h.fire(30000);
   check(h.fixes.length===1&&h.fixes[0].options.maximumAge===0,"Stationary foreground share requests a fresh heartbeat");
   h.fixes[0].success(h.pos());await flush();
