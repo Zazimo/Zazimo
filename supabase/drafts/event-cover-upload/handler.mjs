@@ -143,7 +143,8 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
   // Auth and reservation responses are small. Bound decoded bytes before
   // parsing, even if Content-Length is missing or describes compressed data.
   const readJson=async response=>{
-   ensureActive();
+   // The deadline may expire between receiving headers and taking the reader.
+   try{ensureActive();}catch(e){discardResponse(response);throw e;}
    if(!response.body)throw Error('Missing response body');
    const reader=response.body.getReader(),bytes=new Uint8Array(MAX_UPLOAD_JSON_BYTES);
    let used=0,complete=false;
@@ -168,7 +169,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
   };
   try{
    // Supabase Auth verifies the bearer token. Ignore any identity in request data.
-   const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:{apikey:anonKey,Authorization:authorization}});
+   const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:{apikey:anonKey,Authorization:authorization,'Cache-Control':'no-cache, no-store'}});
    if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
    if(!auth.ok)return reply(503,'authentication_unavailable');
    const user=await readJson(auth);

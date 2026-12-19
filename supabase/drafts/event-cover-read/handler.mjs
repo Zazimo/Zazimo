@@ -47,7 +47,8 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
    // may be absent or describe compressed bytes). None of these five
    // endpoints needs a large payload; fail closed on unexpected bodies.
    const readJson=async response=>{
-    ensureActive();
+    // The deadline may expire between receiving headers and taking the reader.
+    try{ensureActive();}catch(e){discardResponse(response);throw e;}
     if(!response.body)throw Error('Missing response body');
     const reader=response.body.getReader();
     const bytes=new Uint8Array(MAX_READ_JSON_BYTES);
@@ -71,7 +72,8 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
      reader.releaseLock();
     }
    };
-   const userHeaders={apikey:anonKey,Authorization:authorization};
+   // Both metadata reads must request current authorization, not a cached grant.
+   const userHeaders={apikey:anonKey,Authorization:authorization,'Cache-Control':'no-cache, no-store'};
    const auth=await fetchInternal('/auth/v1/user',{method:'GET',headers:userHeaders});
    if(auth.status===401||auth.status===403)return reply(401,'authentication_required');
    if(!auth.ok)return reply(503,'cover_unavailable');

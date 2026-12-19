@@ -40,6 +40,7 @@ Deno.test('eligible viewer uses caller RLS twice and server-fixed lifetime',asyn
  assert.deepEqual(calls.map(x=>x.headers.Authorization),['Bearer caller','Bearer service','Bearer caller','Bearer service','Bearer caller']);
  assert.deepEqual(JSON.parse(calls[3].body),{expiresIn:COVER_TTL_SECONDS});
  assert.deepEqual(JSON.parse(calls[1].body),{p_user_id:user});
+ for(const n of [0,2,4])assert.equal(calls[n].headers['Cache-Control'],'no-cache, no-store');
  assert.ok(calls.every(x=>x.signal===calls[0].signal),'One deadline signal for entire upstream chain');
 });
 Deno.test('guest, invalid ID, method or foreign origin never reach upstream',async()=>{
@@ -200,5 +201,42 @@ Deno.test('unused failed and late upstream responses are canceled without waitin
    assert.equal(calls,stopAt);assert.equal(canceled,true);assert.equal(pulls,0);
    const payload=await r.json();assert.equal(payload.signedURL,undefined);assert.equal(payload.object_path,undefined);
   }
+ }
+});
+
+Deno.test('fresh second authorization read does not accept a cached pre-block grant',async()=>{
+ let calls=0,blocked=false;
+ const request=async(_url,opt)=>{
+  const n=++calls;
+  if(n===1)return Response.json({id:user,role:'authenticated'});
+  if(n===2)return Response.json(true);
+  if(n===4){blocked=true;return Response.json({signedURL:prefix+'synthetic.jwt'});}
+  // Model an intermediary retaining the first successful metadata response.
+  const directives=new Headers(opt.headers).get('Cache-Control')||'';
+  return Response.json(blocked&&directives.includes('no-cache')?[]:[{object_path:path}]);
+ };
+ const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request});
+ const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
+ assert.equal(calls,5);assert.equal(r.status,404);
+ assert.deepEqual(await r.json(),{message:'cover_not_found'});
+});
+Deno.test('deadline between upstream headers and JSON reader discards unread body',async()=>{
+ for(const stopAt of [1,2,3,4,5]){
+  let expired=false,checks=0,calls=0,pulls=0,canceled=false;
+  const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
+  const request=async()=>{
+   const n=++calls;
+   if(n!==stopAt)return Response.json(payloads[n-1]);
+   expired=true;
+   return new Response(new ReadableStream({
+    pull(c){pulls++;c.enqueue(new TextEncoder().encode(JSON.stringify(payloads[n-1])));c.close();},
+    cancel(){canceled=true;}
+   },{highWaterMark:0}));
+  };
+  const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,now:()=>expired&&++checks>=2?READ_TIMEOUT_MS:0});
+  const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
+  assert.equal(r.status,503);assert.equal(calls,stopAt);
+  assert.equal(pulls,0);assert.equal(canceled,true);
+  assert.deepEqual(await r.json(),{message:'cover_unavailable'});
  }
 });

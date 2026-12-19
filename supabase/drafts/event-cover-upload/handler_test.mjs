@@ -43,7 +43,7 @@ Deno.test('strict invalid, excessive dimensions and trailing data rejection',()=
 Deno.test('real gateway success only stores canonical bytes under reserved path',async()=>{
  const {calls,send}=fixture();const r=await send();assert.equal(r.status,201);assert.deepEqual(await r.json(),{object_path:path});
  assert.equal(calls.length,3);assert.equal(calls[0].opt.headers.Authorization,'Bearer synthetic-user');
- assert.equal(calls[0].opt.headers.apikey,'synthetic-anon');
+ assert.equal(calls[0].opt.headers.apikey,'synthetic-anon');assert.equal(calls[0].opt.headers['Cache-Control'],'no-cache, no-store');
  assert.deepEqual(JSON.parse(calls[1].opt.body),{p_user_id:user,p_event_id:event});
  assert.equal(calls[1].opt.headers.Authorization,'Bearer synthetic-service');
  assert.equal(calls[2].url,baseUrl+'/storage/v1/object/event-cover-photos/'+path);
@@ -281,5 +281,23 @@ Deno.test('monotonic body deadline applies even when immediate reads delay timer
    assert.deepEqual(await r.json(),expected===201?{object_path:path}:{message:'upload_timeout'});
    if(expected===408&&lateAt==='chunk'){assert.equal(pulls,1);assert.equal(canceled,true);}
   }
+ }
+});
+
+Deno.test('deadline between upstream headers and JSON reader discards unread body',async()=>{
+ for(const stopAt of [1,2]){
+  let expired=false,checks=0,pulls=0,canceled=false;
+  const f=fixture({now:()=>expired&&++checks>=2?30000:0,respond(n){
+   if(n!==stopAt)return;
+   expired=true;
+   return new Response(new ReadableStream({
+    pull(c){pulls++;c.enqueue(new TextEncoder().encode(JSON.stringify(n===1?{id:user,role:'authenticated'}:path)));c.close();},
+    cancel(){canceled=true;}
+   },{highWaterMark:0}));
+  }});
+  const response=await f.send();
+  assert.equal(response.status,408);assert.equal(f.calls.length,stopAt);
+  assert.equal(pulls,0);assert.equal(canceled,true);
+  assert.deepEqual(await response.json(),{message:'upload_timeout'});
  }
 });
