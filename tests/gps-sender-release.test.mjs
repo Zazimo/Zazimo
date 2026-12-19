@@ -790,13 +790,36 @@ async function runGpsSenderTests(html){
   const late=deferred();h.responses.set("update_live_location_v2",()=>late.promise);h.advance(10000);
   const oldFix=h.watch().success(h.pos());await flush();const old=h.calls.at(-1);
   h.responses.set("set_live_location_precision",async()=>true);
-  check(await h.document.getElementById("liveLocationDowngrade").onclick(),"Precise sharing can be downgraded");
+  const previousWatch=h.watch();
+  check(previousWatch.options.enableHighAccuracy===true,"Precise consent requests high accuracy");
+  const downgradeAck=deferred();h.responses.set("set_live_location_precision",()=>downgradeAck.promise);
+  const downgrade=h.document.getElementById("liveLocationDowngrade").onclick();await flush();
+  check(!h.watch(),"Downgrade pauses high-accuracy watch before acknowledgement");
   check(!old.canSend(),"Downgrade invalidates old precise transport");
+  h.advance(1000);const preAck=h.pos();h.advance(1000);
+  downgradeAck.resolve(true);check(await downgrade,"Precise sharing can be downgraded");
+  check(h.watch()?.options.enableHighAccuracy===false&&h.watch()?.options.maximumAge===0,"Confirmed downgrade starts a fresh low-accuracy watch");
+  check(h.watch()!==previousWatch,"Old watcher is replaced");
+  check([...h.timers.values()].filter(x=>x.ms===30000).length===1,"Downgrade leaves exactly one heartbeat timer");
+  previousWatch.error({code:1});
+  await previousWatch.success(h.pos());
+  check(h.watch()&&!h.calls.some(x=>x.key==="stop_live_location"),"Queued old watcher errors cannot revoke the downgraded share");
   late.resolve(false);await oldFix;
   check(h.watch()&&h.api.state().share.precision==="approximate","Old precise response cannot revoke successful downgrade");
-  h.advance(10000);await h.watch().success(h.pos());
+  h.advance(10000);
+  await h.watch().success(preAck);
+  check(!h.calls.some(x=>x.key==="update_live_location"),"Pre-acknowledgement sample is rejected after downgrade");
+  await h.watch().success(h.pos());
   const downgraded=JSON.parse(h.calls.filter(x=>x.key==="update_live_location").at(-1).options.body);
   check(downgraded.lat!==48&&downgraded.accuracy===1000,"After downgrade subsequent network samples are approximate");
+ }
+ {
+  const h=harness();choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  const ack=deferred();h.responses.set("set_live_location_precision",()=>ack.promise);
+  const pending=h.document.getElementById("liveLocationDowngrade").onclick();await flush();
+  check(!h.watch(),"Sampling paused during downgrade");
+  check(await h.api.stop(),"Explicit stop remains available during downgrade");
+  ack.resolve(true);check(!await pending&&!h.watch()&&!h.api.state().share,"Late downgrade acknowledgement cannot restart a stopped grant");
  }
  {
   const h=harness();choosePrecise(h);

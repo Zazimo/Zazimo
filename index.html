@@ -1255,11 +1255,18 @@ async function downgradeLivePrecision(){
  const epoch=liveNetworkEpoch,revision=share.revision;
  const current=()=>liveShare===share&&session?.user?.id===share.user&&!share.stopRequested&&!liveStopPending&&!logoutInProgress;
  try{
+  // Stop high-accuracy acquisition as soon as the user requests less precision.
+  // Do not wait for the server acknowledgement, and do not restart on failure.
+  share.pauseSampling();
   if(!navigator.onLine)throw Error("Offline");
   const ok=await boundedLiveRequest("/rest/v1/rpc/set_live_location_precision",{share:share.id,precise:false,expected_revision:revision},()=>current()&&navigator.onLine&&liveNetworkEpoch===epoch);
   if(!current())return false;
   if(ok!==true)throw Error("Downgrade not confirmed");
   share.precision="approximate";share.revision=revision+1;
+  // Consent changed while awaiting the RPC. Resume only this still-active
+  // grant, with a new low-accuracy watch and no cached pre-downgrade samples.
+  if(Date.now()>=share.expires){await endLiveShare();return false;}
+  share.resumeSampling();
   liveStatus.textContent=livePrecisionText(4);
   return true;
  }catch{
@@ -1316,13 +1323,28 @@ liveStop.disabled=false;
 await boundedLiveRequest("/rest/v1/direct_messages",{sender_id:user,recipient_id:recipient,body:"🛰 Live-Standort: "+id},()=>current()&&liveShare===startedShare&&!startedShare.stopRequested&&!liveStopPending&&Date.now()<startedShare.expires&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch&&!document.hidden&&!logoutInProgress&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient);
 if(!current()||liveShare!==startedShare||startedShare.stopRequested||liveStopPending)return;
 if(Date.now()>=startedShare.expires||!navigator.onLine||liveNetworkEpoch!==start.networkEpoch||document.hidden||logoutInProgress||blockedIds.includes(recipient)||document.getElementById("messageRecipient").value!==recipient){await endLiveShare();return;}
-// The invitation acknowledgement is the first point at which sampling is allowed.
-// A cached fix acquired earlier is not part of this grant, even if very recent.
-startedShare.resumeSampleFloor=Date.now();
-liveWatch=navigator.geolocation.watchPosition(handleFix,handleGpsError,{enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:20000});syncLivePrecisionControls();
+// Each watch has its own generation. clearWatch cannot retract callbacks
+// already queued by the browser; reject those even after another watch starts.
+let watchGeneration=0,heartbeatPending=false;
+startedShare.pauseSampling=()=>{
+ ++watchGeneration;
+ if(liveHeartbeatTimer!==null){clearTimeout(liveHeartbeatTimer);liveHeartbeatTimer=null;}
+ const watch=liveWatch;liveWatch=null;
+ if(watch!==null)navigator.geolocation.clearWatch(watch);
+};
+startedShare.resumeSampling=()=>{
+ if(liveShare!==startedShare||session?.user?.id!==user||startedShare.stopRequested||liveStopPending||logoutInProgress||liveWatch!==null)throw Error("GPS sampling context changed");
+ const generation=++watchGeneration;
+ const currentWatch=()=>generation===watchGeneration&&liveShare===startedShare&&liveWatch!==null;
+ startedShare.resumeSampleFloor=Date.now();
+ liveWatch=navigator.geolocation.watchPosition(
+  pos=>{if(currentWatch())return handleFix(pos,currentWatch);},
+  error=>{if(currentWatch())handleGpsError(error);},
+  {enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:20000});
+ syncLivePrecisionControls();scheduleHeartbeat();
+};
 // A stationary device need not emit watchPosition events. Ask for a new fix
 // only while foregrounded and online, and never overlap an outstanding fix.
-let heartbeatPending=false;
 const heartbeatActive=()=>liveShare===startedShare&&session?.user?.id===user&&!liveStopPending&&!startedShare.stopRequested&&liveWatch!==null;
 function scheduleHeartbeat(){
  if(!heartbeatActive())return;
@@ -1342,7 +1364,7 @@ function scheduleHeartbeat(){
  },30000);
  liveHeartbeatTimer=timer;
 }
-scheduleHeartbeat();
+startedShare.resumeSampling();
 void refreshDailyQuotas();void loadMessages().catch(()=>{});}catch(e){if(!current())return;const limit=quotaRejection(e);if(limit)void refreshDailyQuotas();if(liveStopPending){await liveStopPending;if(!current())return;}if(id&&liveShare?.id===id){liveShare.stopRequested=true;stopLiveWatch();try{await revokeOwnedLiveShare(id,user);if(!current())return;if(liveShare?.id===id)liveShare=null;liveStatus.textContent=limit||liveStopText(1);}catch{if(!current())return;liveStop.disabled=false;liveStart.disabled=true;liveStatus.textContent=liveStopText(2);return;}}else if(!id){const rejected=limit||["Invalid participants","Invalid duration","Recipient unavailable","Sharing unavailable","Premium required"].includes(e?.message);start.recoveryNeeded=start.cancelled||!navigator.onLine||liveNetworkEpoch!==start.networkEpoch||!rejected;liveStatus.textContent=start.recoveryNeeded?liveStartUnconfirmedText():(limit||e.message);}if(!liveShare){liveStop.disabled=true;liveStart.disabled=false;}}finally{if(liveStartPending===start){liveStartPending=null;syncLivePrecisionControls();if(!liveShare&&!liveStopPending&&session?.user?.id===user){liveStart.disabled=false;if(start.recoveryNeeded&&!logoutInProgress&&navigator.onLine&&shouldRecoverLiveList())void recoverLiveShares();}}}};document.getElementById("messageRecipient").addEventListener("change",()=>{
  clearLivePrecisionChoice();
  // Switching conversations before the invitation is confirmed cancels the
