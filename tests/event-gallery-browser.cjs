@@ -177,6 +177,52 @@ async function check(browser, width) {
     i===2 ? '_.._outside.png' : i===1 ? 'Group-photo (2).png' : 'Group-photo.png', bytes.toString('base64')
   ]));
 
+  // Refresh must release a blocked original transfer without waiting for
+  // a signer that ignores abort. Its late reply cannot hand off private bytes
+  // or unlock a new transfer on the refreshed view.
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};});
+  await firstOriginal.click();
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  await page.evaluate(()=>{window.oldDownloadGate=window.gallerySignGate;window.gallerySignGate=null;});
+  await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+  await firstOriginal.waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-event-original-download]').disabled);
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};});
+  const replacement=takeDownload(firstOriginal);
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  const oldHandoffs=await page.evaluate(()=>window.galleryBlobURLs.length);
+  await page.evaluate(()=>window.oldDownloadGate.release());
+  await page.waitForFunction(()=>window.oldDownloadGate.finished);
+  assert.equal(await firstOriginal.isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),oldHandoffs);
+  await page.evaluate(()=>{const gate=window.gallerySignGate;window.gallerySignGate=null;gate.release();});
+  assert.deepEqual(await readFile(await (await replacement).path()),originals[0]);
+  // Restore selection expected by the later preview-lifecycle checks.
+  await gallery.getByRole('button',{name:'Alle angezeigten Fotos auswählen',exact:true}).click();
+  const bounded=await page.evaluate(async()=>{
+    const parent=new AbortController(),path='event/uploader/photo.png';
+    let captured,release,guard,dispatched=0;
+    const originalFetch=window.fetch;
+    try{
+      window.fetch=async()=>{dispatched++;return new Response(Uint8Array.of(1));};
+      const pending=readEventAttachmentDownload((signal,valid)=>{
+        captured=signal;guard=valid;return new Promise(r=>release=r);
+      },parent,()=>true,path,10,20);
+      let rejected=false;try{await pending;}catch{rejected=true;}
+      const cancelled=captured.aborted&&!guard();
+      release({signedURL:'/object/sign/event-attachments/'+path+'?token=ok'});
+      await Promise.resolve();await Promise.resolve();
+      const lateDispatched=dispatched;
+      let bodyRejected=false,bodySignal;
+      window.fetch=async(_,options)=>{
+        bodySignal=options.signal;
+        return new Response(new ReadableStream({start(){}}));
+      };
+      try{await readEventAttachmentDownload(async()=>({signedURL:'/object/sign/event-attachments/'+path+'?token=ok'}),parent,()=>true,path,10,20);}catch{bodyRejected=true;}
+      return {rejected,cancelled,lateDispatched,bodyRejected,bodyAborted:bodySignal.aborted,parentAborted:parent.signal.aborted};
+    }finally{window.fetch=originalFetch;parent.abort();}
+  });
+  assert.deepEqual(bounded,{rejected:true,cancelled:true,lateDispatched:0,bodyRejected:true,bodyAborted:true,parentAborted:false});
   const downloadedURLs=await page.evaluate(()=>window.galleryBlobURLs.slice());
   assert.ok(downloadedURLs.length>=2);
   // Adversarial filenames must remain a single safe archive member, including
