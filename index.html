@@ -862,6 +862,7 @@ function eventFileLabels(language=currentLanguage){
   invalid:["Die Datei ist leer, hat ein ungültiges Format oder ist größer als 25 MiB.", "Vyber podporovaný neprázdny súbor do 25 MiB.", "Choose a supported, non-empty file up to 25 MiB.", "Soubor je prázdný, má nepovolený formát nebo je větší než 25 MiB.", "Plik jest pusty, ma niedozwolony format lub przekracza 25 MiB.", "A fájl üres, nem támogatott formátumú vagy nagyobb 25 MiB-nál."],
   mismatch:["Dateiinhalt passt nicht zum Fotoformat.", "Obsah súboru nezodpovedá formátu fotky.", "File contents do not match the photo format.", "Obsah souboru neodpovídá formátu fotky.", "Zawartość pliku nie odpowiada formatowi zdjęcia.", "A fájl tartalma nem felel meg a fotó formátumának."],
   saved:["Datei gespeichert.", "Súbor je uložený.", "File saved.", "Soubor byl uložen.", "Zapisano plik.", "A fájl mentése sikerült."],
+  uploadUnknown:["Upload nicht bestätigt. Aktualisiere die Liste und prüfe die Datei vor einem erneuten Upload.", "Nahrávanie nie je potvrdené. Pred opakovaním obnov zoznam a skontroluj súbor.", "Upload not confirmed. Refresh the list and check the file before retrying.", "Nahrávání není potvrzeno. Před opakováním obnov seznam a zkontroluj soubor.", "Przesłanie niepotwierdzone. Odśwież listę i sprawdź plik przed ponowną próbą.", "A feltöltés nincs megerősítve. Újrapróbálkozás előtt frissítsd a listát és ellenőrizd a fájlt."],
   uploadFailed:["Upload fehlgeschlagen.", "Nahrávanie zlyhalo.", "Upload failed.", "Nahrání souboru se nezdařilo.", "Nie udało się przesłać pliku.", "A feltöltés sikertelen."],
   checkPrevious:["Dateiauswahl geändert. Status des vorherigen Uploads prüfen.", "Výber súboru sa zmenil. Skontroluj stav predchádzajúceho nahrávania.", "File selection changed. Check the previous upload.", "Výběr souboru se změnil. Zkontroluj stav předchozího nahrávání.", "Wybrano inny plik. Sprawdź stan przesyłania poprzedniego pliku.", "Megváltozott a kijelölt fájl. Ellenőrizd az előző feltöltés állapotát."],
   chooseFile:["Datei auswählen", "Vybrať súbor", "Choose file", "Vybrat soubor", "Wybierz plik", "Fájl kiválasztása"],
@@ -1159,23 +1160,30 @@ upload.onclick=async()=>{
  const types={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4",pdf:"application/pdf",gpx:"application/gpx+xml",xml:"application/xml"};
  if((photosOnly&&!/^(jpg|jpeg|png|webp)$/.test(ext))||!Object.prototype.hasOwnProperty.call(types,ext)||f.size>26214400||!f.size){status.textContent=labels.invalid;return;}
  upload.disabled=true;
+ let attempted=false;
  try{
   if(/^(jpg|jpeg|png|webp)$/.test(ext)){
-   const valid=await matchesEventPhotoHeader(f,ext);
+   // A stalled local file read must not hold the upload control indefinitely.
+   const valid=await readEventAttachmentMetadata(()=>matchesEventPhotoHeader(f,ext),transfers,active);
    if(!selected()){changed();return;}
    if(!valid){status.textContent=labels.mismatch;return;}
   }
   if(!selected()){changed();return;}
   const safe=f.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);
   const path=prefix+user+"/"+crypto.randomUUID()+"-"+safe;
-  await api(bucket+"event-attachments/"+enc(path),{method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal:transfers.signal},selected);
+  // A transfer can commit even if its response is lost. Never auto-retry,
+  // and do not let an abandoned operation dispatch after its deadline.
+  attempted=true;
+  await readEventAttachmentMetadata((signal,guard)=>api(bucket+"event-attachments/"+enc(path),{
+   method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal
+  },()=>guard()&&selected()),transfers,active,90000);
   if(active()){
    if(selected())file.value="";
    status.textContent=labels.saved;
    await load();
   }
  }catch{
-  if(active())status.textContent=selected()?labels.uploadFailed:labels.checkPrevious;
+  if(active())status.textContent=attempted?(selected()?labels.uploadUnknown:labels.checkPrevious):(selected()?labels.uploadFailed:labels.changed);
  }finally{upload.disabled=false;}
 };d.showModal();load();}
 const pendingChatReports=new Map();

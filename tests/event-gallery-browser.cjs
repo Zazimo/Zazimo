@@ -588,6 +588,42 @@ async function check(browser, width) {
   await uploadButton.click();
   await page.waitForFunction(()=>document.querySelector('dialog[data-event-files] input[type=file]').files.length===0);
   assert.equal(uploadRequests,3);
+  // A non-cooperative token refresh or lost upload response must unlock the
+  // control. Before dispatch the old guard is invalid; after dispatch an
+  // upload may have committed, so the UI must not claim failure or retry.
+  await page.evaluate(()=>{
+    window.galleryUploadRealTimeout=window.setTimeout;
+    window.setTimeout=(fn,ms,...args)=>window.galleryUploadRealTimeout(fn,ms===90000?500:ms,...args);
+  });
+  const uncertain='Upload nicht bestätigt. Aktualisiere die Liste und prüfe die Datei vor einem erneuten Upload.';
+  await select('timeout-before.png');
+  await page.evaluate(()=>{window.galleryUploadGate={stage:'before'};});
+  await uploadButton.click();
+  await page.waitForFunction(()=>window.galleryUploadGate.entered);
+  await status.getByText(uncertain,{exact:true}).waitFor();
+  assert.equal(await uploadButton.isEnabled(),true);
+  assert.equal(await selectedName(),'timeout-before.png');
+  assert.equal(await page.evaluate(()=>{const c=window.galleryRequests.filter(c=>c.path.startsWith('/storage/v1/object/event-attachments/')).at(-1);return c.signal.aborted&&!c.guard();}),true);
+  await page.evaluate(()=>{const gate=window.galleryUploadGate;window.galleryUploadGate=null;gate.release();});
+  assert.equal(uploadRequests,3);
+  await select('timeout-after.png');
+  await page.evaluate(()=>{window.galleryUploadGate={stage:'after'};});
+  await uploadButton.click();
+  await page.waitForFunction(()=>window.galleryUploadGate.entered);
+  assert.equal(uploadRequests,4);
+  await status.getByText(uncertain,{exact:true}).waitFor();
+  assert.equal(await uploadButton.isEnabled(),true);
+  assert.equal(await selectedName(),'timeout-after.png');
+  await select('new-after-timeout.png');
+  await page.evaluate(()=>window.galleryUploadGate.release());
+  await page.waitForFunction(()=>window.galleryUploadGate.finished);
+  assert.equal(await selectedName(),'new-after-timeout.png');
+  assert.equal(await status.textContent(),uncertain);
+  assert.equal(uploadRequests,4);
+  await page.evaluate(()=>{window.galleryUploadGate=null;window.setTimeout=window.galleryUploadRealTimeout;});
+  await uploadButton.click();
+  await page.waitForFunction(()=>document.querySelector('dialog[data-event-files] input[type=file]').files.length===0);
+  assert.equal(uploadRequests,5);
   await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   await page.waitForFunction(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted));
   // The second uploader has 100 PDFs before the first photo. Existing
