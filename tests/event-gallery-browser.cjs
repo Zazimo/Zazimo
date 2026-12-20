@@ -319,7 +319,31 @@ async function check(browser, width) {
   await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
   const restored=await takeDownload(firstOriginal);
   assert.deepEqual(await readFile(await restored.path()),originals[0]);
-  await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
+  // Account changes must synchronously retire the old gallery, not wait
+  // for the queued dialog close event. Hold an explicit capability response.
+  await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
+  await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
+  await select('private-selection.png');
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};window.retiredGallery=document.querySelector('dialog[data-event-files]');});
+  await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  const retired=await page.evaluate(async()=>{
+    const changing=setSession(null);
+    const old=window.retiredGallery;
+    const snapshot={
+      removed:!old.isConnected,
+      empty:old.querySelectorAll('img[src],a[href]').length===0,
+      selectionCleared:old.querySelector('input[type=file]').files.length===0,
+      cancelled:window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted)
+    };
+    await changing;
+    return snapshot;
+  });
+  assert.deepEqual(retired,{removed:true,empty:true,selectionCleared:true,cancelled:true});
+  await page.evaluate(()=>window.gallerySignGate.release());
+  await page.waitForFunction(()=>window.gallerySignGate.finished);
+  assert.equal(await page.evaluate(()=>window.retiredGallery.querySelectorAll('img[src],a[href]').length),0);
+  assert.equal(await gallery.count(),0);
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Free attendee original and ZIP downloads passed at ' + width + 'px');
