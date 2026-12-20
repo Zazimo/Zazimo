@@ -75,7 +75,7 @@ const body={children:[],set textContent(value){this.text=value;this.children=[];
 let readCount=0,fetchMap=0,renderCount=0,removed=0,resolveRead,resolveMap;
 const timers=new Set();
 const mock={
- document:{hidden:false,createElement:()=>({style:{}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
+ document:{hidden:false,createElement:()=>({style:{},removeAttribute(name){delete this[name];}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
  navigator:{onLine:true},session:{user:{id:'viewer'},access_token:'token'},blockedIds:[],
  lastRenderedConversation:'viewer:friend',liveSessionEpoch:0,logoutInProgress:false,AbortController,uiText:t=>t,
  setTimeout(cb){timers.add(cb);return cb;},clearTimeout(cb){timers.delete(cb);},
@@ -98,9 +98,11 @@ const view=async(data=sample)=>{const request=open.onclick();resolveRead([data])
 mock.document.hidden=true;await open.onclick();assert.equal(readCount,0);
 mock.document.hidden=false;await view();
 assert.ok(body.children[0].href.includes('mlat=48'));assert.equal(fetchMap,0);
+const retiredLink=body.children[0];
 const choosing=body.children.at(-1).onclick();resolveRead([sample]);await new Promise(setImmediate);
 hide.onclick();resolveMap();await choosing;
 assert.equal(renderCount,0,'Hide cancels a late map render');assert.equal(body.children.length,0);
+assert.equal(retiredLink.href,undefined,'Hide removes the old external map href');
 assert.equal(timers.size,0);
 await view();const showing=body.children.at(-1).onclick();resolveRead([sample]);await new Promise(setImmediate);
 resolveMap();await showing;

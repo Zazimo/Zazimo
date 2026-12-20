@@ -104,6 +104,37 @@ async function runGpsSenderTests(html){
   grant.resolve(uuid);await start;
   check(!h.watch()&&!h.calls.some(c=>c.key==="direct_messages")&&h.calls.some(c=>c.key==="stop_live_location"),"A grant arriving after denial is revoked before invitation");
  }
+ for(const mode of ["granted","prompt"]){
+  const h=harness(),p=mockPermission(h,mode),grant=deferred();
+  choosePrecise(h);
+  h.responses.set("start_live_location",()=>grant.promise);
+  const start=h.api.start();await flush();
+  check(p.listeners.size===1&&h.calls[0].canSend(),"Permission observer attached before grant response: "+mode);
+  if(mode==="prompt")p.change("granted");
+  p.change("prompt");p.change("granted");
+  check(!h.calls[0].canSend(),"Observed revocation stays latched after regrant: "+mode);
+  grant.resolve(uuid);await start;await flush();
+  check(!h.watch()&&!h.fixes.length&&!h.api.state().share&&!p.listeners.size,"Late grant after revoke/regrant retires observer and share: "+mode);
+  check(h.calls.filter(c=>c.key==="stop_live_location").length===1&&!h.calls.some(c=>["set_live_location_precision","direct_messages","update_live_location_v2"].includes(c.key)),"No consent, invitation or fix after permission revocation: "+mode);
+  await h.api.start();
+  check(h.api.state().share?.precision==="approximate"&&!!h.watch(),"Only a fresh explicit start may share after regrant");
+  await h.api.stop();
+ }
+ for(const reason of ["cancel","reset","failure"]){
+  const h=harness(),p=mockPermission(h,"granted"),grant=deferred();
+  h.responses.set("start_live_location",()=>grant.promise);
+  const start=h.api.start();await flush();
+  check(p.listeners.size===1,"Pending grant has one permission observer");
+  if(reason==="cancel")await h.api.stop();
+  if(reason==="reset")h.api.reset("charlie");
+  if(reason==="failure")grant.reject(Error("Network failure"));
+  else{
+   check(!p.listeners.size,"Cancellation/account change immediately detaches pending observer");
+   p.change("denied");p.change("granted");grant.resolve(uuid);
+  }
+  await start;await flush();
+  check(!p.listeners.size&&!h.watch()&&!h.fixes.length&&!h.calls.some(c=>c.key==="direct_messages"),"Pending permission observer cleanup: "+reason);
+ }
  {
   const h=harness(),p=mockPermission(h,"granted"),invite=deferred();
   h.responses.set("direct_messages",()=>invite.promise);
@@ -1011,26 +1042,30 @@ async function runGpsReceiverTests(html){
  if(start<0||end<=start||hs<0||he<=hs)throw Error("GPS viewer or bounded request missing");
  const eventStart=html.indexOf("function closeChatLocations(){"),eventEnd=html.indexOf("function stopMessageRefresh(){",eventStart);
  if(eventStart<0||eventEnd<=eventStart)throw Error("GPS viewer lifecycle missing");
- const source=html.slice(hs,he)+html.slice(start,end)+";\n"+html.slice(eventStart,eventEnd);
+ const gridStart=html.indexOf("function approximateLiveFix("),gridEnd=html.indexOf("async function downgradeLivePrecision(",gridStart);
+ if(gridStart<0||gridEnd<=gridStart)throw Error("GPS approximation helper missing");
+ const grid=html.slice(gridStart,gridEnd);
+ const approximate=new Function(grid+"\nreturn approximateLiveFix;")();
+ const source=grid+html.slice(hs,he)+html.slice(start,end)+";\n"+html.slice(eventStart,eventEnd);
  let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  const uuid="12345678-1234-1234-1234-123456789abc";
  const Controller=globalThis.AbortController||class{signal={aborted:false};abort(){this.signal.aborted=true;}};
  function harness(){
-  let now=Date.parse("2026-01-01T00:00:00Z"),nextTimer=0,removed=0,mapLoads=0;let mapResponse=async()=>{};
+  let now=Date.parse("2026-01-01T00:00:00Z"),nextTimer=0,removed=0,mapLoads=0;let mapResponse=async()=>{};const mapped=[];
   const timers=new Map(),calls=[];
-  function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";}};}
+  function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";},removeAttribute(name){delete this[name];}};}
   const open=el(),body=el(),hideLocation=el(),recipient={value:"bob"},panel={classList:{contains:()=>false}};
   const handlers={},navigator={onLine:true};
   const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el,querySelectorAll(){return [open];}};
-  const L={map(){return {setView(){return this;},remove(){removed++;},panTo(){},invalidateSize(){}};},tileLayer(){return {addTo(){}};},marker(){return {addTo(){return this;},setLatLng(){}};}};
+  const L={map(){return {setView(point){mapped.push(point);return this;},remove(){removed++;},panTo(point){mapped.push(point);},invalidateSize(){}};},tileLayer(){return {addTo(){}};},marker(point){mapped.push(point);return {addTo(){return this;},setLatLng(next){mapped.push(next);}};}};
   let respond=async()=>[{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()}];
   const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
   const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],lastRenderedConversation='alice:bob';\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
-  return {hooks,document,navigator,handlers,recipient,calls,timers,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
+  return {hooks,document,navigator,handlers,recipient,calls,timers,mapped,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
   const h=harness();await h.hooks.read();check(!h.hooks.state().map&&h.hooks.state().children.length===3,"Authorized GPS response renders link, not third-party map");check(h.mapLoads()===0,"No external map assets before consent");await h.hooks.chooseMap();check(h.hooks.state().map&&h.mapLoads()===1,"Explicit map consent renders map");
@@ -1164,6 +1199,62 @@ async function runGpsReceiverTests(html){
   check(!h.hooks.state().children.length&&!h.hooks.state().map,"Delayed exact response from older revision never restores precise coordinates");
   h.hooks.close();await h.hooks.read();
   check(!h.hooks.state().children.length,"Closing and reopening does not forget a newer consent revision");
+ }
+ // External map navigation must recheck the grant and fix even if browser
+ // timers or account/visibility events have not yet been delivered.
+ function activateLink(link,handler="onclick"){
+  let prevented=false;
+  link[handler]({preventDefault(){prevented=true;}});
+  return !prevented;
+ }
+ {
+  const h=harness();await h.hooks.read();const link=h.hooks.state().children[0];
+  check(activateLink(link),"Fresh authorized map link can navigate");
+  h.advance(60000); // Intentionally do not fire expiry timer.
+  check(!activateLink(link),"Expired link cannot navigate before timer fires");
+  check(!link.href&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Expired activation retires link and viewer");
+ }
+ for(const handler of ["onclick","onauxclick","oncontextmenu"]){
+  const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));
+  await h.hooks.read();const link=h.hooks.state().children[0];
+  h.advance(120000); // No freshness timer delivery.
+  check(!activateLink(link,handler),"Stale coordinates cannot be handed off via "+handler);
+  check(!link.href&&h.hooks.state().opened&&!h.hooks.state().children.length,"Stale activation retires link but permits fresh reads");
+ }
+ for(const change of [h=>{h.document.hidden=true;},h=>{h.navigator.onLine=false;},h=>{h.recipient.value="carol";},h=>h.hooks.block(),h=>{h.hooks.reset("carol");h.hooks.reset("alice");}]){
+  const h=harness();await h.hooks.read();const link=h.hooks.state().children[0];
+  change(h);
+  check(!activateLink(link),"Changed context prevents map navigation without lifecycle event");
+  check(!link.href&&!h.hooks.state().opened,"Context rejection retires old link");
+ }
+ {
+  const h=harness();await h.hooks.read();const old=h.hooks.state().children[0];
+  const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  check(!activateLink(old)&&h.hooks.state().disabled,"Old map link cannot navigate while new authorization is pending");
+  check(h.calls.at(-1).canSend(),"Rejected old link does not cancel pending authorization");
+  d.resolve(h.row());await request;const fresh=h.hooks.state().children[0];
+  check(fresh!==old&&!old.href,"Refresh retires old link capability");
+  check(!activateLink(old)&&h.hooks.state().children[0]===fresh,"Detached old link cannot clear current coordinates");
+  check(activateLink(fresh),"New authorized link can navigate");
+  h.hooks.close();
+  check(!fresh.href&&!activateLink(fresh),"Close retires last external map link");
+ }
+ // An inconsistent approximate payload must not leak its raw point via
+ // the link or map; normal server-quantized coordinates remain stable.
+ for(const [lat,lon] of [[48.123456,11.654321],[-89.9999,179.9999],[0,180]]){
+  const h=harness(),point=approximate(lat,lon);
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:0,latitude:lat,longitude:lon}));
+  await h.hooks.read();
+  const href=h.hooks.state().children[0]?.href;
+  check(href?.includes("mlat="+point.lat+"&mlon="+point.lon)&&href.includes("#map=12/"+point.lat+"/"+point.lon),"Approximate link uses only the grid point");
+  check(!h.mapped.length&&!h.mapLoads(),"Approximate location still requires explicit tile consent");
+  await h.hooks.chooseMap();
+  check(h.mapped.length>=2&&h.mapped.every(p=>p[0]===point.lat&&p[1]===point.lon),"Map center and marker use only grid coordinates");
+  const canonical=approximate(point.lat,point.lon);
+  check(canonical.lat===point.lat&&canonical.lon===point.lon,"Receiver quantization is stable on canonical server points");
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:0,latitude:point.lat,longitude:point.lon}));
+  await h.hooks.read();
+  check(h.mapped.every(p=>p[0]===point.lat&&p[1]===point.lon),"Canonical refresh does not move the approximate marker");
  }
  for(const patch of [{precision_mode:null},{precision_revision:null},{precision_revision:-1},{precision_revision:1.5},{precision_mode:"approximate"}]){
   const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();

@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - 'fix/gps-frontend-release-20261214'
+      - 'integration/gps-gallery-20261220'
     paths:
       - index.html
       - tests/gps-sender-release.test.mjs
