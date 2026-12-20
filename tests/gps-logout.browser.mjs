@@ -10,6 +10,13 @@ function installMocks(){
  const share_id="12345678-1234-1234-1234-123456789abc";
  state.peer="abcdefab-1234-1234-1234-123456789abc";
  window.confirm=()=>true;
+ const permission=state.permission=Object.assign(new EventTarget(),{state:"granted"});
+ Object.defineProperty(navigator,"permissions",{value:{
+  query:async descriptor=>{
+   if(descriptor.name!=="geolocation")throw new TypeError("Unsupported permission");
+   return permission;
+  }
+ }});
  Object.defineProperty(navigator,"geolocation",{value:{
   watchPosition(fn){state.watching=true;state.oldFix=fn;return 0;},
   clearWatch(){state.watching=false;}
@@ -62,6 +69,27 @@ async function exerciseLogout(){
  await setSession(state.account("alice"));
  // Actual DOM controls and real app code at both viewport sizes. The GPS and
  // server are mocked; this does not represent a physical mobile device.
+ byId("messageRecipient").replaceChildren(new Option("Bob",state.peer));
+ byId("messageRecipient").value=state.peer;
+ state.permission.state="denied";
+ byId("liveLocationPrecise").click();
+ const before=state.calls.length;
+ await liveStart.onclick();
+ check(!state.calls.slice(before).some(([p,,payload])=>p==="start_live_location"||p==="set_live_location_precision"||(p==="direct_messages"&&payload?.body)),"Denied GPS sent a grant or invitation");
+ check(!liveShare&&!state.watching&&!liveStart.disabled&&liveStop.disabled&&!byId("liveLocationPrecise").checked,"Denial left stale consent or disabled retry");
+ state.permission.state="granted";
+ state.permission.dispatchEvent(new Event("change"));
+ check(!liveShare&&!state.watching,"Changing browser permissions silently restarted sharing");
+ await start();
+ const revokedFix=state.oldFix;
+ state.permission.state="denied";
+ state.permission.dispatchEvent(new Event("change"));
+ check(!state.watching,"Permission revocation did not stop the watch immediately");
+ await wait(()=>!liveShare&&!liveStopPending);
+ await revokedFix({timestamp:Date.now(),coords:{latitude:48,longitude:11,accuracy:4}});
+ check(state.calls.filter(([p])=>p==="stop_live_location").length===1&&!state.calls.some(([p])=>p==="update_live_location_v2"),"Revoked watch did not stop exactly once or leaked a late fix");
+ state.permission.state="granted";
+ state.calls.length=0;
  await start();
  await state.oldFix({timestamp:Date.now(),coords:{latitude:48,longitude:11,accuracy:4}});
  const approx=state.calls.find(([p])=>p==="update_live_location_v2")?.[2];

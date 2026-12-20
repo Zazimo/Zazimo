@@ -35,6 +35,102 @@ async function runGpsSenderTests(html){
   responses.set("premium",async()=>[]);
   return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,fixes,fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error('Missing timer '+ms);timers.delete(entry[0]);entry[1].fn();},advance(ms){now+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({timestamp:now,coords:{latitude:48,longitude:11,accuracy:4}})};
  }
+ function mockPermission(h,state){
+  const listeners=new Set();
+  const permission={state,addEventListener:(type,fn)=>listeners.add(fn),removeEventListener:(type,fn)=>listeners.delete(fn)};
+  h.navigator.permissions={query:async descriptor=>{
+   check(descriptor.name==="geolocation","Only the location permission may be checked");
+   return permission;
+  }};
+  return {permission,listeners,change(next){permission.state=next;for(const listener of listeners)listener();}};
+ }
+ for(const precise of [false,true]){
+  const h=harness(),p=mockPermission(h,"denied");
+  if(precise)choosePrecise(h);
+  await h.api.start();
+  check(!h.calls.length&&!h.watch()&&!h.fixes.length,"Denied access creates no grant, message or GPS read");
+  check(!h.api.state().startDisabled&&h.api.state().stopDisabled&&!h.api.state().share,"No phantom active share after denial");
+  check(h.api.state().status.includes("Allow location access")&&!h.document.getElementById("liveLocationPrecise").checked,"Explain denial and clear precise opt-in");
+  p.change("granted");await flush();
+  check(!h.calls.length&&!p.listeners.size&&!h.timers.size,"Permission changes alone cannot restart a denied share");
+  await h.api.start();
+  check(h.api.state().share?.precision==="approximate"&&!!h.watch(),"A new explicit retry defaults to approximate");
+  await h.api.stop();
+  check(!p.listeners.size,"Manual stop releases permission listener");
+ }
+ for(const reason of ["cancel","switch","hidden","block","reset","timeout","offline"]){
+  const h=harness(),probe=deferred();
+  h.navigator.permissions={query:()=>probe.promise};
+  const pending=h.api.start();await flush();
+  check(!h.calls.length&&!h.watch()&&!h.fixes.length&&!h.api.state().stopDisabled,"Permission check precedes all dispatch: "+reason);
+  if(reason==="cancel")await h.api.stop();
+  if(reason==="switch"){const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});}
+  if(reason==="hidden"){h.document.hidden=true;h.handlers.visibilitychange();}
+  if(reason==="block"){h.api.block(peer);h.api.unblock();}
+  if(reason==="reset")h.api.reset("charlie");
+  if(reason==="timeout")h.fire(3000);
+  if(reason==="offline"){h.navigator.onLine=false;h.handlers.offline();}
+  if(["block","offline"].includes(reason))probe.resolve({state:"granted"});
+  await flush();
+  check(!h.api.state().start&&!h.api.state().startDisabled&&h.api.state().stopDisabled,"Preflight settles without a server grant: "+reason);
+  probe.resolve({state:"granted"});await pending;await flush();
+  check(!h.calls.length&&!h.watch()&&!h.timers.size&&!h.fixes.length,"Late permission cannot start sharing: "+reason);
+ }
+ for(const mode of ["prompt","granted","unsupported","security"]){
+  const h=harness(),invite=deferred(),p=mockPermission(h,mode);
+  if(mode==="unsupported")h.navigator.permissions.query=async()=>{throw new TypeError("Unsupported");};
+  if(mode==="security")h.navigator.permissions.query=async()=>{const e=Error("Forbidden");e.name="SecurityError";throw e;};
+  h.responses.set("direct_messages",()=>invite.promise);
+  const start=h.api.start();await flush();
+  if(mode==="security"){await start;check(!h.calls.length&&!h.watch(),"A permissions policy error prevents dispatch");continue;}
+  check(h.calls.some(c=>c.key==="direct_messages")&&!h.watch()&&!h.fixes.length,"Wait for invitation before requesting coordinates: "+mode);
+  invite.resolve(null);await start;
+  check(!!h.watch(),"Supported start after invitation: "+mode);
+  if(mode==="unsupported"){h.watch().error({code:1});await flush();}
+  else{
+   const old=h.watch();
+   p.change("granted");p.change(mode==="prompt"?"denied":"prompt");
+   check(!h.watch()&&!p.listeners.size,"Revocation immediately ends acquisition and detaches the listener");
+   await old.success(h.pos());await flush();
+  }
+  check(!h.api.state().share&&h.calls.filter(c=>c.key==="stop_live_location").length===1&&!h.calls.some(c=>c.key==="update_live_location_v2"),"Revocation stops server grant once without late writes: "+mode);
+ }
+ {
+  const h=harness(),p=mockPermission(h,"granted"),grant=deferred();
+  h.responses.set("start_live_location",()=>grant.promise);
+  const start=h.api.start();await flush();
+  p.change("denied");
+  check(!h.calls[0].canSend(),"Permission loss invalidates grant dispatch during token renewal");
+  grant.resolve(uuid);await start;
+  check(!h.watch()&&!h.calls.some(c=>c.key==="direct_messages")&&h.calls.some(c=>c.key==="stop_live_location"),"A grant arriving after denial is revoked before invitation");
+ }
+ {
+  const h=harness(),p=mockPermission(h,"granted"),invite=deferred();
+  h.responses.set("direct_messages",()=>invite.promise);
+  const start=h.api.start();await flush();
+  const request=h.calls.find(c=>c.key==="direct_messages");
+  check(request.canSend()&&!h.watch(),"A permitted invitation is pending before sampling");
+  p.change("denied");
+  check(!request.canSend()&&!p.listeners.size,"Revocation invalidates deferred invitation dispatch");
+  invite.resolve(null);await start;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"A late invitation cannot reactivate revoked permission");
+ }
+ {
+  const h=harness(),p=mockPermission(h,"granted");
+  await h.api.start();const previous=h.watch();
+  h.responses.set("stop_live_location",async()=>{throw Error("Offline");});
+  p.change("denied");await flush();
+  check(!h.watch()&&!h.api.state().stopDisabled&&h.api.state().startDisabled,"Failed revocation leaves only stop retry available");
+  p.change("granted");await previous.success(h.pos());await flush();
+  check(!h.watch()&&!h.calls.some(c=>c.key==="update_live_location_v2"),"Regranting browser permission cannot restart the old watch");
+  h.responses.set("stop_live_location",async()=>true);await h.api.stop();
+  check(!h.api.state().share&&!h.api.state().startDisabled,"Retried stop allows fresh consent");
+ }
+ {
+  const h=harness(),p=mockPermission(h,"granted");
+  await h.api.start();h.api.reset("charlie");p.change("denied");await flush();
+  check(!h.watch()&&!p.listeners.size&&!h.calls.some(c=>c.key==="stop_live_location"),"Account changes detach old permission observers");
+ }
  {
   const h=harness();await h.api.refreshPlan();
   check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Free plan only 15");
