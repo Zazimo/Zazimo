@@ -157,6 +157,36 @@ async function check(browser, width) {
   assert.equal(queueCheck.healthyPeak,4);
   assert.deepEqual(queueCheck.values,Array.from({length:11},(_,i)=>i));
 
+  // A single explicit download owns the memory budget of this dialog.
+  // Refresh aborts the old scope, but does not permit overlapping work
+  // until the outstanding operation settles.
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};});
+  await firstOriginal.click();
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  const originalButtons=gallery.getByRole('button',{name:'Original herunterladen',exact:true});
+  const zipControl=gallery.getByRole('button',{name:'Auswahl als ZIP herunterladen',exact:true});
+  assert.equal(await gallery.locator('[data-event-original-download]:disabled').count(),3);
+  assert.equal(await zipControl.isDisabled(),true);
+  const heldCount=await page.evaluate(()=>window.galleryRequests.filter(c=>c.path.includes('/sign/')).length);
+  await originalButtons.nth(1).evaluate(b=>b.click());
+  await zipControl.evaluate(b=>b.click());
+  assert.equal(await page.evaluate(()=>window.galleryRequests.filter(c=>c.path.includes('/sign/')).length),heldCount);
+  await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+  await gallery.locator('img[src]').first().waitFor({state:'attached'});
+  assert.equal(await gallery.locator('[data-event-original-download]:disabled').count(),3);
+  assert.equal(await zipControl.isDisabled(),true);
+  assert.equal(await status.textContent(),'');
+  await page.evaluate(()=>{window.gallerySignGate.release();});
+  await page.waitForFunction(()=>window.gallerySignGate.finished);
+  await page.waitForFunction(()=>!document.querySelector('[data-event-original-download]').disabled);
+  assert.equal(await zipControl.isDisabled(),false);
+  assert.equal(await status.textContent(),'');
+  await page.evaluate(()=>{window.gallerySignGate=null;});
+  const retry=await takeDownload(firstOriginal);
+  assert.deepEqual(await readFile(await retry.path()),originals[0]);
+  // Restore selection after the refresh for the following checks.
+  await gallery.getByRole('button',{name:'Alle angezeigten Fotos auswählen',exact:true}).click();
+
   refuseSigning = true;
   await firstOriginal.click();
   await status.getByText('Download fehlgeschlagen.', {exact:true}).waitFor();
