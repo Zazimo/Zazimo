@@ -633,9 +633,27 @@ document.getElementById("commentBody").addEventListener("input",()=>{commentRevi
 document.getElementById("commentForm").addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget;const button=form.querySelector('button[type="submit"]');const status=document.getElementById("commentStatus");const user=session?.user?.id,eventId=currentEventId;if(!user){status.textContent="Bitte zuerst anmelden.";return;}if(!eventId||button.disabled)return;const field=document.getElementById("commentBody");const revision=commentRevision,context=commentContext;
 const active=()=>context===commentContext&&currentEventId===eventId&&session?.user?.id===user&&document.getElementById("eventDialog").open;
 const body=field.value.trim();if(!body)return;invalidateEventLocation();button.disabled=true;try{await api("/rest/v1/event_comments",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:user,body})},active);if(active()){if(revision===commentRevision&&field.value.trim()===body)field.value="";status.textContent="Kommentar veröffentlicht.";await loadComments();}}catch(err){if(active())status.textContent=err.message;}finally{button.disabled=false;}});
-function eventPhotoZip(entries){const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};for(const e of entries){const n=enc.encode(e.name),b=e.bytes,c=crc(b);const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:"application/zip"});}
+function eventPhotoZip(entries){
+ // Bound the classic ZIP entry count and actual archive size before CRCs.
+ if(!entries.length||entries.length>eventPhotoZipMaxEntries)throw new RangeError("ZIP entry limit");
+ let used=22;
+ for(const entry of entries){
+  const budget=eventPhotoZipEntryBudget(used,entry.name);
+  if(!Number.isSafeInteger(entry.bytes?.length)||entry.bytes.length<=0||entry.bytes.length>budget)throw new RangeError("ZIP size limit");
+  used+=eventPhotoZipEntryOverhead(entry.name)+entry.bytes.length;
+ }
+ const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};for(const e of entries){const n=enc.encode(e.name),b=e.bytes,c=crc(b);const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:"application/zip"});}
 // Storage object names are untrusted: direct Storage callers need not use our uploader.
-const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024;
+const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024,eventPhotoZipMaxEntries=1000;
+function eventPhotoZipEntryOverhead(name){
+ // Local header + central directory header + two UTF-8 file names.
+ return 30+46+2*new TextEncoder().encode(name).length;
+}
+function eventPhotoZipEntryBudget(used,name){
+ const available=eventPhotoZipMaxBytes-used-eventPhotoZipEntryOverhead(name);
+ if(!Number.isSafeInteger(used)||used<22||available<=0)throw new RangeError("ZIP size limit");
+ return Math.min(eventPhotoMaxBytes,available);
+}
 function safeEventPhotoName(name){
   let clean=String(name??"").normalize("NFC").replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,"_").trim().replace(/^\.+/,"").replace(/[ .]+$/,"");
   if(!clean)clean="photo";
@@ -665,8 +683,10 @@ function uniqueEventPhotoName(name,used){
 // Bound actual streamed bytes before assembling an original or ZIP entry.
 async function readEventAttachmentBytes(response,limit,current){
   if(!response.body||!Number.isSafeInteger(limit)||limit<0||!current())throw Error("Download");
-  const reader=response.body.getReader(),chunks=[];
-  let total=0,complete=false;
+  const reader=response.body.getReader();
+  // Copy each chunk immediately; a geometrically growing buffer bounds the
+  // number of retained allocations even for fragmented or reused chunks.
+  let bytes=new Uint8Array(0),total=0,complete=false;
   try{
     const declared=response.headers.get("content-length");
     if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw new RangeError("Attachment size limit");
@@ -676,12 +696,18 @@ async function readEventAttachmentBytes(response,limit,current){
       if(!current())throw Error("Download context changed");
       if(done){complete=true;break;}
       if(!(value instanceof Uint8Array)||value.byteLength>limit-total)throw new RangeError("Attachment size limit");
-      if(value.byteLength){chunks.push(value);total+=value.byteLength;}
+      if(value.byteLength){
+        const needed=total+value.byteLength;
+        if(needed>bytes.length){
+          const capacity=Math.min(limit,Math.max(needed,65536,bytes.length*2));
+          const grown=new Uint8Array(capacity);
+          grown.set(bytes.subarray(0,total));bytes=grown;
+        }
+        bytes.set(value,total);total=needed;
+      }
     }
     if(!total)throw Error("Empty attachment");
-    const bytes=new Uint8Array(total);let offset=0;
-    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-    return bytes;
+    return total===bytes.length?bytes:bytes.slice(0,total);
   }finally{if(!complete)void reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 // Object URLs contain private bytes, not just a short-lived Storage token.
@@ -738,6 +764,31 @@ function createEventAttachmentReadQueue(signal,current){
  signal.addEventListener("abort",drain,{once:true});
  return task=>new Promise((resolve,reject)=>{pending.push({task,resolve,reject});drain();});
 }
+// Bound private metadata requests (listing and signing) separately from the
+// longer original-byte transfers. Release a queued read or a disabled open
+// button even when token refresh or a signer ignores cancellation.
+async function readEventAttachmentMetadata(task,scope,current,timeout=30000){
+ const operation=new AbortController(),signal=operation.signal;
+ const cancel=()=>operation.abort();
+ const valid=()=>!signal.aborted&&!scope.signal.aborted&&current();
+ let rejectAbort;
+ const interrupted=new Promise((_,reject)=>{rejectAbort=reject;});
+ const onAbort=()=>rejectAbort(Error("Attachment metadata interrupted"));
+ signal.addEventListener("abort",onAbort,{once:true});
+ scope.signal.addEventListener("abort",cancel,{once:true});
+ const timer=setTimeout(cancel,timeout);
+ try{
+  if(!valid()){cancel();await interrupted;}
+  const result=await Promise.race([interrupted,task(signal,valid)]);
+  if(!valid())throw Error("Attachment metadata interrupted");
+  return result;
+ }finally{
+  clearTimeout(timer);
+  scope.signal.removeEventListener("abort",cancel);
+  signal.removeEventListener("abort",onAbort);
+  cancel();
+ }
+}
 // Signed capabilities have a fixed lifetime measured from request dispatch.
 // Wall-clock jumps cannot extend it; the monotonic clock also covers rollback.
 function eventAttachmentLease(ttl,wall=()=>Date.now(),mono=()=>performance.now()){
@@ -777,6 +828,41 @@ async function fetchSignedEventAttachment(sign,scope,current,path){
  const signed=eventAttachmentSignedURL(result,path);
  if(scope.signal.aborted||!current()||!signed||lease.remaining()===0)throw Error("Download");
  return fetch(signed,{signal:scope.signal,cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",credentials:"omit"});
+}
+// An original/ZIP entry must come from a full object response, never a
+// successful partial-content response or a response carrying range metadata.
+function isCompleteEventAttachmentResponse(response){
+ return response.status===200&&!response.headers.has("content-range");
+}
+// Bound an individual private download, including signing, token refresh
+// and body consumption. Scope retirement rejects immediately even if an
+// underlying promise ignores cancellation; its guard still prevents dispatch.
+async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout=90000,now=()=>performance.now()){
+ const operation=new AbortController(),signal=operation.signal;
+ const cancel=()=>operation.abort();
+ const deadline=now()+timeout;
+ // A busy stream or suspended tab can delay timeout callbacks. Enforce
+ // elapsed time at signing, dispatch and every body read boundary as well.
+ const valid=()=>!signal.aborted&&!scope.signal.aborted&&now()<deadline&&current();
+ let rejectAbort;
+ const interrupted=new Promise((_,reject)=>{rejectAbort=reject;});
+ const onAbort=()=>rejectAbort(Error("Attachment download interrupted"));
+ signal.addEventListener("abort",onAbort,{once:true});
+ scope.signal.addEventListener("abort",cancel,{once:true});
+ const timer=setTimeout(cancel,timeout);
+ try{
+  if(!valid()){cancel();await interrupted;}
+  return await Promise.race([interrupted,(async()=>{
+   const response=await fetchSignedEventAttachment(()=>sign(signal,valid),operation,valid,path);
+   if(!valid()||!isCompleteEventAttachmentResponse(response))throw Error("Download");
+   return readEventAttachmentBytes(response,limit,valid);
+  })()]);
+ }finally{
+  clearTimeout(timer);
+  scope.signal.removeEventListener("abort",cancel);
+  signal.removeEventListener("abort",onAbort);
+  cancel();
+ }
 }
 // A signed preview is a short-lived capability. Decoded pixels can otherwise
 // stay visible indefinitely after Storage rejects the expired token.
@@ -842,7 +928,7 @@ function eventFileLabels(language=currentLanguage){
   started:["Download gestartet.", "Sťahovanie sa začalo.", "Download started.", "Stahování začalo.", "Pobieranie rozpoczęte.", "A letöltés elindult."],
   tooLarge:["Foto zu groß (max. 25 MiB).", "Fotka je príliš veľká (max. 25 MiB).", "Photo exceeds 25 MiB.", "Fotka je příliš velká (max. 25 MiB).", "Zdjęcie jest za duże (maks. 25 MiB).", "A fotó túl nagy (legfeljebb 25 MiB)."],
   failed:["Download fehlgeschlagen.", "Sťahovanie zlyhalo.", "Download failed.", "Stažení se nezdařilo.", "Nie udało się pobrać pliku.", "A letöltés sikertelen."],
-  zipLimit:["Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB pro ZIP).", "Výber je príliš veľký. Vyber menej fotiek (max. 25 MiB na fotku a 100 MiB na ZIP).", "Selection too large. Choose fewer photos (up to 25 MiB per photo and 100 MiB per ZIP).", "Výběr je příliš velký. Vyber méně fotek (max. 25 MiB na fotku a 100 MiB na ZIP).", "Zdjęcie lub plik ZIP jest za duży. Wybierz mniej zdjęć (maks. 25 MiB na zdjęcie, 100 MiB na plik ZIP).", "Túl nagy a fotó vagy a ZIP-fájl. Válassz kevesebb fotót (fotónként legfeljebb 25 MiB, ZIP-fájlonként 100 MiB)."],
+  zipLimit:["Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB und 1000 Fotos pro ZIP).", "Výber je príliš veľký. Vyber menej fotiek (max. 25 MiB na fotku, 100 MiB a 1000 fotiek na ZIP).", "Selection too large. Choose fewer photos (up to 25 MiB per photo, 100 MiB and 1000 photos per ZIP).", "Výběr je příliš velký. Vyber méně fotek (max. 25 MiB na fotku, 100 MiB a 1000 fotek na ZIP).", "Zdjęcie lub plik ZIP jest za duży. Wybierz mniej zdjęć (maks. 25 MiB na zdjęcie, 100 MiB i 1000 zdjęć na ZIP).", "Túl nagy a fotó vagy a ZIP-fájl. Válassz kevesebb fotót (fotónként legfeljebb 25 MiB, ZIP-fájlonként 100 MiB és 1000 fotó)."],
   zipFailed:["ZIP-Download fehlgeschlagen. Bitte versuche es erneut.", "Súbor ZIP sa nepodarilo stiahnuť. Skús to znova.", "ZIP download failed. Please try again.", "Stažení souboru ZIP se nezdařilo. Zkus to znovu.", "Nie udało się pobrać pliku ZIP. Spróbuj ponownie.", "Nem sikerült letölteni a ZIP-fájlt. Próbáld újra."],
   open:["Datei öffnen", "Otvoriť súbor", "Open file", "Otevřít soubor", "Otwórz plik", "Fájl megnyitása"],
   unavailable:["Datei nicht verfügbar.", "Súbor nie je dostupný.", "File unavailable.", "Soubor není dostupný.", "Plik jest niedostępny.", "A fájl nem érhető el."],
@@ -850,6 +936,8 @@ function eventFileLabels(language=currentLanguage){
   invalid:["Die Datei ist leer, hat ein ungültiges Format oder ist größer als 25 MiB.", "Vyber podporovaný neprázdny súbor do 25 MiB.", "Choose a supported, non-empty file up to 25 MiB.", "Soubor je prázdný, má nepovolený formát nebo je větší než 25 MiB.", "Plik jest pusty, ma niedozwolony format lub przekracza 25 MiB.", "A fájl üres, nem támogatott formátumú vagy nagyobb 25 MiB-nál."],
   mismatch:["Dateiinhalt passt nicht zum Fotoformat.", "Obsah súboru nezodpovedá formátu fotky.", "File contents do not match the photo format.", "Obsah souboru neodpovídá formátu fotky.", "Zawartość pliku nie odpowiada formatowi zdjęcia.", "A fájl tartalma nem felel meg a fotó formátumának."],
   saved:["Datei gespeichert.", "Súbor je uložený.", "File saved.", "Soubor byl uložen.", "Zapisano plik.", "A fájl mentése sikerült."],
+  uploadBusy:["Datei wird hochgeladen …", "Nahrávam súbor…", "Uploading file…", "Nahrávám soubor…", "Przesyłanie pliku…", "A fájl feltöltése folyamatban…"],
+  uploadUnknown:["Upload nicht bestätigt. Aktualisiere die Liste und prüfe die Datei vor einem erneuten Upload.", "Nahrávanie nie je potvrdené. Pred opakovaním obnov zoznam a skontroluj súbor.", "Upload not confirmed. Refresh the list and check the file before retrying.", "Nahrávání není potvrzeno. Před opakováním obnov seznam a zkontroluj soubor.", "Przesłanie niepotwierdzone. Odśwież listę i sprawdź plik przed ponowną próbą.", "A feltöltés nincs megerősítve. Újrapróbálkozás előtt frissítsd a listát és ellenőrizd a fájlt."],
   uploadFailed:["Upload fehlgeschlagen.", "Nahrávanie zlyhalo.", "Upload failed.", "Nahrání souboru se nezdařilo.", "Nie udało się przesłać pliku.", "A feltöltés sikertelen."],
   checkPrevious:["Dateiauswahl geändert. Status des vorherigen Uploads prüfen.", "Výber súboru sa zmenil. Skontroluj stav predchádzajúceho nahrávania.", "File selection changed. Check the previous upload.", "Výběr souboru se změnil. Zkontroluj stav předchozího nahrávání.", "Wybrano inny plik. Sprawdź stan przesyłania poprzedniego pliku.", "Megváltozott a kijelölt fájl. Ellenőrizd az előző feltöltés állapotát."],
   chooseFile:["Datei auswählen", "Vybrať súbor", "Choose file", "Vybrat soubor", "Wybierz plik", "Fájl kiválasztása"],
@@ -859,11 +947,13 @@ function eventFileLabels(language=currentLanguage){
 // Keep only one current, short-lived explicit capability per attachment tile.
 function bindEventAttachmentOpen(button,scope,current,sign,status,path,labels){
  let link=null,timer=null,pending=false;
- function retire(){
+ function retire(expected=link){
+  // Expiry callbacks belong to one capability, never its replacement.
+  if(expected!==link)return;
   if(timer!==null){clearTimeout(timer);timer=null;}
   if(link){link.removeAttribute("href");link.remove();link=null;}
  }
- scope.signal.addEventListener("abort",retire,{once:true});
+ scope.signal.addEventListener("abort",()=>retire(),{once:true});
  button.onclick=async()=>{
   if(pending||scope.signal.aborted||!current())return;
   retire();pending=true;button.disabled=true;
@@ -875,12 +965,16 @@ function bindEventAttachmentOpen(button,scope,current,sign,status,path,labels){
    if(scope.signal.aborted||!current())return;
    const signed=eventAttachmentSignedURL(result,path);
    if(!signed||lease.remaining()===0)throw Error("Attachment link unavailable");
-   link=document.createElement("a");link.href=signed;link.target="_blank";link.rel="noopener noreferrer";link.textContent=labels.open;
-   link.setAttribute("data-event-open-link","");
-   const expired=()=>scope.signal.aborted||!current()||lease.remaining()===0;
-   link.addEventListener("zazimo-check-link-expiry",()=>{if(expired())retire();});
-   link.onclick=event=>{if(expired()){event.preventDefault();retire();}};
-   button.after(link);timer=setTimeout(retire,lease.remaining());
+   const candidate=document.createElement("a");link=candidate;
+   candidate.href=signed;candidate.target="_blank";candidate.rel="noopener noreferrer";candidate.textContent=labels.open;
+   candidate.setAttribute("data-event-open-link","");
+   const expired=()=>link!==candidate||scope.signal.aborted||!current()||lease.remaining()===0;
+   const check=()=>{if(expired())retire(candidate);};
+   const guard=event=>{if(expired()){event.preventDefault();retire(candidate);}};
+   candidate.addEventListener("zazimo-check-link-expiry",check);
+   // Normal activation, middle-click and context-menu use the same lease.
+   candidate.onclick=candidate.onauxclick=candidate.oncontextmenu=guard;
+   button.after(candidate);timer=setTimeout(()=>retire(candidate),lease.remaining());
    if(status.textContent===labels.unavailable)status.textContent="";
   }catch{if(!scope.signal.aborted&&current())status.textContent=labels.unavailable;}
   finally{pending=false;button.disabled=false;}
@@ -960,7 +1054,7 @@ function openEventAttachments(a,photosOnly=false){
 function clearGalleryView(){
  for(const img of list.querySelectorAll("img")){img.removeAttribute("src");img.hidden=true;}
  for(const link of list.querySelectorAll("a[href]"))link.removeAttribute("href");
- list.replaceChildren();chosen.clear();allPhotos.clear();syncSelection();
+ list.replaceChildren();chosen.clear();allPhotos.clear();++downloadEpoch;downloadBusy=false;syncSelection();
  more.onclick=null;more.hidden=true;more.disabled=true;
  pageInfo.hidden=true;pageInfo.textContent="";list.removeAttribute("aria-busy");
 }
@@ -977,7 +1071,7 @@ window.addEventListener("pageshow",event=>{if(event.persisted)retireGallery();},
 // Background tabs can throttle timers. Recheck the deadline on return.
 document.addEventListener("visibilitychange",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
 window.addEventListener("focus",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
-const active=()=>d.open&&d.isConnected&&!transfers.signal.aborted&&!logoutInProgress&&session?.user?.id===user;const chosen=new Map();const allPhotos=new Map();let downloadBusy=false;
+const active=()=>d.open&&d.isConnected&&!transfers.signal.aborted&&!logoutInProgress&&session?.user?.id===user;const chosen=new Map();const allPhotos=new Map();let downloadBusy=false,downloadEpoch=0;
 const zipButton=document.createElement("button"),selectAll=document.createElement("button");
 const selection=document.createElement("p"),pageInfo=document.createElement("p"),more=document.createElement("button");
 const listError=labels.listError;
@@ -1011,7 +1105,26 @@ selectAll.onclick=()=>{
  for(const box of list.querySelectorAll('input[type="checkbox"]'))box.checked=select;
  syncSelection();
 };
-zipButton.onclick=async()=>{if(!active()||!chosen.size||downloadBusy||readScope.signal.aborted)return;const scope=readScope,current=()=>active()&&readScope===scope&&!scope.signal.aborted;setDownloadBusy(true);status.textContent=labels.zipBusy;try{const entries=[],usedNames=new Set();let total=0;for(const [path,name] of [...chosen]){if(!current())return;const res=await fetchSignedEventAttachment(()=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal:scope.signal},current),scope,current,path);if(!current())return;if(!res.ok)throw Error("Download");const bytes=await readEventAttachmentBytes(res,Math.min(eventPhotoMaxBytes,eventPhotoZipMaxBytes-total),current);total+=bytes.length;entries.push({name:uniqueEventPhotoName(name,usedNames),bytes});}if(!current())return;if(handoffEventAttachmentDownload(eventPhotoZip(entries),"ZAZIMO-Fotos.zip",scope,current))status.textContent=labels.started;}catch(e){if(current())status.textContent=e instanceof RangeError?labels.zipLimit:labels.zipFailed;}finally{setDownloadBusy(false);}};
+zipButton.onclick=async()=>{
+ if(!active()||!chosen.size||downloadBusy||readScope.signal.aborted)return;
+ const scope=readScope,epoch=++downloadEpoch,current=()=>active()&&readScope===scope&&!scope.signal.aborted&&downloadEpoch===epoch;
+ setDownloadBusy(true);status.textContent=labels.zipBusy;
+ try{
+  if(chosen.size>eventPhotoZipMaxEntries)throw new RangeError("ZIP entry limit");
+  const entries=[],usedNames=new Set();let total=22;
+  for(const [path,name] of [...chosen]){
+   if(!current())return;
+   const filename=uniqueEventPhotoName(name,usedNames);
+   const budget=eventPhotoZipEntryBudget(total,filename);
+   const bytes=await readEventAttachmentDownload((signal,guard)=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal},guard),scope,current,path,budget);
+   if(!current())return;
+   total+=eventPhotoZipEntryOverhead(filename)+bytes.length;entries.push({name:filename,bytes});
+  }
+  if(!current())return;
+  if(handoffEventAttachmentDownload(eventPhotoZip(entries),"ZAZIMO-Fotos.zip",scope,current))status.textContent=labels.started;
+ }catch(e){if(current())status.textContent=e instanceof RangeError?labels.zipLimit:labels.zipFailed;}
+ finally{if(downloadEpoch===epoch)setDownloadBusy(false);}
+};
 const prefix=a.id+"/";const bucket="/storage/v1/object/";const enc=p=>p.split("/").map(encodeURIComponent).join("/");let loadId=0;
 async function load(){
  if(!active())return;
@@ -1020,16 +1133,16 @@ async function load(){
  if(status.textContent===labels.zipBusy||status.textContent===labels.originalBusy)status.textContent="";
  const scope=readScope,id=++loadId,latest=()=>active()&&loadId===id&&readScope===scope&&!scope.signal.aborted;
  const queuedRead=createEventAttachmentReadQueue(scope.signal,latest);
- const nextPage=createEventAttachmentPager(a.id,photosOnly,(prefix,offset,limit)=>queuedRead(()=>api(bucket+"list/event-attachments",{
-  method:"POST",body:JSON.stringify({prefix,limit,offset,sortBy:{column:"name",order:"asc"}}),signal:scope.signal
- },latest)));
+ const nextPage=createEventAttachmentPager(a.id,photosOnly,(prefix,offset,limit)=>queuedRead(()=>readEventAttachmentMetadata((signal,guard)=>api(bucket+"list/event-attachments",{
+  method:"POST",body:JSON.stringify({prefix,limit,offset,sortBy:{column:"name",order:"asc"}}),signal
+ },guard),scope,latest)));
  function appendFile({path,name}){
   const b=document.createElement("button");b.type="button";
   b.textContent=safeEventPhotoName(name.replace(/^[0-9a-f-]{36}-/i,""));
-  const sign=expiresIn=>api(bucket+"sign/event-attachments/"+enc(path),{
-   method:"POST",body:JSON.stringify({expiresIn}),signal:scope.signal
-  },latest);
-  bindEventAttachmentOpen(b,scope,latest,()=>sign(60),status,path,labels);
+  const sign=(expiresIn,signal=scope.signal,guard=latest)=>api(bucket+"sign/event-attachments/"+enc(path),{
+   method:"POST",body:JSON.stringify({expiresIn}),signal
+  },guard);
+  bindEventAttachmentOpen(b,scope,latest,()=>readEventAttachmentMetadata((signal,guard)=>sign(60,signal,guard),scope,latest),status,path,labels);
   const tile=document.createElement("div");tile.className="event-photo-tile";
   if(photosOnly){
    const img=document.createElement("img");img.alt=b.textContent;img.loading="lazy";img.hidden=true;
@@ -1055,7 +1168,7 @@ async function load(){
     if(!latest()||retry.disabled||img.hasAttribute("src"))return;
     retry.disabled=true;
     try{
-     await queuedRead(()=>bindEventAttachmentPreview(img,scope,latest,()=>sign(120),path,showRetry));
+     await queuedRead(()=>bindEventAttachmentPreview(img,scope,latest,()=>readEventAttachmentMetadata((signal,guard)=>sign(120,signal,guard),scope,latest),path,showRetry));
     }catch{
      // Keep the original hidden on signing errors. No automatic retries.
     }finally{
@@ -1074,17 +1187,15 @@ async function load(){
    download.textContent=photosOnly?labels.original:labels.photo;
    download.onclick=async()=>{
     if(!latest()||downloadBusy)return;
+    const epoch=++downloadEpoch,current=()=>latest()&&downloadEpoch===epoch;
     setDownloadBusy(true);status.textContent=labels.originalBusy;
     try{
-     const response=await fetchSignedEventAttachment(()=>sign(60),scope,latest,path);
-     if(!latest())return;
-     if(!response.ok)throw Error("Download");
-     const bytes=await readEventAttachmentBytes(response,eventPhotoMaxBytes,latest);
-     if(!latest())return;
-     if(handoffEventAttachmentDownload(new Blob([bytes],{type:"application/octet-stream"}),b.textContent,scope,latest))status.textContent=labels.started;
+     const bytes=await readEventAttachmentDownload((signal,guard)=>sign(60,signal,guard),scope,current,path,eventPhotoMaxBytes);
+     if(!current())return;
+     if(handoffEventAttachmentDownload(new Blob([bytes],{type:"application/octet-stream"}),b.textContent,scope,current))status.textContent=labels.started;
     }catch(e){
-     if(latest())status.textContent=e instanceof RangeError?labels.tooLarge:labels.failed;
-    }finally{setDownloadBusy(false);}
+     if(current())status.textContent=e instanceof RangeError?labels.tooLarge:labels.failed;
+    }finally{if(downloadEpoch===epoch)setDownloadBusy(false);}
    };
    tile.append(download);
   }
@@ -1133,23 +1244,31 @@ upload.onclick=async()=>{
  const types={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4",pdf:"application/pdf",gpx:"application/gpx+xml",xml:"application/xml"};
  if((photosOnly&&!/^(jpg|jpeg|png|webp)$/.test(ext))||!Object.prototype.hasOwnProperty.call(types,ext)||f.size>26214400||!f.size){status.textContent=labels.invalid;return;}
  upload.disabled=true;
+ status.textContent=labels.uploadBusy;
+ let attempted=false;
  try{
   if(/^(jpg|jpeg|png|webp)$/.test(ext)){
-   const valid=await matchesEventPhotoHeader(f,ext);
+   // A stalled local file read must not hold the upload control indefinitely.
+   const valid=await readEventAttachmentMetadata(()=>matchesEventPhotoHeader(f,ext),transfers,active);
    if(!selected()){changed();return;}
    if(!valid){status.textContent=labels.mismatch;return;}
   }
   if(!selected()){changed();return;}
   const safe=f.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);
   const path=prefix+user+"/"+crypto.randomUUID()+"-"+safe;
-  await api(bucket+"event-attachments/"+enc(path),{method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal:transfers.signal},selected);
+  // A transfer can commit even if its response is lost. Never auto-retry,
+  // and do not let an abandoned operation dispatch after its deadline.
+  attempted=true;
+  await readEventAttachmentMetadata((signal,guard)=>api(bucket+"event-attachments/"+enc(path),{
+   method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal
+  },()=>guard()&&selected()),transfers,active,90000);
   if(active()){
    if(selected())file.value="";
    status.textContent=labels.saved;
    await load();
   }
  }catch{
-  if(active())status.textContent=selected()?labels.uploadFailed:labels.checkPrevious;
+  if(active())status.textContent=attempted?(selected()?labels.uploadUnknown:labels.checkPrevious):(selected()?labels.uploadFailed:labels.changed);
  }finally{upload.disabled=false;}
 };d.showModal();load();}
 const pendingChatReports=new Map();

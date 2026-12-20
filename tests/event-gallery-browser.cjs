@@ -20,7 +20,7 @@ async function check(browser, width) {
   page.setDefaultTimeout(7500);
   const errors = [];
   let refuseSigning = false, wrongSigning = false, refuseListing = false, uploadRequests = 0;
-  let paged = false;
+  let paged = false, partialDownload = false;
   const secondPages = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
@@ -62,6 +62,7 @@ async function check(browser, width) {
     if (p.startsWith('/storage/v1/object/sign/event-attachments/') && signed) {
       const i=Number(signed[1]);
       assert.equal(p,'/storage/v1/object/sign/event-attachments/'+trip+'/'+holders[i]+'/'+encodeURIComponent(name(i)));
+      if(partialDownload)return route.fulfill({status:206,contentType:'image/png',headers:{'content-range':'bytes 0-7/'+originals[i].length},body:originals[i].subarray(0,8)});
       return route.fulfill({contentType:'image/png',body:originals[i]});
     }
     if (req.method() === 'POST' && p.startsWith('/storage/v1/object/event-attachments/')) {
@@ -85,13 +86,20 @@ async function check(browser, width) {
     URL.revokeObjectURL=url=>{window.galleryRevokedURLs.push(url);return revokeURL(url);};
     const originalApi=api;
     api=async function(path,options,canSend,...rest){
+      const captured={path,guard:canSend,signal:options?.signal};
       if(path.startsWith('/storage/v1/object/')&&path.includes('event-attachments'))
-        window.galleryRequests.push({path,guard:canSend,signal:options?.signal});
+        window.galleryRequests.push(captured);
       const gate=path.startsWith('/storage/v1/object/list/event-attachments')&&JSON.parse(options.body).offset===100?window.galleryPageGate:
         path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:
         path.startsWith('/storage/v1/object/sign/event-attachments/')?
           (JSON.parse(options.body).expiresIn===60?window.gallerySignGate:window.galleryPreviewGate):null;
-      const wait=()=>new Promise(resolve=>{gate.release=resolve;gate.entered=true;});
+      const wait=()=>new Promise(resolve=>{
+        if(gate===window.galleryUploadGate){
+          gate.request=captured;
+          gate.statusAtEntry=document.querySelector('dialog[data-event-files] > [role="status"]').textContent;
+        }
+        gate.release=resolve;gate.entered=true;
+      });
       if(gate?.stage==='before')await wait();
       const result=await originalApi(path,options,canSend,...rest);
       if(gate?.stage==='after'){await wait();gate.finished=true;}
@@ -177,6 +185,153 @@ async function check(browser, width) {
     i===2 ? '_.._outside.png' : i===1 ? 'Group-photo (2).png' : 'Group-photo.png', bytes.toString('base64')
   ]));
 
+  // A 2xx status alone does not mean the complete original was returned.
+  // Never hand a partial response to the browser or include it in a ZIP.
+  const beforePartial=await page.evaluate(()=>window.galleryBlobURLs.length);
+  partialDownload=true;
+  await firstOriginal.click();
+  await status.getByText('Download fehlgeschlagen.',{exact:true}).waitFor();
+  assert.equal(await firstOriginal.isEnabled(),true);
+  const partialZipControl=gallery.getByRole('button',{name:'Auswahl als ZIP herunterladen',exact:true});
+  await partialZipControl.click();
+  await status.getByText('ZIP-Download fehlgeschlagen. Bitte versuche es erneut.',{exact:true}).waitFor();
+  assert.equal(await partialZipControl.isEnabled(),true);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(),3);
+  assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),beforePartial);
+  partialDownload=false;
+  assert.deepEqual(await readFile(await (await takeDownload(firstOriginal)).path()),originals[0]);
+  const fullResponseChecks=await page.evaluate(()=>[
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:200})),
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:206})),
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:201})),
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:200,headers:{'Content-Range':'bytes 0-0/2'}}))
+  ]);
+  assert.deepEqual(fullResponseChecks,[true,false,false,false]);
+
+  // Refresh must release a blocked original transfer without waiting for
+  // a signer that ignores abort. Its late reply cannot hand off private bytes
+  // or unlock a new transfer on the refreshed view.
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};});
+  await firstOriginal.click();
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  await page.evaluate(()=>{window.oldDownloadGate=window.gallerySignGate;window.gallerySignGate=null;});
+  await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+  await firstOriginal.waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[data-event-original-download]').disabled);
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};});
+  const replacement=takeDownload(firstOriginal);
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  const oldHandoffs=await page.evaluate(()=>window.galleryBlobURLs.length);
+  await page.evaluate(()=>window.oldDownloadGate.release());
+  await page.waitForFunction(()=>window.oldDownloadGate.finished);
+  assert.equal(await firstOriginal.isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),oldHandoffs);
+  await page.evaluate(()=>{const gate=window.gallerySignGate;window.gallerySignGate=null;gate.release();});
+  assert.deepEqual(await readFile(await (await replacement).path()),originals[0]);
+  // Restore selection expected by the later preview-lifecycle checks.
+  await gallery.getByRole('button',{name:'Alle angezeigten Fotos auswählen',exact:true}).click();
+  const bounded=await page.evaluate(async()=>{
+    const parent=new AbortController(),path='event/uploader/photo.png';
+    let captured,release,guard,dispatched=0;
+    const originalFetch=window.fetch;
+    try{
+      window.fetch=async()=>{dispatched++;return new Response(Uint8Array.of(1));};
+      const pending=readEventAttachmentDownload((signal,valid)=>{
+        captured=signal;guard=valid;return new Promise(r=>release=r);
+      },parent,()=>true,path,10,20);
+      let rejected=false;try{await pending;}catch{rejected=true;}
+      const cancelled=captured.aborted&&!guard();
+      release({signedURL:'/object/sign/event-attachments/'+path+'?token=ok'});
+      await Promise.resolve();await Promise.resolve();
+      const lateDispatched=dispatched;
+      let bodyRejected=false,bodySignal;
+      window.fetch=async(_,options)=>{
+        bodySignal=options.signal;
+        return new Response(new ReadableStream({start(){}}));
+      };
+      try{await readEventAttachmentDownload(async()=>({signedURL:'/object/sign/event-attachments/'+path+'?token=ok'}),parent,()=>true,path,10,20);}catch{bodyRejected=true;}
+      return {rejected,cancelled,lateDispatched,bodyRejected,bodyAborted:bodySignal.aborted,parentAborted:parent.signal.aborted};
+    }finally{window.fetch=originalFetch;parent.abort();}
+  });
+  assert.deepEqual(bounded,{rejected:true,cancelled:true,lateDispatched:0,bodyRejected:true,bodyAborted:true,parentAborted:false});
+  // Byte fragments may be tiny or reuse a backing buffer. Retain the
+  // actual bytes in order rather than references to each supplied chunk.
+  const fragmented=await page.evaluate(async()=>{
+    const chunk=new Uint8Array(1);let cursor=0,released=false,cancelled=false;
+    const response={headers:new Headers(),body:{getReader:()=>({
+      async read(){if(cursor===70001)return {done:true};chunk[0]=cursor++%251;return {done:false,value:chunk};},
+      async cancel(){cancelled=true;},releaseLock(){released=true;}
+    })}};
+    const bytes=await readEventAttachmentBytes(response,70001,()=>true);
+    return {length:bytes.length,correct:bytes.every((value,i)=>value===i%251),released,cancelled};
+  });
+  assert.deepEqual(fragmented,{length:70001,correct:true,released:true,cancelled:false});
+  // Advance a fake monotonic clock while the actual timeout callback is
+  // still pending. Late signing must not dispatch, and a late EOF must
+  // not produce an original/ZIP entry.
+  const elapsed=await page.evaluate(async()=>{
+    const parent=new AbortController(),path='event/uploader/photo.png';
+    const signed={signedURL:'/object/sign/event-attachments/'+path+'?token=ok'};
+    let clock=0,dispatched=0,lateSignRejected=false,lateBodyRejected=false,bodyCancelled=false,signal;
+    const originalFetch=window.fetch;
+    try{
+      window.fetch=async()=>{dispatched++;return new Response(Uint8Array.of(1));};
+      try{await readEventAttachmentDownload(async()=>{clock=100;return signed;},parent,()=>true,path,10,100,()=>clock);}catch{lateSignRejected=true;}
+      const lateSignDispatched=dispatched;
+      clock=0;
+      window.fetch=async(_,options)=>{
+        signal=options.signal;
+        let reads=0;
+        return {status:200,headers:new Headers(),body:{getReader:()=>({
+          async read(){if(reads++===0)return {done:false,value:Uint8Array.of(7)};clock=100;return {done:true};},
+          async cancel(){bodyCancelled=true;},releaseLock(){}
+        })}};
+      };
+      try{await readEventAttachmentDownload(async()=>signed,parent,()=>true,path,10,100,()=>clock);}catch{lateBodyRejected=true;}
+      return {lateSignRejected,lateSignDispatched,lateBodyRejected,bodyCancelled,aborted:signal.aborted,parentAborted:parent.signal.aborted};
+    }finally{window.fetch=originalFetch;parent.abort();}
+  });
+  assert.deepEqual(elapsed,{lateSignRejected:true,lateSignDispatched:0,lateBodyRejected:true,bodyCancelled:true,aborted:true,parentAborted:false});
+  // Metadata has its own cancellable deadline. A non-cooperative signing
+  // response cannot pin an explicit open control or a speculative queue slot.
+  const metadata=await page.evaluate(async()=>{
+    const parent=new AbortController();
+    let signal,guard,release,timeoutRejected=false,retiredRejected=false,neverCalled=true;
+    const pending=readEventAttachmentMetadata((s,g)=>{signal=s;guard=g;return new Promise(r=>release=r);},parent,()=>true,20);
+    try{await pending;}catch{timeoutRejected=true;}
+    const timedOut=signal.aborted&&!guard()&&!parent.signal.aborted;
+    release({signedURL:'late'});
+    const success=await readEventAttachmentMetadata(async(s,g)=>{if(s.aborted||!g())throw Error('invalid');return 42;},parent,()=>true);
+    const retired=new AbortController();let retiredSignal;
+    const blocked=readEventAttachmentMetadata(s=>{retiredSignal=s;return new Promise(()=>{});},retired,()=>true);
+    retired.abort();
+    try{await blocked;}catch{retiredRejected=true;}
+    try{await readEventAttachmentMetadata(()=>{neverCalled=false;},retired,()=>true);}catch{}
+    return {timeoutRejected,timedOut,success,retiredRejected,retiredAborted:retiredSignal.aborted,neverCalled};
+  });
+  assert.deepEqual(metadata,{timeoutRejected:true,timedOut:true,success:42,retiredRejected:true,retiredAborted:true,neverCalled:true});
+  // Accelerate only the metadata deadline, and hold the explicit sign reply
+  // before dispatch. The timeout must unlock the button and invalidate its
+  // guard; releasing the old operation must not install a private link.
+  const metadataButton=gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first();
+  await page.evaluate(()=>{
+    window.gallerySignGate={stage:'before'};
+    window.galleryRealTimeout=window.setTimeout;
+    window.setTimeout=(fn,ms,...args)=>window.galleryRealTimeout(fn,ms===30000?100:ms,...args);
+  });
+  await metadataButton.click();
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  await status.getByText('Datei nicht verfügbar.',{exact:true}).waitFor();
+  assert.equal(await metadataButton.isEnabled(),true);
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),0);
+  assert.equal(await page.evaluate(()=>{const c=window.galleryRequests.filter(c=>c.path.includes('/sign/')).at(-1);return c.signal.aborted&&!c.guard();}),true);
+  await page.evaluate(()=>{
+    window.setTimeout=window.galleryRealTimeout;
+    const gate=window.gallerySignGate;window.gallerySignGate=null;gate.release();
+  });
+  await metadataButton.click();
+  await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),1);
   const downloadedURLs=await page.evaluate(()=>window.galleryBlobURLs.slice());
   assert.ok(downloadedURLs.length>=2);
   // Adversarial filenames must remain a single safe archive member, including
@@ -229,6 +384,34 @@ async function check(browser, width) {
   assert.ok(leaseCheck.calls[0].url.endsWith('/storage/v1/object/sign/event-attachments/event/uploader/photo.png?token=mock-0'));
   const {url:leaseURL,...leaseOptions}=leaseCheck.calls[0];
   assert.deepEqual(leaseOptions,{cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',credentials:'omit',signal:true});
+  // Explicit map/file opens are capability handoffs. A stale event on
+  // a retired attachment link must not remove a later signed capability.
+  const linkGuards=await page.evaluate(async objectPath=>{
+    const realNow=Date.now,scope=new AbortController(),host=document.createElement('div');
+    document.body.append(host);
+    const button=document.createElement('button'),status=document.createElement('p');host.append(button,status);
+    const signed={signedURL:'/object/sign/event-attachments/'+objectPath+'?token=mock-0'};
+    let current=true,now=realNow();
+    const active=()=>host.querySelector('a[data-event-open-link]');
+    const allowed=(node,handler='onclick')=>{let prevented=false;node[handler]({preventDefault(){prevented=true;}});return !prevented;};
+    try{
+      Date.now=()=>now;
+      bindEventAttachmentOpen(button,scope,()=>current,async()=>signed,status,objectPath,{open:'Open',unavailable:'Unavailable'});
+      await button.onclick();const old=active(),freshAllowed=allowed(old);
+      await button.onclick();const replacement=active();
+      now+=60001; // Intentionally do not dispatch a timer or focus event.
+      const oldBlocked=!allowed(old,'onauxclick'),replacementIntact=active()===replacement&&replacement.hasAttribute('href');
+      const expiredBlocked=!allowed(replacement,'oncontextmenu'),expiredRetired=!active()&&!replacement.hasAttribute('href');
+      await button.onclick();const next=active();
+      current=false;
+      const contextBlocked=!allowed(next),contextRetired=!active()&&!next.hasAttribute('href');
+      current=true;
+      await button.onclick();const final=active();
+      scope.abort();
+      return {freshAllowed,oldRetired:!old.hasAttribute('href'),oldBlocked,replacementIntact,expiredBlocked,expiredRetired,contextBlocked,contextRetired,abortRetired:!active()&&!final.hasAttribute('href'),abortBlocked:!allowed(final,'onauxclick')};
+    }finally{Date.now=realNow;scope.abort();host.remove();}
+  }, [trip,holders[0],name(0)].join('/'));
+  assert.ok(Object.values(linkGuards).every(Boolean),JSON.stringify(linkGuards));
   await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
   await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
   // Expiry applies to decoded previews, not just future Storage requests.
@@ -346,8 +529,8 @@ async function check(browser, width) {
   assert.deepEqual(queueCheck.values,Array.from({length:11},(_,i)=>i));
 
   // A single explicit download owns the memory budget of this dialog.
-  // Refresh aborts the old scope, but does not permit overlapping work
-  // until the outstanding operation settles.
+  // One transfer owns its current view. Refresh retires the old view and
+  // immediately allows a fresh transfer without waiting for the old signer.
   await page.evaluate(()=>{window.gallerySignGate={stage:'after'};});
   await firstOriginal.click();
   await page.waitForFunction(()=>window.gallerySignGate.entered);
@@ -361,7 +544,7 @@ async function check(browser, width) {
   assert.equal(await page.evaluate(()=>window.galleryRequests.filter(c=>c.path.includes('/sign/')).length),heldCount);
   await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
   await gallery.locator('img[src]').first().waitFor({state:'attached'});
-  assert.equal(await gallery.locator('[data-event-original-download]:disabled').count(),3);
+  assert.equal(await gallery.locator('[data-event-original-download]:disabled').count(),0);
   assert.equal(await zipControl.isDisabled(),true);
   assert.equal(await status.textContent(),'');
   assert.equal(await page.evaluate(urls=>urls.every(url=>window.galleryRevokedURLs.includes(url)),downloadedURLs),true);
@@ -502,6 +685,48 @@ async function check(browser, width) {
   await uploadButton.click();
   await page.waitForFunction(()=>document.querySelector('dialog[data-event-files] input[type=file]').files.length===0);
   assert.equal(uploadRequests,3);
+  // A non-cooperative token refresh or lost upload response must unlock the
+  // control. Before dispatch the old guard is invalid; after dispatch an
+  // upload may have committed, so the UI must not claim failure or retry.
+  await page.evaluate(()=>{
+    window.galleryUploadRealTimeout=window.setTimeout;
+    window.setTimeout=(fn,ms,...args)=>window.galleryUploadRealTimeout(fn,ms===90000?500:ms,...args);
+  });
+  const uncertain='Upload nicht bestätigt. Aktualisiere die Liste und prüfe die Datei vor einem erneuten Upload.';
+  const waitForUploadTimeout=async()=>{
+    assert.equal(await page.evaluate(()=>window.galleryUploadGate.statusAtEntry),'Datei wird hochgeladen …');
+    await page.waitForFunction(()=>{
+      const request=window.galleryUploadGate.request;
+      return request.signal.aborted&&!request.guard();
+    });
+    await status.getByText(uncertain,{exact:true}).waitFor();
+    assert.equal(await uploadButton.isEnabled(),true);
+  };
+  await select('timeout-before.png');
+  await page.evaluate(()=>{window.galleryUploadGate={stage:'before'};});
+  await uploadButton.click();
+  await page.waitForFunction(()=>window.galleryUploadGate.entered);
+  await waitForUploadTimeout();
+  assert.equal(await selectedName(),'timeout-before.png');
+  await page.evaluate(()=>{const gate=window.galleryUploadGate;window.galleryUploadGate=null;gate.release();});
+  assert.equal(uploadRequests,3);
+  await select('timeout-after.png');
+  await page.evaluate(()=>{window.galleryUploadGate={stage:'after'};});
+  await uploadButton.click();
+  await page.waitForFunction(()=>window.galleryUploadGate.entered);
+  assert.equal(uploadRequests,4);
+  await waitForUploadTimeout();
+  assert.equal(await selectedName(),'timeout-after.png');
+  await select('new-after-timeout.png');
+  await page.evaluate(()=>window.galleryUploadGate.release());
+  await page.waitForFunction(()=>window.galleryUploadGate.finished);
+  assert.equal(await selectedName(),'new-after-timeout.png');
+  assert.equal(await status.textContent(),uncertain);
+  assert.equal(uploadRequests,4);
+  await page.evaluate(()=>{window.galleryUploadGate=null;window.setTimeout=window.galleryUploadRealTimeout;});
+  await uploadButton.click();
+  await page.waitForFunction(()=>document.querySelector('dialog[data-event-files] input[type=file]').files.length===0);
+  assert.equal(uploadRequests,5);
   await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   await page.waitForFunction(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted));
   // The second uploader has 100 PDFs before the first photo. Existing
