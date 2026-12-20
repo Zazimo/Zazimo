@@ -254,6 +254,44 @@ async function check(browser, width) {
     }finally{window.fetch=originalFetch;parent.abort();}
   });
   assert.deepEqual(bounded,{rejected:true,cancelled:true,lateDispatched:0,bodyRejected:true,bodyAborted:true,parentAborted:false});
+  // Byte fragments may be tiny or reuse a backing buffer. Retain the
+  // actual bytes in order rather than references to each supplied chunk.
+  const fragmented=await page.evaluate(async()=>{
+    const chunk=new Uint8Array(1);let cursor=0,released=false,cancelled=false;
+    const response={headers:new Headers(),body:{getReader:()=>({
+      async read(){if(cursor===70001)return {done:true};chunk[0]=cursor++%251;return {done:false,value:chunk};},
+      async cancel(){cancelled=true;},releaseLock(){released=true;}
+    })}};
+    const bytes=await readEventAttachmentBytes(response,70001,()=>true);
+    return {length:bytes.length,correct:bytes.every((value,i)=>value===i%251),released,cancelled};
+  });
+  assert.deepEqual(fragmented,{length:70001,correct:true,released:true,cancelled:false});
+  // Advance a fake monotonic clock while the actual timeout callback is
+  // still pending. Late signing must not dispatch, and a late EOF must
+  // not produce an original/ZIP entry.
+  const elapsed=await page.evaluate(async()=>{
+    const parent=new AbortController(),path='event/uploader/photo.png';
+    const signed={signedURL:'/object/sign/event-attachments/'+path+'?token=ok'};
+    let clock=0,dispatched=0,lateSignRejected=false,lateBodyRejected=false,bodyCancelled=false,signal;
+    const originalFetch=window.fetch;
+    try{
+      window.fetch=async()=>{dispatched++;return new Response(Uint8Array.of(1));};
+      try{await readEventAttachmentDownload(async()=>{clock=100;return signed;},parent,()=>true,path,10,100,()=>clock);}catch{lateSignRejected=true;}
+      const lateSignDispatched=dispatched;
+      clock=0;
+      window.fetch=async(_,options)=>{
+        signal=options.signal;
+        let reads=0;
+        return {status:200,headers:new Headers(),body:{getReader:()=>({
+          async read(){if(reads++===0)return {done:false,value:Uint8Array.of(7)};clock=100;return {done:true};},
+          async cancel(){bodyCancelled=true;},releaseLock(){}
+        })}};
+      };
+      try{await readEventAttachmentDownload(async()=>signed,parent,()=>true,path,10,100,()=>clock);}catch{lateBodyRejected=true;}
+      return {lateSignRejected,lateSignDispatched,lateBodyRejected,bodyCancelled,aborted:signal.aborted,parentAborted:parent.signal.aborted};
+    }finally{window.fetch=originalFetch;parent.abort();}
+  });
+  assert.deepEqual(elapsed,{lateSignRejected:true,lateSignDispatched:0,lateBodyRejected:true,bodyCancelled:true,aborted:true,parentAborted:false});
   // Metadata has its own cancellable deadline. A non-cooperative signing
   // response cannot pin an explicit open control or a speculative queue slot.
   const metadata=await page.evaluate(async()=>{

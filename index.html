@@ -643,8 +643,10 @@ function uniqueEventPhotoName(name,used){
 // Bound actual streamed bytes before assembling an original or ZIP entry.
 async function readEventAttachmentBytes(response,limit,current){
   if(!response.body||!Number.isSafeInteger(limit)||limit<0||!current())throw Error("Download");
-  const reader=response.body.getReader(),chunks=[];
-  let total=0,complete=false;
+  const reader=response.body.getReader();
+  // Copy each chunk immediately; a geometrically growing buffer bounds the
+  // number of retained allocations even for fragmented or reused chunks.
+  let bytes=new Uint8Array(0),total=0,complete=false;
   try{
     const declared=response.headers.get("content-length");
     if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw new RangeError("Attachment size limit");
@@ -654,12 +656,18 @@ async function readEventAttachmentBytes(response,limit,current){
       if(!current())throw Error("Download context changed");
       if(done){complete=true;break;}
       if(!(value instanceof Uint8Array)||value.byteLength>limit-total)throw new RangeError("Attachment size limit");
-      if(value.byteLength){chunks.push(value);total+=value.byteLength;}
+      if(value.byteLength){
+        const needed=total+value.byteLength;
+        if(needed>bytes.length){
+          const capacity=Math.min(limit,Math.max(needed,65536,bytes.length*2));
+          const grown=new Uint8Array(capacity);
+          grown.set(bytes.subarray(0,total));bytes=grown;
+        }
+        bytes.set(value,total);total=needed;
+      }
     }
     if(!total)throw Error("Empty attachment");
-    const bytes=new Uint8Array(total);let offset=0;
-    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-    return bytes;
+    return total===bytes.length?bytes:bytes.slice(0,total);
   }finally{if(!complete)void reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 // Object URLs contain private bytes, not just a short-lived Storage token.
@@ -789,10 +797,13 @@ function isCompleteEventAttachmentResponse(response){
 // Bound an individual private download, including signing, token refresh
 // and body consumption. Scope retirement rejects immediately even if an
 // underlying promise ignores cancellation; its guard still prevents dispatch.
-async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout=90000){
+async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout=90000,now=()=>performance.now()){
  const operation=new AbortController(),signal=operation.signal;
  const cancel=()=>operation.abort();
- const valid=()=>!signal.aborted&&!scope.signal.aborted&&current();
+ const deadline=now()+timeout;
+ // A busy stream or suspended tab can delay timeout callbacks. Enforce
+ // elapsed time at signing, dispatch and every body read boundary as well.
+ const valid=()=>!signal.aborted&&!scope.signal.aborted&&now()<deadline&&current();
  let rejectAbort;
  const interrupted=new Promise((_,reject)=>{rejectAbort=reject;});
  const onAbort=()=>rejectAbort(Error("Attachment download interrupted"));
