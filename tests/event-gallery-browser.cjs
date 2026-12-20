@@ -19,7 +19,7 @@ async function check(browser, width) {
     serviceWorkers:'block', acceptDownloads:true});
   page.setDefaultTimeout(7500);
   const errors = [];
-  let refuseSigning = false, refuseListing = false, uploadRequests = 0;
+  let refuseSigning = false, wrongSigning = false, refuseListing = false, uploadRequests = 0;
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -42,10 +42,15 @@ async function check(browser, width) {
       assert.ok(i >= 0);
       assert.equal(decodeURIComponent(p.split('/').at(-1)), name(i));
       if (refuseSigning) return route.fulfill({status:503, json:{message:'Offline fixture'}});
-      return route.fulfill({json:{signedURL:'/object/sign/event-attachments/mock-' + i}});
+      const target=wrongSigning?(i+1)%holders.length:i;
+      return route.fulfill({json:{signedURL:'/object/sign/event-attachments/'+trip+'/'+holders[target]+'/'+encodeURIComponent(name(target))+'?token=mock-'+target}});
     }
-    const signed = p.match(/^\/storage\/v1\/object\/sign\/event-attachments\/mock-(0|1|2)$/);
-    if (signed) return route.fulfill({contentType:'image/png', body:originals[Number(signed[1])]});
+    const signed = url.searchParams.get('token')?.match(/^mock-(0|1|2)$/);
+    if (p.startsWith('/storage/v1/object/sign/event-attachments/') && signed) {
+      const i=Number(signed[1]);
+      assert.equal(p,'/storage/v1/object/sign/event-attachments/'+trip+'/'+holders[i]+'/'+encodeURIComponent(name(i)));
+      return route.fulfill({contentType:'image/png',body:originals[i]});
+    }
     if (req.method() === 'POST' && p.startsWith('/storage/v1/object/event-attachments/')) {
       assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
       assert.ok(p.startsWith('/storage/v1/object/event-attachments/' + trip + '/' + viewer + '/'));
@@ -140,16 +145,17 @@ async function check(browser, width) {
     wall=1000;mono=6000;const noRevival=lease.remaining();
     const scope=new AbortController(),cancelled=new AbortController(),calls=[];
     const originalFetch=window.fetch,now=Date.now;
-    const signed={signedURL:'/object/sign/event-attachments/mock-0'};
+    const objectPath='event/uploader/photo.png';
+    const signed={signedURL:'/object/sign/event-attachments/'+objectPath+'?token=mock-0'};
     let late=false,aborted=false,release;
     try{
       window.fetch=async(url,options)=>{calls.push({url,cache:options.cache,redirect:options.redirect,referrerPolicy:options.referrerPolicy,credentials:options.credentials,signal:options.signal===scope.signal});return new Response(Uint8Array.of(1));};
-      await fetchSignedEventAttachment(async()=>signed,scope,()=>true);
-      const pending=fetchSignedEventAttachment(()=>new Promise(r=>release=r),scope,()=>true);
+      await fetchSignedEventAttachment(async()=>signed,scope,()=>true,objectPath);
+      const pending=fetchSignedEventAttachment(()=>new Promise(r=>release=r),scope,()=>true,objectPath);
       Date.now=()=>now()+60001;release(signed);
       try{await pending;}catch{late=true;}
       Date.now=now;
-      try{await fetchSignedEventAttachment(async()=>{cancelled.abort();return signed;},cancelled,()=>true);}catch{aborted=true;}
+      try{await fetchSignedEventAttachment(async()=>{cancelled.abort();return signed;},cancelled,()=>true,objectPath);}catch{aborted=true;}
       return {rollback,forward,noRevival,late,aborted,calls};
     }finally{window.fetch=originalFetch;Date.now=now;scope.abort();cancelled.abort();}
   });
@@ -158,7 +164,7 @@ async function check(browser, width) {
   assert.equal(leaseCheck.noRevival,0);
   assert.ok(leaseCheck.late&&leaseCheck.aborted);
   assert.equal(leaseCheck.calls.length,1);
-  assert.ok(leaseCheck.calls[0].url.endsWith('/storage/v1/object/sign/event-attachments/mock-0'));
+  assert.ok(leaseCheck.calls[0].url.endsWith('/storage/v1/object/sign/event-attachments/event/uploader/photo.png?token=mock-0'));
   const {url:leaseURL,...leaseOptions}=leaseCheck.calls[0];
   assert.deepEqual(leaseOptions,{cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',credentials:'omit',signal:true});
   await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
@@ -171,23 +177,24 @@ async function check(browser, width) {
     const now=Date.now, scope=new AbortController();
     const host=document.createElement('div');document.body.append(host);
     const img=()=>{const el=document.createElement('img');el.hidden=true;host.append(el);return el;};
-    const result={signedURL:'/object/sign/event-attachments/mock-0'};
+    const objectPath='event/uploader/photo.png';
+    const result={signedURL:'/object/sign/event-attachments/'+objectPath+'?token=mock-0'};
     const late=img(), stopped=img(), normal=img(), deadline=img();
     let release, releaseStopped;
-    const pending=bindEventAttachmentPreview(late,scope,()=>true,()=>new Promise(r=>release=r));
+    const pending=bindEventAttachmentPreview(late,scope,()=>true,()=>new Promise(r=>release=r),objectPath);
     const interrupted=new AbortController();
-    const cancelled=bindEventAttachmentPreview(stopped,interrupted,()=>true,()=>new Promise(r=>releaseStopped=r));
+    const cancelled=bindEventAttachmentPreview(stopped,interrupted,()=>true,()=>new Promise(r=>releaseStopped=r),objectPath);
     const normalScope=new AbortController();
     let timerCallback=null, delay=null;
     const realSetTimeout=window.setTimeout;
     try{
       Date.now=()=>now()+120001;release(result);await pending;
       Date.now=now;interrupted.abort();releaseStopped(result);await cancelled;
-      await bindEventAttachmentPreview(normal,normalScope,()=>true,async()=>result);
+      await bindEventAttachmentPreview(normal,normalScope,()=>true,async()=>result,objectPath);
       const initiallyVisible=normal.hasAttribute('src')&&!normal.hidden;
       normalScope.abort();
       window.setTimeout=(fn,ms)=>{timerCallback=fn;delay=ms;return null;};
-      await bindEventAttachmentPreview(deadline,scope,()=>true,async()=>result);
+      await bindEventAttachmentPreview(deadline,scope,()=>true,async()=>result,objectPath);
       window.setTimeout=realSetTimeout;
       const timerVisible=deadline.hasAttribute('src')&&!deadline.hidden;
       timerCallback();
@@ -271,6 +278,26 @@ async function check(browser, width) {
   await firstOriginal.click();
   await status.getByText('Download fehlgeschlagen.', {exact:true}).waitFor();
   refuseSigning = false;
+  // A valid signed capability for a different object must never be rendered
+  // or handed to a download, even if the signer reports HTTP success.
+  wrongSigning=true;
+  const beforeWrong=await page.evaluate(()=>window.galleryBlobURLs.length);
+  await firstOriginal.click();
+  await status.getByText('Download fehlgeschlagen.',{exact:true}).waitFor();
+  await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
+  await status.getByText('Datei nicht verfügbar.',{exact:true}).waitFor();
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),0);
+  assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),beforeWrong);
+  const signedCases=await page.evaluate(()=>{
+    const path='event/uploader/photo.png',prefix='/object/sign/event-attachments/';
+    return [prefix+path+'?token=ok',prefix+'event/uploader/other.png?token=ok',
+      prefix+'event/uploader/../photo.png?token=ok','/../auth/v1/user?token=ok',
+      prefix+path+'?token=ok&token=other',prefix+path+'?token=ok#fragment',
+      prefix+path,prefix+path+'?token=ok&download=true',
+      'https://other.invalid'+prefix+path+'?token=ok'].map(signedURL=>!!eventAttachmentSignedURL({signedURL},path));
+  });
+  assert.deepEqual(signedCases,[true,false,false,false,false,false,false,false,false]);
+  wrongSigning=false;
   const snapshot = await page.evaluate(() => {
     const calls=window.galleryRequests;
     const valid=calls.every(c=>typeof c.guard==="function"&&c.signal instanceof AbortSignal);
