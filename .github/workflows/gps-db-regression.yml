@@ -4,6 +4,7 @@ on:
     branches:
       - 'fix/gps-release-integration-20261213'
       - 'fix/gps-db-release-20261214'
+      - 'integration/gps-gallery-20261220'
     paths:
       - 'db/live-location-*.sql'
       - 'tests/db/live-location-*'

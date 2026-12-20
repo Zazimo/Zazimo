@@ -1,7 +1,9 @@
 name: GPS precision draft regression
 on:
   push:
-    branches: ['feature/gps-approximate-privacy-53']
+    branches:
+      - 'feature/gps-approximate-privacy-53'
+      - 'integration/gps-gallery-20261220'
     paths:
       - 'supabase/drafts/enforce_live_location_precision.sql'
       - 'supabase/drafts/approximate_location_1km.sql'
