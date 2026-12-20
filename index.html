@@ -593,9 +593,27 @@ document.getElementById("commentBody").addEventListener("input",()=>{commentRevi
 document.getElementById("commentForm").addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget;const button=form.querySelector('button[type="submit"]');const status=document.getElementById("commentStatus");const user=session?.user?.id,eventId=currentEventId;if(!user){status.textContent="Bitte zuerst anmelden.";return;}if(!eventId||button.disabled)return;const field=document.getElementById("commentBody");const revision=commentRevision,context=commentContext;
 const active=()=>context===commentContext&&currentEventId===eventId&&session?.user?.id===user&&document.getElementById("eventDialog").open;
 const body=field.value.trim();if(!body)return;invalidateEventLocation();button.disabled=true;try{await api("/rest/v1/event_comments",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:user,body})},active);if(active()){if(revision===commentRevision&&field.value.trim()===body)field.value="";status.textContent="Kommentar veröffentlicht.";await loadComments();}}catch(err){if(active())status.textContent=err.message;}finally{button.disabled=false;}});
-function eventPhotoZip(entries){const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};for(const e of entries){const n=enc.encode(e.name),b=e.bytes,c=crc(b);const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:"application/zip"});}
+function eventPhotoZip(entries){
+ // Bound the classic ZIP entry count and actual archive size before CRCs.
+ if(!entries.length||entries.length>eventPhotoZipMaxEntries)throw new RangeError("ZIP entry limit");
+ let used=22;
+ for(const entry of entries){
+  const budget=eventPhotoZipEntryBudget(used,entry.name);
+  if(!Number.isSafeInteger(entry.bytes?.length)||entry.bytes.length<=0||entry.bytes.length>budget)throw new RangeError("ZIP size limit");
+  used+=eventPhotoZipEntryOverhead(entry.name)+entry.bytes.length;
+ }
+ const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};for(const e of entries){const n=enc.encode(e.name),b=e.bytes,c=crc(b);const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:"application/zip"});}
 // Storage object names are untrusted: direct Storage callers need not use our uploader.
-const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024;
+const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024,eventPhotoZipMaxEntries=1000;
+function eventPhotoZipEntryOverhead(name){
+ // Local header + central directory header + two UTF-8 file names.
+ return 30+46+2*new TextEncoder().encode(name).length;
+}
+function eventPhotoZipEntryBudget(used,name){
+ const available=eventPhotoZipMaxBytes-used-eventPhotoZipEntryOverhead(name);
+ if(!Number.isSafeInteger(used)||used<22||available<=0)throw new RangeError("ZIP size limit");
+ return Math.min(eventPhotoMaxBytes,available);
+}
 function safeEventPhotoName(name){
   let clean=String(name??"").normalize("NFC").replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,"_").trim().replace(/^\.+/,"").replace(/[ .]+$/,"");
   if(!clean)clean="photo";
@@ -854,7 +872,7 @@ function eventFileLabels(language=currentLanguage){
   started:["Download gestartet.", "Sťahovanie sa začalo.", "Download started.", "Stahování začalo.", "Pobieranie rozpoczęte.", "A letöltés elindult."],
   tooLarge:["Foto zu groß (max. 25 MiB).", "Fotka je príliš veľká (max. 25 MiB).", "Photo exceeds 25 MiB.", "Fotka je příliš velká (max. 25 MiB).", "Zdjęcie jest za duże (maks. 25 MiB).", "A fotó túl nagy (legfeljebb 25 MiB)."],
   failed:["Download fehlgeschlagen.", "Sťahovanie zlyhalo.", "Download failed.", "Stažení se nezdařilo.", "Nie udało się pobrać pliku.", "A letöltés sikertelen."],
-  zipLimit:["Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB pro ZIP).", "Výber je príliš veľký. Vyber menej fotiek (max. 25 MiB na fotku a 100 MiB na ZIP).", "Selection too large. Choose fewer photos (up to 25 MiB per photo and 100 MiB per ZIP).", "Výběr je příliš velký. Vyber méně fotek (max. 25 MiB na fotku a 100 MiB na ZIP).", "Zdjęcie lub plik ZIP jest za duży. Wybierz mniej zdjęć (maks. 25 MiB na zdjęcie, 100 MiB na plik ZIP).", "Túl nagy a fotó vagy a ZIP-fájl. Válassz kevesebb fotót (fotónként legfeljebb 25 MiB, ZIP-fájlonként 100 MiB)."],
+  zipLimit:["Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB und 1000 Fotos pro ZIP).", "Výber je príliš veľký. Vyber menej fotiek (max. 25 MiB na fotku, 100 MiB a 1000 fotiek na ZIP).", "Selection too large. Choose fewer photos (up to 25 MiB per photo, 100 MiB and 1000 photos per ZIP).", "Výběr je příliš velký. Vyber méně fotek (max. 25 MiB na fotku, 100 MiB a 1000 fotek na ZIP).", "Zdjęcie lub plik ZIP jest za duży. Wybierz mniej zdjęć (maks. 25 MiB na zdjęcie, 100 MiB i 1000 zdjęć na ZIP).", "Túl nagy a fotó vagy a ZIP-fájl. Válassz kevesebb fotót (fotónként legfeljebb 25 MiB, ZIP-fájlonként 100 MiB és 1000 fotó)."],
   zipFailed:["ZIP-Download fehlgeschlagen. Bitte versuche es erneut.", "Súbor ZIP sa nepodarilo stiahnuť. Skús to znova.", "ZIP download failed. Please try again.", "Stažení souboru ZIP se nezdařilo. Zkus to znovu.", "Nie udało się pobrać pliku ZIP. Spróbuj ponownie.", "Nem sikerült letölteni a ZIP-fájlt. Próbáld újra."],
   open:["Datei öffnen", "Otvoriť súbor", "Open file", "Otevřít soubor", "Otwórz plik", "Fájl megnyitása"],
   unavailable:["Datei nicht verfügbar.", "Súbor nie je dostupný.", "File unavailable.", "Soubor není dostupný.", "Plik jest niedostępny.", "A fájl nem érhető el."],
@@ -1030,12 +1048,15 @@ zipButton.onclick=async()=>{
  const scope=readScope,epoch=++downloadEpoch,current=()=>active()&&readScope===scope&&!scope.signal.aborted&&downloadEpoch===epoch;
  setDownloadBusy(true);status.textContent=labels.zipBusy;
  try{
-  const entries=[],usedNames=new Set();let total=0;
+  if(chosen.size>eventPhotoZipMaxEntries)throw new RangeError("ZIP entry limit");
+  const entries=[],usedNames=new Set();let total=22;
   for(const [path,name] of [...chosen]){
    if(!current())return;
-   const bytes=await readEventAttachmentDownload((signal,guard)=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal},guard),scope,current,path,Math.min(eventPhotoMaxBytes,eventPhotoZipMaxBytes-total));
+   const filename=uniqueEventPhotoName(name,usedNames);
+   const budget=eventPhotoZipEntryBudget(total,filename);
+   const bytes=await readEventAttachmentDownload((signal,guard)=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal},guard),scope,current,path,budget);
    if(!current())return;
-   total+=bytes.length;entries.push({name:uniqueEventPhotoName(name,usedNames),bytes});
+   total+=eventPhotoZipEntryOverhead(filename)+bytes.length;entries.push({name:filename,bytes});
   }
   if(!current())return;
   if(handoffEventAttachmentDownload(eventPhotoZip(entries),"ZAZIMO-Fotos.zip",scope,current))status.textContent=labels.started;
