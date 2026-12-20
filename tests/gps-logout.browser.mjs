@@ -34,6 +34,8 @@ function installMocks(){
   }
   if(path.startsWith("/storage/v1/object/sign/event-attachments/")){
    result={signedURL:path.slice("/storage/v1".length)+"?token=fixture"};
+   // A response can arrive even if the previous account's request was aborted.
+   if(state.delayFile)await new Promise(resolve=>{state.releaseFile=resolve;});
   }
   if(path.endsWith("/start_live_location")){result=share_id;state.precision="approximate";state.revision=0;}
   if(path.endsWith("/set_live_location_precision")){
@@ -72,11 +74,23 @@ async function exerciseLogout(){
   await liveStart.onclick();
   check(liveShare&&state.watching,"GPS watch did not start");
  }
- async function openPrivateFile(){
+ async function openPrivateFile(delay=false){
+  state.delayFile=delay;
   openEventAttachments({id:state.peer,name:"Test event"});
   const dialog=document.querySelector("dialog[data-event-files]");
   await wait(()=>!!dialog.querySelector(".event-photo-tile button"));
-  dialog.querySelector(".event-photo-tile button").click();
+  const tile=dialog.querySelector(".event-photo-tile");
+  const file=tile.querySelector("button");
+  file.click();
+  if(delay){
+   await wait(()=>!!state.releaseFile);
+   return async()=>{
+    check(!dialog.isConnected,"A pending attachment survived logout");
+    state.releaseFile();
+    await wait(()=>!file.disabled);
+    check(!tile.querySelector("a[href]")&&!dialog.isConnected,"A late link appeared after logout");
+   };
+  }
   await wait(()=>!!dialog.querySelector("a[data-event-open-link][href]"));
   const link=dialog.querySelector("a[data-event-open-link]");
   return ()=>check(!dialog.isConnected&&!link.hasAttribute("href")&&!dialog.querySelector(".event-photo-tile"),"A private attachment survived a GPS session transition");
@@ -184,7 +198,9 @@ async function exerciseLogout(){
   JSON.parse(localStorage.getItem(sessionKey))?.access_token==="renewed"&&
   !state.calls.some(([p])=>p==="logout"),"Unconfirmed stop lost retry context");
  state.failStop=false;
+ const checkLateFile=await openPrivateFile(true);
  byId("logout").click();
+ await checkLateFile();
  await wait(()=>!logoutInProgress);
  check(!session&&!state.watching&&!liveShare&&!localStorage.getItem(sessionKey),"Retry did not finish logout");
  const flow=state.calls.filter(([p])=>["token","stop_live_location","logout","update_live_location_v2"].includes(p));
