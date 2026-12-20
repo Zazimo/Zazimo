@@ -173,11 +173,12 @@ async function check(browser, width) {
   // Advancing the decision clock models a throttled background tab.
   await page.waitForFunction(()=>document.querySelectorAll('dialog[data-event-files] img[src]').length===3);
   assert.equal(await gallery.locator('img[referrerpolicy="no-referrer"]').count(),3);
-  const previewExpiry=await page.evaluate(async()=>{
+  // Unlike the stubbed fetch above, setting img.src can reach the route.
+  // Use the very same object as token mock-0, even for an aborted preview.
+  const previewExpiry=await page.evaluate(async objectPath=>{
     const now=Date.now, scope=new AbortController();
     const host=document.createElement('div');document.body.append(host);
     const img=()=>{const el=document.createElement('img');el.hidden=true;host.append(el);return el;};
-    const objectPath='event/uploader/photo.png';
     const result={signedURL:'/object/sign/event-attachments/'+objectPath+'?token=mock-0'};
     const late=img(), stopped=img(), normal=img(), deadline=img();
     let release, releaseStopped;
@@ -206,7 +207,7 @@ async function check(browser, width) {
         galleryHidden:[...document.querySelectorAll('dialog[data-event-files] img')].every(el=>el.hidden&&!el.hasAttribute('src')),
         linkHidden:!document.querySelector('dialog[data-event-files] a[data-event-open-link]')};
     }finally{Date.now=now;window.setTimeout=realSetTimeout;scope.abort();normalScope.abort();host.remove();}
-  });
+  }, [trip,holders[0],name(0)].join('/'));
   assert.deepEqual(previewExpiry,{lateHidden:true,stoppedHidden:true,initiallyVisible:true,abortHidden:true,timerVisible:true,delayOK:true,timerHidden:true,galleryHidden:true,linkHidden:true});
   await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('dialog[data-event-files] img[src]').length===3);
