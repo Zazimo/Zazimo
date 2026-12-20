@@ -1055,7 +1055,7 @@ async function runGpsReceiverTests(html){
  function harness(){
   let now=Date.parse("2026-01-01T00:00:00Z"),nextTimer=0,removed=0,mapLoads=0;let mapResponse=async()=>{};const mapped=[];
   const timers=new Map(),calls=[];
-  function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";}};}
+  function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";},removeAttribute(name){delete this[name];}};}
   const open=el(),body=el(),hideLocation=el(),recipient={value:"bob"},panel={classList:{contains:()=>false}};
   const handlers={},navigator={onLine:true};
   const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el,querySelectorAll(){return [open];}};
@@ -1199,6 +1199,45 @@ async function runGpsReceiverTests(html){
   check(!h.hooks.state().children.length&&!h.hooks.state().map,"Delayed exact response from older revision never restores precise coordinates");
   h.hooks.close();await h.hooks.read();
   check(!h.hooks.state().children.length,"Closing and reopening does not forget a newer consent revision");
+ }
+ // External map navigation must recheck the grant and fix even if browser
+ // timers or account/visibility events have not yet been delivered.
+ function activateLink(link,handler="onclick"){
+  let prevented=false;
+  link[handler]({preventDefault(){prevented=true;}});
+  return !prevented;
+ }
+ {
+  const h=harness();await h.hooks.read();const link=h.hooks.state().children[0];
+  check(activateLink(link),"Fresh authorized map link can navigate");
+  h.advance(60000); // Intentionally do not fire expiry timer.
+  check(!activateLink(link),"Expired link cannot navigate before timer fires");
+  check(!link.href&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Expired activation retires link and viewer");
+ }
+ for(const handler of ["onclick","onauxclick","oncontextmenu"]){
+  const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));
+  await h.hooks.read();const link=h.hooks.state().children[0];
+  h.advance(120000); // No freshness timer delivery.
+  check(!activateLink(link,handler),"Stale coordinates cannot be handed off via "+handler);
+  check(!link.href&&h.hooks.state().opened&&!h.hooks.state().children.length,"Stale activation retires link but permits fresh reads");
+ }
+ for(const change of [h=>{h.document.hidden=true;},h=>{h.navigator.onLine=false;},h=>{h.recipient.value="carol";},h=>h.hooks.block(),h=>{h.hooks.reset("carol");h.hooks.reset("alice");}]){
+  const h=harness();await h.hooks.read();const link=h.hooks.state().children[0];
+  change(h);
+  check(!activateLink(link),"Changed context prevents map navigation without lifecycle event");
+  check(!link.href&&!h.hooks.state().opened,"Context rejection retires old link");
+ }
+ {
+  const h=harness();await h.hooks.read();const old=h.hooks.state().children[0];
+  const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  check(!activateLink(old)&&h.hooks.state().disabled,"Old map link cannot navigate while new authorization is pending");
+  check(h.calls.at(-1).canSend(),"Rejected old link does not cancel pending authorization");
+  d.resolve(h.row());await request;const fresh=h.hooks.state().children[0];
+  check(fresh!==old&&!old.href,"Refresh retires old link capability");
+  check(!activateLink(old)&&h.hooks.state().children[0]===fresh,"Detached old link cannot clear current coordinates");
+  check(activateLink(fresh),"New authorized link can navigate");
+  h.hooks.close();
+  check(!fresh.href&&!activateLink(fresh),"Close retires last external map link");
  }
  // An inconsistent approximate payload must not leak its raw point via
  // the link or map; normal server-quantized coordinates remain stable.

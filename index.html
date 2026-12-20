@@ -1570,7 +1570,7 @@ async function recoverLiveShares(){
  rows=rows.filter(item=>!view.stopped.has(item.share_id)&&Date.parse(item.expires_at)>Date.now());
  if(!rows.length){root.textContent=liveRecoveryText(2);return;}const note=document.createElement("p");note.className="small";note.textContent=liveRecoveryText(3);root.append(note);for(const item of rows){const row=document.createElement("div");row.className="card";const name=publicProfiles.find(p=>p.id===item.recipient_id)?.display_name||liveRecoveryText(4);const label=document.createElement("span");const labelText=name+" · "+liveRecoveryText(5)+": "+new Date(item.expires_at).toLocaleString(currentLanguage);label.textContent=labelText;const stop=document.createElement("button");stop.type="button";stop.className="favorite";stop.textContent=liveRecoveryText(6);stop.onclick=async()=>{const current=()=>session?.user?.id===user&&request===liveRecoveryRequest;if(!current())return;stop.disabled=true;try{if(liveShare?.id===item.share_id&&liveShare.user===user){if(!await endLiveShare())throw Error("Stop not confirmed");}else await requestRecoveredLiveStop(item.share_id,user);}catch{if(current()){stop.disabled=false;label.textContent=labelText+" · "+liveStopText(2);}}};row.append(label,stop);view.cards.set(item.share_id,row);view.deadlines.set(item.share_id,Date.parse(item.expires_at));root.append(row);}scheduleRecoveryExpiry(view);}catch{if(session?.user?.id===user&&request===liveRecoveryRequest)root.textContent=liveRecoveryText(7);}}document.getElementById("liveLocationRecover").onclick=recoverLiveShares;
 function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other) {
-  let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false;
+  let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // The grant is immutable: a later response must not extend previously observed consent.
   let observedExpiry=Infinity,observedRevision=-1,observedMode=null;
   const epoch=liveSessionEpoch;
@@ -1582,7 +1582,11 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     document.getElementById("messageRecipient").value===other &&
     !document.getElementById("messagesPanel").classList.contains("hidden") &&
     !blockedIds.includes(other);
+  function retireLocationLink() {
+    if(activeLink){activeLink.removeAttribute("href");activeLink=null;}
+  }
   function removeCoordinates() {
+    retireLocationLink();
     if(freshnessTimer!==null){clearTimeout(freshnessTimer);freshnessTimer=null;}
     open._liveMap?.remove();
     open._liveMap=open._liveMapDiv=open._liveMarker=null;
@@ -1661,11 +1665,25 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         if(expiry<=Date.now()){closeLocation(expired());return;}
         if(!isFresh()){showStale();return;}
       }
+      retireLocationLink();
       const link=document.createElement("a");
+      activeLink=link;
       link.target="_blank";
       link.rel="noopener noreferrer";
       link.href="https://www.openstreetmap.org/?mlat="+lat+"&mlon="+lon+"#map="+zoom+"/"+lat+"/"+lon;
       link.textContent=uiText("Aktuellen Standort auf Karte öffnen");
+      // Timers and lifecycle events can be delayed. Recheck at activation,
+      // including middle-click/context-menu, before handing off coordinates.
+      // A detached old link must never retire a newer render.
+      const guardLink=event=>{
+        if(activeLink!==link){event.preventDefault();return;}
+        if(!visible()){event.preventDefault();closeLocation();return;}
+        if(expiry<=Date.now()){event.preventDefault();closeLocation(expired());return;}
+        if(!isFresh()){event.preventDefault();showStale();return;}
+        // No navigation from the old snapshot while authorization refreshes.
+        if(!active())event.preventDefault();
+      };
+      link.onclick=link.onauxclick=link.oncontextmenu=guardLink;
       const info=document.createElement("span");
       info.textContent=" · "+precisionLabel+" · "+uiText("Aktualisiert")+": "+new Date(updated).toLocaleTimeString();
       if(mapOptIn){
