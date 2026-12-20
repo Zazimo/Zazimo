@@ -412,7 +412,7 @@ async function setAvatarSource(img,path){
  try{const url=await avatarUrl(path);if(session?.user?.id===user&&img.isConnected)img.src=url;}catch{img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;try{const p=await api("/rest/v1/profiles?id=eq."+encodeURIComponent(user.id)+"&select=display_name,city,bio,interests,avatar_path");if(epoch!==avatarAccountEpoch||session?.user?.id!==user.id)return;document.getElementById("displayName").value=p[0]?.display_name||"";document.getElementById("city").value=p[0]?.city||"";document.getElementById("bio").value=p[0]?.bio||"";document.getElementById("interests").value=(p[0]?.interests||[]).join(", ");const photo=document.getElementById("myAvatar");photo.hidden=!p[0]?.avatar_path;if(p[0]?.avatar_path)setAvatarSource(photo,p[0].avatar_path);}catch(e){if(epoch===avatarAccountEpoch&&session?.user?.id===user.id)document.getElementById("profileStatus").textContent=e.message;}}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;try{const p=await api("/rest/v1/profiles?id=eq."+encodeURIComponent(user.id)+"&select=display_name,city,bio,interests,avatar_path");if(epoch!==avatarAccountEpoch||session?.user?.id!==user.id)return;document.getElementById("displayName").value=p[0]?.display_name||"";document.getElementById("city").value=p[0]?.city||"";document.getElementById("bio").value=p[0]?.bio||"";document.getElementById("interests").value=(p[0]?.interests||[]).join(", ");const photo=document.getElementById("myAvatar");photo.hidden=!p[0]?.avatar_path;if(p[0]?.avatar_path)setAvatarSource(photo,p[0].avatar_path);}catch(e){if(epoch===avatarAccountEpoch&&session?.user?.id===user.id)document.getElementById("profileStatus").textContent=e.message;}}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -634,15 +634,527 @@ document.getElementById("commentForm").addEventListener("submit",async e=>{e.pre
 const active=()=>context===commentContext&&currentEventId===eventId&&session?.user?.id===user&&document.getElementById("eventDialog").open;
 const body=field.value.trim();if(!body)return;invalidateEventLocation();button.disabled=true;try{await api("/rest/v1/event_comments",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:user,body})},active);if(active()){if(revision===commentRevision&&field.value.trim()===body)field.value="";status.textContent="Kommentar veröffentlicht.";await loadComments();}}catch(err){if(active())status.textContent=err.message;}finally{button.disabled=false;}});
 function eventPhotoZip(entries){const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};for(const e of entries){const n=enc.encode(e.name),b=e.bytes,c=crc(b);const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:"application/zip"});}
-function openEventAttachments(a,photosOnly=false){const user=session?.user?.id;if(!user||!a.id)return;const d=document.createElement("dialog");d.setAttribute("data-event-files","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent=(photosOnly?"Fotogalerie · ":"Anhänge · ")+a.name;const list=document.createElement("div");const status=document.createElement("p");status.setAttribute("role","status");const file=document.createElement("input");file.type="file";file.accept=photosOnly?".jpg,.jpeg,.png,.webp":".jpg,.jpeg,.png,.webp,.mp4,.pdf,.gpx,.xml";const upload=document.createElement("button");upload.textContent="Datei hochladen";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const refresh=document.createElement("button");refresh.textContent="Aktualisieren";d.append(h,file,upload,status,refresh,list,close);document.body.append(d);const transfers=new AbortController();
-d.addEventListener("close",()=>{transfers.abort();d.remove();});const active=()=>d.open&&session?.user?.id===user;const chosen=new Map();const allPhotos=new Map();const zipButton=document.createElement("button");zipButton.textContent="Auswahl als ZIP herunterladen";const selectAll=document.createElement("button");selectAll.textContent="Alle auswählen";if(photosOnly){list.className="event-photo-grid";list.before(selectAll,zipButton);}selectAll.onclick=()=>{for(const [path,name] of allPhotos)chosen.set(path,name);for(const c of list.querySelectorAll('input[type="checkbox"]'))c.checked=true;};zipButton.onclick=async()=>{if(!active()||!chosen.size)return;zipButton.disabled=true;try{const entries=[];let total=0;for(const [path,name] of chosen){if(!active())return;const result=await api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60})});if(!active())return;const res=await fetch(API+"/storage/v1"+result.signedURL,{signal:transfers.signal});if(!res.ok)throw Error("Download");const bytes=new Uint8Array(await res.arrayBuffer());total+=bytes.length;if(total>100*1024*1024)throw Error("ZIP: maximal 100 MB pro Auswahl.");entries.push({name:path.split("/").pop(),bytes});}if(!active())return;const blob=eventPhotoZip(entries);const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="ZAZIMO-Fotos.zip";document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){status.textContent=e.message||"ZIP fehlgeschlagen.";}finally{zipButton.disabled=false;}};const prefix=a.id+"/";const bucket="/storage/v1/object/";const enc=p=>p.split("/").map(encodeURIComponent).join("/");let loadId=0;
+// Storage object names are untrusted: direct Storage callers need not use our uploader.
+const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024;
+function safeEventPhotoName(name){
+  let clean=String(name??"").normalize("NFC").replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,"_").trim().replace(/^\.+/,"").replace(/[ .]+$/,"");
+  if(!clean)clean="photo";
+  // Keep the extension while bounding name size for common filesystems.
+  const dot=clean.lastIndexOf("."),extension=dot>0&&clean.length-dot<=12?clean.slice(dot):"";
+  let base=extension?clean.slice(0,dot):clean;
+  // Bound UTF-8 bytes as well as UTF-16 length, leaving room for the
+  // extension, reserved-name prefix and duplicate-name suffix in a ZIP.
+  const encoder=new TextEncoder();let shortened="",byteCount=0;
+  for(const char of Array.from(base).slice(0,100)){
+    const size=encoder.encode(char).length;if(byteCount+size>180)break;
+    shortened+=char;byteCount+=size;
+  }
+  base=shortened.replace(/[ .]+$/,"")||"photo";
+  // Windows reserves device names even with an extension.
+  if(/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)(?:[ .]|$)/i.test(base))base="_"+base;
+  return base+extension;
+}
+function uniqueEventPhotoName(name,used){
+  name=safeEventPhotoName(name);
+  const i=name.lastIndexOf("."),base=i>0?name.slice(0,i):name,extension=i>0?name.slice(i):"";
+  let candidate=name;
+  for(let n=2;used.has(candidate.toLowerCase());n++)candidate=base+" ("+n+")"+extension;
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+// Bound actual streamed bytes before assembling an original or ZIP entry.
+async function readEventAttachmentBytes(response,limit,current){
+  if(!response.body||!Number.isSafeInteger(limit)||limit<0||!current())throw Error("Download");
+  const reader=response.body.getReader(),chunks=[];
+  let total=0,complete=false;
+  try{
+    const declared=response.headers.get("content-length");
+    if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw new RangeError("Attachment size limit");
+    while(true){
+      if(!current())throw Error("Download context changed");
+      const {done,value}=await reader.read();
+      if(!current())throw Error("Download context changed");
+      if(done){complete=true;break;}
+      if(!(value instanceof Uint8Array)||value.byteLength>limit-total)throw new RangeError("Attachment size limit");
+      if(value.byteLength){chunks.push(value);total+=value.byteLength;}
+    }
+    if(!total)throw Error("Empty attachment");
+    const bytes=new Uint8Array(total);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    return bytes;
+  }finally{if(!complete)void reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+// Object URLs contain private bytes, not just a short-lived Storage token.
+// Keep the browser handoff window, but revoke on scope retirement as well.
+function handoffEventAttachmentDownload(blob,filename,scope,current){
+ if(scope.signal.aborted||!current())return false;
+ const url=URL.createObjectURL(blob);
+ let timer=null,retired=false;
+ function retire(){
+  if(retired)return;
+  retired=true;
+  if(timer!==null)clearTimeout(timer);
+  scope.signal.removeEventListener("abort",retire);
+  URL.revokeObjectURL(url);
+ }
+ const link=document.createElement("a");
+ try{
+  scope.signal.addEventListener("abort",retire,{once:true});
+  if(scope.signal.aborted||!current()){retire();return false;}
+  timer=setTimeout(retire,30000);
+  link.href=url;link.download=filename;
+  document.body.append(link);link.click();
+  return true;
+ }catch(error){retire();throw error;}
+ finally{link.removeAttribute("href");link.remove();}
+}
+// Cheap client-side format check; a matching header is not proof of safe image
+// content. Storage authorization and server-side validation are separate.
+async function matchesEventPhotoHeader(file,ext){
+ const bytes=new Uint8Array(await file.slice(0,12).arrayBuffer());
+ const matches=(offset,signature)=>signature.every((value,i)=>bytes[offset+i]===value);
+ if(ext==="jpg"||ext==="jpeg")return matches(0,[255,216,255]);
+ if(ext==="png")return matches(0,[137,80,78,71,13,10,26,10]);
+ if(ext==="webp")return matches(0,[82,73,70,70])&&matches(8,[87,69,66,80]);
+ return false;
+}
+// Limit speculative private Storage reads per refresh, without delaying
+// explicit user downloads. Never dispatch queued reads after scope retirement.
+function createEventAttachmentReadQueue(signal,current){
+ const pending=[];let running=0;
+ function drain(){
+  if(signal.aborted||!current()){
+   while(pending.length)pending.shift().reject(new Error("Attachment read context changed"));
+   return;
+  }
+  while(running<4&&pending.length){
+   const item=pending.shift();running++;
+   Promise.resolve().then(()=>{
+    if(signal.aborted||!current())throw Error("Attachment read context changed");
+    return item.task();
+   }).then(item.resolve,item.reject).finally(()=>{running--;drain();});
+  }
+ }
+ signal.addEventListener("abort",drain,{once:true});
+ return task=>new Promise((resolve,reject)=>{pending.push({task,resolve,reject});drain();});
+}
+// Signed capabilities have a fixed lifetime measured from request dispatch.
+// Wall-clock jumps cannot extend it; the monotonic clock also covers rollback.
+function eventAttachmentLease(ttl,wall=()=>Date.now(),mono=()=>performance.now()){
+ const startedWall=wall(),startedMono=mono();let remaining=ttl;
+ return {remaining:()=>remaining=Math.max(0,Math.min(remaining,ttl-(wall()-startedWall),ttl-(mono()-startedMono)))};
+}
+// Storage list rows are untrusted metadata. An attachment must be a single
+// encodable object-name segment, not a nested path or a URL dot segment.
+function validEventAttachmentName(name){
+ if(typeof name!=="string"||!name||name==="."||name===".."||/[\/\u0000-\u001f\u007f]/.test(name))return false;
+ try{encodeURIComponent(name);return true;}catch{return false;}
+}
+function validEventAttachmentFolder(name){
+ return typeof name==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name);
+}
+// Bind each signed capability to the requested private object. Never render
+// or fetch a mismatched response, normalized traversal, or non-Storage URL.
+function eventAttachmentSignedURL(result,path){
+ const raw=result?.signedURL,segments=typeof path==="string"?path.split("/"):[];
+ if(typeof raw!=="string"||!raw.startsWith("/object/sign/event-attachments/")||
+    segments.length!==3||segments.some(s=>!validEventAttachmentName(s)))return null;
+ try{
+  const origin="https://storage.invalid",prefix="/object/sign/event-attachments/";
+  const url=new URL(raw,origin);
+  const canonical=prefix+segments.map(encodeURIComponent).join("/");
+  if(url.origin!==origin||url.hash||decodeURIComponent(url.pathname)!==prefix+path||
+     url.searchParams.getAll("token").length!==1||!url.searchParams.get("token")||
+     [...url.searchParams.keys()].some(key=>key!=="token"))return null;
+  return API+"/storage/v1"+canonical+"?"+new URLSearchParams({token:url.searchParams.get("token")});
+ }catch{return null;}
+}
+// A delayed signing response must not start a new private download after its
+// local lease or scope has expired. Avoid cached bytes and unexpected redirects.
+async function fetchSignedEventAttachment(sign,scope,current,path){
+ const lease=eventAttachmentLease(60000);
+ const result=await sign();
+ const signed=eventAttachmentSignedURL(result,path);
+ if(scope.signal.aborted||!current()||!signed||lease.remaining()===0)throw Error("Download");
+ return fetch(signed,{signal:scope.signal,cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",credentials:"omit"});
+}
+// A signed preview is a short-lived capability. Decoded pixels can otherwise
+// stay visible indefinitely after Storage rejects the expired token.
+async function bindEventAttachmentPreview(img,scope,current,sign,path,onRetire){
+ const lease=eventAttachmentLease(120000);
+ const result=await sign();
+ const signed=eventAttachmentSignedURL(result,path);
+ if(scope.signal.aborted||!current()||!img.isConnected||!signed||lease.remaining()===0)return;
+ let timer=null,retired=false;
+ function retire(){
+  if(retired)return;
+  retired=true;
+  if(timer!==null)clearTimeout(timer);
+  scope.signal.removeEventListener("abort",retire);
+  img.removeEventListener("zazimo-check-preview-expiry",check);
+  img.removeEventListener("error",retire);
+  img.removeAttribute("src");img.hidden=true;
+  if(!scope.signal.aborted&&current()&&img.isConnected)onRetire?.();
+ }
+ function check(){if(scope.signal.aborted||!current()||lease.remaining()===0)retire();}
+ scope.signal.addEventListener("abort",retire,{once:true});
+ img.addEventListener("zazimo-check-preview-expiry",check);
+ check();
+ if(retired)return;
+ img.referrerPolicy="no-referrer";
+ img.addEventListener("error",retire,{once:true});
+ img.src=signed;img.hidden=false;
+ timer=setTimeout(retire,lease.remaining());
+}
+function checkEventAttachmentCapabilities(root){
+ for(const img of root.querySelectorAll("img[src]"))
+  img.dispatchEvent(new Event("zazimo-check-preview-expiry"));
+ for(const link of root.querySelectorAll("a[data-event-open-link]"))
+  link.dispatchEvent(new Event("zazimo-check-link-expiry"));
+}
+// Localize only application labels. File names and the activity title
+// come from members and must never be treated as translation keys.
+function eventFileLabels(language=currentLanguage){
+ const languages=["de","sk","en","cs","pl","hu"];
+ const index=languages.indexOf(language);
+ const labels={
+  gallery:["Fotogalerie", "Fotogaléria", "Photo gallery", "Fotogalerie", "Galeria zdjęć", "Fotógaléria"],
+  attachments:["Anhänge", "Prílohy", "Attachments", "Přílohy", "Załączniki", "Mellékletek"],
+  upload:["Datei hochladen", "Nahrať súbor", "Upload file", "Nahrát soubor", "Prześlij plik", "Fájl feltöltése"],
+  close:["Schließen", "Zavrieť", "Close", "Zavřít", "Zamknij", "Bezárás"],
+  refresh:["Aktualisieren", "Obnoviť", "Refresh", "Obnovit", "Odśwież", "Frissítés"],
+  more:["Mehr laden", "Načítať ďalšie", "Load more", "Načíst další", "Wczytaj więcej", "Továbbiak betöltése"],
+  listError:["Anhänge konnten nicht geladen werden.", "Prílohy sa nepodarilo načítať.", "Could not load attachments.", "Přílohy se nepodařilo načíst.", "Nie udało się wczytać załączników.", "Nem sikerült betölteni a mellékleteket."],
+  zip:["Auswahl als ZIP herunterladen", "Stiahnuť výber ako ZIP", "Download selection as ZIP", "Stáhnout výběr jako ZIP", "Pobierz zaznaczone jako ZIP", "Kijelöltek letöltése ZIP-fájlként"],
+  deselect:["Auswahl aufheben", "Zrušiť výber", "Deselect all", "Zrušit výběr", "Odznacz wszystko", "Kijelölés törlése"],
+  selectAll:["Alle angezeigten Fotos auswählen", "Vybrať všetky zobrazené fotky", "Select all displayed photos", "Vybrat všechny zobrazené fotky", "Zaznacz wszystkie wyświetlone zdjęcia", "Az összes megjelenített fotó kijelölése"],
+  selected:["Ausgewählte Fotos", "Vybrané fotky", "Selected photos", "Vybrané fotky", "Zaznaczone zdjęcia", "Kijelölt fotók"],
+  loading:["Wird geladen …", "Načítavam…", "Loading…", "Načítání…", "Wczytywanie…", "Betöltés…"],
+  noMatches:["Keine Treffer auf dieser Seite. Versuche es auf der nächsten Seite.", "Na tejto strane sa nič nenašlo. Skús načítať ďalšiu.", "No matches on this page. Try the next page.", "Na této stránce nejsou další položky. Načti další stránku.", "Na tej stronie nie ma więcej wyników. Wczytaj kolejną stronę.", "Ezen az oldalon nincs több találat. Töltsd be a következő oldalt."],
+  empty:["Keine sichtbaren Anhänge.", "Žiadne viditeľné prílohy.", "No visible attachments.", "Žádné viditelné přílohy.", "Brak widocznych załączników.", "Nincsenek látható mellékletek."],
+  displayed:["Angezeigt", "Zobrazené", "Displayed", "Zobrazeno", "Wyświetlono", "Megjelenítve"],
+  selectPhoto:["Foto auswählen", "Vybrať fotku", "Select photo", "Vybrat fotku", "Zaznacz zdjęcie", "Fotó kijelölése"],
+  retry:["Vorschau neu laden", "Znova načítať náhľad", "Reload preview", "Znovu načíst náhled", "Wczytaj podgląd ponownie", "Előnézet újratöltése"],
+  original:["Original herunterladen", "Stiahnuť originál", "Download original", "Stáhnout originál", "Pobierz oryginał", "Eredeti letöltése"],
+  photo:["Foto herunterladen", "Stiahnuť fotku", "Download photo", "Stáhnout fotku", "Pobierz zdjęcie", "Fotó letöltése"],
+  originalBusy:["Original wird vorbereitet …", "Pripravujem originál…", "Preparing original…", "Příprava originálu…", "Przygotowywanie oryginału…", "Eredeti fájl előkészítése…"],
+  zipBusy:["ZIP wird vorbereitet …", "Pripravujem ZIP…", "Preparing ZIP…", "Příprava ZIP souboru…", "Przygotowywanie pliku ZIP…", "ZIP-fájl előkészítése…"],
+  started:["Download gestartet.", "Sťahovanie sa začalo.", "Download started.", "Stahování začalo.", "Pobieranie rozpoczęte.", "A letöltés elindult."],
+  tooLarge:["Foto zu groß (max. 25 MiB).", "Fotka je príliš veľká (max. 25 MiB).", "Photo exceeds 25 MiB.", "Fotka je příliš velká (max. 25 MiB).", "Zdjęcie jest za duże (maks. 25 MiB).", "A fotó túl nagy (legfeljebb 25 MiB)."],
+  failed:["Download fehlgeschlagen.", "Sťahovanie zlyhalo.", "Download failed.", "Stažení se nezdařilo.", "Nie udało się pobrać pliku.", "A letöltés sikertelen."],
+  zipLimit:["Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB pro ZIP).", "Výber je príliš veľký. Vyber menej fotiek (max. 25 MiB na fotku a 100 MiB na ZIP).", "Selection too large. Choose fewer photos (up to 25 MiB per photo and 100 MiB per ZIP).", "Výběr je příliš velký. Vyber méně fotek (max. 25 MiB na fotku a 100 MiB na ZIP).", "Zdjęcie lub plik ZIP jest za duży. Wybierz mniej zdjęć (maks. 25 MiB na zdjęcie, 100 MiB na plik ZIP).", "Túl nagy a fotó vagy a ZIP-fájl. Válassz kevesebb fotót (fotónként legfeljebb 25 MiB, ZIP-fájlonként 100 MiB)."],
+  zipFailed:["ZIP-Download fehlgeschlagen. Bitte versuche es erneut.", "Súbor ZIP sa nepodarilo stiahnuť. Skús to znova.", "ZIP download failed. Please try again.", "Stažení souboru ZIP se nezdařilo. Zkus to znovu.", "Nie udało się pobrać pliku ZIP. Spróbuj ponownie.", "Nem sikerült letölteni a ZIP-fájlt. Próbáld újra."],
+  open:["Datei öffnen", "Otvoriť súbor", "Open file", "Otevřít soubor", "Otwórz plik", "Fájl megnyitása"],
+  unavailable:["Datei nicht verfügbar.", "Súbor nie je dostupný.", "File unavailable.", "Soubor není dostupný.", "Plik jest niedostępny.", "A fájl nem érhető el."],
+  changed:["Dateiauswahl geändert. Bitte erneut hochladen.", "Výber súboru sa zmenil. Skús ho nahrať znova.", "File selection changed. Please upload again.", "Výběr souboru se změnil. Nahraj soubor znovu.", "Wybrano inny plik. Prześlij go ponownie.", "Megváltozott a kijelölt fájl. Töltsd fel újra."],
+  invalid:["Die Datei ist leer, hat ein ungültiges Format oder ist größer als 25 MiB.", "Vyber podporovaný neprázdny súbor do 25 MiB.", "Choose a supported, non-empty file up to 25 MiB.", "Soubor je prázdný, má nepovolený formát nebo je větší než 25 MiB.", "Plik jest pusty, ma niedozwolony format lub przekracza 25 MiB.", "A fájl üres, nem támogatott formátumú vagy nagyobb 25 MiB-nál."],
+  mismatch:["Dateiinhalt passt nicht zum Fotoformat.", "Obsah súboru nezodpovedá formátu fotky.", "File contents do not match the photo format.", "Obsah souboru neodpovídá formátu fotky.", "Zawartość pliku nie odpowiada formatowi zdjęcia.", "A fájl tartalma nem felel meg a fotó formátumának."],
+  saved:["Datei gespeichert.", "Súbor je uložený.", "File saved.", "Soubor byl uložen.", "Zapisano plik.", "A fájl mentése sikerült."],
+  uploadFailed:["Upload fehlgeschlagen.", "Nahrávanie zlyhalo.", "Upload failed.", "Nahrání souboru se nezdařilo.", "Nie udało się przesłać pliku.", "A feltöltés sikertelen."],
+  checkPrevious:["Dateiauswahl geändert. Status des vorherigen Uploads prüfen.", "Výber súboru sa zmenil. Skontroluj stav predchádzajúceho nahrávania.", "File selection changed. Check the previous upload.", "Výběr souboru se změnil. Zkontroluj stav předchozího nahrávání.", "Wybrano inny plik. Sprawdź stan przesyłania poprzedniego pliku.", "Megváltozott a kijelölt fájl. Ellenőrizd az előző feltöltés állapotát."],
+  chooseFile:["Datei auswählen", "Vybrať súbor", "Choose file", "Vybrat soubor", "Wybierz plik", "Fájl kiválasztása"],
+ };
+ return Object.fromEntries(Object.entries(labels).map(([key,row])=>[key,row[index]||row[2]]));
+}
+// Keep only one current, short-lived explicit capability per attachment tile.
+function bindEventAttachmentOpen(button,scope,current,sign,status,path,labels){
+ let link=null,timer=null,pending=false;
+ function retire(){
+  if(timer!==null){clearTimeout(timer);timer=null;}
+  if(link){link.removeAttribute("href");link.remove();link=null;}
+ }
+ scope.signal.addEventListener("abort",retire,{once:true});
+ button.onclick=async()=>{
+  if(pending||scope.signal.aborted||!current())return;
+  retire();pending=true;button.disabled=true;
+  // Measure from request start, not receipt: delayed signing cannot extend
+  // the local lifetime past the requested server lifetime.
+  const lease=eventAttachmentLease(60000);
+  try{
+   const result=await sign();
+   if(scope.signal.aborted||!current())return;
+   const signed=eventAttachmentSignedURL(result,path);
+   if(!signed||lease.remaining()===0)throw Error("Attachment link unavailable");
+   link=document.createElement("a");link.href=signed;link.target="_blank";link.rel="noopener noreferrer";link.textContent=labels.open;
+   link.setAttribute("data-event-open-link","");
+   const expired=()=>scope.signal.aborted||!current()||lease.remaining()===0;
+   link.addEventListener("zazimo-check-link-expiry",()=>{if(expired())retire();});
+   link.onclick=event=>{if(expired()){event.preventDefault();retire();}};
+   button.after(link);timer=setTimeout(retire,lease.remaining());
+   if(status.textContent===labels.unavailable)status.textContent="";
+  }catch{if(!scope.signal.aborted&&current())status.textContent=labels.unavailable;}
+  finally{pending=false;button.disabled=false;}
+ };
+}
+// The event root and each uploader's folder have independent Storage pages.
+// Advance by raw rows (including hidden files), never by the filtered count.
+// A click signs at most 24 new previews, even in a very large album.
+function createEventAttachmentPager(eventId,photosOnly,readPage){
+ const limit=100,folders=[],buffer=[],seenFolders=new Set(),seenPaths=new Set();
+ const lastPageEnd=new Map();
+ let rootOffset=0,rootDone=false;
+ async function read(prefix,offset){
+  const rows=await readPage(prefix,offset,limit);
+  if(!Array.isArray(rows)||rows.length>limit)throw Error("Invalid attachment page");
+  // Avoid offering an endless continuation if a listing ignores the offset.
+  const end=rows.at(-1)?.name;
+  if(rows.length===limit&&typeof end==="string"){
+   if(lastPageEnd.get(prefix)===end)throw Error("Repeated attachment page");
+   lastPageEnd.set(prefix,end);
+  }else lastPageEnd.delete(prefix);
+  return rows;
+ }
+ return async function next(){
+  if(!buffer.length){
+   if(!folders.length&&!rootDone){
+    const root=await read(eventId,rootOffset);
+    rootOffset+=root.length;rootDone=root.length<limit;
+    for(const entry of root){
+     const folder=entry?.name;
+     if(!entry||entry.id||!validEventAttachmentFolder(folder)||seenFolders.has(folder))continue;
+     seenFolders.add(folder);folders.push({prefix:eventId+"/"+folder,offset:0});
+    }
+   }
+   // Bound each scan even when no file matches. Keep the continuation
+   // available on a page consisting only of non-photo attachments.
+   const batch=folders.slice(0,4);
+   const pages=await Promise.all(batch.map(f=>read(f.prefix,f.offset)));
+   folders.splice(0,batch.length);
+   for(const [index,rows] of pages.entries()){
+    const folder=batch[index];
+    if(rows.length===limit)folders.push({prefix:folder.prefix,offset:folder.offset+rows.length});
+    for(const entry of rows){
+     const name=entry?.name;
+     if(!entry?.id||!validEventAttachmentName(name))continue;
+     if(photosOnly&&!/\.(jpe?g|png|webp)$/i.test(name))continue;
+     const path=folder.prefix+"/"+name;
+     if(seenPaths.has(path))continue;
+     seenPaths.add(path);buffer.push({path,name});
+    }
+   }
+  }
+  return {items:buffer.splice(0,24),more:!!(buffer.length||folders.length||!rootDone)};
+ };
+}
+// Retire capabilities synchronously before an account transition or logout.
+// A dialog close event is queued and may run after the old session is gone.
+function retireEventAttachmentDialogs(){
+ for(const dialog of document.querySelectorAll("dialog[data-event-files]"))
+  dialog.dispatchEvent(new Event("zazimo-retire-private-gallery"));
+}
+function openEventAttachments(a,photosOnly=false){
+ const user=session?.user?.id;if(!user||!a.id)return;
+ const labels=eventFileLabels();
+ const d=document.createElement("dialog");d.setAttribute("data-event-files","");d.className="detail-dialog";
+ const h=document.createElement("h2");h.textContent=(photosOnly?labels.gallery:labels.attachments)+" · "+a.name;
+ d.setAttribute("aria-label",h.textContent);
+ const list=document.createElement("div");const status=document.createElement("p");status.setAttribute("role","status");
+ const file=document.createElement("input");file.type="file";file.setAttribute("aria-label",labels.chooseFile);file.accept=photosOnly?".jpg,.jpeg,.png,.webp":".jpg,.jpeg,.png,.webp,.mp4,.pdf,.gpx,.xml";
+ const upload=document.createElement("button");upload.textContent=labels.upload;
+ const close=document.createElement("button");close.textContent=labels.close;close.onclick=retireGallery;
+ const refresh=document.createElement("button");refresh.textContent=labels.refresh;
+ d.append(h,file,upload,status,refresh,list,close);document.body.append(d);
+ const transfers=new AbortController();let readScope=new AbortController();
+// A private gallery is not a reusable back/forward-cache view. Retire its
+// capabilities before navigation, and require an explicit new open on return.
+function clearGalleryView(){
+ for(const img of list.querySelectorAll("img")){img.removeAttribute("src");img.hidden=true;}
+ for(const link of list.querySelectorAll("a[href]"))link.removeAttribute("href");
+ list.replaceChildren();chosen.clear();allPhotos.clear();syncSelection();
+ more.onclick=null;more.hidden=true;more.disabled=true;
+ pageInfo.hidden=true;pageInfo.textContent="";list.removeAttribute("aria-busy");
+}
+function retireGallery(){
+ if(transfers.signal.aborted)return;
+ transfers.abort();readScope.abort();clearGalleryView();file.value="";
+ if(d.open)d.close();
+ d.remove();
+}
+d.addEventListener("close",retireGallery,{once:true});
+d.addEventListener("zazimo-retire-private-gallery",retireGallery,{once:true,signal:transfers.signal});
+window.addEventListener("pagehide",retireGallery,{signal:transfers.signal});
+window.addEventListener("pageshow",event=>{if(event.persisted)retireGallery();},{signal:transfers.signal});
+// Background tabs can throttle timers. Recheck the deadline on return.
+document.addEventListener("visibilitychange",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
+window.addEventListener("focus",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
+const active=()=>d.open&&d.isConnected&&!transfers.signal.aborted&&!logoutInProgress&&session?.user?.id===user;const chosen=new Map();const allPhotos=new Map();let downloadBusy=false;
+const zipButton=document.createElement("button"),selectAll=document.createElement("button");
+const selection=document.createElement("p"),pageInfo=document.createElement("p"),more=document.createElement("button");
+const listError=labels.listError;
+more.type="button";more.hidden=true;
+more.textContent=labels.more;
+pageInfo.setAttribute("aria-live","polite");pageInfo.hidden=true;
+list.after(pageInfo,more);
+if(photosOnly){
+ list.className="event-photo-grid";
+ zipButton.textContent=labels.zip;
+ selection.setAttribute("aria-live","polite");
+ list.before(selectAll,zipButton,selection);
+}
+function syncSelection(){
+ const count=chosen.size,total=allPhotos.size,all=total>0&&count===total;
+ zipButton.disabled=downloadBusy||!count;
+ selectAll.disabled=downloadBusy||!total;
+ selectAll.textContent=all?labels.deselect:labels.selectAll;
+ selection.hidden=!total;
+ selection.textContent=total?labels.selected+": "+count+" / "+total:"";
+}
+function setDownloadBusy(busy){
+ downloadBusy=busy;syncSelection();
+ for(const button of list.querySelectorAll('[data-event-original-download],input[type="checkbox"]'))button.disabled=busy;
+}
+selectAll.onclick=()=>{
+ if(!active()||downloadBusy||readScope.signal.aborted)return;
+ const select=chosen.size!==allPhotos.size;
+ chosen.clear();
+ if(select)for(const [path,name] of allPhotos)chosen.set(path,name);
+ for(const box of list.querySelectorAll('input[type="checkbox"]'))box.checked=select;
+ syncSelection();
+};
+zipButton.onclick=async()=>{if(!active()||!chosen.size||downloadBusy||readScope.signal.aborted)return;const scope=readScope,current=()=>active()&&readScope===scope&&!scope.signal.aborted;setDownloadBusy(true);status.textContent=labels.zipBusy;try{const entries=[],usedNames=new Set();let total=0;for(const [path,name] of [...chosen]){if(!current())return;const res=await fetchSignedEventAttachment(()=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal:scope.signal},current),scope,current,path);if(!current())return;if(!res.ok)throw Error("Download");const bytes=await readEventAttachmentBytes(res,Math.min(eventPhotoMaxBytes,eventPhotoZipMaxBytes-total),current);total+=bytes.length;entries.push({name:uniqueEventPhotoName(name,usedNames),bytes});}if(!current())return;if(handoffEventAttachmentDownload(eventPhotoZip(entries),"ZAZIMO-Fotos.zip",scope,current))status.textContent=labels.started;}catch(e){if(current())status.textContent=e instanceof RangeError?labels.zipLimit:labels.zipFailed;}finally{setDownloadBusy(false);}};
+const prefix=a.id+"/";const bucket="/storage/v1/object/";const enc=p=>p.split("/").map(encodeURIComponent).join("/");let loadId=0;
 async function load(){
  if(!active())return;
- const id=++loadId,latest=()=>active()&&loadId===id;
- try{const folders=await api(bucket+"list/event-attachments",{method:"POST",body:JSON.stringify({prefix:a.id,limit:100})});if(!latest())return;const files=await Promise.all(folders.filter(f=>!f.id&&/^[0-9a-f-]{36}$/i.test(f.name)).map(async f=>({folder:f.name,rows:await api(bucket+"list/event-attachments",{method:"POST",body:JSON.stringify({prefix:prefix+f.name,limit:100})})})));if(!latest())return;list.replaceChildren();if(status.textContent==="Anhänge konnten nicht geladen werden.")status.textContent="";chosen.clear();allPhotos.clear();for(const f of files)for(const x of f.rows.filter(x=>x.id&&(!photosOnly||/\.(jpe?g|png|webp)$/i.test(x.name)))){const path=prefix+f.folder+"/"+x.name;const b=document.createElement("button");b.type="button";b.textContent=x.name.replace(/^[0-9a-f-]{36}-/i,"");b.onclick=async()=>{try{const result=await api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60})});if(!active()||!result?.signedURL)return;const link=document.createElement("a");link.href=API+"/storage/v1"+result.signedURL;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Datei öffnen";b.after(link);}catch{status.textContent="Datei nicht verfügbar.";}};const tile=document.createElement("div");tile.className="event-photo-tile";if(photosOnly){const img=document.createElement("img");img.alt=b.textContent;img.loading="lazy";img.hidden=true;tile.append(img);api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:120})}).then(result=>{if(active()&&tile.isConnected&&result?.signedURL){img.src=API+"/storage/v1"+result.signedURL;img.hidden=false;}}).catch(()=>{});}if(photosOnly){allPhotos.set(path,b.textContent);const c=document.createElement("input");c.type="checkbox";c.setAttribute("aria-label","Foto auswählen: "+b.textContent);c.onchange=()=>c.checked?chosen.set(path,b.textContent):chosen.delete(path);tile.append(c);}tile.append(b);if(/\.(jpe?g|png|webp)$/i.test(x.name)){const download=document.createElement("button");download.type="button";download.textContent="Foto herunterladen";download.onclick=async()=>{download.disabled=true;try{const result=await api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60})});if(!active()||!result?.signedURL)return;const response=await fetch(API+"/storage/v1"+result.signedURL,{signal:transfers.signal});if(!response.ok)throw Error("Download");const blob=await response.blob();if(!active())return;const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=b.textContent;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch{status.textContent="Download fehlgeschlagen.";}finally{download.disabled=false;}};tile.append(download);}list.append(tile);}if(!list.childNodes.length)list.textContent="Keine sichtbaren Anhänge.";}catch{if(latest())status.textContent="Anhänge konnten nicht geladen werden.";}}refresh.onclick=load;upload.onclick=async()=>{const f=file.files[0];if(!active()||!f)return;const ext=f.name.split(".").pop().toLowerCase();const types={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4",pdf:"application/pdf",gpx:"application/gpx+xml",xml:"application/xml"};if((photosOnly&&!/^(jpg|jpeg|png|webp)$/.test(ext))||!types[ext]||f.size>26214400||!f.size){status.textContent="Dateityp nicht erlaubt oder Datei zu groß (25 MB).";return;}upload.disabled=true;try{const safe=f.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);const path=prefix+user+"/"+crypto.randomUUID()+"-"+safe;await api(bucket+"event-attachments/"+enc(path),{method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f});if(active()){file.value="";status.textContent="Datei gespeichert.";await load();}}catch{status.textContent="Upload fehlgeschlagen.";}finally{upload.disabled=false;}};d.showModal();load();}
+ // An explicit refresh is a new authorization context, even if listing fails.
+ readScope.abort();clearGalleryView();readScope=new AbortController();
+ if(status.textContent===labels.zipBusy||status.textContent===labels.originalBusy)status.textContent="";
+ const scope=readScope,id=++loadId,latest=()=>active()&&loadId===id&&readScope===scope&&!scope.signal.aborted;
+ const queuedRead=createEventAttachmentReadQueue(scope.signal,latest);
+ const nextPage=createEventAttachmentPager(a.id,photosOnly,(prefix,offset,limit)=>queuedRead(()=>api(bucket+"list/event-attachments",{
+  method:"POST",body:JSON.stringify({prefix,limit,offset,sortBy:{column:"name",order:"asc"}}),signal:scope.signal
+ },latest)));
+ function appendFile({path,name}){
+  const b=document.createElement("button");b.type="button";
+  b.textContent=safeEventPhotoName(name.replace(/^[0-9a-f-]{36}-/i,""));
+  const sign=expiresIn=>api(bucket+"sign/event-attachments/"+enc(path),{
+   method:"POST",body:JSON.stringify({expiresIn}),signal:scope.signal
+  },latest);
+  bindEventAttachmentOpen(b,scope,latest,()=>sign(60),status,path,labels);
+  const tile=document.createElement("div");tile.className="event-photo-tile";
+  if(photosOnly){
+   const img=document.createElement("img");img.alt=b.textContent;img.loading="lazy";img.hidden=true;
+   allPhotos.set(path,b.textContent);
+   const c=document.createElement("input");c.type="checkbox";c.disabled=downloadBusy;
+   c.setAttribute("aria-label",labels.selectPhoto+": "+b.textContent);
+   c.onchange=()=>{
+    if(!latest()||downloadBusy)return;
+    if(c.checked)chosen.set(path,b.textContent);else chosen.delete(path);
+    syncSelection();
+   };
+   // Renew only this preview on request. The gallery selection and cursor
+   // survive expiry, while every retry still needs a fresh signed URL.
+   const retry=document.createElement("button");retry.type="button";retry.hidden=true;
+   const retryLabel=labels.retry;
+   retry.textContent=retryLabel;
+   retry.setAttribute("aria-label",retryLabel+": "+b.textContent);
+   tile.append(img,retry,c);
+   function showRetry(){
+    if(latest()&&img.isConnected&&!img.hasAttribute("src"))retry.hidden=false;
+   }
+   async function preview(){
+    if(!latest()||retry.disabled||img.hasAttribute("src"))return;
+    retry.disabled=true;
+    try{
+     await queuedRead(()=>bindEventAttachmentPreview(img,scope,latest,()=>sign(120),path,showRetry));
+    }catch{
+     // Keep the original hidden on signing errors. No automatic retries.
+    }finally{
+     if(latest()&&img.isConnected){
+      retry.disabled=false;retry.hidden=img.hasAttribute("src");
+     }
+    }
+   }
+   retry.onclick=preview;
+   preview();
+  }
+  tile.append(b);
+  if(/\.(jpe?g|png|webp)$/i.test(name)){
+   const download=document.createElement("button");download.type="button";
+   download.setAttribute("data-event-original-download","");download.disabled=downloadBusy;
+   download.textContent=photosOnly?labels.original:labels.photo;
+   download.onclick=async()=>{
+    if(!latest()||downloadBusy)return;
+    setDownloadBusy(true);status.textContent=labels.originalBusy;
+    try{
+     const response=await fetchSignedEventAttachment(()=>sign(60),scope,latest,path);
+     if(!latest())return;
+     if(!response.ok)throw Error("Download");
+     const bytes=await readEventAttachmentBytes(response,eventPhotoMaxBytes,latest);
+     if(!latest())return;
+     if(handoffEventAttachmentDownload(new Blob([bytes],{type:"application/octet-stream"}),b.textContent,scope,latest))status.textContent=labels.started;
+    }catch(e){
+     if(latest())status.textContent=e instanceof RangeError?labels.tooLarge:labels.failed;
+    }finally{setDownloadBusy(false);}
+   };
+   tile.append(download);
+  }
+  list.append(tile);
+ }
+ let loading=false;
+ async function appendPage(){
+  if(loading||!latest())return;
+  loading=true;more.disabled=true;list.setAttribute("aria-busy","true");
+  pageInfo.hidden=false;pageInfo.textContent=labels.loading;
+  try{
+   const page=await nextPage();
+   if(!latest())return;
+   if(status.textContent===listError)status.textContent="";
+   for(const item of page.items)appendFile(item);
+   syncSelection();
+   more.hidden=!page.more;more.disabled=!page.more;
+   const count=list.childElementCount;
+   if(!page.items.length&&page.more){
+    pageInfo.textContent=labels.noMatches;
+   }else if(!count){
+    pageInfo.textContent=labels.empty;
+   }else{
+    pageInfo.textContent=labels.displayed+": "+count;
+   }
+  }catch{
+   // A continuation can also signal revoked access. Retire the entire view.
+   if(latest()){status.textContent=listError;scope.abort();clearGalleryView();}
+  }finally{
+   loading=false;
+   if(latest())list.removeAttribute("aria-busy");
+  }
+ }
+ more.onclick=appendPage;
+ await appendPage();
+}
+refresh.onclick=load;
+let selectionEpoch=0;
+file.addEventListener("change",()=>{selectionEpoch++;});
+upload.onclick=async()=>{
+ const f=file.files[0],epoch=selectionEpoch;
+ if(!active()||!f||upload.disabled)return;
+ const selected=()=>active()&&selectionEpoch===epoch&&file.files[0]===f;
+ const changed=()=>{if(active())status.textContent=labels.changed;};
+ const ext=f.name.includes(".")?f.name.split(".").pop().toLowerCase():"";
+ const types={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4",pdf:"application/pdf",gpx:"application/gpx+xml",xml:"application/xml"};
+ if((photosOnly&&!/^(jpg|jpeg|png|webp)$/.test(ext))||!Object.prototype.hasOwnProperty.call(types,ext)||f.size>26214400||!f.size){status.textContent=labels.invalid;return;}
+ upload.disabled=true;
+ try{
+  if(/^(jpg|jpeg|png|webp)$/.test(ext)){
+   const valid=await matchesEventPhotoHeader(f,ext);
+   if(!selected()){changed();return;}
+   if(!valid){status.textContent=labels.mismatch;return;}
+  }
+  if(!selected()){changed();return;}
+  const safe=f.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);
+  const path=prefix+user+"/"+crypto.randomUUID()+"-"+safe;
+  await api(bucket+"event-attachments/"+enc(path),{method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal:transfers.signal},selected);
+  if(active()){
+   if(selected())file.value="";
+   status.textContent=labels.saved;
+   await load();
+  }
+ }catch{
+  if(active())status.textContent=selected()?labels.uploadFailed:labels.checkPrevious;
+ }finally{upload.disabled=false;}
+};d.showModal();load();}
 const pendingChatReports=new Map();
 const recentChatReports=new Set();
-function openEventChat(a){const user=session?.user?.id;if(!user||!a.id)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";attachments.textContent="📎 Anhänge";attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent="Fotogalerie";gallery.onclick=()=>openEventAttachments(a,true);const mute=document.createElement("button");mute.type="button";mute.disabled=true;mute.textContent="Benachrichtigungen…";let muted=false;function paintMute(){mute.textContent=muted?"Benachrichtigungen aktivieren":"Chat stummschalten";}api("/rest/v1/event_chat_mutes?event_id=eq."+encodeURIComponent(a.id)+"&select=muted").then(rows=>{if(!d.open||session?.user?.id!==user)return;muted=!!rows[0]?.muted;paintMute();mute.disabled=false;}).catch(()=>{mute.textContent="Einstellung nicht verfügbar";});mute.onclick=async()=>{if(!d.open||session?.user?.id!==user)return;mute.disabled=true;try{await api("/rest/v1/event_chat_mutes",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:user,event_id:a.id,muted:!muted})});muted=!muted;paintMute();refreshNotifications();}catch{status.textContent="Speichern fehlgeschlagen.";}finally{mute.disabled=false;}};const reportStatus=document.createElement("div");reportStatus.setAttribute("role","status");
+function openEventChat(a){const user=session?.user?.id;if(!user||!a.id)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";const fileLabels=eventFileLabels();attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const mute=document.createElement("button");mute.type="button";mute.disabled=true;mute.textContent="Benachrichtigungen…";let muted=false;function paintMute(){mute.textContent=muted?"Benachrichtigungen aktivieren":"Chat stummschalten";}api("/rest/v1/event_chat_mutes?event_id=eq."+encodeURIComponent(a.id)+"&select=muted").then(rows=>{if(!d.open||session?.user?.id!==user)return;muted=!!rows[0]?.muted;paintMute();mute.disabled=false;}).catch(()=>{mute.textContent="Einstellung nicht verfügbar";});mute.onclick=async()=>{if(!d.open||session?.user?.id!==user)return;mute.disabled=true;try{await api("/rest/v1/event_chat_mutes",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:user,event_id:a.id,muted:!muted})});muted=!muted;paintMute();refreshNotifications();}catch{status.textContent="Speichern fehlgeschlagen.";}finally{mute.disabled=false;}};const reportStatus=document.createElement("div");reportStatus.setAttribute("role","status");
  for(const pending of [...recentChatReports,...pendingChatReports.values()]){
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
@@ -1969,6 +2481,7 @@ document.getElementById("logout").addEventListener("click",async()=>{
  const user=session.user.id,epoch=liveSessionEpoch;
  const current=()=>session?.user?.id===user&&liveSessionEpoch===epoch&&session===logoutCleanupSession;
  logoutInProgress=true;
+ retireEventAttachmentDialogs();
  logoutCleanupSession=session;
  const logoutButton=document.getElementById("logout");
  logoutButton.disabled=true;logoutButton.setAttribute("aria-busy","true");

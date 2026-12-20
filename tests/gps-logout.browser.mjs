@@ -29,6 +29,12 @@ function installMocks(){
   let payload;try{payload=JSON.parse(options.body);}catch{}
   state.calls.push([path.split("/").pop(),options.headers?.Authorization,payload]);
   let result=[];
+  if(path==="/storage/v1/object/list/event-attachments"){
+   result=payload.prefix===state.peer?[{name:state.peer,id:null}]:[{name:"trip.pdf",id:share_id}];
+  }
+  if(path.startsWith("/storage/v1/object/sign/event-attachments/")){
+   result={signedURL:path.slice("/storage/v1".length)+"?token=fixture"};
+  }
   if(path.endsWith("/start_live_location")){result=share_id;state.precision="approximate";state.revision=0;}
   if(path.endsWith("/set_live_location_precision")){
    result=payload?.expected_revision===state.revision;
@@ -65,6 +71,15 @@ async function exerciseLogout(){
   if(precise)byId("liveLocationPrecise").click();
   await liveStart.onclick();
   check(liveShare&&state.watching,"GPS watch did not start");
+ }
+ async function openPrivateFile(){
+  openEventAttachments({id:state.peer,name:"Test event"});
+  const dialog=document.querySelector("dialog[data-event-files]");
+  await wait(()=>!!dialog.querySelector(".event-photo-tile button"));
+  dialog.querySelector(".event-photo-tile button").click();
+  await wait(()=>!!dialog.querySelector("a[data-event-open-link][href]"));
+  const link=dialog.querySelector("a[data-event-open-link]");
+  return ()=>check(!dialog.isConnected&&!link.hasAttribute("href")&&!dialog.querySelector(".event-photo-tile"),"A private attachment survived a GPS session transition");
  }
  await setSession(state.account("alice"));
  // Actual DOM controls and real app code at both viewport sizes. The GPS and
@@ -141,10 +156,12 @@ async function exerciseLogout(){
  delete state.recoveryRows;
 
  await start();
+ const checkSwitchedFile=await openPrivateFile();
  byId("notificationsList").textContent="private";
  byId("notificationsOpen").textContent="🔔 4";
  byId("notificationsPanel").classList.remove("hidden");
  const change=setSession(state.account("charlie"));
+ checkSwitchedFile();
  check(!state.watching&&!liveShare&&!byId("notificationsList").textContent&&byId("notificationsOpen").textContent==="🔔"
   &&byId("notificationsPanel").classList.contains("hidden"),"Previous account still visible");
  await change;
@@ -153,10 +170,12 @@ async function exerciseLogout(){
  check(!state.calls.some(([p])=>p==="update_live_location_v2"),"Stale callback transmitted a fix");
 
  await start();
+ const checkLogoutFile=await openPrivateFile();
  session.expires_at=Date.now()/1000+12;
  state.calls.length=0;
  state.failStop=true;
  byId("logout").click();
+ checkLogoutFile();
  check(!state.watching,"Logout did not immediately stop the local watch");
  await wait(()=>!!state.renew);
  state.renew();
@@ -197,7 +216,7 @@ try{
   await page.goto(url);
   await page.evaluate(exerciseLogout);
   assert.deepEqual(errors,[]);
-  console.log("GPS precision controls, logout, retry, page lifecycle and account switching passed",viewport.width);
+  console.log("GPS and private file retirement, logout, retry, page lifecycle and account switching passed",viewport.width);
   await page.close();
  }
 }finally{await browser.close();}

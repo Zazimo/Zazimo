@@ -81,3 +81,127 @@ test('loads exactly 1000 simulated records with an empty terminal page', async (
   assert.equal(rows.length,1000);
   assert.equal(new Set(Array.from(rows, x => x.id)).size,1000);
 });
+
+// The two-level Storage listing uses raw offsets independently of REST pagination.
+const validators = html.slice(html.indexOf('function validEventAttachmentName('),html.indexOf('// Bind each signed capability'));
+const pagerStart = html.indexOf('function createEventAttachmentPager(');
+const pagerEnd = html.indexOf('// Retire capabilities synchronously', pagerStart);
+assert.ok(pagerStart >= 0 && pagerEnd > pagerStart, 'pager source delimiters missing');
+const createPager = vm.runInNewContext(validators + html.slice(pagerStart, pagerEnd) + '\ncreateEventAttachmentPager;', {}, { timeout: 1000 });
+const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const trip = id(999);
+const pathOf = (n, name) => [trip, id(n), name].join('/');
+const range = (n, make) => Array.from({length: n}, (_, i) => make(i));
+const file = (name, n = 1) => ({ id: id(n + 1000), name });
+const image = n => file('photo-' + String(n).padStart(4, '0') + '.png', n);
+const pdf = n => file('doc-' + String(n).padStart(4, '0') + '.pdf', n);
+const folder = n => ({ name: id(n), id: null });
+const compareNames = (a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1;
+
+function fixture(contents, photosOnly = true, intercept) {
+  const calls = [];
+  let pending = 0, peak = 0;
+  const rows = new Map([[trip, contents.map((_, i) => folder(i))]]);
+  contents.forEach((files, i) => rows.set(trip + '/' + id(i), [...files].sort(compareNames)));
+  const next = createPager(trip, photosOnly, async (prefix, offset, limit) => {
+    assert.equal(limit, 100, 'Storage limit');
+    assert.ok(Number.isInteger(offset) && offset >= 0 && offset % limit === 0, 'raw Storage offset');
+    assert.ok(rows.has(prefix), 'unexpected Storage prefix ' + prefix);
+    calls.push({ prefix, offset });
+    peak = Math.max(peak, ++pending);
+    try {
+      assert.ok(pending <= 4, 'over four concurrent Storage listings');
+      await new Promise(resolve => setImmediate(resolve));
+      const batch = rows.get(prefix).slice(offset, offset + limit);
+      return intercept ? intercept({prefix, offset, batch}) : batch;
+    } finally { pending--; }
+  });
+  return { next, calls, peak: () => peak };
+}
+
+async function drain(next, max = 500) {
+  const seen = new Set(), pages = [];
+  for (let click = 0; click < max; click++) {
+    const { items, more } = await next();
+    assert.equal(typeof more, 'boolean');
+    assert.ok(Array.isArray(items) && items.length <= 24, 'one click exceeds tile budget');
+    pages.push(items.length);
+    for (const { path, name } of items) {
+      assert.equal(typeof name, 'string');
+      assert.ok(name.length && typeof path === 'string' && path.endsWith('/' + name));
+      assert.ok(!seen.has(path), 'path emitted twice: ' + path);
+      seen.add(path);
+    }
+    if (!more) return { seen, pages };
+  }
+  assert.fail('pagination did not terminate in ' + max + ' clicks');
+}
+
+test('reaches later uploaders past 100, preserving equal names in distinct folders', async () => {
+  const {next, calls, peak} = fixture(range(105, () => [image(1)]));
+  const result = await drain(next);
+  assert.deepEqual(result.seen, new Set(range(105, n => pathOf(n, image(1).name))));
+  assert.deepEqual(calls.filter(c => c.prefix === trip).map(c => c.offset), [0, 100]);
+  assert.ok(peak() <= 4);
+  assert.ok(result.pages.length >= 5);
+});
+
+test('photo at raw entry 101 after a full page of PDFs, including mixed-case format', async () => {
+  const contents = [[...range(100, pdf), file('z-last.JpEg')]];
+  const {next, calls} = fixture(contents);
+  assert.deepEqual((await drain(next)).seen, new Set([pathOf(0, 'z-last.JpEg')]));
+  assert.deepEqual(calls.filter(c => c.prefix !== trip).map(c => c.offset), [0, 100]);
+  const all = await drain(fixture(contents, false).next);
+  assert.deepEqual(all.seen, new Set(contents[0].map(x => pathOf(0, x.name))));
+});
+
+test('duplicate path on adjacent pages does not hide the next distinct photo', async () => {
+  const source = range(101, image);
+  const {next} = fixture([source, [image(99)]], true, ({prefix, offset, batch}) =>
+    prefix === trip + '/' + id(0) && offset === 100 ? [source[99], ...batch] : batch);
+  const expected = new Set([...source.map(row => pathOf(0, row.name)), pathOf(1, image(99).name)]);
+  assert.deepEqual((await drain(next)).seen, expected);
+});
+
+test('empty root, empty or filtered folders, exact limits and multi-page remainders', async () => {
+  for (const lengths of [[], [0], [1], [23], [24], [25], [48], [99], [100], [101], [200], [201], [24, 0, 17, 103, 1, 21]]) {
+    const contents = lengths.map(n => range(n, image));
+    const {next} = fixture(contents);
+    const expected = new Set(contents.flatMap((rows, n) => rows.map(x => pathOf(n, x.name))));
+    assert.deepEqual((await drain(next)).seen, expected, JSON.stringify(lengths));
+  }
+  assert.equal((await drain(fixture([range(200, pdf), [], range(17, pdf)]).next)).seen.size, 0);
+});
+
+test('malformed entries are skipped, never made into photo paths', async () => {
+  const bad = [null, {}, {name: 'missing-id.jpg'}, {id: id(2)}, {id: id(1), name: null}, file('../escape.jpg')];
+  for (const level of ['root','files']) {
+    const {next} = fixture([[image(0)]], true, ({prefix, batch}) =>
+      (prefix === trip) === (level === 'root') ? [...bad, ...batch] : batch);
+    const result = await drain(next, 20);
+    assert.deepEqual(result.seen, new Set([pathOf(0, image(0).name)]));
+  }
+});
+
+test('failed or malformed listings cannot look like successful end-of-gallery', async () => {
+  for (const level of ['root', 'files', 'second']) {
+    for (const mode of ['unavailable', 'malformed']) {
+      const {next} = fixture([[...range(100, pdf), image(1)]], true, ({prefix, offset, batch}) => {
+        if (level === 'root' ? prefix === trip : level === 'files' ? prefix !== trip : offset === 100) {
+          if (mode === 'unavailable') throw Error('Storage unavailable');
+          return { error: 'invalid listing' };
+        }
+        return batch;
+      });
+      await assert.rejects(() => drain(next, 20), err => err.code !== 'ERR_ASSERTION' && Boolean(err.message));
+    }
+  }
+});
+
+test('gallery stops when Storage repeats a full page ignoring the offset', async () => {
+  for (const root of [true, false]) {
+    const {next} = fixture(range(root ? 100 : 1, () => [image(0)]), true, ({prefix, batch}) =>
+      (prefix === trip) === root ? range(100, root ? folder : pdf) : batch);
+    await assert.rejects(() => drain(next, 40), /Repeated attachment page/);
+  }
+});
