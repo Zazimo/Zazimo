@@ -998,14 +998,21 @@ function createEventAttachmentPager(eventId,photosOnly,readPage){
   const end=rows.at(-1)?.name;
   if(rows.length===limit&&typeof end==="string"){
    if(lastPageEnd.get(prefix)===end)throw Error("Repeated attachment page");
-   lastPageEnd.set(prefix,end);
-  }else lastPageEnd.delete(prefix);
+  }
   return rows;
+ }
+ // A failed sibling listing must not advance any repeated-page marker.
+ // Commit markers only together with the corresponding pagination offset.
+ function commitPage(prefix,rows){
+  const end=rows.at(-1)?.name;
+  if(rows.length===limit&&typeof end==="string")lastPageEnd.set(prefix,end);
+  else lastPageEnd.delete(prefix);
  }
  return async function next(){
   if(!buffer.length){
    if(!folders.length&&!rootDone){
     const root=await read(eventId,rootOffset);
+    commitPage(eventId,root);
     rootOffset+=root.length;rootDone=root.length<limit;
     for(const entry of root){
      const folder=entry?.name;
@@ -1016,10 +1023,16 @@ function createEventAttachmentPager(eventId,photosOnly,readPage){
    // Bound each scan even when no file matches. Keep the continuation
    // available on a page consisting only of non-photo attachments.
    const batch=folders.slice(0,4);
-   const pages=await Promise.all(batch.map(f=>read(f.prefix,f.offset)));
+   // All reads are bounded by the caller's metadata deadline. Wait for
+   // siblings to settle before allowing a retry to start another batch.
+   const settled=await Promise.allSettled(batch.map(f=>read(f.prefix,f.offset)));
+   const failed=settled.find(result=>result.status==="rejected");
+   if(failed)throw failed.reason;
+   const pages=settled.map(result=>result.value);
    folders.splice(0,batch.length);
    for(const [index,rows] of pages.entries()){
     const folder=batch[index];
+    commitPage(folder.prefix,rows);
     if(rows.length===limit)folders.push({prefix:folder.prefix,offset:folder.offset+rows.length});
     for(const entry of rows){
      const name=entry?.name;
