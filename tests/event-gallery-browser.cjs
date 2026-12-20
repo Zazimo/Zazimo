@@ -85,13 +85,20 @@ async function check(browser, width) {
     URL.revokeObjectURL=url=>{window.galleryRevokedURLs.push(url);return revokeURL(url);};
     const originalApi=api;
     api=async function(path,options,canSend,...rest){
+      const captured={path,guard:canSend,signal:options?.signal};
       if(path.startsWith('/storage/v1/object/')&&path.includes('event-attachments'))
-        window.galleryRequests.push({path,guard:canSend,signal:options?.signal});
+        window.galleryRequests.push(captured);
       const gate=path.startsWith('/storage/v1/object/list/event-attachments')&&JSON.parse(options.body).offset===100?window.galleryPageGate:
         path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:
         path.startsWith('/storage/v1/object/sign/event-attachments/')?
           (JSON.parse(options.body).expiresIn===60?window.gallerySignGate:window.galleryPreviewGate):null;
-      const wait=()=>new Promise(resolve=>{gate.release=resolve;gate.entered=true;});
+      const wait=()=>new Promise(resolve=>{
+        if(gate===window.galleryUploadGate){
+          gate.request=captured;
+          gate.statusAtEntry=document.querySelector('dialog[data-event-files] > [role="status"]').textContent;
+        }
+        gate.release=resolve;gate.entered=true;
+      });
       if(gate?.stage==='before')await wait();
       const result=await originalApi(path,options,canSend,...rest);
       if(gate?.stage==='after'){await wait();gate.finished=true;}
@@ -596,14 +603,21 @@ async function check(browser, width) {
     window.setTimeout=(fn,ms,...args)=>window.galleryUploadRealTimeout(fn,ms===90000?500:ms,...args);
   });
   const uncertain='Upload nicht bestätigt. Aktualisiere die Liste und prüfe die Datei vor einem erneuten Upload.';
+  const waitForUploadTimeout=async()=>{
+    assert.equal(await page.evaluate(()=>window.galleryUploadGate.statusAtEntry),'Datei wird hochgeladen …');
+    await page.waitForFunction(()=>{
+      const request=window.galleryUploadGate.request;
+      return request.signal.aborted&&!request.guard();
+    });
+    await status.getByText(uncertain,{exact:true}).waitFor();
+    assert.equal(await uploadButton.isEnabled(),true);
+  };
   await select('timeout-before.png');
   await page.evaluate(()=>{window.galleryUploadGate={stage:'before'};});
   await uploadButton.click();
   await page.waitForFunction(()=>window.galleryUploadGate.entered);
-  await status.getByText(uncertain,{exact:true}).waitFor();
-  assert.equal(await uploadButton.isEnabled(),true);
+  await waitForUploadTimeout();
   assert.equal(await selectedName(),'timeout-before.png');
-  assert.equal(await page.evaluate(()=>{const c=window.galleryRequests.filter(c=>c.path.startsWith('/storage/v1/object/event-attachments/')).at(-1);return c.signal.aborted&&!c.guard();}),true);
   await page.evaluate(()=>{const gate=window.galleryUploadGate;window.galleryUploadGate=null;gate.release();});
   assert.equal(uploadRequests,3);
   await select('timeout-after.png');
@@ -611,8 +625,7 @@ async function check(browser, width) {
   await uploadButton.click();
   await page.waitForFunction(()=>window.galleryUploadGate.entered);
   assert.equal(uploadRequests,4);
-  await status.getByText(uncertain,{exact:true}).waitFor();
-  assert.equal(await uploadButton.isEnabled(),true);
+  await waitForUploadTimeout();
   assert.equal(await selectedName(),'timeout-after.png');
   await select('new-after-timeout.png');
   await page.evaluate(()=>window.galleryUploadGate.release());
