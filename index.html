@@ -740,7 +740,7 @@ async function fetchSignedEventAttachment(sign,scope,current,path){
 }
 // A signed preview is a short-lived capability. Decoded pixels can otherwise
 // stay visible indefinitely after Storage rejects the expired token.
-async function bindEventAttachmentPreview(img,scope,current,sign,path){
+async function bindEventAttachmentPreview(img,scope,current,sign,path,onRetire){
  const lease=eventAttachmentLease(120000);
  const result=await sign();
  const signed=eventAttachmentSignedURL(result,path);
@@ -752,7 +752,9 @@ async function bindEventAttachmentPreview(img,scope,current,sign,path){
   if(timer!==null)clearTimeout(timer);
   scope.signal.removeEventListener("abort",retire);
   img.removeEventListener("zazimo-check-preview-expiry",check);
+  img.removeEventListener("error",retire);
   img.removeAttribute("src");img.hidden=true;
+  if(!scope.signal.aborted&&current()&&img.isConnected)onRetire?.();
  }
  function check(){if(scope.signal.aborted||!current()||lease.remaining()===0)retire();}
  scope.signal.addEventListener("abort",retire,{once:true});
@@ -760,6 +762,7 @@ async function bindEventAttachmentPreview(img,scope,current,sign,path){
  check();
  if(retired)return;
  img.referrerPolicy="no-referrer";
+ img.addEventListener("error",retire,{once:true});
  img.src=signed;img.hidden=false;
  timer=setTimeout(retire,lease.remaining());
 }
@@ -944,8 +947,31 @@ async function load(){
     if(c.checked)chosen.set(path,b.textContent);else chosen.delete(path);
     syncSelection();
    };
-   tile.append(img,c);
-   queuedRead(()=>bindEventAttachmentPreview(img,scope,latest,()=>sign(120),path)).catch(()=>{});
+   // Renew only this preview on request. The gallery selection and cursor
+   // survive expiry, while every retry still needs a fresh signed URL.
+   const retry=document.createElement("button");retry.type="button";retry.hidden=true;
+   const retryLabel=sk?"Znova načítať náhľad":de?"Vorschau neu laden":"Reload preview";
+   retry.textContent=retryLabel;
+   retry.setAttribute("aria-label",retryLabel+": "+b.textContent);
+   tile.append(img,retry,c);
+   function showRetry(){
+    if(latest()&&img.isConnected&&!img.hasAttribute("src"))retry.hidden=false;
+   }
+   async function preview(){
+    if(!latest()||retry.disabled||img.hasAttribute("src"))return;
+    retry.disabled=true;
+    try{
+     await queuedRead(()=>bindEventAttachmentPreview(img,scope,latest,()=>sign(120),path,showRetry));
+    }catch{
+     // Keep the original hidden on signing errors. No automatic retries.
+    }finally{
+     if(latest()&&img.isConnected){
+      retry.disabled=false;retry.hidden=img.hasAttribute("src");
+     }
+    }
+   }
+   retry.onclick=preview;
+   preview();
   }
   tile.append(b);
   if(/\.(jpe?g|png|webp)$/i.test(name)){

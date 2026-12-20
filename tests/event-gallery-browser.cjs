@@ -89,7 +89,8 @@ async function check(browser, width) {
         window.galleryRequests.push({path,guard:canSend,signal:options?.signal});
       const gate=path.startsWith('/storage/v1/object/list/event-attachments')&&JSON.parse(options.body).offset===100?window.galleryPageGate:
         path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:
-        path.startsWith('/storage/v1/object/sign/event-attachments/')&&JSON.parse(options.body).expiresIn===60?window.gallerySignGate:null;
+        path.startsWith('/storage/v1/object/sign/event-attachments/')?
+          (JSON.parse(options.body).expiresIn===60?window.gallerySignGate:window.galleryPreviewGate):null;
       const wait=()=>new Promise(resolve=>{gate.release=resolve;gate.entered=true;});
       if(gate?.stage==='before')await wait();
       const result=await originalApi(path,options,canSend,...rest);
@@ -223,8 +224,47 @@ async function check(browser, width) {
     }finally{Date.now=now;window.setTimeout=realSetTimeout;scope.abort();normalScope.abort();host.remove();}
   }, [trip,holders[0],name(0)].join('/'));
   assert.deepEqual(previewExpiry,{lateHidden:true,stoppedHidden:true,initiallyVisible:true,abortHidden:true,timerVisible:true,delayOK:true,timerHidden:true,galleryHidden:true,linkHidden:true});
+  // Expiry must not force a full gallery refresh that discards selections.
+  const tile=gallery.locator('.event-photo-tile').first();
+  const reload=tile.getByRole('button',{name:/^Vorschau neu laden/});
+  const signCount=()=>page.evaluate(()=>window.galleryRequests.filter(c=>c.path.includes('/sign/')).length);
+  const beforeRenewal=await signCount();
+  assert.equal(await gallery.getByRole('button',{name:/^Vorschau neu laden/}).count(),3);
+  await page.evaluate(()=>{window.galleryPreviewGate={stage:'after'};});
+  await reload.click();
+  await page.waitForFunction(()=>window.galleryPreviewGate.entered);
+  assert.equal(await reload.isDisabled(),true);
+  await reload.evaluate(button=>button.click());
+  assert.equal(await signCount(),beforeRenewal+1);
+  await page.evaluate(()=>{const gate=window.galleryPreviewGate;window.galleryPreviewGate=null;gate.release();});
+  await tile.locator('img[src]').waitFor({state:'attached'});
+  assert.equal(await gallery.locator('img[src]').count(),1);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(),3);
+  assert.equal(await reload.count(),0);
+  // An image error exposes a retry without starting a background request.
+  await tile.locator('img').dispatchEvent('error');
+  await reload.waitFor();
+  assert.equal(await signCount(),beforeRenewal+1);
+  wrongSigning=true;
+  await reload.click();
+  await page.waitForFunction(()=>!document.querySelector('.event-photo-tile button[aria-label]').disabled);
+  assert.equal(await gallery.locator('img[src]').count(),0);
+  assert.equal(await reload.isEnabled(),true);
+  wrongSigning=false;
+  // A refresh while renewal is in flight must not revive the old tile.
+  await page.evaluate(()=>{window.galleryPreviewGate={stage:'after'};});
+  await reload.click();
+  await page.waitForFunction(()=>window.galleryPreviewGate.entered);
+  await page.evaluate(()=>{
+    window.oldPreview={gate:window.galleryPreviewGate,tile:document.querySelector('.event-photo-tile')};
+    window.galleryPreviewGate=null;
+  });
   await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('dialog[data-event-files] img[src]').length===3);
+  await page.evaluate(()=>window.oldPreview.gate.release());
+  await page.waitForFunction(()=>window.oldPreview.gate.finished);
+  assert.equal(await page.evaluate(()=>!!window.oldPreview.tile.querySelector('img[src]')),false);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(),0);
   // Exercise the actual per-refresh queue with more work than the limit.
   // Held requests cannot cause new signed reads after a refresh is retired.
   const queueCheck=await page.evaluate(async()=>{
