@@ -322,6 +322,34 @@ async function check(browser, width) {
   assert.ok(leaseCheck.calls[0].url.endsWith('/storage/v1/object/sign/event-attachments/event/uploader/photo.png?token=mock-0'));
   const {url:leaseURL,...leaseOptions}=leaseCheck.calls[0];
   assert.deepEqual(leaseOptions,{cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',credentials:'omit',signal:true});
+  // Explicit map/file opens are capability handoffs. A stale event on
+  // a retired attachment link must not remove a later signed capability.
+  const linkGuards=await page.evaluate(async objectPath=>{
+    const realNow=Date.now,scope=new AbortController(),host=document.createElement('div');
+    document.body.append(host);
+    const button=document.createElement('button'),status=document.createElement('p');host.append(button,status);
+    const signed={signedURL:'/object/sign/event-attachments/'+objectPath+'?token=mock-0'};
+    let current=true,now=realNow();
+    const active=()=>host.querySelector('a[data-event-open-link]');
+    const allowed=(node,handler='onclick')=>{let prevented=false;node[handler]({preventDefault(){prevented=true;}});return !prevented;};
+    try{
+      Date.now=()=>now;
+      bindEventAttachmentOpen(button,scope,()=>current,async()=>signed,status,objectPath,{open:'Open',unavailable:'Unavailable'});
+      await button.onclick();const old=active(),freshAllowed=allowed(old);
+      await button.onclick();const replacement=active();
+      now+=60001; // Intentionally do not dispatch a timer or focus event.
+      const oldBlocked=!allowed(old,'onauxclick'),replacementIntact=active()===replacement&&replacement.hasAttribute('href');
+      const expiredBlocked=!allowed(replacement,'oncontextmenu'),expiredRetired=!active()&&!replacement.hasAttribute('href');
+      await button.onclick();const next=active();
+      current=false;
+      const contextBlocked=!allowed(next),contextRetired=!active()&&!next.hasAttribute('href');
+      current=true;
+      await button.onclick();const final=active();
+      scope.abort();
+      return {freshAllowed,oldRetired:!old.hasAttribute('href'),oldBlocked,replacementIntact,expiredBlocked,expiredRetired,contextBlocked,contextRetired,abortRetired:!active()&&!final.hasAttribute('href'),abortBlocked:!allowed(final,'onauxclick')};
+    }finally{Date.now=realNow;scope.abort();host.remove();}
+  }, [trip,holders[0],name(0)].join('/'));
+  assert.ok(Object.values(linkGuards).every(Boolean),JSON.stringify(linkGuards));
   await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
   await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
   // Expiry applies to decoded previews, not just future Storage requests.

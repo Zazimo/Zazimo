@@ -891,11 +891,13 @@ function eventFileLabels(language=currentLanguage){
 // Keep only one current, short-lived explicit capability per attachment tile.
 function bindEventAttachmentOpen(button,scope,current,sign,status,path,labels){
  let link=null,timer=null,pending=false;
- function retire(){
+ function retire(expected=link){
+  // Expiry callbacks belong to one capability, never its replacement.
+  if(expected!==link)return;
   if(timer!==null){clearTimeout(timer);timer=null;}
   if(link){link.removeAttribute("href");link.remove();link=null;}
  }
- scope.signal.addEventListener("abort",retire,{once:true});
+ scope.signal.addEventListener("abort",()=>retire(),{once:true});
  button.onclick=async()=>{
   if(pending||scope.signal.aborted||!current())return;
   retire();pending=true;button.disabled=true;
@@ -907,12 +909,16 @@ function bindEventAttachmentOpen(button,scope,current,sign,status,path,labels){
    if(scope.signal.aborted||!current())return;
    const signed=eventAttachmentSignedURL(result,path);
    if(!signed||lease.remaining()===0)throw Error("Attachment link unavailable");
-   link=document.createElement("a");link.href=signed;link.target="_blank";link.rel="noopener noreferrer";link.textContent=labels.open;
-   link.setAttribute("data-event-open-link","");
-   const expired=()=>scope.signal.aborted||!current()||lease.remaining()===0;
-   link.addEventListener("zazimo-check-link-expiry",()=>{if(expired())retire();});
-   link.onclick=event=>{if(expired()){event.preventDefault();retire();}};
-   button.after(link);timer=setTimeout(retire,lease.remaining());
+   const candidate=document.createElement("a");link=candidate;
+   candidate.href=signed;candidate.target="_blank";candidate.rel="noopener noreferrer";candidate.textContent=labels.open;
+   candidate.setAttribute("data-event-open-link","");
+   const expired=()=>link!==candidate||scope.signal.aborted||!current()||lease.remaining()===0;
+   const check=()=>{if(expired())retire(candidate);};
+   const guard=event=>{if(expired()){event.preventDefault();retire(candidate);}};
+   candidate.addEventListener("zazimo-check-link-expiry",check);
+   // Normal activation, middle-click and context-menu use the same lease.
+   candidate.onclick=candidate.onauxclick=candidate.oncontextmenu=guard;
+   button.after(candidate);timer=setTimeout(()=>retire(candidate),lease.remaining());
    if(status.textContent===labels.unavailable)status.textContent="";
   }catch{if(!scope.signal.aborted&&current())status.textContent=labels.unavailable;}
   finally{pending=false;button.disabled=false;}
