@@ -61,6 +61,10 @@ async function check(browser, width) {
     participants = [{event_id:trip,user_id:viewer}];
     // Capture the actual API context guard before token refresh could dispatch.
     window.galleryRequests=[];
+    window.galleryBlobURLs=[];window.galleryRevokedURLs=[];
+    const createURL=URL.createObjectURL.bind(URL),revokeURL=URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL=blob=>{const url=createURL(blob);window.galleryBlobURLs.push(url);return url;};
+    URL.revokeObjectURL=url=>{window.galleryRevokedURLs.push(url);return revokeURL(url);};
     const originalApi=api;
     api=async function(path,options,canSend,...rest){
       if(path.startsWith('/storage/v1/object/')&&path.includes('event-attachments'))
@@ -106,6 +110,8 @@ async function check(browser, width) {
     i===2 ? '_.._outside.png' : i===1 ? 'Group-photo (2).png' : 'Group-photo.png', bytes.toString('base64')
   ]));
 
+  const downloadedURLs=await page.evaluate(()=>window.galleryBlobURLs.slice());
+  assert.ok(downloadedURLs.length>=2);
   // Adversarial filenames must remain a single safe archive member, including
   // on Windows. The readable extension and original bytes are preserved.
   const safety = await page.evaluate(async () => {
@@ -176,6 +182,7 @@ async function check(browser, width) {
   assert.equal(await gallery.locator('[data-event-original-download]:disabled').count(),3);
   assert.equal(await zipControl.isDisabled(),true);
   assert.equal(await status.textContent(),'');
+  assert.equal(await page.evaluate(urls=>urls.every(url=>window.galleryRevokedURLs.includes(url)),downloadedURLs),true);
   await page.evaluate(()=>{window.gallerySignGate.release();});
   await page.waitForFunction(()=>window.gallerySignGate.finished);
   await page.waitForFunction(()=>!document.querySelector('[data-event-original-download]').disabled);
@@ -319,6 +326,8 @@ async function check(browser, width) {
   await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
   const restored=await takeDownload(firstOriginal);
   assert.deepEqual(await readFile(await restored.path()),originals[0]);
+  const restoredURL=await page.evaluate(()=>window.galleryBlobURLs.at(-1));
+  assert.ok(restoredURL);
   // Account changes must synchronously retire the old gallery, not wait
   // for the queued dialog close event. Hold an explicit capability response.
   await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
@@ -340,6 +349,7 @@ async function check(browser, width) {
     return snapshot;
   });
   assert.deepEqual(retired,{removed:true,empty:true,selectionCleared:true,cancelled:true});
+  assert.equal(await page.evaluate(url=>window.galleryRevokedURLs.includes(url),restoredURL),true);
   await page.evaluate(()=>window.gallerySignGate.release());
   await page.waitForFunction(()=>window.gallerySignGate.finished);
   assert.equal(await page.evaluate(()=>window.retiredGallery.querySelectorAll('img[src],a[href]').length),0);
