@@ -781,6 +781,11 @@ async function fetchSignedEventAttachment(sign,scope,current,path){
  if(scope.signal.aborted||!current()||!signed||lease.remaining()===0)throw Error("Download");
  return fetch(signed,{signal:scope.signal,cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",credentials:"omit"});
 }
+// An original/ZIP entry must come from a full object response, never a
+// successful partial-content response or a response carrying range metadata.
+function isCompleteEventAttachmentResponse(response){
+ return response.status===200&&!response.headers.has("content-range");
+}
 // Bound an individual private download, including signing, token refresh
 // and body consumption. Scope retirement rejects immediately even if an
 // underlying promise ignores cancellation; its guard still prevents dispatch.
@@ -798,7 +803,7 @@ async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout
   if(!valid()){cancel();await interrupted;}
   return await Promise.race([interrupted,(async()=>{
    const response=await fetchSignedEventAttachment(()=>sign(signal,valid),operation,valid,path);
-   if(!valid()||!response.ok)throw Error("Download");
+   if(!valid()||!isCompleteEventAttachmentResponse(response))throw Error("Download");
    return readEventAttachmentBytes(response,limit,valid);
   })()]);
  }finally{

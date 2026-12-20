@@ -20,7 +20,7 @@ async function check(browser, width) {
   page.setDefaultTimeout(7500);
   const errors = [];
   let refuseSigning = false, wrongSigning = false, refuseListing = false, uploadRequests = 0;
-  let paged = false;
+  let paged = false, partialDownload = false;
   const secondPages = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
@@ -62,6 +62,7 @@ async function check(browser, width) {
     if (p.startsWith('/storage/v1/object/sign/event-attachments/') && signed) {
       const i=Number(signed[1]);
       assert.equal(p,'/storage/v1/object/sign/event-attachments/'+trip+'/'+holders[i]+'/'+encodeURIComponent(name(i)));
+      if(partialDownload)return route.fulfill({status:206,contentType:'image/png',headers:{'content-range':'bytes 0-7/'+originals[i].length},body:originals[i].subarray(0,8)});
       return route.fulfill({contentType:'image/png',body:originals[i]});
     }
     if (req.method() === 'POST' && p.startsWith('/storage/v1/object/event-attachments/')) {
@@ -183,6 +184,29 @@ async function check(browser, width) {
   assert.deepEqual(members, originals.map((bytes, i) => [
     i===2 ? '_.._outside.png' : i===1 ? 'Group-photo (2).png' : 'Group-photo.png', bytes.toString('base64')
   ]));
+
+  // A 2xx status alone does not mean the complete original was returned.
+  // Never hand a partial response to the browser or include it in a ZIP.
+  const beforePartial=await page.evaluate(()=>window.galleryBlobURLs.length);
+  partialDownload=true;
+  await firstOriginal.click();
+  await status.getByText('Download fehlgeschlagen.',{exact:true}).waitFor();
+  assert.equal(await firstOriginal.isEnabled(),true);
+  const partialZipControl=gallery.getByRole('button',{name:'Auswahl als ZIP herunterladen',exact:true});
+  await partialZipControl.click();
+  await status.getByText('ZIP-Download fehlgeschlagen. Bitte versuche es erneut.',{exact:true}).waitFor();
+  assert.equal(await partialZipControl.isEnabled(),true);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(),3);
+  assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),beforePartial);
+  partialDownload=false;
+  assert.deepEqual(await readFile(await (await takeDownload(firstOriginal)).path()),originals[0]);
+  const fullResponseChecks=await page.evaluate(()=>[
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:200})),
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:206})),
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:201})),
+    isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:200,headers:{'Content-Range':'bytes 0-0/2'}}))
+  ]);
+  assert.deepEqual(fullResponseChecks,[true,false,false,false]);
 
   // Refresh must release a blocked original transfer without waiting for
   // a signer that ignores abort. Its late reply cannot hand off private bytes
