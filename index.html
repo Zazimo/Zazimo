@@ -680,6 +680,28 @@ function uniqueEventPhotoName(name,used){
   used.add(candidate.toLowerCase());
   return candidate;
 }
+// Bound the whole ZIP batch as well as each network transfer.
+const eventPhotoZipTimeout=15*60*1000;
+async function prepareEventPhotoZip(selection,read,current,lease){
+ const valid=()=>current()&&lease.remaining()>0;
+ const ensure=()=>{if(!valid())throw Error("ZIP preparation interrupted");};
+ if(selection.size>eventPhotoZipMaxEntries)throw new RangeError("ZIP entry limit");
+ const entries=[],usedNames=new Set();let total=22;
+ for(const [path,name] of [...selection]){
+  ensure();
+  const filename=uniqueEventPhotoName(name,usedNames);
+  const budget=eventPhotoZipEntryBudget(total,filename);
+  const timeout=Math.min(90000,Math.ceil(lease.remaining()));
+  if(timeout<=0)throw Error("ZIP preparation interrupted");
+  const bytes=await read(path,budget,valid,timeout);
+  ensure();
+  total+=eventPhotoZipEntryOverhead(filename)+bytes.length;entries.push({name:filename,bytes});
+ }
+ ensure();
+ const archive=eventPhotoZip(entries);
+ ensure();
+ return archive;
+}
 // Bound actual streamed bytes before assembling an original or ZIP entry.
 async function readEventAttachmentBytes(response,limit,current){
   if(!response.body||!Number.isSafeInteger(limit)||limit<0||!current())throw Error("Download");
@@ -935,6 +957,7 @@ function eventFileLabels(language=currentLanguage){
   tooLarge:["Foto zu groß (max. 25 MiB).", "Fotka je príliš veľká (max. 25 MiB).", "Photo exceeds 25 MiB.", "Fotka je příliš velká (max. 25 MiB).", "Zdjęcie jest za duże (maks. 25 MiB).", "A fotó túl nagy (legfeljebb 25 MiB)."],
   failed:["Download fehlgeschlagen.", "Sťahovanie zlyhalo.", "Download failed.", "Stažení se nezdařilo.", "Nie udało się pobrać pliku.", "A letöltés sikertelen."],
   zipLimit:["Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB und 1000 Fotos pro ZIP).", "Výber je príliš veľký. Vyber menej fotiek (max. 25 MiB na fotku, 100 MiB a 1000 fotiek na ZIP).", "Selection too large. Choose fewer photos (up to 25 MiB per photo, 100 MiB and 1000 photos per ZIP).", "Výběr je příliš velký. Vyber méně fotek (max. 25 MiB na fotku, 100 MiB a 1000 fotek na ZIP).", "Zdjęcie lub plik ZIP jest za duży. Wybierz mniej zdjęć (maks. 25 MiB na zdjęcie, 100 MiB i 1000 zdjęć na ZIP).", "Túl nagy a fotó vagy a ZIP-fájl. Válassz kevesebb fotót (fotónként legfeljebb 25 MiB, ZIP-fájlonként 100 MiB és 1000 fotó)."],
+  zipTimeout:["ZIP-Vorbereitung abgelaufen. Wähle weniger Fotos und versuche es erneut.", "Čas na prípravu ZIP vypršal. Vyber menej fotiek a skús to znova.", "ZIP preparation timed out. Choose fewer photos and try again.", "Čas na přípravu ZIP vypršel. Vyber méně fotek a zkus to znovu.", "Upłynął czas przygotowania ZIP. Wybierz mniej zdjęć i spróbuj ponownie.", "Lejárt a ZIP előkészítési ideje. Válassz kevesebb fotót és próbáld újra."],
   zipFailed:["ZIP-Download fehlgeschlagen. Bitte versuche es erneut.", "Súbor ZIP sa nepodarilo stiahnuť. Skús to znova.", "ZIP download failed. Please try again.", "Stažení souboru ZIP se nezdařilo. Zkus to znovu.", "Nie udało się pobrać pliku ZIP. Spróbuj ponownie.", "Nem sikerült letölteni a ZIP-fájlt. Próbáld újra."],
   open:["Datei öffnen", "Otvoriť súbor", "Open file", "Otevřít soubor", "Otwórz plik", "Fájl megnyitása"],
   unavailable:["Datei nicht verfügbar.", "Súbor nie je dostupný.", "File unavailable.", "Soubor není dostupný.", "Plik jest niedostępny.", "A fájl nem érhető el."],
@@ -1127,21 +1150,14 @@ selectAll.onclick=()=>{
 zipButton.onclick=async()=>{
  if(!active()||!chosen.size||downloadBusy||readScope.signal.aborted)return;
  const scope=readScope,epoch=++downloadEpoch,current=()=>active()&&readScope===scope&&!scope.signal.aborted&&downloadEpoch===epoch;
+ const lease=eventAttachmentLease(eventPhotoZipTimeout),valid=()=>current()&&lease.remaining()>0;
  setDownloadBusy(true);status.textContent=labels.zipBusy;
  try{
-  if(chosen.size>eventPhotoZipMaxEntries)throw new RangeError("ZIP entry limit");
-  const entries=[],usedNames=new Set();let total=22;
-  for(const [path,name] of [...chosen]){
-   if(!current())return;
-   const filename=uniqueEventPhotoName(name,usedNames);
-   const budget=eventPhotoZipEntryBudget(total,filename);
-   const bytes=await readEventAttachmentDownload((signal,guard)=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal},guard),scope,current,path,budget);
-   if(!current())return;
-   total+=eventPhotoZipEntryOverhead(filename)+bytes.length;entries.push({name:filename,bytes});
-  }
+  const archive=await prepareEventPhotoZip(chosen,(path,budget,valid,timeout)=>readEventAttachmentDownload((signal,guard)=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal},guard),scope,valid,path,budget,timeout),current,lease);
   if(!current())return;
-  if(handoffEventAttachmentDownload(eventPhotoZip(entries),"ZAZIMO-Fotos.zip",scope,current))status.textContent=labels.started;
- }catch(e){if(current())status.textContent=e instanceof RangeError?labels.zipLimit:labels.zipFailed;}
+  if(!valid())throw Error("ZIP preparation interrupted");
+  if(handoffEventAttachmentDownload(archive,"ZAZIMO-Fotos.zip",scope,valid))status.textContent=labels.started;
+ }catch(e){if(current())status.textContent=lease.remaining()===0?labels.zipTimeout:e instanceof RangeError?labels.zipLimit:labels.zipFailed;}
  finally{if(downloadEpoch===epoch)setDownloadBusy(false);}
 };
 const prefix=a.id+"/";const bucket="/storage/v1/object/";const enc=p=>p.split("/").map(encodeURIComponent).join("/");let loadId=0;

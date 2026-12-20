@@ -319,6 +319,31 @@ async function check(browser, width) {
     }finally{window.fetch=originalFetch;parent.abort();}
   });
   assert.deepEqual(downloadWall,{dispatchBlocked:true,revived:false,lateSign:true,lateSignDispatched:0,lateBody:true,cancelled:true,timely:[7],parentAborted:false});
+  // The aggregate ZIP deadline shrinks subsequent entry budgets.
+  const aggregateZip=await page.evaluate(async()=>{
+    const selection=new Map([['a','same.png'],['b','same.png'],['c','third.png']]);
+    let wall=1000,mono=0,active=true;
+    const lease=()=>eventAttachmentLease(100,()=>wall,()=>mono);
+    const calls=[];let expired=false,revived=false,lateRejected=false,retiredRejected=false;
+    try{
+      await prepareEventPhotoZip(selection,async(path,_budget,valid,timeout)=>{
+        calls.push([path,timeout]);
+        if(path==='a'){mono=40;return Uint8Array.of(1);}
+        wall=1100;expired=!valid();wall=1000;revived=valid();return Uint8Array.of(2);
+      },()=>active,lease());
+    }catch{lateRejected=true;}
+    wall=1000;mono=0;
+    const retiredCalls=[];
+    try{
+      await prepareEventPhotoZip(selection,async(path)=>{
+        retiredCalls.push(path);active=false;return Uint8Array.of(1);
+      },()=>active,lease());
+    }catch{retiredRejected=true;}
+    active=true;wall=1000;mono=0;
+    const ok=await prepareEventPhotoZip(selection,async()=>Uint8Array.of(7),()=>active,lease());
+    return {calls,expired,revived,lateRejected,retiredCalls,retiredRejected,timely:ok.type==='application/zip'&&ok.size>22};
+  });
+  assert.deepEqual(aggregateZip,{calls:[['a',100],['b',60]],expired:true,revived:false,lateRejected:true,retiredCalls:['a'],retiredRejected:true,timely:true});
   // Metadata has its own cancellable deadline. A non-cooperative signing
   // response cannot pin an explicit open control or a speculative queue slot.
   const metadata=await page.evaluate(async()=>{
