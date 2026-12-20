@@ -1641,9 +1641,13 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         body.textContent=precisionLabel+" · "+uiText("Warte auf GPS-Signal.");
         return;
       }
-      const {latitude:lat,longitude:lon}=loc;
-      if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)
+      const {latitude:rawLat,longitude:rawLon}=loc;
+      if(!Number.isFinite(rawLat)||!Number.isFinite(rawLon)||Math.abs(rawLat)>90||Math.abs(rawLon)>180)
         throw Error("Invalid coordinates");
+      // Defense in depth: approximate responses must never put an exact
+      // point into a rendered link, map marker or third-party tile request.
+      // The server still has to quantize before persistence and HTTP reads.
+      const {lat,lon}=mode==="approximate"?approximateLiveFix(rawLat,rawLon):{lat:rawLat,lon:rawLon};
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       const isFresh=()=>Number.isFinite(updated)&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
       const showStale=()=>{removeCoordinates();body.textContent=staleNotice();};
