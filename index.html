@@ -841,13 +841,13 @@ function isCompleteEventAttachmentResponse(response){
 // Bound an individual private download, including signing, token refresh
 // and body consumption. Scope retirement rejects immediately even if an
 // underlying promise ignores cancellation; its guard still prevents dispatch.
-async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout=90000,now=()=>performance.now()){
+async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout=90000,now=()=>performance.now(),wall=()=>Date.now()){
  const operation=new AbortController(),signal=operation.signal;
  const cancel=()=>operation.abort();
- const deadline=now()+timeout;
- // A busy stream or suspended tab can delay timeout callbacks. Enforce
- // elapsed time at signing, dispatch and every body read boundary as well.
- const valid=()=>!signal.aborted&&!scope.signal.aborted&&now()<deadline&&current();
+ // Monotonic time alone may stop while the device sleeps. Use the same
+ // non-extending dual-clock lease as metadata and signed capabilities.
+ const lease=eventAttachmentLease(timeout,wall,now);
+ const valid=()=>!signal.aborted&&!scope.signal.aborted&&lease.remaining()>0&&current();
  let rejectAbort;
  const interrupted=new Promise((_,reject)=>{rejectAbort=reject;});
  const onAbort=()=>rejectAbort(Error("Attachment download interrupted"));
@@ -856,11 +856,13 @@ async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout
  const timer=setTimeout(cancel,timeout);
  try{
   if(!valid()){cancel();await interrupted;}
-  return await Promise.race([interrupted,(async()=>{
+  const bytes=await Promise.race([interrupted,(async()=>{
    const response=await fetchSignedEventAttachment(()=>sign(signal,valid),operation,valid,path);
    if(!valid()||!isCompleteEventAttachmentResponse(response))throw Error("Download");
    return readEventAttachmentBytes(response,limit,valid);
   })()]);
+  if(!valid())throw Error("Attachment download interrupted");
+  return bytes;
  }finally{
   clearTimeout(timer);
   scope.signal.removeEventListener("abort",cancel);
