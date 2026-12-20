@@ -20,6 +20,8 @@ async function check(browser, width) {
   page.setDefaultTimeout(7500);
   const errors = [];
   let refuseSigning = false, wrongSigning = false, refuseListing = false, uploadRequests = 0;
+  let paged = false;
+  const secondPages = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -30,10 +32,17 @@ async function check(browser, width) {
     if (req.method() === 'OPTIONS') return route.fulfill({status:204, headers:{'access-control-allow-origin':'https://zazimo.test','access-control-allow-methods':'GET, POST','access-control-allow-headers':'apikey, authorization, content-type'}});
     if (p === '/storage/v1/object/list/event-attachments') {
       assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
-      const prefix = req.postDataJSON().prefix;
+      const {prefix,offset,limit,sortBy} = req.postDataJSON();
+      assert.deepEqual(sortBy,{column:'name',order:'asc'});
+      assert.equal(limit,100);
+      assert.ok(offset === 0 || offset === 100);
+      if(offset===100)secondPages.push(prefix);
       if(refuseListing)return route.fulfill({status:403,json:{message:'Access changed'}});
       if (prefix === trip) return route.fulfill({json:[...holders.map(name => ({name})),{name:'-'.repeat(36)},null,{name:'../outside'}]});
       const i = holders.indexOf(prefix.split('/')[1]);
+      if (paged && i===1 && offset===0) {
+        return route.fulfill({json:Array.from({length:100},(_,n)=>({id:id(n+100),name:'000-'+n+'.pdf'}))});
+      }
       assert.ok(i>=0,'listing must not address an invalid uploader folder');
       return route.fulfill({json:[{id:id(i + 7), name:name(i)},null,
         {id:id(90),name:'../other.png'},{id:id(91),name:'nested/photo.png'},
@@ -78,7 +87,8 @@ async function check(browser, width) {
     api=async function(path,options,canSend,...rest){
       if(path.startsWith('/storage/v1/object/')&&path.includes('event-attachments'))
         window.galleryRequests.push({path,guard:canSend,signal:options?.signal});
-      const gate=path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:
+      const gate=path.startsWith('/storage/v1/object/list/event-attachments')&&JSON.parse(options.body).offset===100?window.galleryPageGate:
+        path.startsWith('/storage/v1/object/event-attachments/')?window.galleryUploadGate:
         path.startsWith('/storage/v1/object/sign/event-attachments/')&&JSON.parse(options.body).expiresIn===60?window.gallerySignGate:null;
       const wait=()=>new Promise(resolve=>{gate.release=resolve;gate.entered=true;});
       if(gate?.stage==='before')await wait();
@@ -271,13 +281,14 @@ async function check(browser, width) {
   await page.evaluate(()=>{window.gallerySignGate.release();});
   await page.waitForFunction(()=>window.gallerySignGate.finished);
   await page.waitForFunction(()=>!document.querySelector('[data-event-original-download]').disabled);
-  assert.equal(await zipControl.isDisabled(),false);
+  assert.equal(await zipControl.isDisabled(),true);
   assert.equal(await status.textContent(),'');
   await page.evaluate(()=>{window.gallerySignGate=null;});
   const retry=await takeDownload(firstOriginal);
   assert.deepEqual(await readFile(await retry.path()),originals[0]);
   // Restore selection after the refresh for the following checks.
   await gallery.getByRole('button',{name:'Alle angezeigten Fotos auswählen',exact:true}).click();
+  assert.equal(await zipControl.isEnabled(),true);
 
   refuseSigning = true;
   await firstOriginal.click();
@@ -406,6 +417,66 @@ async function check(browser, width) {
   assert.equal(uploadRequests,3);
   await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   await page.waitForFunction(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted));
+  // The second uploader has 100 PDFs before the first photo. Existing
+  // selections survive an append, but never a new authorization context.
+  paged=true;
+  const more=gallery.getByRole('button',{name:'Mehr laden',exact:true});
+  const refresh=gallery.getByRole('button',{name:'Aktualisieren',exact:true});
+  await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
+  await more.waitFor();
+  assert.equal(await checkboxes.count(),2);
+  assert.equal(await zipControl.isDisabled(),true);
+  await checkboxes.first().check();
+  await page.evaluate(()=>{window.galleryPageGate={stage:'after'};});
+  await more.click();
+  await page.waitForFunction(()=>window.galleryPageGate.entered);
+  assert.equal(await more.isDisabled(),true);
+  await more.evaluate(button=>button.click());
+  await page.evaluate(()=>window.galleryPageGate.release());
+  await gallery.getByText('Ausgewählte Fotos: 1 / 3',{exact:true}).waitFor();
+  assert.deepEqual(secondPages,[trip+'/'+holders[1]]);
+  assert.equal(await more.count(),0);
+  assert.deepEqual(await checkboxes.evaluateAll(boxes=>boxes.map(box=>box.checked)),[true,false,false]);
+  await checkboxes.last().check();
+  await page.evaluate(()=>{window.gallerySignGate={stage:'after'};window.galleryPageGate=null;});
+  const nextZip=takeDownload(zipControl);
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  assert.equal(await gallery.locator('input[type="checkbox"]:disabled').count(),3);
+  await page.evaluate(()=>{const gate=window.gallerySignGate;window.gallerySignGate=null;gate.release();});
+  const combined=await nextZip;
+  const contents=execFileSync('python3',['-c',[
+    'import base64, json, sys, zipfile',
+    'with zipfile.ZipFile(sys.argv[1]) as archive:',
+    '    print(json.dumps([base64.b64encode(archive.read(m)).decode() for m in archive.infolist()]))'
+  ].join('\n'),await combined.path()],{encoding:'utf8'});
+  assert.deepEqual(JSON.parse(contents),originals.slice(0,2).map(bytes=>bytes.toString('base64')));
+  await gallery.getByRole('button',{name:'Alle angezeigten Fotos auswählen',exact:true}).click();
+  await gallery.getByRole('button',{name:'Auswahl aufheben',exact:true}).click();
+  assert.equal(await zipControl.isDisabled(),true);
+  await refresh.click();
+  await more.waitFor();
+  await checkboxes.first().check();
+  await page.evaluate(()=>{window.galleryPageGate={stage:'after'};});
+  await more.click();
+  await page.waitForFunction(()=>window.galleryPageGate.entered);
+  await refresh.click();
+  await more.waitFor();
+  await page.evaluate(()=>window.galleryPageGate.release());
+  await page.waitForFunction(()=>window.galleryPageGate.finished);
+  await page.evaluate(()=>{window.galleryPageGate=null;});
+  assert.equal(await checkboxes.count(),2);
+  assert.equal(await zipControl.isDisabled(),true);
+  assert.equal(await more.isEnabled(),true);
+  // A denied continuation retires existing images, links and choices.
+  await checkboxes.first().check();
+  refuseListing=true;
+  await more.click();
+  await status.getByText('Anhänge konnten nicht geladen werden.',{exact:true}).waitFor();
+  assert.equal(await gallery.locator('.event-photo-tile,img[src],a[href]').count(),0);
+  assert.equal(await zipControl.isDisabled(),true);
+  assert.equal(await more.count(),0);
+  refuseListing=false;paged=false;
+  await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   // Private signed URLs and outstanding actions must not survive navigation
   // or restoration of a cached page. A new gallery open is explicit.
   for(const lifecycle of ['pagehide','pageshow']){

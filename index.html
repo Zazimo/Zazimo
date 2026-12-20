@@ -799,6 +799,56 @@ function bindEventAttachmentOpen(button,scope,current,sign,status,path){
   finally{pending=false;button.disabled=false;}
  };
 }
+// The event root and each uploader's folder have independent Storage pages.
+// Advance by raw rows (including hidden files), never by the filtered count.
+// A click signs at most 24 new previews, even in a very large album.
+function createEventAttachmentPager(eventId,photosOnly,readPage){
+ const limit=100,folders=[],buffer=[],seenFolders=new Set(),seenPaths=new Set();
+ const lastPageEnd=new Map();
+ let rootOffset=0,rootDone=false;
+ async function read(prefix,offset){
+  const rows=await readPage(prefix,offset,limit);
+  if(!Array.isArray(rows)||rows.length>limit)throw Error("Invalid attachment page");
+  // Avoid offering an endless continuation if a listing ignores the offset.
+  const end=rows.at(-1)?.name;
+  if(rows.length===limit&&typeof end==="string"){
+   if(lastPageEnd.get(prefix)===end)throw Error("Repeated attachment page");
+   lastPageEnd.set(prefix,end);
+  }else lastPageEnd.delete(prefix);
+  return rows;
+ }
+ return async function next(){
+  if(!buffer.length){
+   if(!folders.length&&!rootDone){
+    const root=await read(eventId,rootOffset);
+    rootOffset+=root.length;rootDone=root.length<limit;
+    for(const entry of root){
+     const folder=entry?.name;
+     if(!entry||entry.id||!validEventAttachmentFolder(folder)||seenFolders.has(folder))continue;
+     seenFolders.add(folder);folders.push({prefix:eventId+"/"+folder,offset:0});
+    }
+   }
+   // Bound each scan even when no file matches. Keep the continuation
+   // available on a page consisting only of non-photo attachments.
+   const batch=folders.slice(0,4);
+   const pages=await Promise.all(batch.map(f=>read(f.prefix,f.offset)));
+   folders.splice(0,batch.length);
+   for(const [index,rows] of pages.entries()){
+    const folder=batch[index];
+    if(rows.length===limit)folders.push({prefix:folder.prefix,offset:folder.offset+rows.length});
+    for(const entry of rows){
+     const name=entry?.name;
+     if(!entry?.id||!validEventAttachmentName(name))continue;
+     if(photosOnly&&!/\.(jpe?g|png|webp)$/i.test(name))continue;
+     const path=folder.prefix+"/"+name;
+     if(seenPaths.has(path))continue;
+     seenPaths.add(path);buffer.push({path,name});
+    }
+   }
+  }
+  return {items:buffer.splice(0,24),more:!!(buffer.length||folders.length||!rootDone)};
+ };
+}
 // Retire capabilities synchronously before an account transition or logout.
 // A dialog close event is queued and may run after the old session is gone.
 function retireEventAttachmentDialogs(){
@@ -811,7 +861,9 @@ function openEventAttachments(a,photosOnly=false){const user=session?.user?.id;i
 function clearGalleryView(){
  for(const img of list.querySelectorAll("img")){img.removeAttribute("src");img.hidden=true;}
  for(const link of list.querySelectorAll("a[href]"))link.removeAttribute("href");
- list.replaceChildren();chosen.clear();allPhotos.clear();
+ list.replaceChildren();chosen.clear();allPhotos.clear();syncSelection();
+ more.onclick=null;more.hidden=true;more.disabled=true;
+ pageInfo.hidden=true;pageInfo.textContent="";list.removeAttribute("aria-busy");
 }
 function retireGallery(){
  if(transfers.signal.aborted)return;
@@ -827,11 +879,43 @@ window.addEventListener("pageshow",event=>{if(event.persisted)retireGallery();},
 document.addEventListener("visibilitychange",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
 window.addEventListener("focus",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
 const active=()=>d.open&&d.isConnected&&!transfers.signal.aborted&&!logoutInProgress&&session?.user?.id===user;const chosen=new Map();const allPhotos=new Map();let downloadBusy=false;
-function setDownloadBusy(busy){
- downloadBusy=busy;zipButton.disabled=busy;
- for(const button of list.querySelectorAll("[data-event-original-download]"))button.disabled=busy;
+const zipButton=document.createElement("button"),selectAll=document.createElement("button");
+const selection=document.createElement("p"),pageInfo=document.createElement("p"),more=document.createElement("button");
+const sk=currentLanguage==="sk",de=currentLanguage==="de";
+const listError="Anhänge konnten nicht geladen werden.";
+more.type="button";more.hidden=true;
+more.textContent=sk?"Načítať ďalšie":de?"Mehr laden":"Load more";
+pageInfo.setAttribute("aria-live","polite");pageInfo.hidden=true;
+list.after(pageInfo,more);
+if(photosOnly){
+ list.className="event-photo-grid";
+ zipButton.textContent=sk?"Stiahnuť výber ako ZIP":de?"Auswahl als ZIP herunterladen":"Download selection as ZIP";
+ selection.setAttribute("aria-live","polite");
+ list.before(selectAll,zipButton,selection);
 }
-const zipButton=document.createElement("button");zipButton.textContent="Auswahl als ZIP herunterladen";const selectAll=document.createElement("button");selectAll.textContent="Alle angezeigten Fotos auswählen";if(photosOnly){list.className="event-photo-grid";list.before(selectAll,zipButton);}selectAll.onclick=()=>{for(const [path,name] of allPhotos)chosen.set(path,name);for(const c of list.querySelectorAll('input[type="checkbox"]'))c.checked=true;};zipButton.onclick=async()=>{if(!active()||!chosen.size||downloadBusy||readScope.signal.aborted)return;const scope=readScope,current=()=>active()&&readScope===scope&&!scope.signal.aborted;setDownloadBusy(true);status.textContent="ZIP wird vorbereitet …";try{const entries=[],usedNames=new Set();let total=0;for(const [path,name] of [...chosen]){if(!current())return;const res=await fetchSignedEventAttachment(()=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal:scope.signal},current),scope,current,path);if(!current())return;if(!res.ok)throw Error("Download");const bytes=await readEventAttachmentBytes(res,Math.min(eventPhotoMaxBytes,eventPhotoZipMaxBytes-total),current);total+=bytes.length;entries.push({name:uniqueEventPhotoName(name,usedNames),bytes});}if(!current())return;if(handoffEventAttachmentDownload(eventPhotoZip(entries),"ZAZIMO-Fotos.zip",scope,current))status.textContent="Download gestartet.";}catch(e){if(current())status.textContent=e instanceof RangeError?"Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB pro ZIP).":"ZIP-Download fehlgeschlagen. Bitte versuche es erneut.";}finally{setDownloadBusy(false);}};const prefix=a.id+"/";const bucket="/storage/v1/object/";const enc=p=>p.split("/").map(encodeURIComponent).join("/");let loadId=0;
+function syncSelection(){
+ const count=chosen.size,total=allPhotos.size,all=total>0&&count===total;
+ zipButton.disabled=downloadBusy||!count;
+ selectAll.disabled=downloadBusy||!total;
+ selectAll.textContent=all?(sk?"Zrušiť výber":de?"Auswahl aufheben":"Deselect all"):
+  (sk?"Vybrať všetky zobrazené fotky":de?"Alle angezeigten Fotos auswählen":"Select all displayed photos");
+ selection.hidden=!total;
+ selection.textContent=total?(sk?"Vybrané fotky: ":de?"Ausgewählte Fotos: ":"Selected photos: ")+count+" / "+total:"";
+}
+function setDownloadBusy(busy){
+ downloadBusy=busy;syncSelection();
+ for(const button of list.querySelectorAll('[data-event-original-download],input[type="checkbox"]'))button.disabled=busy;
+}
+selectAll.onclick=()=>{
+ if(!active()||downloadBusy||readScope.signal.aborted)return;
+ const select=chosen.size!==allPhotos.size;
+ chosen.clear();
+ if(select)for(const [path,name] of allPhotos)chosen.set(path,name);
+ for(const box of list.querySelectorAll('input[type="checkbox"]'))box.checked=select;
+ syncSelection();
+};
+zipButton.onclick=async()=>{if(!active()||!chosen.size||downloadBusy||readScope.signal.aborted)return;const scope=readScope,current=()=>active()&&readScope===scope&&!scope.signal.aborted;setDownloadBusy(true);status.textContent="ZIP wird vorbereitet …";try{const entries=[],usedNames=new Set();let total=0;for(const [path,name] of [...chosen]){if(!current())return;const res=await fetchSignedEventAttachment(()=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal:scope.signal},current),scope,current,path);if(!current())return;if(!res.ok)throw Error("Download");const bytes=await readEventAttachmentBytes(res,Math.min(eventPhotoMaxBytes,eventPhotoZipMaxBytes-total),current);total+=bytes.length;entries.push({name:uniqueEventPhotoName(name,usedNames),bytes});}if(!current())return;if(handoffEventAttachmentDownload(eventPhotoZip(entries),"ZAZIMO-Fotos.zip",scope,current))status.textContent="Download gestartet.";}catch(e){if(current())status.textContent=e instanceof RangeError?"Foto zu groß oder ZIP-Limit erreicht. Wähle weniger Fotos (max. 25 MiB pro Foto, 100 MiB pro ZIP).":"ZIP-Download fehlgeschlagen. Bitte versuche es erneut.";}finally{setDownloadBusy(false);}};
+const prefix=a.id+"/";const bucket="/storage/v1/object/";const enc=p=>p.split("/").map(encodeURIComponent).join("/");let loadId=0;
 async function load(){
  if(!active())return;
  // An explicit refresh is a new authorization context, even if listing fails.
@@ -839,7 +923,86 @@ async function load(){
  if(status.textContent==="ZIP wird vorbereitet …"||status.textContent==="Original wird vorbereitet …")status.textContent="";
  const scope=readScope,id=++loadId,latest=()=>active()&&loadId===id&&readScope===scope&&!scope.signal.aborted;
  const queuedRead=createEventAttachmentReadQueue(scope.signal,latest);
- try{const folders=await api(bucket+"list/event-attachments",{method:"POST",body:JSON.stringify({prefix:a.id,limit:100}),signal:scope.signal},latest);if(!latest())return;const files=await Promise.all(folders.filter(f=>f&&!f.id&&validEventAttachmentFolder(f.name)).map(f=>queuedRead(async()=>({folder:f.name,rows:await api(bucket+"list/event-attachments",{method:"POST",body:JSON.stringify({prefix:prefix+f.name,limit:100}),signal:scope.signal},latest)}))));if(!latest())return;if(status.textContent==="Anhänge konnten nicht geladen werden.")status.textContent="";for(const f of files)for(const x of f.rows.filter(x=>x?.id&&validEventAttachmentName(x.name)&&(!photosOnly||/\.(jpe?g|png|webp)$/i.test(x.name)))){const path=prefix+f.folder+"/"+x.name;const b=document.createElement("button");b.type="button";b.textContent=safeEventPhotoName(x.name.replace(/^[0-9a-f-]{36}-/i,""));bindEventAttachmentOpen(b,scope,latest,()=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal:scope.signal},latest),status,path);const tile=document.createElement("div");tile.className="event-photo-tile";if(photosOnly){const img=document.createElement("img");img.alt=b.textContent;img.loading="lazy";img.hidden=true;tile.append(img);queuedRead(()=>bindEventAttachmentPreview(img,scope,latest,()=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:120}),signal:scope.signal},latest),path)).catch(()=>{});}if(photosOnly){allPhotos.set(path,b.textContent);const c=document.createElement("input");c.type="checkbox";c.setAttribute("aria-label","Foto auswählen: "+b.textContent);c.onchange=()=>{if(latest())c.checked?chosen.set(path,b.textContent):chosen.delete(path);};tile.append(c);}tile.append(b);if(/\.(jpe?g|png|webp)$/i.test(x.name)){const download=document.createElement("button");download.type="button";download.setAttribute("data-event-original-download","");download.disabled=downloadBusy;download.textContent=photosOnly?"Original herunterladen":"Foto herunterladen";download.onclick=async()=>{if(!latest()||downloadBusy)return;setDownloadBusy(true);status.textContent="Original wird vorbereitet …";try{const response=await fetchSignedEventAttachment(()=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal:scope.signal},latest),scope,latest,path);if(!latest())return;if(!response.ok)throw Error("Download");const bytes=await readEventAttachmentBytes(response,eventPhotoMaxBytes,latest);if(!latest())return;if(handoffEventAttachmentDownload(new Blob([bytes],{type:"application/octet-stream"}),b.textContent,scope,latest))status.textContent="Download gestartet.";}catch(e){if(latest())status.textContent=e instanceof RangeError?"Foto zu groß (max. 25 MiB).":"Download fehlgeschlagen.";}finally{setDownloadBusy(false);}};tile.append(download);}list.append(tile);}if(!list.childNodes.length)list.textContent="Keine sichtbaren Anhänge.";}catch{if(latest()){status.textContent="Anhänge konnten nicht geladen werden.";scope.abort();clearGalleryView();}}}refresh.onclick=load;
+ const nextPage=createEventAttachmentPager(a.id,photosOnly,(prefix,offset,limit)=>queuedRead(()=>api(bucket+"list/event-attachments",{
+  method:"POST",body:JSON.stringify({prefix,limit,offset,sortBy:{column:"name",order:"asc"}}),signal:scope.signal
+ },latest)));
+ function appendFile({path,name}){
+  const b=document.createElement("button");b.type="button";
+  b.textContent=safeEventPhotoName(name.replace(/^[0-9a-f-]{36}-/i,""));
+  const sign=expiresIn=>api(bucket+"sign/event-attachments/"+enc(path),{
+   method:"POST",body:JSON.stringify({expiresIn}),signal:scope.signal
+  },latest);
+  bindEventAttachmentOpen(b,scope,latest,()=>sign(60),status,path);
+  const tile=document.createElement("div");tile.className="event-photo-tile";
+  if(photosOnly){
+   const img=document.createElement("img");img.alt=b.textContent;img.loading="lazy";img.hidden=true;
+   allPhotos.set(path,b.textContent);
+   const c=document.createElement("input");c.type="checkbox";c.disabled=downloadBusy;
+   c.setAttribute("aria-label",(sk?"Vybrať fotku: ":de?"Foto auswählen: ":"Select photo: ")+b.textContent);
+   c.onchange=()=>{
+    if(!latest()||downloadBusy)return;
+    if(c.checked)chosen.set(path,b.textContent);else chosen.delete(path);
+    syncSelection();
+   };
+   tile.append(img,c);
+   queuedRead(()=>bindEventAttachmentPreview(img,scope,latest,()=>sign(120),path)).catch(()=>{});
+  }
+  tile.append(b);
+  if(/\.(jpe?g|png|webp)$/i.test(name)){
+   const download=document.createElement("button");download.type="button";
+   download.setAttribute("data-event-original-download","");download.disabled=downloadBusy;
+   download.textContent=photosOnly?"Original herunterladen":"Foto herunterladen";
+   download.onclick=async()=>{
+    if(!latest()||downloadBusy)return;
+    setDownloadBusy(true);status.textContent="Original wird vorbereitet …";
+    try{
+     const response=await fetchSignedEventAttachment(()=>sign(60),scope,latest,path);
+     if(!latest())return;
+     if(!response.ok)throw Error("Download");
+     const bytes=await readEventAttachmentBytes(response,eventPhotoMaxBytes,latest);
+     if(!latest())return;
+     if(handoffEventAttachmentDownload(new Blob([bytes],{type:"application/octet-stream"}),b.textContent,scope,latest))status.textContent="Download gestartet.";
+    }catch(e){
+     if(latest())status.textContent=e instanceof RangeError?"Foto zu groß (max. 25 MiB).":"Download fehlgeschlagen.";
+    }finally{setDownloadBusy(false);}
+   };
+   tile.append(download);
+  }
+  list.append(tile);
+ }
+ let loading=false;
+ async function appendPage(){
+  if(loading||!latest())return;
+  loading=true;more.disabled=true;list.setAttribute("aria-busy","true");
+  pageInfo.hidden=false;pageInfo.textContent=sk?"Načítavam…":de?"Wird geladen …":"Loading…";
+  try{
+   const page=await nextPage();
+   if(!latest())return;
+   if(status.textContent===listError)status.textContent="";
+   for(const item of page.items)appendFile(item);
+   syncSelection();
+   more.hidden=!page.more;more.disabled=!page.more;
+   const count=list.childElementCount;
+   if(!page.items.length&&page.more){
+    pageInfo.textContent=sk?"Na tejto strane nie sú ďalšie položky. Skús načítať ďalšiu.":
+     de?"Keine weiteren Treffer auf dieser Seite. Lade die nächste Seite.":"No matches on this page. Try the next page.";
+   }else if(!count){
+    pageInfo.textContent=sk?"Žiadne viditeľné prílohy.":de?"Keine sichtbaren Anhänge.":"No visible attachments.";
+   }else{
+    pageInfo.textContent=(sk?"Zobrazené: ":de?"Angezeigt: ":"Displayed: ")+count;
+   }
+  }catch{
+   // A continuation can also signal revoked access. Retire the entire view.
+   if(latest()){status.textContent=listError;scope.abort();clearGalleryView();}
+  }finally{
+   loading=false;
+   if(latest())list.removeAttribute("aria-busy");
+  }
+ }
+ more.onclick=appendPage;
+ await appendPage();
+}
+refresh.onclick=load;
 let selectionEpoch=0;
 file.addEventListener("change",()=>{selectionEpoch++;});
 upload.onclick=async()=>{
