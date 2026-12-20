@@ -292,6 +292,33 @@ async function check(browser, width) {
     }finally{window.fetch=originalFetch;parent.abort();}
   });
   assert.deepEqual(elapsed,{lateSignRejected:true,lateSignDispatched:0,lateBodyRejected:true,bodyCancelled:true,aborted:true,parentAborted:false});
+  // A sleeping device can advance wall time without advancing its
+  // monotonic clock. A later rollback must not revive the download.
+  const downloadWall=await page.evaluate(async()=>{
+    const parent=new AbortController(),path='event/uploader/photo.png';
+    const signed={signedURL:'/object/sign/event-attachments/'+path+'?token=ok'};
+    let wall=1000,mono=0,dispatched=0,dispatchBlocked=false,revived=false,lateSign=false,lateBody=false,cancelled=false;
+    const originalFetch=window.fetch;
+    try{
+      window.fetch=async()=>{dispatched++;return new Response(Uint8Array.of(7));};
+      try{await readEventAttachmentDownload(async(_signal,valid)=>{
+        wall=1100;dispatchBlocked=!valid();wall=1000;revived=valid();return signed;
+      },parent,()=>true,path,10,100,()=>mono,()=>wall);}catch{lateSign=true;}
+      const lateSignDispatched=dispatched;
+      wall=1000;
+      window.fetch=async()=>({status:200,headers:new Headers(),body:{getReader:()=>{
+        let reads=0;
+        return {async read(){if(reads++===0)return {done:false,value:Uint8Array.of(7)};wall=1100;return {done:true};},
+          async cancel(){cancelled=true;},releaseLock(){}};
+      }}});
+      try{await readEventAttachmentDownload(async()=>signed,parent,()=>true,path,10,100,()=>mono,()=>wall);}catch{lateBody=true;}
+      wall=1000;
+      window.fetch=async()=>new Response(Uint8Array.of(7));
+      const timely=await readEventAttachmentDownload(async()=>{wall=900;mono=99;return signed;},parent,()=>true,path,10,100,()=>mono,()=>wall);
+      return {dispatchBlocked,revived,lateSign,lateSignDispatched,lateBody,cancelled,timely:[...timely],parentAborted:parent.signal.aborted};
+    }finally{window.fetch=originalFetch;parent.abort();}
+  });
+  assert.deepEqual(downloadWall,{dispatchBlocked:true,revived:false,lateSign:true,lateSignDispatched:0,lateBody:true,cancelled:true,timely:[7],parentAborted:false});
   // Metadata has its own cancellable deadline. A non-cooperative signing
   // response cannot pin an explicit open control or a speculative queue slot.
   const metadata=await page.evaluate(async()=>{
