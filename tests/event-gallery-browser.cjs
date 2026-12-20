@@ -100,6 +100,53 @@ async function check(browser, width) {
     showDetails({id:trip,name:'Synthetic meetup',organizer_id:host,
       date:new Date().toISOString(),capacity:4});
   }, {viewer,host,trip});
+  // Open the chat and its file dialogs with different app languages. Member
+  // titles and original filenames must stay unchanged.
+  const localeCases=[
+    ['sk','Fotogaléria','Prílohy','Stiahnuť originál','Zavrieť'],
+    ['cs','Fotogalerie','Přílohy','Stáhnout originál','Zavřít'],
+    ['pl','Galeria zdjęć','Załączniki','Pobierz oryginał','Zamknij'],
+    ['hu','Fotógaléria','Mellékletek','Eredeti letöltése','Bezárás'],
+    ['en','Photo gallery','Attachments','Download original','Close']
+  ];
+  const chat=page.locator('dialog[data-event-chat]');
+  const files=page.locator('dialog[data-event-files]');
+  const appLocale=await page.evaluate(()=>currentLanguage);
+  for(const [language,title,attachments,original,close] of localeCases){
+    await page.evaluate(lang=>{currentLanguage=lang;},language);
+    await page.locator('#eventChatOpen').click();
+    await chat.getByRole('button',{name:title,exact:true}).click();
+    await files.getByRole('heading',{name:title+' · Synthetic meetup',exact:true}).waitFor();
+    await files.getByRole('button',{name:original,exact:true}).first().waitFor();
+    assert.equal(await files.getByRole('button',{name:'Group-photo.png',exact:true}).count(),2);
+    if(language==='sk'){
+      const skZip=files.getByRole('button',{name:'Stiahnuť výber ako ZIP',exact:true});
+      assert.equal(await skZip.isDisabled(),true);
+      await files.getByRole('button',{name:'Vybrať všetky zobrazené fotky'}).click();
+      await files.getByText('Vybrané fotky: 3 / 3',{exact:true}).waitFor();
+      assert.equal(await skZip.isEnabled(),true);
+      await files.getByLabel('Vybrať súbor',{exact:true}).setInputFiles({
+        name:'test.png',mimeType:'image/png',buffer:Buffer.from('not a photo')
+      });
+      await files.getByRole('button',{name:'Nahrať súbor'}).click();
+      await files.getByText('Obsah súboru nezodpovedá formátu fotky.',{exact:true}).waitFor();
+      assert.equal(uploadRequests,0);
+    }
+    await files.getByRole('button',{name:close,exact:true}).click();
+    await chat.getByRole('button',{name:'📎 '+attachments,exact:true}).click();
+    await files.getByRole('heading',{name:attachments+' · Synthetic meetup',exact:true}).waitFor();
+    const fileButton=files.getByRole('button',{name:'Group-photo.png',exact:true}).first();
+    await fileButton.waitFor();
+    if(language==='sk'){
+      await fileButton.click();
+      await files.getByRole('link',{name:'Otvoriť súbor',exact:true}).waitFor();
+      await files.getByRole('button',{name:'Stiahnuť fotku'}).first().waitFor();
+    }
+    await files.getByRole('button',{name:close,exact:true}).click();
+    await page.keyboard.press('Escape');
+    await chat.waitFor({state:'detached'});
+  }
+  await page.evaluate(lang=>{currentLanguage=lang;},appLocale);
   await page.locator('#eventChatOpen').click();
   await page.getByRole('button', {name:'Fotogalerie', exact:true}).click();
   const gallery = page.locator('dialog[data-event-files]'), status = gallery.getByRole('status');
