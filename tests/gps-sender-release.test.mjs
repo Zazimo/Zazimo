@@ -104,6 +104,37 @@ async function runGpsSenderTests(html){
   grant.resolve(uuid);await start;
   check(!h.watch()&&!h.calls.some(c=>c.key==="direct_messages")&&h.calls.some(c=>c.key==="stop_live_location"),"A grant arriving after denial is revoked before invitation");
  }
+ for(const mode of ["granted","prompt"]){
+  const h=harness(),p=mockPermission(h,mode),grant=deferred();
+  choosePrecise(h);
+  h.responses.set("start_live_location",()=>grant.promise);
+  const start=h.api.start();await flush();
+  check(p.listeners.size===1&&h.calls[0].canSend(),"Permission observer attached before grant response: "+mode);
+  if(mode==="prompt")p.change("granted");
+  p.change("prompt");p.change("granted");
+  check(!h.calls[0].canSend(),"Observed revocation stays latched after regrant: "+mode);
+  grant.resolve(uuid);await start;await flush();
+  check(!h.watch()&&!h.fixes.length&&!h.api.state().share&&!p.listeners.size,"Late grant after revoke/regrant retires observer and share: "+mode);
+  check(h.calls.filter(c=>c.key==="stop_live_location").length===1&&!h.calls.some(c=>["set_live_location_precision","direct_messages","update_live_location_v2"].includes(c.key)),"No consent, invitation or fix after permission revocation: "+mode);
+  await h.api.start();
+  check(h.api.state().share?.precision==="approximate"&&!!h.watch(),"Only a fresh explicit start may share after regrant");
+  await h.api.stop();
+ }
+ for(const reason of ["cancel","reset","failure"]){
+  const h=harness(),p=mockPermission(h,"granted"),grant=deferred();
+  h.responses.set("start_live_location",()=>grant.promise);
+  const start=h.api.start();await flush();
+  check(p.listeners.size===1,"Pending grant has one permission observer");
+  if(reason==="cancel")await h.api.stop();
+  if(reason==="reset")h.api.reset("charlie");
+  if(reason==="failure")grant.reject(Error("Network failure"));
+  else{
+   check(!p.listeners.size,"Cancellation/account change immediately detaches pending observer");
+   p.change("denied");p.change("granted");grant.resolve(uuid);
+  }
+  await start;await flush();
+  check(!p.listeners.size&&!h.watch()&&!h.fixes.length&&!h.calls.some(c=>c.key==="direct_messages"),"Pending permission observer cleanup: "+reason);
+ }
  {
   const h=harness(),p=mockPermission(h,"granted"),invite=deferred();
   h.responses.set("direct_messages",()=>invite.promise);
