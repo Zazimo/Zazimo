@@ -32,9 +32,13 @@ async function check(browser, width) {
       assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
       const prefix = req.postDataJSON().prefix;
       if(refuseListing)return route.fulfill({status:403,json:{message:'Access changed'}});
-      if (prefix === trip) return route.fulfill({json:holders.map(name => ({name}))});
+      if (prefix === trip) return route.fulfill({json:[...holders.map(name => ({name})),{name:'-'.repeat(36)},null,{name:'../outside'}]});
       const i = holders.indexOf(prefix.split('/')[1]);
-      return route.fulfill({json:i < 0 ? [] : [{id:id(i + 7), name:name(i)}]});
+      assert.ok(i>=0,'listing must not address an invalid uploader folder');
+      return route.fulfill({json:[{id:id(i + 7), name:name(i)},null,
+        {id:id(90),name:'../other.png'},{id:id(91),name:'nested/photo.png'},
+        {id:id(92),name:'\u0000hidden.png'},{id:id(93),name:'.'},
+        {id:id(94),name:'..'},{id:id(95),name:42}]});
     }
     if (req.method() === 'POST' && p.startsWith('/storage/v1/object/sign/event-attachments/')) {
       assert.equal((await req.allHeaders()).authorization, 'Bearer synthetic-free-session');
