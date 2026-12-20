@@ -130,6 +130,39 @@ async function check(browser, width) {
   assert.ok(safety.names[9].endsWith('.png') && safety.names[9].length <= 244 && Buffer.byteLength(safety.names[9],'utf8') <= 220);
   assert.deepEqual(safety.exact,[1,2,3]);
   assert.ok(safety.oversize && safety.declared && safety.abandoned && safety.cancelled);
+  // A rollback of the system clock must not renew a signed capability.
+  // Expired or abandoned signing replies cannot dispatch an original/ZIP GET.
+  const leaseCheck=await page.evaluate(async()=>{
+    let wall=1000,mono=0;
+    const lease=eventAttachmentLease(60000,()=>wall,()=>mono);
+    wall=500;mono=5000;const rollback=lease.remaining();
+    wall=62000;const forward=lease.remaining();
+    wall=1000;mono=6000;const noRevival=lease.remaining();
+    const scope=new AbortController(),cancelled=new AbortController(),calls=[];
+    const originalFetch=window.fetch,now=Date.now;
+    const signed={signedURL:'/object/sign/event-attachments/mock-0'};
+    let late=false,aborted=false,release;
+    try{
+      window.fetch=async(url,options)=>{calls.push({url,cache:options.cache,redirect:options.redirect,referrerPolicy:options.referrerPolicy,credentials:options.credentials,signal:options.signal===scope.signal});return new Response(Uint8Array.of(1));};
+      await fetchSignedEventAttachment(async()=>signed,scope,()=>true);
+      const pending=fetchSignedEventAttachment(()=>new Promise(r=>release=r),scope,()=>true);
+      Date.now=()=>now()+60001;release(signed);
+      try{await pending;}catch{late=true;}
+      Date.now=now;
+      try{await fetchSignedEventAttachment(async()=>{cancelled.abort();return signed;},cancelled,()=>true);}catch{aborted=true;}
+      return {rollback,forward,noRevival,late,aborted,calls};
+    }finally{window.fetch=originalFetch;Date.now=now;scope.abort();cancelled.abort();}
+  });
+  assert.equal(leaseCheck.rollback,55000);
+  assert.equal(leaseCheck.forward,0);
+  assert.equal(leaseCheck.noRevival,0);
+  assert.ok(leaseCheck.late&&leaseCheck.aborted);
+  assert.equal(leaseCheck.calls.length,1);
+  assert.ok(leaseCheck.calls[0].url.endsWith('/storage/v1/object/sign/event-attachments/mock-0'));
+  const {url:leaseURL,...leaseOptions}=leaseCheck.calls[0];
+  assert.deepEqual(leaseOptions,{cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',credentials:'omit',signal:true});
+  await gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first().click();
+  await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
   // Expiry applies to decoded previews, not just future Storage requests.
   // Advancing the decision clock models a throttled background tab.
   await page.waitForFunction(()=>document.querySelectorAll('dialog[data-event-files] img[src]').length===3);
@@ -163,10 +196,11 @@ async function check(browser, width) {
       return {lateHidden:late.hidden&&!late.hasAttribute('src'),stoppedHidden:stopped.hidden&&!stopped.hasAttribute('src'),
         initiallyVisible,abortHidden:normal.hidden&&!normal.hasAttribute('src'),timerVisible,delayOK:delay>=0&&delay<=120000,
         timerHidden:deadline.hidden&&!deadline.hasAttribute('src'),
-        galleryHidden:[...document.querySelectorAll('dialog[data-event-files] img')].every(el=>el.hidden&&!el.hasAttribute('src'))};
+        galleryHidden:[...document.querySelectorAll('dialog[data-event-files] img')].every(el=>el.hidden&&!el.hasAttribute('src')),
+        linkHidden:!document.querySelector('dialog[data-event-files] a[data-event-open-link]')};
     }finally{Date.now=now;window.setTimeout=realSetTimeout;scope.abort();normalScope.abort();host.remove();}
   });
-  assert.deepEqual(previewExpiry,{lateHidden:true,stoppedHidden:true,initiallyVisible:true,abortHidden:true,timerVisible:true,delayOK:true,timerHidden:true,galleryHidden:true});
+  assert.deepEqual(previewExpiry,{lateHidden:true,stoppedHidden:true,initiallyVisible:true,abortHidden:true,timerVisible:true,delayOK:true,timerHidden:true,galleryHidden:true,linkHidden:true});
   await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('dialog[data-event-files] img[src]').length===3);
   // Exercise the actual per-refresh queue with more work than the limit.
