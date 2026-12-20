@@ -130,6 +130,45 @@ async function check(browser, width) {
   assert.ok(safety.names[9].endsWith('.png') && safety.names[9].length <= 244 && Buffer.byteLength(safety.names[9],'utf8') <= 220);
   assert.deepEqual(safety.exact,[1,2,3]);
   assert.ok(safety.oversize && safety.declared && safety.abandoned && safety.cancelled);
+  // Expiry applies to decoded previews, not just future Storage requests.
+  // Advancing the decision clock models a throttled background tab.
+  await page.waitForFunction(()=>document.querySelectorAll('dialog[data-event-files] img[src]').length===3);
+  assert.equal(await gallery.locator('img[referrerpolicy="no-referrer"]').count(),3);
+  const previewExpiry=await page.evaluate(async()=>{
+    const now=Date.now, scope=new AbortController();
+    const host=document.createElement('div');document.body.append(host);
+    const img=()=>{const el=document.createElement('img');el.hidden=true;host.append(el);return el;};
+    const result={signedURL:'/object/sign/event-attachments/mock-0'};
+    const late=img(), stopped=img(), normal=img(), deadline=img();
+    let release, releaseStopped;
+    const pending=bindEventAttachmentPreview(late,scope,()=>true,()=>new Promise(r=>release=r));
+    const interrupted=new AbortController();
+    const cancelled=bindEventAttachmentPreview(stopped,interrupted,()=>true,()=>new Promise(r=>releaseStopped=r));
+    const normalScope=new AbortController();
+    let timerCallback=null, delay=null;
+    const realSetTimeout=window.setTimeout;
+    try{
+      Date.now=()=>now()+120001;release(result);await pending;
+      Date.now=now;interrupted.abort();releaseStopped(result);await cancelled;
+      await bindEventAttachmentPreview(normal,normalScope,()=>true,async()=>result);
+      const initiallyVisible=normal.hasAttribute('src')&&!normal.hidden;
+      normalScope.abort();
+      window.setTimeout=(fn,ms)=>{timerCallback=fn;delay=ms;return null;};
+      await bindEventAttachmentPreview(deadline,scope,()=>true,async()=>result);
+      window.setTimeout=realSetTimeout;
+      const timerVisible=deadline.hasAttribute('src')&&!deadline.hidden;
+      timerCallback();
+      Date.now=()=>now()+120001;
+      window.dispatchEvent(new Event('focus'));
+      return {lateHidden:late.hidden&&!late.hasAttribute('src'),stoppedHidden:stopped.hidden&&!stopped.hasAttribute('src'),
+        initiallyVisible,abortHidden:normal.hidden&&!normal.hasAttribute('src'),timerVisible,delayOK:delay>=0&&delay<=120000,
+        timerHidden:deadline.hidden&&!deadline.hasAttribute('src'),
+        galleryHidden:[...document.querySelectorAll('dialog[data-event-files] img')].every(el=>el.hidden&&!el.hasAttribute('src'))};
+    }finally{Date.now=now;window.setTimeout=realSetTimeout;scope.abort();normalScope.abort();host.remove();}
+  });
+  assert.deepEqual(previewExpiry,{lateHidden:true,stoppedHidden:true,initiallyVisible:true,abortHidden:true,timerVisible:true,delayOK:true,timerHidden:true,galleryHidden:true});
+  await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('dialog[data-event-files] img[src]').length===3);
   // Exercise the actual per-refresh queue with more work than the limit.
   // Held requests cannot cause new signed reads after a refresh is retired.
   const queueCheck=await page.evaluate(async()=>{
