@@ -310,6 +310,32 @@ async function check(browser, width) {
     return {timeoutRejected,timedOut,success,retiredRejected,retiredAborted:retiredSignal.aborted,neverCalled};
   });
   assert.deepEqual(metadata,{timeoutRejected:true,timedOut:true,success:42,retiredRejected:true,retiredAborted:true,neverCalled:true});
+  // Expiry must also be enforced when timers have not been delivered.
+  // Simulate a wall-clock jump, rollback and monotonic deadline at dispatch
+  // and at response completion, without sleeping or making Storage calls.
+  const metadataElapsed=await page.evaluate(async()=>{
+    let wall=1000,mono=0,dispatchGuard=false,revival=false,lateResponse=false,monoResponse=false,earlyResponse;
+    const parent=new AbortController();
+    try{
+      await readEventAttachmentMetadata(async(_signal,valid)=>{
+        wall=31000;dispatchGuard=!valid();
+        wall=1000;revival=valid();
+        return 'stale';
+      },parent,()=>true,30000,()=>wall,()=>mono);
+    }catch{lateResponse=true;}
+    wall=1000;mono=0;
+    try{
+      await readEventAttachmentMetadata(async()=>{mono=30000;return 'stale';},parent,()=>true,30000,()=>wall,()=>mono);
+    }catch{monoResponse=true;}
+    wall=1000;mono=0;
+    earlyResponse=await readEventAttachmentMetadata(async(_signal,valid)=>{
+      wall=500;mono=29999;
+      if(!valid())throw Error('valid metadata rejected');
+      return 42;
+    },parent,()=>true,30000,()=>wall,()=>mono);
+    return {dispatchGuard,revival,lateResponse,monoResponse,earlyResponse};
+  });
+  assert.deepEqual(metadataElapsed,{dispatchGuard:true,revival:false,lateResponse:true,monoResponse:true,earlyResponse:42});
   // Accelerate only the metadata deadline, and hold the explicit sign reply
   // before dispatch. The timeout must unlock the button and invalidate its
   // guard; releasing the old operation must not install a private link.

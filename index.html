@@ -727,10 +727,14 @@ function createEventAttachmentReadQueue(signal,current){
 // Bound private metadata requests (listing and signing) separately from the
 // longer original-byte transfers. Release a queued read or a disabled open
 // button even when token refresh or a signer ignores cancellation.
-async function readEventAttachmentMetadata(task,scope,current,timeout=30000){
+async function readEventAttachmentMetadata(task,scope,current,timeout=30000,wall=()=>Date.now(),mono=()=>performance.now()){
  const operation=new AbortController(),signal=operation.signal;
  const cancel=()=>operation.abort();
- const valid=()=>!signal.aborted&&!scope.signal.aborted&&current();
+ // A backgrounded or busy browser can delay the timeout callback. Apply
+ // the same non-extending dual-clock lease used for signed capabilities
+ // at every dispatch and response boundary, even before that callback runs.
+ const lease=eventAttachmentLease(timeout,wall,mono);
+ const valid=()=>!signal.aborted&&!scope.signal.aborted&&lease.remaining()>0&&current();
  let rejectAbort;
  const interrupted=new Promise((_,reject)=>{rejectAbort=reject;});
  const onAbort=()=>rejectAbort(Error("Attachment metadata interrupted"));
