@@ -198,6 +198,60 @@ test('failed or malformed listings cannot look like successful end-of-gallery', 
   }
 });
 
+test('gallery retry after one failed sibling preserves full pages and offsets', async () => {
+  for (const offsetToFail of [0, 100]) {
+    const contents = [range(201, image), range(201, image), [image(7)]];
+    let failed = false;
+    const {next, peak} = fixture(contents, true, ({prefix, offset, batch}) => {
+      if (!failed && prefix === trip + '/' + id(1) && offset === offsetToFail) {
+        failed = true;
+        throw Error('Temporary Storage failure');
+      }
+      return batch;
+    });
+    const seen = new Set();
+    let errors = 0, finished = false;
+    for (let click = 0; click < 60; click++) {
+      let page;
+      try { page = await next(); }
+      catch (error) {
+        assert.match(error.message, /Temporary Storage failure/);
+        errors++;
+        continue;
+      }
+      assert.ok(page.items.length <= 24);
+      for (const item of page.items) {
+        assert.ok(!seen.has(item.path), 'duplicate after retry');
+        seen.add(item.path);
+      }
+      if (!page.more) { finished = true; break; }
+    }
+    assert.ok(finished);
+    assert.equal(errors, 1);
+    assert.deepEqual(seen, new Set(contents.flatMap((rows, n) => rows.map(x => pathOf(n, x.name)))));
+    assert.ok(peak() <= 4);
+  }
+});
+
+test('gallery failed batch waits for delayed sibling before reporting failure', async () => {
+  let release, started = false, reported = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  const next = createPager(trip, true, async (prefix) => {
+    if (prefix === trip) return [folder(0), folder(1)];
+    if (prefix.endsWith(id(0))) throw Error('Temporary failure');
+    started = true;
+    await gate;
+    return range(100, image);
+  });
+  const pending = next().catch(error => { reported = true; return error; });
+  await new Promise(resolve => setImmediate(resolve));
+  try {
+    assert.ok(started);
+    assert.equal(reported, false);
+  } finally { release(); }
+  assert.match((await pending).message, /Temporary failure/);
+});
+
 test('gallery stops when Storage repeats a full page ignoring the offset', async () => {
   for (const root of [true, false]) {
     const {next} = fixture(range(root ? 100 : 1, () => [image(0)]), true, ({prefix, batch}) =>
