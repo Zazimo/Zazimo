@@ -208,9 +208,26 @@ async function check(browser, width) {
   const oldPhoto=gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first();
   await oldPhoto.click();
   await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
+  // Renewing replaces rather than accumulates signed links. A failed
+  // renewal must not leave the previous private capability usable.
+  await oldPhoto.click();
+  await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),1);
+  refuseSigning=true;
+  await oldPhoto.click();
+  await status.getByText('Datei nicht verfügbar.',{exact:true}).waitFor();
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),0);
+  refuseSigning=false;
+  await oldPhoto.click();
+  await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
   await page.evaluate(()=>{window.gallerySignGate={stage:'after'};window.retiredTile=document.querySelector('dialog[data-event-files] .event-photo-tile');});
   await oldPhoto.click();
   await page.waitForFunction(()=>window.gallerySignGate.entered);
+  assert.equal(await oldPhoto.isDisabled(),true);
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),0);
+  const openCount=await page.evaluate(()=>window.galleryRequests.filter(c=>c.path.includes('/sign/')).length);
+  await oldPhoto.evaluate(b=>b.click());
+  assert.equal(await page.evaluate(()=>window.galleryRequests.filter(c=>c.path.includes('/sign/')).length),openCount);
   refuseListing=true;
   await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
   await status.getByText('Anhänge konnten nicht geladen werden.',{exact:true}).waitFor();
