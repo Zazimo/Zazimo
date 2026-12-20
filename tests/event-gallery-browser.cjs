@@ -223,6 +223,46 @@ async function check(browser, width) {
     }finally{window.fetch=originalFetch;parent.abort();}
   });
   assert.deepEqual(bounded,{rejected:true,cancelled:true,lateDispatched:0,bodyRejected:true,bodyAborted:true,parentAborted:false});
+  // Metadata has its own cancellable deadline. A non-cooperative signing
+  // response cannot pin an explicit open control or a speculative queue slot.
+  const metadata=await page.evaluate(async()=>{
+    const parent=new AbortController();
+    let signal,guard,release,timeoutRejected=false,retiredRejected=false,neverCalled=true;
+    const pending=readEventAttachmentMetadata((s,g)=>{signal=s;guard=g;return new Promise(r=>release=r);},parent,()=>true,20);
+    try{await pending;}catch{timeoutRejected=true;}
+    const timedOut=signal.aborted&&!guard()&&!parent.signal.aborted;
+    release({signedURL:'late'});
+    const success=await readEventAttachmentMetadata(async(s,g)=>{if(s.aborted||!g())throw Error('invalid');return 42;},parent,()=>true);
+    const retired=new AbortController();let retiredSignal;
+    const blocked=readEventAttachmentMetadata(s=>{retiredSignal=s;return new Promise(()=>{});},retired,()=>true);
+    retired.abort();
+    try{await blocked;}catch{retiredRejected=true;}
+    try{await readEventAttachmentMetadata(()=>{neverCalled=false;},retired,()=>true);}catch{}
+    return {timeoutRejected,timedOut,success,retiredRejected,retiredAborted:retiredSignal.aborted,neverCalled};
+  });
+  assert.deepEqual(metadata,{timeoutRejected:true,timedOut:true,success:42,retiredRejected:true,retiredAborted:true,neverCalled:true});
+  // Accelerate only the metadata deadline, and hold the explicit sign reply
+  // before dispatch. The timeout must unlock the button and invalidate its
+  // guard; releasing the old operation must not install a private link.
+  const metadataButton=gallery.getByRole('button',{name:'Group-photo.png',exact:true}).first();
+  await page.evaluate(()=>{
+    window.gallerySignGate={stage:'before'};
+    window.galleryRealTimeout=window.setTimeout;
+    window.setTimeout=(fn,ms,...args)=>window.galleryRealTimeout(fn,ms===30000?100:ms,...args);
+  });
+  await metadataButton.click();
+  await page.waitForFunction(()=>window.gallerySignGate.entered);
+  await status.getByText('Datei nicht verfügbar.',{exact:true}).waitFor();
+  assert.equal(await metadataButton.isEnabled(),true);
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),0);
+  assert.equal(await page.evaluate(()=>{const c=window.galleryRequests.filter(c=>c.path.includes('/sign/')).at(-1);return c.signal.aborted&&!c.guard();}),true);
+  await page.evaluate(()=>{
+    window.setTimeout=window.galleryRealTimeout;
+    const gate=window.gallerySignGate;window.gallerySignGate=null;gate.release();
+  });
+  await metadataButton.click();
+  await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
+  assert.equal(await gallery.getByRole('link',{name:'Datei öffnen'}).count(),1);
   const downloadedURLs=await page.evaluate(()=>window.galleryBlobURLs.slice());
   assert.ok(downloadedURLs.length>=2);
   // Adversarial filenames must remain a single safe archive member, including
