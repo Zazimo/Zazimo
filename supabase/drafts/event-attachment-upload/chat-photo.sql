@@ -10,6 +10,9 @@ do $guard$
 begin
   if current_setting('zazimo.local_gate_digest') !~ '^[0-9a-f]{64}$'
     or to_regclass('public.local_event_chat_blocks') is null
+    or to_regclass('public.local_event_chat_suspensions') is null
+    or to_regclass('public.event_coordinators') is null
+    or to_regprocedure('local_event_chat_private.can_write(uuid)') is null
     or not exists (select 1 from pg_catalog.pg_policy where polrelid='storage.objects'::regclass
       and polname='event_attachment_photo_gateway' and not polpermissive)
     or not exists (select 1 from pg_catalog.pg_class where oid='public.event_chat_messages'::regclass
@@ -60,7 +63,8 @@ create policy chat_photo_verified on public.event_chat_photos as restrictive for
 with check (
   author_id=(select auth.uid())
   and exists (select 1 from public.event_chat_messages m
-    where m.id=event_chat_photos.message_id and m.author_id=(select auth.uid()))
+    where m.id=event_chat_photos.message_id and m.author_id=(select auth.uid())
+      and local_event_chat_private.can_write(m.event_id))
   and pg_catalog.sha256(pg_catalog.convert_to(
     nullif(pg_catalog.current_setting('request.headers',true),'')::jsonb->>'x-zazimo-photo-gate',
     'UTF8'))=pg_catalog.decode(:'photo_gate_digest','hex')
@@ -98,6 +102,11 @@ begin
   -- Serialize retries from the same user. The unique constraint is the
   -- final backstop. Any insert failure rolls back the parent in this RPC.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(actor::text||':'||p_request_id::text,0));
+  -- A user can still read earlier messages while suspended. Recheck write
+  -- permission after waiting, even for an exact retry of a prior request.
+  if local_event_chat_private.can_write(p_event_id) is not true then
+    raise exception 'Chat publication denied' using errcode='42501';
+  end if;
   select m.id, (m.event_id=p_event_id and m.body=caption and f.mime=p_mime and f.image_base64=p_photo)
     into mid,same_payload
     from public.event_chat_photos f join public.event_chat_messages m on m.id=f.message_id

@@ -13,13 +13,16 @@ const config = { supabaseUrl: "http://127.0.0.1:54321", apiKey: "test-public-key
 const rpc = "/rest/v1/rpc/send_event_chat_photo";
 const auth = "Bearer synthetic.member.token";
 const png = Buffer.from(fixtures.png[1], "base64");
-function request({ headers, body = png } = {}) {
-  return new Request("http://localhost/event-chat-photos/" + event + "/trip.png", {
+const membership = { event_id: event, user_id: uid };
+const participantsPath = "/rest/v1/event_participants";
+const coordinatorsPath = "/rest/v1/event_coordinators";
+function request({ headers, body = png, route = "event-chat-photos" } = {}) {
+  return new Request("http://localhost/" + route + "/" + event + "/trip.png", {
     method: "POST", body, duplex: "half",
     headers: { authorization: auth, "content-type": "image/png", "x-zazimo-request-id": requestId, ...headers },
   });
 }
-function mock({ member = true, send = () => Response.json(receipt) } = {}) {
+function mock({ participants = [membership], coordinators = [], send = () => Response.json(receipt) } = {}) {
   const calls = [], writes = [];
   const handle = createPhotoGateway({ ...config, fetchImpl: async (target, options) => {
     const url = new URL(target);
@@ -36,7 +39,12 @@ function mock({ member = true, send = () => Response.json(receipt) } = {}) {
     assert.equal(headers.has("x-zazimo-photo-gate"), false);
     if (url.pathname === "/auth/v1/user") return Response.json({ id: uid, role: "authenticated" });
     if (url.pathname === "/rest/v1/events") return Response.json([{ id: event, organizer_id: owner }]);
-    if (url.pathname === "/rest/v1/event_participants") return Response.json(member ? [{ event_id: event, user_id: uid }] : []);
+    if (url.pathname === participantsPath || url.pathname === coordinatorsPath) {
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        select: "event_id,user_id", event_id: "eq." + event, user_id: "eq." + uid, limit: "1",
+      });
+      return Response.json(url.pathname === participantsPath ? participants : coordinators);
+    }
     throw Error("unexpected_request");
   } });
   return { handle, calls, writes };
@@ -105,7 +113,7 @@ Deno.test("chat rejects invalid request IDs, malformed captions and oversized bo
   assert.equal(writes.length, 0);
 });
 Deno.test("chat enforces membership at lookup and on authorization failures at publication", async () => {
-  const outsider = mock({ member: false });
+  const outsider = mock({ participants: [] });
   assert.equal((await outsider.handle(request())).status, 403);
   assert.equal(outsider.writes.length, 0);
   for (const [status, expected] of [[401, 401], [403, 403], [400, 403]]) {
@@ -114,6 +122,33 @@ Deno.test("chat enforces membership at lookup and on authorization failures at p
     assert.equal(result.status, expected);
     assert.deepEqual(await result.json(), { error: expected === 401 ? "sign_in_required" : "membership_required" });
     assert.equal(writes.length, 1);
+  }
+});
+Deno.test("coordinator-only membership allows chat photos but does not expand gallery permissions", async () => {
+  const role = { participants: [], coordinators: [membership] };
+  const chat = mock(role);
+  const result = await chat.handle(request());
+  assert.equal(result.status, 201);
+  assert.deepEqual(await result.json(), receipt);
+  assert.deepEqual(chat.calls, ["/auth/v1/user", "/rest/v1/events", participantsPath, coordinatorsPath, rpc]);
+  assert.equal(chat.writes[0].headers.get("authorization"), auth);
+  const gallery = mock(role);
+  assert.equal((await gallery.handle(request({ route: "event-photos" }))).status, 403);
+  assert.deepEqual(gallery.calls, ["/auth/v1/user", "/rest/v1/events", participantsPath]);
+  const revoked = mock({ ...role, send: () => Response.json({ code: "42501" }, { status: 403 }) });
+  assert.equal((await revoked.handle(request())).status, 403);
+  assert.equal(revoked.writes.length, 1, "The RPC checks access again at publication");
+});
+Deno.test("chat rejects malformed role responses and only checks coordinators after an empty participant list", async () => {
+  for (const invalid of [null, {}, [null], [membership, membership], [{ ...membership, event_id: id }],
+    [{ ...membership, user_id: owner }], [{ event_id: event }]]) {
+    const member = mock({ participants: invalid, coordinators: [membership] });
+    assert.equal((await member.handle(request())).status, 403);
+    assert.equal(member.calls.at(-1), participantsPath);
+    const coordinator = mock({ participants: [], coordinators: invalid });
+    assert.equal((await coordinator.handle(request())).status, 403);
+    assert.equal(coordinator.calls.at(-1), coordinatorsPath);
+    assert.equal(member.writes.length + coordinator.writes.length, 0);
   }
 });
 Deno.test("chat never retries or switches to gallery on transport loss or a mismatched receipt", async () => {

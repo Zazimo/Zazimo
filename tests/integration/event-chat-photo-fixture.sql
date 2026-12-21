@@ -1,14 +1,26 @@
 -- Disposable Supabase CLI only. Run after event-attachment-local-fixture.sql.
--- Reproduce the message column grants, membership check and pair visibility
--- needed for these tests. Production rate limits and suspension logic are
--- outside this fixture. All accounts and blocks belong to the temporary stack.
+-- Reproduce the event visibility, roles, pair checks and active suspension
+-- predicates for disposable accounts. Production rate triggers are out of scope.
+begin;
+set local lock_timeout = '3s';
+set local statement_timeout = '15s';
 do $fixture$
 begin
   if not exists (
     select 1 from pg_catalog.pg_policy where polrelid='storage.objects'::regclass
       and polname='local_deliberately_permissive_test'
+  ) or not exists (
+    select 1 from pg_catalog.pg_policy where polrelid='public.events'::regclass
+      and polname='local_event_read'
+  ) or not exists (
+    select 1 from pg_catalog.pg_policy where polrelid='public.event_participants'::regclass
+      and polname='local_participant_read'
   ) then raise exception 'Disposable attachment fixture required'; end if;
 end $fixture$;
+
+create schema local_event_chat_private;
+revoke all on schema local_event_chat_private from public, anon, authenticated;
+grant usage on schema local_event_chat_private to authenticated;
 
 create table public.local_event_chat_blocks (
   blocker_id uuid not null references auth.users(id) on delete cascade,
@@ -16,12 +28,69 @@ create table public.local_event_chat_blocks (
   primary key (blocker_id, blocked_id),
   check (blocker_id <> blocked_id)
 );
+create table public.local_event_chat_suspensions (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  expires_at timestamptz not null,
+  revoked_at timestamptz
+);
+create table public.event_coordinators (
+  event_id uuid not null references public.events(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  primary key (event_id, user_id)
+);
 alter table public.local_event_chat_blocks enable row level security;
-revoke all on public.local_event_chat_blocks from public, anon, authenticated;
-grant select on public.local_event_chat_blocks to authenticated;
-grant select,insert,delete on public.local_event_chat_blocks to service_role;
-create policy local_pair_visibility on public.local_event_chat_blocks for select to authenticated
-  using ((select auth.uid()) in (blocker_id, blocked_id));
+alter table public.local_event_chat_suspensions enable row level security;
+alter table public.event_coordinators enable row level security;
+revoke all on public.local_event_chat_blocks, public.local_event_chat_suspensions,
+  public.events, public.event_participants, public.event_coordinators from public, anon, authenticated;
+grant select,insert,update,delete on public.local_event_chat_blocks, public.local_event_chat_suspensions,
+  public.events, public.event_participants, public.event_coordinators to service_role;
+grant select on public.events, public.event_participants, public.event_coordinators to authenticated;
+
+-- Only these two helpers can inspect the hidden fixture tables. The current
+-- user is always one end of the pair and cannot test other users' suspensions.
+create function local_event_chat_private.pair_allowed(other_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $pair$
+  select auth.uid() is not null and other_id is not null and not exists (
+    select 1 from public.local_event_chat_blocks b
+    where (b.blocker_id=auth.uid() and b.blocked_id=other_id)
+       or (b.blocked_id=auth.uid() and b.blocker_id=other_id)
+  )
+$pair$;
+create function local_event_chat_private.suspended()
+returns boolean language sql stable security definer set search_path = '' as $suspension$
+  select exists (select 1 from public.local_event_chat_suspensions s
+    where s.user_id=auth.uid() and s.revoked_at is null and s.expires_at>now())
+$suspension$;
+
+alter policy local_event_read on public.events
+  using (local_event_chat_private.pair_allowed(organizer_id));
+alter policy local_participant_read on public.event_participants using (
+  local_event_chat_private.pair_allowed(user_id)
+  and exists (select 1 from public.events e where e.id=event_participants.event_id)
+);
+create policy local_coordinator_read on public.event_coordinators for select to authenticated using (
+  local_event_chat_private.pair_allowed(user_id)
+  and exists (select 1 from public.events e where e.id=event_coordinators.event_id)
+);
+
+-- Invoker rights keep the event, participant and coordinator policies active.
+create function local_event_chat_private.has_role(target_event uuid)
+returns boolean language sql stable security invoker set search_path = '' as $role$
+  select exists (select 1 from public.events e where e.id=target_event and (
+    e.organizer_id=auth.uid()
+    or exists (select 1 from public.event_participants p where p.event_id=e.id and p.user_id=auth.uid())
+    or exists (select 1 from public.event_coordinators c where c.event_id=e.id and c.user_id=auth.uid())
+  ))
+$role$;
+create function local_event_chat_private.can_write(target_event uuid)
+returns boolean language sql stable security invoker set search_path = '' as $allowed$
+  select local_event_chat_private.has_role(target_event) and not local_event_chat_private.suspended()
+    and exists (select 1 from public.events e where e.id=target_event
+      and local_event_chat_private.pair_allowed(e.organizer_id))
+$allowed$;
+revoke all on all functions in schema local_event_chat_private from public, anon, authenticated;
+grant execute on all functions in schema local_event_chat_private to authenticated;
 
 create table public.event_chat_messages (
   id uuid primary key default gen_random_uuid(),
@@ -37,26 +106,17 @@ grant select, delete, insert (event_id, author_id, body) on public.event_chat_me
 grant select on public.event_chat_messages to service_role;
 
 create policy event_chat_read on public.event_chat_messages for select to authenticated using (
-  exists (select 1 from public.events e where e.id=event_chat_messages.event_id
-    and (e.organizer_id=(select auth.uid()) or exists (
-      select 1 from public.event_participants p where p.event_id=e.id and p.user_id=(select auth.uid())
-    )))
-  and not exists (select 1 from public.local_event_chat_blocks b
-    where (b.blocker_id=(select auth.uid()) and b.blocked_id=event_chat_messages.author_id)
-       or (b.blocked_id=(select auth.uid()) and b.blocker_id=event_chat_messages.author_id))
+  local_event_chat_private.has_role(event_id) and local_event_chat_private.pair_allowed(author_id)
 );
 create policy event_chat_write on public.event_chat_messages for insert to authenticated with check (
-  author_id=(select auth.uid()) and exists (
-    select 1 from public.events e where e.id=event_chat_messages.event_id
-      and (e.organizer_id=(select auth.uid()) or exists (
-        select 1 from public.event_participants p where p.event_id=e.id and p.user_id=(select auth.uid())
-      ))
-      and not exists (select 1 from public.local_event_chat_blocks b
-        where (b.blocker_id=(select auth.uid()) and b.blocked_id=e.organizer_id)
-           or (b.blocked_id=(select auth.uid()) and b.blocker_id=e.organizer_id))
-  )
+  author_id=(select auth.uid()) and local_event_chat_private.has_role(event_id)
+);
+create policy event_chat_write_guard on public.event_chat_messages as restrictive for insert to authenticated
+with check (
+  author_id=(select auth.uid()) and local_event_chat_private.can_write(event_id)
 );
 create policy event_chat_delete on public.event_chat_messages for delete to authenticated using (
   author_id=(select auth.uid()) or exists (select 1 from public.events e
     where e.id=event_chat_messages.event_id and e.organizer_id=(select auth.uid()))
 );
+commit;

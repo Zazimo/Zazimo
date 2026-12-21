@@ -151,8 +151,13 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       const owner = await lookup("/rest/v1/events?select=id,organizer_id&id=eq." + event + "&limit=1");
       if (!Array.isArray(owner) || owner.length !== 1 || owner[0]?.id !== event) reject(403, "membership_required");
       if (owner[0].organizer_id !== user.id) {
-        const rows = await lookup("/rest/v1/event_participants?select=event_id,user_id&event_id=eq." +
-          event + "&user_id=eq." + user.id + "&limit=1");
+        const filter = "?select=event_id,user_id&event_id=eq." + event + "&user_id=eq." + user.id + "&limit=1";
+        let rows = await lookup("/rest/v1/event_participants" + filter);
+        // Coordinators may use activity chat without joining as participants.
+        // Never reinterpret a malformed reply or broaden gallery access.
+        if (chat && Array.isArray(rows) && rows.length === 0) {
+          rows = await lookup("/rest/v1/event_coordinators" + filter);
+        }
         if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.event_id !== event ||
             rows[0]?.user_id !== user.id) reject(403, "membership_required");
       }

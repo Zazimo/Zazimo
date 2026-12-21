@@ -44,13 +44,27 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
  const browserPaths=[];
  let writes=0,revoke=false,removed=false,deniedPath=null,deniedStatus=null;
+ // Simulate a change in permissions *after* accepted membership and decode.
+ // The RPC must still decide using the user's own JWT and the current rows.
+ let beforeChatWrite=null;
+ async function atChatWrite(change,attempt){
+  let observed;
+  beforeChatWrite={change,record:status=>{observed=status;}};
+  try{await attempt();}finally{beforeChatWrite=null;}
+  assert.equal(observed,403,"PostgREST denied the in-flight write at the database boundary");
+ }
  const fetchImpl=async(input,init)=>{
   const target=new URL(input instanceof Request?input.url:input);
   assert.equal(target.origin,url);
   const headers=new Headers(init?.headers??input.headers);
   if(target.pathname==="/rest/v1/rpc/send_event_chat_photo"){
    assert.ok(headers.get("x-zazimo-photo-gate")===gate,"Server proof on chat publication");
-   return fetch(input,init);
+   const hook=beforeChatWrite;
+   beforeChatWrite=null;
+   if(hook)await hook.change();
+   const result=await fetch(input,init);
+   hook?.record(result.status);
+   return result;
   }
   if(!target.pathname.startsWith(root+bucket)){
    assert.ok(!headers.has("x-zazimo-photo-gate"),"No storage proof on Auth or database requests");
@@ -131,7 +145,7 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   if(sender===member)memberPath=path;
  }
  assert.equal(writes,originals.length);
- await checkChatPhotos({owner,member,event,call,gate,service,url,anon});
+ await checkChatPhotos({owner,member,event,call,gate,service,url,anon,atChatWrite});
  // Exercise the real gallery upload control against the loopback server
  // before removing the participant. Only send disposable user sessions and the local anonymous key.
  const process=new Deno.Command("node",{

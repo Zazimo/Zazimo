@@ -1,16 +1,15 @@
 // Runs inside the disposable attachment test. No production credentials,
-// existing user data or external requests. Only the block fixture and physical cascade checks use service_role.
+// existing user data or external requests. Only fixture setup, role transitions and physical row checks use service_role.
 import assert from "node:assert/strict";
 import { fixtures, brokenWebp } from "../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs";
 
-export async function checkChatPhotos({owner, member, event, call, gate, service, url, anon}) {
+export async function checkChatPhotos({owner, member, event, call, gate, service, url, anon, atChatWrite}) {
   assert.equal(url, "http://127.0.0.1:54321");
   assert.ok(anon && anon !== service, "Use the local anonymous key for the anonymous read");
   const messages = "/rest/v1/event_chat_messages?event_id=eq." + event;
   const list = messages + "&select=id,body,event_chat_photos(message_id)";
   const photos = id => "/rest/v1/event_chat_photos?select=mime,image_base64&message_id=eq." + id;
   const blockRoute = "/rest/v1/local_event_chat_blocks";
-  const pair = "?blocker_id=eq." + owner.id + "&blocked_id=eq." + member.id;
   const post = data => ({method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
   const expect = async (response, label) => {
     const text = await response.text();
@@ -89,21 +88,77 @@ export async function checkChatPhotos({owner, member, event, call, gate, service
     await guest.body?.cancel();
     assert.ok([401, 403].includes(guest.status), "Anonymous access denied");
   }
-  await expect(await call(blockRoute, service, {key:service, ...post({
-    blocker_id:owner.id, blocked_id:member.id,
-  })}), "Block the sender");
-  try {
-    for (const [viewer, hiddenId] of [[owner, id], [member, ownId]]) {
-      assert.deepEqual(await rows(list + "&id=eq." + hiddenId, viewer), []);
-      assert.deepEqual(await rows(photos(hiddenId), viewer), [], "Blocked chat photo hidden in both directions");
-    }
-  } finally {
-    await expect(await call(blockRoute + pair, service, {key:service, method:"DELETE"}), "Remove fixture block");
+  const admin = async (path, init = {}) =>
+    expect(await call(path, service, {key:service, ...init}), "Update or inspect the disposable fixture");
+  async function remove(path) {
+    const deleted = await admin(path, {method:"DELETE", headers:{Prefer:"return=representation"}});
+    assert.equal(deleted.length, 1, "Exactly one test grant or restriction changed");
   }
-  assert.equal((await rows(photos(id), owner)).length, 1, "Access restored after unblocking");
-  const storedIds = () => call("/rest/v1/event_chat_photos?select=message_id&message_id=in.(" + id + "," + ownId + ")",
-    service, {key:service}).then(response => expect(response, "Check physical photo rows"));
-  assert.equal((await storedIds()).length, 2, "Both images persisted before deletion");
+  const denied = async (key = requestId, body = caption) => {
+    const res = await upload(member, key, body);
+    assert.equal(res.status, 403, "Posting or replaying without current permission is forbidden");
+    assert.deepEqual(await res.json(), {error:"membership_required"});
+  };
+  const storedIds = () => admin("/rest/v1/event_chat_photos?select=message_id");
+  const checkUnchanged = async () => {
+    const expected = [id,ownId].sort();
+    assert.deepEqual((await storedIds()).map(row=>row.message_id).sort(),expected);
+    assert.deepEqual((await admin(messages+"&select=id")).map(row=>row.id).sort(),expected);
+  };
+  await checkUnchanged();
+  const foreignDelete = await call(messages+"&id=eq."+ownId, member.token, {
+    method:"DELETE", headers:{Prefer:"return=representation"},
+  });
+  assert.deepEqual(await expect(foreignDelete,"Unauthorized message deletion"),[]);
+  await checkUnchanged();
+
+  for (const [blocker, blocked] of [[owner,member],[member,owner]]) {
+    const setBlock = () => admin(blockRoute, post({blocker_id:blocker.id,blocked_id:blocked.id}));
+    await atChatWrite(setBlock, () => denied(crypto.randomUUID(),"Blocked during upload"));
+    try {
+      for (const [viewer, hiddenId] of [[owner,id],[member,ownId]]) {
+        assert.deepEqual(await rows(list+"&id=eq."+hiddenId, viewer), []);
+        assert.deepEqual(await rows(photos(hiddenId), viewer), [], "Blocked photo hidden in both directions");
+      }
+      await denied();
+      await checkUnchanged();
+    } finally {
+      await remove(blockRoute+"?blocker_id=eq."+blocker.id+"&blocked_id=eq."+blocked.id);
+    }
+    assert.equal((await rows(photos(id),owner)).length,1,"Access restored after unblocking");
+  }
+  const suspensions="/rest/v1/local_event_chat_suspensions";
+  const restrict=()=>admin(suspensions,post({user_id:member.id,expires_at:new Date(Date.now()+3600000).toISOString()}));
+  await atChatWrite(restrict,()=>denied());
+  try {
+    await denied(crypto.randomUUID(),"Suspended");
+    assert.equal((await rows(photos(ownId),member)).length,1,"Suspension is a write restriction");
+    await checkUnchanged();
+  } finally { await remove(suspensions+"?user_id=eq."+member.id); }
+  assert.equal(await receipt(member,requestId,caption),id,"Restored user can recover receipt");
+
+  const grant={event_id:event,user_id:member.id},where="?event_id=eq."+event+"&user_id=eq."+member.id;
+  const members="/rest/v1/event_participants",coordinators="/rest/v1/event_coordinators";
+  const interruptedId=crypto.randomUUID();
+  await atChatWrite(()=>remove(members+where),()=>denied(interruptedId,"Membership changed"));
+  assert.deepEqual(await rows(list,member),[]);
+  assert.deepEqual(await rows(photos(id),member),[],"Former member loses access even to own photo");
+  await denied();
+  await denied(crypto.randomUUID(),"Nonmember");
+  await checkUnchanged();
+  await admin(coordinators,post(grant));
+  assert.equal((await rows(photos(ownId),member)).length,1,"Coordinator alone can read chat");
+  const third=await receipt(member,interruptedId,"Membership changed");
+  assert.notEqual(third,id);
+  assert.equal(await receipt(member,interruptedId,"Membership changed"),third,"One coordinator message after recovery");
+  assert.equal((await rows(photos(third),owner)).length,1);
+  await atChatWrite(()=>remove(coordinators+where),()=>denied(interruptedId,"Membership changed"));
+  assert.deepEqual(await rows(photos(third),member),[],"Revoked coordinator cannot read the photo");
+  assert.equal((await storedIds()).length,3);
+  await expect(await call(messages+"&id=eq."+third,owner.token,{method:"DELETE"}),"Organizer moderation");
+  await admin(members,post(grant));
+  await checkUnchanged();
+  console.log("Event chat access: both block directions, suspension, removal during publish, coordinator-only access, revoked replay and recovery passed");
   for (const [sender, messageId] of [[member, id], [owner, ownId]]) {
     await expect(await call(messages + "&id=eq." + messageId, sender.token, {method:"DELETE"}), "Delete own chat message");
     assert.deepEqual(await rows(photos(messageId), owner), [], "Deleted photo no longer accessible");
