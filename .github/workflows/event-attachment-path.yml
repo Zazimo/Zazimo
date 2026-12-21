@@ -6,6 +6,7 @@ on:
       - 'supabase/drafts/event-attachment-upload/**'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
+      - 'tests/integration/event-attachment-gateway.local.mjs'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
@@ -15,6 +16,7 @@ on:
       - 'supabase/drafts/event-attachment-upload/**'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
+      - 'tests/integration/event-attachment-gateway.local.mjs'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
@@ -67,6 +69,6 @@ jobs:
         with:
           deno-version: v2.x
       - name: Validate original photo containers and worker decodes without hosted credentials
-        run: deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs
+        run: deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs supabase/drafts/event-attachment-upload/photo-gateway_test.mjs
       - name: Verify actual Storage operation and membership enforcement
         run: bash tests/integration/run-event-attachment-local.sh

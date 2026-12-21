@@ -31,3 +31,5 @@ using (bucket_id='event-attachments'
 create policy local_deliberately_permissive_test on storage.objects for all to authenticated,anon
 using(bucket_id in ('event-attachments','attachment-test-control'))
 with check(bucket_id in ('event-attachments','attachment-test-control'));
+-- Disposable Auth integration creates a separate event and membership.
+grant select,insert on public.events,public.event_participants to service_role;

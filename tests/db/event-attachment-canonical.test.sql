@@ -320,3 +320,58 @@ end $anonymous$;
 reset role;
 rollback;
 select 'attachment direct-operation, declared MIME, insert/read/update/delete and membership revocation RLS regression passed (disposable metadata only)' as result;
+
+-- Second phase: require the photo gateway even under permissive policy drift.
+-- The fixed header is exclusive to this disposable PostgreSQL simulation.
+select encode(sha256(convert_to(repeat('a',64),'UTF8')),'hex') as photo_gate_digest \gset
+\ir ../../supabase/drafts/event-attachment-upload/photo-gate.sql
+begin;
+create policy permissive_gate_test on storage.objects for insert to authenticated with check(true);
+set local role authenticated;
+select set_config('storage.operation','storage.object.upload',true);
+select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000003',true);
+do $gateway$
+declare
+  prefix constant text:='10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000003/';
+  item record;
+  headers text;
+  bad text;
+begin
+  -- Direct uploads outside the gallery still work without request headers.
+  insert into storage.objects values ('avatars','unrelated.jpg',default),
+    ('event-attachments',prefix||'route.gpx','{"mimetype":"application/gpx+xml"}'),
+    ('event-attachments',prefix||'route.pdf','{"mimetype":"application/pdf"}');
+  begin
+    insert into storage.objects values ('event-attachments',prefix||'no-context.jpg');
+    raise exception 'Direct photo insert without request context succeeded';
+  exception when insufficient_privilege then null;
+  end;
+  for item in select * from (values ('jpg','image/jpeg'),('JPEG','image/jpeg'),
+    ('png','image/png'),('WebP','image/webp')) v(ext,mime) loop
+    foreach headers in array array['{}',json_build_object('x-zazimo-photo-gate',repeat('b',64))::text] loop
+      perform set_config('request.headers',headers,true);
+      begin
+        insert into storage.objects values ('event-attachments',prefix||'photo.'||item.ext,
+          jsonb_build_object('mimetype',item.mime));
+        raise exception 'Direct photo insert bypassed gateway for %',item.ext;
+      exception when insufficient_privilege then null;
+      end;
+    end loop;
+    perform set_config('request.headers',json_build_object('x-zazimo-photo-gate',repeat('a',64))::text,true);
+    insert into storage.objects values ('event-attachments',prefix||'photo.'||item.ext,
+      jsonb_build_object('mimetype',item.mime));
+  end loop;
+  -- A valid header never substitutes for the participant's identity or membership.
+  foreach bad in array array[
+    '10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/spoof.jpg',
+    '10000000-0000-0000-0000-000000000002/20000000-0000-0000-0000-000000000003/outsider.jpg'
+  ] loop
+    begin
+      insert into storage.objects values ('event-attachments',bad);
+      raise exception 'Gateway bypassed attachment authorization for %',bad;
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+end $gateway$;
+rollback;
+select 'attachment gateway header, membership and direct non-photo controls passed (disposable metadata only)' as result;

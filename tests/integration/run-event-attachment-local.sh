@@ -25,3 +25,23 @@ fi
 supabase status -o json >"$tmp/status.json"
 cd "$repo"
 ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json",supabase/drafts/event-attachment-upload --allow-net=127.0.0.1:54321 tests/integration/event-attachment.local.mjs
+
+# The baseline direct-route test above must still pass before the stricter
+# overlay is installed. Provision a different proof on every disposable run.
+digest="$(python3 - "$tmp/status.json" <<'PY'
+import hashlib, json, pathlib, secrets, sys
+p = pathlib.Path(sys.argv[1])
+cfg = json.loads(p.read_text())
+if cfg["API_URL"] not in ("http://127.0.0.1:54321", "http://localhost:54321"):
+    raise SystemExit("Local API required")
+cfg["PHOTO_GATE"] = secrets.token_hex(32)
+p.write_text(json.dumps(cfg))
+print(hashlib.sha256(cfg["PHOTO_GATE"].encode("ascii")).hexdigest())
+PY
+)"
+# Pin the DB endpoint to the default local CLI port. Require our test-only
+# fixture policy before applying any changes to the loopback database.
+local_psql=(psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1)
+test "$(PGPASSWORD=postgres "${local_psql[@]}" -qAt -c "select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname='local_deliberately_permissive_test'")" = 1
+PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/photo-gate.sql
+ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json",supabase/drafts/event-attachment-upload --allow-net=127.0.0.1:54321,127.0.0.1:54988 tests/integration/event-attachment-gateway.local.mjs

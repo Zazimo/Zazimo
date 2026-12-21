@@ -1,5 +1,5 @@
 // Staging candidate helper for the future original-photo upload gateway.
-// No Storage route imports this yet. Container checks are NOT full decoding,
+// Container checks alone do not provide full decoding,
 // metadata sanitization, malware scanning, or safe publication. Decoder
 // limits must be selected by the future gateway; no product rule is set here.
 // JPEG support: ordinary 8-bit baseline, sequential and progressive only.

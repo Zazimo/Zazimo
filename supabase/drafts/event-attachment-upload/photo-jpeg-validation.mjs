@@ -1,4 +1,4 @@
-// Staging-only original JPEG validation. No upload/publication route calls this.
+// Staging-only original JPEG validation. Used by the loopback candidate.
 // Same pinned codec as the reviewed activity-cover candidate. It is not a
 // sandbox, malware scan, metadata sanitizer or hard CPU/memory guarantee.
 // https://app.unpkg.com/jpeg-js@0.4.4/files/README.md

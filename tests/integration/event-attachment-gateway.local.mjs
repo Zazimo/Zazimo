@@ -1,0 +1,131 @@
+// Only run against the disposable CLI stack. Auth, PostgREST and Storage are
+// real here. A loopback Deno server handles raw HTTP uploads.
+import assert from "node:assert/strict";
+import {createPhotoGateway} from "../../supabase/drafts/event-attachment-upload/photo-gateway.mjs";
+import {fixtures,mixedWebp,brokenWebp} from "../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs";
+
+Deno.test("disposable photo gateway authenticates, validates and rechecks access at Storage",async()=>{
+ const statusPath=Deno.env.get("ZAZIMO_LOCAL_ATTACHMENT_STATUS");
+ assert.ok(statusPath,"Explicit local CLI status required");
+ const cfg=JSON.parse(await Deno.readTextFile(statusPath));
+ const url="http://127.0.0.1:54321",anon=cfg.ANON_KEY,service=cfg.SERVICE_ROLE_KEY,gate=cfg.PHOTO_GATE;
+ assert.ok([url,"http://localhost:54321"].includes(cfg.API_URL),"Loopback API required");
+ assert.ok(typeof anon==="string"&&anon.length>20&&typeof service==="string"&&service.length>20&&anon!==service,"Local API keys required");
+ assert.ok(typeof gate==="string"&&/^[a-f0-9]{64}$/.test(gate),"Fresh local gateway secret required");
+ const call=(route,token,{key=anon,...init}={})=>fetch(url+route,{
+  ...init,headers:{apikey:key,Authorization:"Bearer "+token,...init.headers},
+  redirect:"error",signal:AbortSignal.timeout(15_000)
+ });
+ const post=data=>({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+ const check=async(res,label,success=true)=>{
+  await res.body?.cancel();
+  assert.ok(success?res.ok:res.status>=400&&res.status<500,label+" (HTTP "+res.status+")");
+ };
+ // The local CLI defaults to automatic email confirmation. These two accounts,
+ // their sessions, fixture rows and objects disappear when the stack stops.
+ async function signup(){
+  const res=await call("/auth/v1/signup",anon,post({
+   email:"photo-"+crypto.randomUUID()+"@example.com",password:crypto.randomUUID()+"!1Aa"
+  }));
+  assert.ok(res.ok,"Local signup (HTTP "+res.status+")");
+  const {user,access_token}=await res.json();
+  assert.ok(user?.id&&access_token,"Automatic confirmation and local Auth session required");
+  return {id:user.id,token:access_token};
+ }
+ const owner=await signup(),member=await signup(),event=crypto.randomUUID();
+ assert.notEqual(owner.id,member.id);
+ // Only these fixture mutations use service credentials. The gateway gets
+ // the public API key, its local proof and the incoming user's bearer token.
+ const seed=(table,row)=>call("/rest/v1/"+table,service,{key:service,...post(row)});
+ await check(await seed("events",{id:event,organizer_id:owner.id}),"Create disposable event");
+ const root="/storage/v1/object/",bucket="event-attachments/";
+ const read=(user,path)=>call(root+"authenticated/"+bucket+path,user.token);
+ const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+ let writes=0,revoke=false,removed=false,deniedPath=null,deniedStatus=null;
+ const fetchImpl=async(input,init)=>{
+  const target=new URL(input instanceof Request?input.url:input);
+  assert.equal(target.origin,url);
+  const headers=new Headers(init?.headers??input.headers);
+  if(!target.pathname.startsWith(root+bucket)){
+   assert.ok(!headers.has("x-zazimo-photo-gate"),"No storage proof on Auth or database requests");
+   return fetch(input,init);
+  }
+  writes++;
+  assert.ok(headers.get("x-zazimo-photo-gate")===gate,"Gateway supplies its own proof");
+  if(!revoke)return fetch(input,init);
+  // Intercept the authorized write after the decode, just before sending
+  // it to real Storage. Require a real denial, not a local handler error.
+  revoke=false;
+  assert.ok(headers.get("authorization")==="Bearer "+member.token,"Storage uses the member session");
+  const deleted=await call("/rest/v1/event_participants?event_id=eq."+event+"&user_id=eq."+member.id,
+   service,{key:service,method:"DELETE",headers:{Prefer:"return=representation"}});
+  assert.ok(deleted.ok,"Remove disposable membership");
+  assert.equal((await deleted.json()).length,1);
+  removed=true;
+  deniedPath=target.pathname.slice((root+bucket).length);
+  const response=await fetch(input,init);
+  deniedStatus=response.status;
+  return response;
+ };
+ const handle=createPhotoGateway({supabaseUrl:url,apiKey:anon,gate,fetchImpl});
+ const server=Deno.serve({hostname:"127.0.0.1",port:54988,onListen(){}},handle);
+ try {
+ const upload=(user,name,[mime,b64],extra={})=>fetch("http://127.0.0.1:54988/event-photos/"+event+"/"+name,{
+  redirect:"error",signal:AbortSignal.timeout(30_000),
+  method:"POST",headers:{"Content-Type":mime,...(user?{Authorization:"Bearer "+user.token}:{}),...extra},body:decode(b64)
+ });
+ async function expectStatus(pending,status,label){
+  const response=await pending,body=await response.text();
+  assert.equal(response.status,status,label);
+  assert.ok(![gate,service,owner.token,member.token].some(value=>body.includes(value)),"No secrets in response");
+  return body;
+ }
+ await expectStatus(upload(null,"guest.png",fixtures.png),401,"Missing authentication");
+ await expectStatus(upload({token:"invalid"},"guest.png",fixtures.png),401,"Invalid authentication");
+ await expectStatus(upload(member,"outsider.png",fixtures.png),403,"Nonmember before admission");
+ assert.equal(writes,0);
+ await check(await seed("event_participants",{event_id:event,user_id:member.id}),"Admit participant");
+ await expectStatus(upload(member,"corrupt.webp",["image/webp",brokenWebp]),422,"Broken second frame");
+ assert.equal(writes,0,"No upload of an invalid animation");
+
+ const direct=(name,type,body,extra={})=>call(root+bucket+event+"/"+member.id+"/"+name,member.token,{
+  method:"POST",headers:{"Content-Type":type,"x-upsert":"false",...extra},body
+ });
+ const forged={"x-zazimo-photo-gate":"0".repeat(64)};
+ await check(await direct("raw.png","image/png",decode(fixtures.png[1])),"Direct photo POST denied",false);
+ await check(await direct("fake.jpg","image/jpeg",decode(fixtures.jpeg[1]),forged),"Fake proof denied",false);
+ await check(await call(root+"upload/sign/"+bucket+event+"/"+member.id+"/signed.webp",member.token,post({})),"Signed upload denied",false);
+ await check(await direct("route.gpx","application/gpx+xml",new TextEncoder().encode('<gpx version="1.1"/>')),"Direct GPX still allowed");
+ const originals=[
+  [owner,member,"organizer.jpg",fixtures.jpegProgressive],
+  [member,owner,"participant.png",fixtures.apng],
+  [member,owner,"participant.webp",["image/webp",mixedWebp]]
+ ];
+ let memberPath;
+ for(const [sender,reader,name,photo] of originals){
+  const {path}=JSON.parse(await expectStatus(upload(sender,name,photo,forged),201,"Gateway accepts "+name));
+  const parts=path.split("/");
+  assert.equal(parts.length,3);
+  assert.equal(parts[0],event);
+  assert.equal(parts[1],sender.id);
+  assert.match(parts[2],/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}-/);
+  assert.equal(parts[2].slice(37),name);
+  const readBack=await read(reader,path);
+  assert.ok(readBack.ok,"Authorized user reads "+name);
+  assert.deepEqual(new Uint8Array(await readBack.arrayBuffer()),decode(photo[1]),"Exact validated bytes for "+name);
+  if(sender===member)memberPath=path;
+ }
+ assert.equal(writes,originals.length);
+ revoke=true;
+ await expectStatus(upload(member,"delayed.png",fixtures.png),403,"Membership revoked before publication");
+ assert.equal(writes,originals.length+1);
+ assert.ok(removed&&deniedStatus>=400&&deniedStatus<500,"Storage itself rejected the former member");
+ await check(await read(owner,deniedPath),"Rejected path not published",false);
+ await check(await read(member,memberPath),"Former participant cannot read own photo",false);
+ await check(await read(owner,memberPath),"Organizer retains read access");
+ await expectStatus(upload(member,"retry.png",fixtures.png),403,"Retry as former member");
+ assert.equal(writes,originals.length+1,"No retry write after removal");
+ } finally {
+  await server.shutdown();
+ }
+});

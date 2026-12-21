@@ -1,4 +1,4 @@
-// Staging-only PNG/APNG pixel-stream validation; no upload route calls it.
+// Staging-only PNG/APNG pixel-stream validation; used by the loopback candidate.
 // Preserves originals; does not parse/decompress ancillary metadata,
 // composite/display frames, sanitize originals or certify malware safety.
 // https://www.w3.org/TR/png-3/ and https://compression.spec.whatwg.org/

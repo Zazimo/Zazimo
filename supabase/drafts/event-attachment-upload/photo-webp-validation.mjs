@@ -1,6 +1,6 @@
 // Staging-only WebP frame validation orchestration. RFC 9649:
 // https://www.rfc-editor.org/rfc/rfc9649.html
-// Native decoding runs inside photo-validation-worker.mjs. No Storage route.
+// Native decoding runs inside photo-validation-worker.mjs. Local candidate only.
 // This adapter is not a codec, sanitizer, or hard resource sandbox.
 import {inspectAttachmentPhoto} from "./photo-preflight.mjs";
 const positive=n=>Number.isSafeInteger(n)&&n>0;
