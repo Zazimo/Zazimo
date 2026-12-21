@@ -8,9 +8,30 @@ The event attachment workflow runs the original loopback test and a signed servi
 
 The signed run also requires Linux Docker with host networking, OpenSSL and curl. A temporary nginx listener at `https://127.0.0.1:54989/Zazimo/` serves a minimal chat build and routes uploads through the same include as staging. It mounts only that build, two configs and disposable TLS files. The browser trusts the test certificate's public key for this run. The test routes just the two read endpoints to local PostgREST and authenticates two synthetic users. Both browsers lose their first successful upload response and retry. The tests check matching receipts, the stored rows and both decoded images. The fixture and its test-only REST routes must never be published.
 
+## Prepare a staging web root
+
+Use Node 22 or later from the repository root. Supply the following public settings to the build process only. Keep the signing secret and database credentials out of its environment.
+
+| Variable | Required value |
+| --- | --- |
+| ZAZIMO_ALLOW_STAGING_TESTS | `true` |
+| ZAZIMO_STAGING_PROJECT_REF | Dedicated test project reference, 20 lowercase alphanumeric characters |
+| ZAZIMO_STAGING_URL | `https://<test-ref>.supabase.co` |
+| ZAZIMO_STAGING_ANON_KEY | Test project's publishable key or legacy anon JWT for that project |
+| ZAZIMO_CHAT_STAGING_ORIGIN | Exact dedicated HTTPS web origin, e.g. `https://chat-stage.example.invalid`, without a trailing slash |
+
+```sh
+node --test tests/integration/chat-photo-https.build.cjs
+node supabase/chat-photos/build-staging.mjs /srv/zazimo/new-stage
+```
+
+The parent directory must exist. Choose a new output directory outside the checkout. The command creates a private directory with only the eleven public assets under `Zazimo/`. Give the static server read access to that tree. It does not install SQL, publish files or modify the checked-in site. Do not copy the checkout into the document root.
+
+The web build and service each require a matching non-production project origin and reference. The build rejects the original browser key, secret key formats and mismatched legacy JWT claims. An opaque publishable key does not identify its project locally. Verify that key and control of the separate hostname before use. These checks do not verify credentials with the provider. Run the signed disposable test above for two-way HTTPS delivery or `node --test tests/integration/chat-photo-https.browser.cjs` with Playwright for simulated cross-origin reads.
+
 ## Same-origin HTTPS route
 
-The following is a template for an independently controlled staging host. Substitute the actual hostname, valid certificate paths and web root. The web root must contain only public browser assets, including the three browser photo modules. Keep SQL, service sources, repository metadata and secrets outside it. Use a dedicated hostname without untrusted scripts or other tenants. Supply the matching staging API and public key to the app. Keep the checked-in origin empty.
+The following is a template for an independently controlled staging host. Substitute the actual hostname, valid certificate paths and web root. The web root must contain only public browser assets, including the three browser photo modules. Keep SQL, service sources, repository metadata and secrets outside it. Use a dedicated hostname without untrusted scripts or other tenants. Point the server at the generated web root. Keep the checked-in origin empty.
 
 ```nginx
 # http context
@@ -28,7 +49,14 @@ server {
     large_client_header_buffers 4 16k;
     set $zazimo_authority "chat-stage.example.invalid";
     include /etc/zazimo/nginx-chat.conf;
-    root /srv/zazimo/public;
+    root /srv/zazimo/new-stage;
+    types {
+        text/html html;
+        text/javascript js mjs;
+        application/json json;
+        image/svg+xml svg;
+        application/manifest+json webmanifest;
+    }
     location /Zazimo/ {
         limit_except GET { deny all; }
         try_files $uri $uri/ =404;
@@ -37,7 +65,7 @@ server {
 }
 ```
 
-Provide a JavaScript MIME mapping for `.mjs` as well as `.js`. Set `eventChatPhotoGatewayOrigin` in the staged index to the exact HTTPS origin, excluding the application path. For a nondefault port include the port in both the origin and the authority. Validate the nginx configuration before reload. Avoid additional location rules that can override the upload location. Apply service resource limits and a total connection limit at ingress. The per-address burst control complements the database's per-account limit.
+Use the same authority as ZAZIMO_CHAT_STAGING_ORIGIN. For a nondefault port include the port in both the origin and the authority. Validate the nginx configuration before reload. Avoid additional location rules that can override the upload location. Apply service resource limits and a total connection limit at ingress. The per-address burst control complements the database's per-account limit.
 
 ## Deployment sequence for an independent staging environment
 
@@ -50,15 +78,15 @@ values(true,decode($1,'hex'))
 on conflict(singleton) do update set signing_key=excluded.signing_key
 ```
 
-3. Run `server.mjs` from the repository root in an isolated Deno 2 runtime with the sibling validation modules available. Set ZAZIMO_CHAT_SUPABASE_URL to the exact HTTPS project origin, ZAZIMO_CHAT_PUBLIC_KEY to a publishable or legacy anon key, and ZAZIMO_CHAT_SIGNING_KEY to the secret. Use the same project as the browser. Restrict outbound access to that project, bind the listener to loopback, and preinstall the decoder dependencies. An example with the host substituted by the operator follows.
+3. Run `server.mjs` from the repository root in an isolated Deno 2 runtime with the sibling validation modules available. Set ZAZIMO_STAGING_PROJECT_REF to the same test project reference as the build, ZAZIMO_CHAT_SUPABASE_URL to its exact HTTPS project origin without a trailing slash, ZAZIMO_CHAT_PUBLIC_KEY to a publishable or legacy anon key, and ZAZIMO_CHAT_SIGNING_KEY to the secret. Use the same project as the browser. Restrict outbound access to that project, bind the listener to loopback, and preinstall the decoder dependencies. An example with the host substituted by the operator follows.
 
 ```sh
 deno run --allow-read=supabase/drafts/event-attachment-upload \
-  --allow-env=ZAZIMO_CHAT_SUPABASE_URL,ZAZIMO_CHAT_PUBLIC_KEY,ZAZIMO_CHAT_SIGNING_KEY \
+  --allow-env=ZAZIMO_STAGING_PROJECT_REF,ZAZIMO_CHAT_SUPABASE_URL,ZAZIMO_CHAT_PUBLIC_KEY,ZAZIMO_CHAT_SIGNING_KEY \
   --allow-net=127.0.0.1:8000,PROJECT_REF.supabase.co:443 supabase/chat-photos/server.mjs
 ```
 
-4. Route only HTTPS POST requests for `/event-chat-photos/<event UUID>/photo.<ext>` from the app origin to 127.0.0.1 port 8000. Pass Authorization, Content-Type, x-zazimo-caption and x-zazimo-request-id. Disable logging of these fields, bodies and provider payloads. Enforce a 1.5 MiB body limit, bounded headers, request deadlines, ingress throttling and process memory and CPU limits. Keep service clocks synchronized. Set only `eventChatPhotoGatewayOrigin` in the staging browser build to its exact HTTPS origin without a trailing slash. Leave `eventPhotoGatewayEnabled` false.
+4. Route only HTTPS POST requests for `/event-chat-photos/<event UUID>/photo.<ext>` from the app origin to 127.0.0.1 port 8000. Pass Authorization, Content-Type, x-zazimo-caption and x-zazimo-request-id. Disable logging of these fields, bodies and provider payloads. Enforce a 1.5 MiB body limit, bounded headers, request deadlines, ingress throttling and process memory and CPU limits. Keep service clocks synchronized. Use the generated web root unchanged. The separate gallery upload switch stays disabled.
 5. Verify the actual reverse proxy, authentication, browser upload, decoding, access loss, deletion and pause with disposable accounts before any public rollout. Check database capacity and retention. A photo is stored as up to 2 MiB of base64 in PostgreSQL. Do not mix the legacy loopback proof with this configuration.
 
 ## What is protected

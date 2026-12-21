@@ -111,6 +111,10 @@ async function main() {
         if(url.origin!==chatOrigin)return route.abort();
         if(req.method()==="GET"&&url.pathname===base)
           return signed?route.continue():route.fulfill({contentType:"text/html",body:html});
+        if(signed&&req.method()==="GET"&&url.pathname.startsWith(base)&&
+           ["activity-photo-preview.js","homepage-shortcuts.js","data/interest-catalog.json",
+            "manifest.webmanifest","zazimo-icon.svg","push-config.json"].includes(url.pathname.slice(base.length)))
+          return route.continue();
         if(req.method()==="GET"&&url.pathname.startsWith(base)&&
            /^supabase\/drafts\/event-attachment-upload\/(gallery-photo-client|photo-preflight|photo-privacy)\.mjs$/.test(url.pathname.slice(base.length)))
           return signed?route.continue():route.fulfill({contentType:"text/javascript",path:url.pathname.slice(1)});

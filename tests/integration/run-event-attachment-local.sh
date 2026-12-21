@@ -65,31 +65,20 @@ p.write_text(json.dumps(cfg))' "$tmp/status.json"
     # Mount only the test TLS materials, configuration and a small browser
     # build. Never expose the checkout, CLI status, service key or DB proof.
     edge="$tmp/edge"
-    web="$edge/public/Zazimo"
-    modules=supabase/drafts/event-attachment-upload
-    mkdir -p "$web/$modules"
-    cp "$modules"/{gallery-photo-client,photo-preflight,photo-privacy}.mjs "$web/$modules/"
+    mkdir "$edge"
     cp supabase/chat-photos/nginx-chat.conf "$edge/"
     cp tests/integration/chat-photo-https.conf "$edge/nginx.conf"
-    python3 - "$web/index.html" "$tmp/status.json" <<'PY'
-import base64, json, pathlib, re, sys
-page = pathlib.Path("index.html").read_text()
-origin = "https://127.0.0.1:54989"
-cfg = json.loads(pathlib.Path(sys.argv[2]).read_text())
-anon = cfg["ANON_KEY"]
-if (not re.fullmatch(r"[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+", anon)
-        or anon == cfg["SERVICE_ROLE_KEY"]
-        or json.loads(base64.urlsafe_b64decode(anon.split(".")[1]+"===")).get("role") != "anon"):
-    raise SystemExit("Expected a disposable CLI anonymous key")
-for field, value in [("API", origin), ("KEY", anon), ("eventChatPhotoGatewayOrigin", origin)]:
-    pattern = 'const ' + field + ('="";' if field == "eventChatPhotoGatewayOrigin" else '="[^"]+";')
-    page, count = re.subn(pattern, 'const ' + field + '="' + value + '";', page)
-    if count != 1:
-        raise SystemExit("Expected one static application setting: " + field)
-if ".supabase.co" in page or page.count("const eventPhotoGatewayEnabled=false;") != 1:
-    raise SystemExit("Expected isolated chat-only build")
-pathlib.Path(sys.argv[1]).write_text(page)
-PY
+    python3 -c 'import json,pathlib,sys
+cfg=json.loads(pathlib.Path(sys.argv[1]).read_text())
+if cfg["ANON_KEY"] == cfg["SERVICE_ROLE_KEY"]:
+    raise SystemExit("Local anonymous credential required")
+print(cfg["ANON_KEY"],end="")' "$tmp/status.json" |
+      node --input-type=module -e '
+        import {buildLoopback} from "./supabase/chat-photos/build-staging.mjs";
+        let anon="";
+        for await(const part of process.stdin) anon+=part;
+        await buildLoopback(process.argv[1],anon);
+      ' "$edge/public"
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
       -addext 'subjectAltName=IP:127.0.0.1' -keyout "$edge/test.key" -out "$edge/test.crt" >/dev/null 2>&1
     openssl x509 -in "$edge/test.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
@@ -103,7 +92,7 @@ p.write_text(json.dumps(cfg))' "$tmp/status.json"
       --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
       --cap-drop ALL --security-opt no-new-privileges --memory 96m --pids-limit 16 \
       --mount "type=bind,src=$edge,dst=/stage,readonly" --entrypoint nginx \
-      nginx:1.28-alpine -e stderr -c /stage/nginx.conf -g 'daemon off;')"
+      nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 -e stderr -c /stage/nginx.conf -g 'daemon off;')"
     if ! curl --noproxy '*' --cacert "$edge/test.crt" --silent --fail --retry 5 --retry-connrefused \
       --retry-delay 1 --max-time 4 https://127.0.0.1:54989/Zazimo/ >/dev/null; then
       docker logs --tail 8 "$edge_id" >&2

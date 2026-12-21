@@ -16,10 +16,21 @@ const cases = [
   ['encoded alias', 404, { path: upload.replace('/photo.', '/%70hoto.') }],
   ['gallery upload', 404, { path: upload.replace('event-chat-photos', 'event-photos') }],
   ['server source', 404, { method: 'GET', path: '/Zazimo/supabase/chat-photos/server.mjs' }],
+  ['database migration', 404, { method: 'GET', path: '/Zazimo/supabase/chat-photos/install.sql' }],
+  ['upload service', 404, { method: 'GET', path: '/Zazimo/supabase/drafts/event-attachment-upload/photo-gateway.mjs' }],
+  ['test settings', 404, { method: 'GET', path: '/Zazimo/tests/integration/staging-config.mjs' }],
   ['git metadata', 404, { method: 'GET', path: '/Zazimo/.git/config' }],
   ['oversized body', 413, { oversized: true }],
   ['encoded body', 415, { gzip: true }],
-  ['application build', 200, { method: 'GET', path: '/Zazimo/', checkApp: true }],
+  ['application build', 200, { method: 'GET', path: '/Zazimo/', mime: 'text/html', checkApp: true }],
+  ...[
+    ['activity-photo-preview.js', 'text/javascript'], ['homepage-shortcuts.js', 'text/javascript'],
+    ['push-worker.js', 'text/javascript'], ['push-config.json', 'application/json'],
+    ['data/interest-catalog.json', 'application/json'], ['zazimo-icon.svg', 'image/svg+xml'],
+    ['manifest.webmanifest', 'application/manifest+json'],
+    ...['gallery-photo-client', 'photo-preflight', 'photo-privacy'].map(name =>
+      ['supabase/drafts/event-attachment-upload/' + name + '.mjs', 'text/javascript']),
+  ].map(([file, mime]) => [file, 200, { method: 'GET', path: '/Zazimo/' + file, mime }]),
 ];
 
 function probe(ca, expected, options) {
@@ -48,13 +59,17 @@ function probe(ca, expected, options) {
         res.destroy();
         return;
       }
+      if (options.mime) {
+        const length = Number(res.headers['content-length']);
+        if (res.headers['content-type']?.split(';')[0] !== options.mime ||
+            !Number.isSafeInteger(length) || length < 1 || length > 2 * 1024 * 1024) {
+          reject(Error('unexpected asset type or size'));
+          res.destroy();
+          return;
+        }
+      }
       if (!checkApp) {
         resolve();
-        res.destroy();
-        return;
-      }
-      if (!/^text\/html(?:;|$)/i.test(res.headers['content-type'] ?? '')) {
-        reject(Error('expected HTML'));
         res.destroy();
         return;
       }

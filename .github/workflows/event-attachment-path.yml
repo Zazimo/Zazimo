@@ -7,6 +7,7 @@ on:
       - 'supabase/chat-photos/**'
       - 'tests/integration/chat-photo-*.sql'
       - 'tests/integration/chat-photo-https.*'
+      - 'tests/integration/staging-config.mjs'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
@@ -16,6 +17,13 @@ on:
       - 'tests/integration/event-chat-photo-checks.mjs'
       - 'tests/integration/event-chat-photo-fixture.sql'
       - 'index.html'
+      - 'activity-photo-preview.js'
+      - 'homepage-shortcuts.js'
+      - 'manifest.webmanifest'
+      - 'zazimo-icon.svg'
+      - 'data/interest-catalog.json'
+      - 'push-worker.js'
+      - 'push-config.json'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
@@ -26,6 +34,7 @@ on:
       - 'supabase/chat-photos/**'
       - 'tests/integration/chat-photo-*.sql'
       - 'tests/integration/chat-photo-https.*'
+      - 'tests/integration/staging-config.mjs'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
@@ -35,6 +44,13 @@ on:
       - 'tests/integration/event-chat-photo-checks.mjs'
       - 'tests/integration/event-chat-photo-fixture.sql'
       - 'index.html'
+      - 'activity-photo-preview.js'
+      - 'homepage-shortcuts.js'
+      - 'manifest.webmanifest'
+      - 'zazimo-icon.svg'
+      - 'data/interest-catalog.json'
+      - 'push-worker.js'
+      - 'push-config.json'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
@@ -98,10 +114,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Reject unsafe staging targets and verify the browser asset list
+        if: matrix.chat == 'signed'
+        run: node --test tests/integration/chat-photo-https.build.cjs
       - name: Install Chromium for the local gallery test
         run: |
           npm install --no-save --ignore-scripts playwright@1.51.1
           npx playwright install --with-deps chromium
+      - name: Exercise the generated chat build on and off the configured origin
+        if: matrix.chat == 'signed'
+        run: node --test tests/integration/chat-photo-https.browser.cjs
       - name: Check camera image compression, orientation and transparency
         run: node tests/integration/event-photo-compression.browser.cjs
       - name: Verify chat photos across slow reads, account changes and recovery
