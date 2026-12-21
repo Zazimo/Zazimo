@@ -1,6 +1,7 @@
 // Only run against the disposable CLI stack. Auth, PostgREST and Storage are
 // real here. A loopback Deno server handles raw HTTP uploads.
 import assert from "node:assert/strict";
+import {checkChatPhotos} from "./event-chat-photo-checks.mjs";
 import {createPhotoGateway} from "../../supabase/drafts/event-attachment-upload/photo-gateway.mjs";
 import {fixtures,mixedWebp,brokenWebp} from "../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs";
 
@@ -47,6 +48,10 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   const target=new URL(input instanceof Request?input.url:input);
   assert.equal(target.origin,url);
   const headers=new Headers(init?.headers??input.headers);
+  if(target.pathname==="/rest/v1/rpc/send_event_chat_photo"){
+   assert.ok(headers.get("x-zazimo-photo-gate")===gate,"Server proof on chat publication");
+   return fetch(input,init);
+  }
   if(!target.pathname.startsWith(root+bucket)){
    assert.ok(!headers.has("x-zazimo-photo-gate"),"No storage proof on Auth or database requests");
    return fetch(input,init);
@@ -126,16 +131,25 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   if(sender===member)memberPath=path;
  }
  assert.equal(writes,originals.length);
+ await checkChatPhotos({owner,member,event,call,gate,service,url,anon});
  // Exercise the real gallery upload control against the loopback server
- // before removing the participant. Only send the short-lived member session.
+ // before removing the participant. Only send disposable user sessions and the local anonymous key.
  const process=new Deno.Command("node",{
   args:["tests/integration/event-attachment-gateway.browser.cjs"],
   env:{ZAZIMO_LOCAL_ATTACHMENT_STATUS:""},stdin:"piped",stdout:"null",stderr:"inherit"
  }).spawn();
  const writer=process.stdin.getWriter();
- await writer.write(new TextEncoder().encode(JSON.stringify({event,member})));
+ await writer.write(new TextEncoder().encode(JSON.stringify({event,member,owner,anon})));
  await writer.close();
  assert.equal((await process.status).success,true,"Chromium mobile and desktop photo uploads");
+ const chatList=()=>"/rest/v1/event_chat_messages?event_id=eq."+event+"&select=id,author_id,body,event_chat_photos(message_id)";
+ const chatRows=await (await call(chatList(),owner.token)).json();
+ assert.equal(chatRows.length,2,"Two messages across both browser contexts");
+ assert.equal(chatRows.find(m=>m.author_id===owner.id).body,"📷");
+ assert.equal(chatRows.find(m=>m.author_id===member.id).body,"Spoločný výlet ⛰️");
+ const chatPhotoPath="/rest/v1/event_chat_photos?select=message_id&message_id=eq."+chatRows.find(m=>m.author_id===owner.id).id;
+ assert.equal((await (await call(chatPhotoPath,member.token)).json()).length,1);
+ console.log("Activity chat 390 and 1280: compress, remove attachment, send, retry without duplication, receive, optional caption and account cleanup passed");
  assert.equal(browserPaths.length,4);
  for(const {path,encoded} of browserPaths){
   const stored=await read(owner,path);
@@ -155,6 +169,8 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  await expectStatus(upload(member,"delayed.png",fixtures.png),403,"Membership revoked before publication");
  assert.equal(writes,beforeRemoval+1);
  assert.ok(removed&&deniedStatus>=400&&deniedStatus<500,"Storage itself rejected the former member");
+ assert.deepEqual(await (await call(chatPhotoPath,member.token)).json(),[],"Former member loses chat photo read");
+ assert.deepEqual(await (await call(chatList(),member.token)).json(),[],"Former member loses message visibility");
  await check(await read(owner,deniedPath),"Rejected path not published",false);
  await check(await read(member,memberPath),"Former participant cannot read own photo",false);
  await check(await read(owner,memberPath),"Organizer retains read access");

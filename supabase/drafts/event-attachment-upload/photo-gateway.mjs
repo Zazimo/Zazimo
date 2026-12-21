@@ -2,7 +2,9 @@
 // No service-role key, client-provided path, signed upload URL or direct fallback.
 import { MAX_PHOTO_BYTES } from "./photo-preflight.mjs";
 import { prepareGalleryUpload } from "./photo-validation.mjs";
+import { Buffer } from "node:buffer";
 
+const MAX_CHAT_BYTES = 1_572_864;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const mimeTypes = new Map([
   ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"], ["png", "image/png"], ["webp", "image/webp"],
@@ -17,6 +19,19 @@ class Rejection extends Error {
   constructor(status, code) { super(code); this.status = status; }
 }
 function reject(status, code) { throw new Rejection(status, code); }
+function chatFields(headers) {
+  const requestId = headers.get("x-zazimo-request-id");
+  if (!uuid.test(requestId)) reject(400, "invalid_request_id");
+  const raw = headers.get("x-zazimo-caption") ?? "";
+  // Bound the ASCII header before decoding. The UI offers 500 Unicode
+  // characters even when every scalar consumes twelve encoded bytes.
+  if (raw.length > 6_000 || !/^[a-z0-9.!~*'()_%-]*$/i.test(raw)) reject(400, "invalid_caption");
+  let caption;
+  try { caption = decodeURIComponent(raw); }
+  catch { reject(400, "invalid_caption"); }
+  if (/\p{Cc}/u.test(caption.replace(/[\r\n\t]/g, "")) || [...caption].length > 4_000) reject(400, "invalid_caption");
+  return { requestId, caption: caption.trim() || "📷" };
+}
 function cancel(stream) {
   if (stream && !stream.locked) void stream.cancel().catch(() => {});
 }
@@ -91,7 +106,8 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       if (request.method !== "POST") reject(405, "post_required");
       const url = new URL(request.url);
       const [, route, event, name, ...extra] = url.pathname.split("/");
-      if (route !== "event-photos" || !uuid.test(event) || !name || extra.length ||
+      const chat = route === "event-chat-photos";
+      if ((!chat && route !== "event-photos") || !uuid.test(event) || !name || extra.length ||
           url.search || url.hash || !/^[A-Za-z0-9._-]{1,100}$/.test(name)) {
         reject(400, "invalid_photo_path");
       }
@@ -101,7 +117,8 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       const raw = request.headers.get("content-length");
       if (raw !== null && !/^(0|[1-9][0-9]*)$/.test(raw)) reject(400, "invalid_length");
       const length = raw === null ? null : Number(raw);
-      if (length > MAX_PHOTO_BYTES) reject(413, "body_too_large");
+      const max = chat ? MAX_CHAT_BYTES : MAX_PHOTO_BYTES;
+      if (length > max) reject(413, "body_too_large");
       if (length === 0 || !request.body) reject(400, "missing_body");
       const authorization = request.headers.get("authorization");
       if (!authorization || !/^Bearer [A-Za-z0-9._~-]{1,8192}$/i.test(authorization)) {
@@ -109,7 +126,8 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       }
 
       // Never pass through cookies, upsert flags, alternate credentials or
-      // incoming gate values. Only Storage receives the private gate header.
+      // incoming gate values. Only the final write receives the gate header.
+      const message = chat ? chatFields(request.headers) : null;
       const userHeaders = { apikey: apiKey, Authorization: authorization };
       async function lookup(path, auth = false) {
         active();
@@ -138,12 +156,39 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       }
 
       active();
-      const bytes = await readBytes(request.body, length, MAX_PHOTO_BYTES, signal);
+      const bytes = await readBytes(request.body, length, max, signal);
       active();
       const photo = await prepareGalleryUpload(bytes, mime, {
         limits, deadline: Math.min(deadline, performance.now() + 15_000),
         signal, memoryMiB: 64, maxInflatedBytes: 64 * 1024 * 1024,
       });
+      if (message) {
+        // The chat RPC inserts the message and its private image together.
+        // Never publish a gallery object on this path, even if the RPC fails.
+        if (photo.body.size > max) reject(413, "body_too_large");
+        const body = JSON.stringify({
+          p_event_id: event, p_request_id: message.requestId, p_body: message.caption,
+          p_mime: photo.metadata.mime, p_photo: Buffer.from(await photo.body.arrayBuffer()).toString("base64"),
+        });
+        active();
+        writing = true;
+        const response = await fetchImpl(supabaseUrl + "/rest/v1/rpc/send_event_chat_photo", {
+          method: "POST", redirect: "error", signal, body,
+          headers: { ...userHeaders, "Content-Type": "application/json", "x-zazimo-photo-gate": gate },
+        });
+        if (response.status === 401 || response.status === 403) {
+          cancel(response.body);
+          reject(response.status, response.status === 401 ? "sign_in_required" : "membership_required");
+        }
+        const result = await providerJson(response, signal);
+        active();
+        if (response.status === 400 && result?.code === "42501") reject(403, "membership_required");
+        if (![200, 201].includes(response.status) || typeof result?.id !== "string" ||
+            !uuid.test(result.id) || result.event_id !== event || result.author_id !== user.id) {
+          reject(502, "upload_unknown");
+        }
+        return reply(201, { id: result.id, event_id: event, author_id: user.id });
+      }
       const path = event + "/" + user.id + "/" + crypto.randomUUID() + "-" + name;
       const key = "event-attachments/" + path;
       // The user's own token keeps the final Storage membership check intact.

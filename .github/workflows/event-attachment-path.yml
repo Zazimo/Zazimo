@@ -9,6 +9,8 @@ on:
       - 'tests/integration/event-attachment-gateway.local.mjs'
       - 'tests/integration/event-attachment-gateway.browser.cjs'
       - 'tests/integration/event-photo-compression.browser.cjs'
+      - 'tests/integration/event-chat-photo-checks.mjs'
+      - 'tests/integration/event-chat-photo-fixture.sql'
       - 'index.html'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
@@ -22,6 +24,8 @@ on:
       - 'tests/integration/event-attachment-gateway.local.mjs'
       - 'tests/integration/event-attachment-gateway.browser.cjs'
       - 'tests/integration/event-photo-compression.browser.cjs'
+      - 'tests/integration/event-chat-photo-checks.mjs'
+      - 'tests/integration/event-chat-photo-fixture.sql'
       - 'index.html'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
@@ -76,7 +80,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: Validate original photo containers and worker decodes without hosted credentials
-        run: deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs supabase/drafts/event-attachment-upload/photo-gateway_test.mjs supabase/drafts/event-attachment-upload/photo-privacy_test.mjs
+        run: deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs supabase/drafts/event-attachment-upload/photo-gateway_test.mjs supabase/drafts/event-attachment-upload/photo-privacy_test.mjs supabase/drafts/event-attachment-upload/chat-gateway_test.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
