@@ -14,6 +14,30 @@ An additional browser view of the same participant saves the organizer's photo a
 
 Install Playwright 1.51.1 and @electric-sql/pglite 0.3.14 with the matching Chromium build. Run `node --test tests/integration/chat-photo-https.access.cjs` from the repository root. Two browser contexts share an in-memory PostgreSQL database. The test uses the disposable message policies and the photo table, grants and read policies from `install.sql`. It checks the received WebP bytes, denial after withdrawal, a fresh read as coordinator and cascading deletion. It also removes the coordinator role after the browser submits a reply. The test verifies that PostgreSQL rejects the message insert, both tables retain only the original records and the browser clears previously shared content while keeping the local draft. Authentication, HTTP responses and the photo writer use fixtures. The signed Docker test above covers the actual upload service and PostgREST.
 
+## Prepare a release without publishing
+
+Run `preflight.sql` as a read-only query on the intended database before the first installation. It checks catalog metadata only. Investigate any false result, including the review flags. Existing objects make a repeated install fail the check. Review the actual policy predicates and grants separately. The query cannot confirm the API schema cache, user sessions, service availability or secret provisioning.
+
+The release builder writes a new directory outside the checkout. Use a clean build environment with Node 22 or later. Set `ZAZIMO_CHAT_RELEASE_PROJECT` to the reviewed ZAZIMO project reference and `ZAZIMO_CHAT_RELEASE_ORIGIN` to the canonical HTTPS origin of a dedicated server under your control. No trailing slash or path is accepted. Keep credentials and staging settings out of this process. The source page supplies the existing public API URL and publishable key. The service and the builder compare them to the project and public key fingerprint in `project.mjs`. When the publishable key rotates, verify it in the project and update the browser and fingerprint together.
+
+```sh
+node supabase/chat-photos/build-release.mjs /srv/zazimo/release-new
+```
+
+Only `web/` may be served as the document root. The app stays under `/Zazimo/`. Use the nginx template below with the release hostname, TLS certificate, the release web root and the packaged `proxy/nginx-chat.conf` include. Keep `service/` private. Confirm the new site URL is allowed for Supabase Auth redirects. The release does not install SQL, create a secret, start a process or change the default site.
+
+Follow the database installation and key provisioning sequence below on the intended environment before enabling the new web root. Verify an authenticated read of the message timeline including `event_chat_photos(message_id)` through PostgREST before switching traffic. Keep the previous site available for rollback. The release listener requires the same two public release settings at startup and a separate signing key from the server secret manager. From the packaged `service/` directory, cache dependencies before restricting runtime network access.
+
+```sh
+deno cache --no-lock chat-photos/serve-release.mjs drafts/event-attachment-upload/photo-validation-worker.mjs drafts/event-attachment-upload/photo-jpeg-validation.mjs
+deno run --cached-only --no-lock --no-prompt \
+  --allow-read=chat-photos/release.json,drafts/event-attachment-upload \
+  --allow-env=ZAZIMO_CHAT_RELEASE_PROJECT,ZAZIMO_CHAT_RELEASE_ORIGIN,ZAZIMO_CHAT_SIGNING_KEY \
+  --allow-net="127.0.0.1:8000,${ZAZIMO_CHAT_RELEASE_PROJECT}.supabase.co:443" chat-photos/serve-release.mjs
+```
+
+The packaged service listens only on loopback. Apply the same resource limits, logging restrictions, isolated validation and pause procedure as for staging. The release tests intercept every HTTP call in Chromium. The packaged decoder check runs without Deno network permission, using simulated Auth and REST responses. Neither check publishes to the configured project.
+
 ## Prepare a staging web root
 
 Use Node 22 or later from the repository root. Supply the following public settings to the build process only. Keep the signing secret and database credentials out of its environment.

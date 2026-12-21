@@ -2,10 +2,11 @@
 // authorization still belongs to Supabase Auth and the database policies.
 import { Buffer } from "node:buffer";
 
-export const liveRef = "yurqbwylqbzuvpgdcyvv";
+import { liveRef, isLivePublicKey } from "./project.mjs";
+export { liveRef };
 
 export function checkPublicKey(key, project) {
-  if (typeof key === "string" && key.length <= 8192) {
+  if (typeof key === "string" && key.length <= 8192 && !isLivePublicKey(key)) {
     if (/^sb_publishable_[A-Za-z0-9_-]+$/.test(key) && !key.includes("sb_secret_")) return;
     if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key)) {
       try {

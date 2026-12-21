@@ -50,7 +50,20 @@ PGPASSWORD=postgres "${local_psql[@]}" -f tests/integration/event-chat-photo-fix
 case "${ZAZIMO_CHAT_TEST_MODE:-legacy}" in
   signed)
     PGPASSWORD=postgres "${local_psql[@]}" -f tests/integration/chat-photo-host-fixture.sql
+    # Check the disposable host before installation. A repeated install must
+    # fail the same read-only check after the new objects have been created.
+    preflight() {
+      PGPASSWORD=postgres "${local_psql[@]}" -qAt -F '|' -f supabase/chat-photos/preflight.sql
+    }
+    checks="$(preflight)"
+    if ! grep -Eq '^t(\|t)+$' <<<"$checks"; then
+      echo 'Unexpected database prerequisites on disposable stack' >&2
+      PGPASSWORD=postgres "${local_psql[@]}" -x -f supabase/chat-photos/preflight.sql
+      exit 1
+    fi
     PGPASSWORD=postgres "${local_psql[@]}" -f supabase/chat-photos/install.sql
+    checks="$(preflight)"
+    [[ "$checks" == f\|* ]] || { echo 'Expected existing chat photo installation' >&2; exit 1; }
     # Fresh key only in the isolated database and the mode-0600 status file.
     # No key in a shell argument, migration, workflow log or browser context.
     PGPASSWORD=postgres "${local_psql[@]}" -qAt -c "insert into private.event_chat_photo_writer(signing_key)

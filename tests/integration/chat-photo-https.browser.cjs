@@ -1,5 +1,6 @@
-// Exercise the generated bundle unchanged. All origins, credentials and
-// responses are synthetic. No request is forwarded to a network service.
+// Exercise both generated bundles unchanged. Release has its normal public
+// configuration. All sessions and responses are synthetic. Intercept every
+// browser request locally and never continue a request to a network service.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { mkdtemp, readFile, rm } = require("node:fs/promises");
@@ -11,7 +12,8 @@ const { chromium } = require("playwright");
 const origin = "https://chat-stage.example.invalid";
 const ref = "abcdefghijklmnopqrst", apiOrigin = "https://" + ref + ".supabase.co";
 const key = "sb_publishable_synthetic_stage";
-let browser, directory, output;
+const releaseOrigin = "https://chat-release.example.invalid";
+let browser, directory, output, release, releaseConfig;
 before(async () => {
   const { buildStaging } = await import("../../supabase/chat-photos/build-staging.mjs");
   directory = await mkdtemp(join(tmpdir(), "zazimo-chat-browser-"));
@@ -20,6 +22,13 @@ before(async () => {
     ZAZIMO_ALLOW_STAGING_TESTS: "true", ZAZIMO_STAGING_PROJECT_REF: ref,
     ZAZIMO_STAGING_URL: apiOrigin, ZAZIMO_STAGING_ANON_KEY: key, ZAZIMO_CHAT_STAGING_ORIGIN: origin,
   });
+  const { buildRelease } = await import("../../supabase/chat-photos/build-release.mjs");
+  const bundle = join(directory, "release");
+  await buildRelease(bundle, {
+    ZAZIMO_CHAT_RELEASE_PROJECT: "yurqbwylqbzuvpgdcyvv", ZAZIMO_CHAT_RELEASE_ORIGIN: releaseOrigin,
+  });
+  release = join(bundle, "web");
+  releaseConfig = JSON.parse(await readFile(join(bundle, "service/chat-photos/release.json"), "utf8"));
   browser = await chromium.launch();
 });
 after(async () => {
@@ -27,8 +36,12 @@ after(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 390]]) {
-  test("staged chat bundle at " + site + " width " + width, async t => {
+const targets = { staging: origin, release: releaseOrigin };
+for (const [mode, origin] of Object.entries(targets)) {
+ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 390]]) {
+  test(mode + " chat bundle at " + site + " width " + width, async t => {
+    const target = mode === "release" ? releaseConfig : { api: apiOrigin, key };
+    const api = target.api, root = mode === "release" ? release : output;
     const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: "block" });
     t.after(() => page.close());
     page.setDefaultTimeout(7500);
@@ -37,14 +50,14 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
     const sentAt = new Date().toISOString();
     const errors = [], uploads = [], photoReads = [];
     page.on("pageerror", e => errors.push(e.message));
-    await page.route("**/*", async route => {
+    await page.context().route("**/*", async route => {
       const req = route.request(), url = new URL(req.url());
       if (req.method() === "GET" && url.origin === site && url.pathname.startsWith("/Zazimo/")) {
         const name = url.pathname === "/Zazimo/" ? "index.html" : url.pathname.slice("/Zazimo/".length);
-        return route.fulfill({ path: join(output, "Zazimo", name),
+        return route.fulfill({ path: join(root, "Zazimo", name),
           ...(name.endsWith(".mjs") ? { contentType: "text/javascript" } : {}) });
       }
-      if (req.method() === "GET" && url.origin === apiOrigin && url.pathname.startsWith("/rest/v1/")) {
+      if (req.method() === "GET" && url.origin === api && url.pathname.startsWith("/rest/v1/")) {
         const json = [];
         if (uploads.length && url.pathname === "/rest/v1/event_chat_messages") {
           json.push({ ...receipt, body: "📷", created_at: sentAt,
@@ -58,7 +71,7 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
         }
         return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": site } });
       }
-      if (uploads.length && req.method() === "POST" && url.origin === apiOrigin) {
+      if (uploads.length && req.method() === "POST" && url.origin === api) {
         const headers = { "Access-Control-Allow-Origin": site };
         if (url.pathname === "/rest/v1/event_chat_reads") return route.fulfill({ json: [{ read_at: sentAt }], headers });
         if (["/rest/v1/notification_preferences", "/rest/v1/rpc/event_chat_unread"].includes(url.pathname))
@@ -73,14 +86,14 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
     });
     await page.context().addCookies([{ url: site + "/", name: "zazimo_cookie_probe", value: "1", secure: true }]);
     await page.goto(site + "/Zazimo/");
-    const timeline = page.waitForRequest(req => req.url().startsWith(apiOrigin + "/rest/v1/event_chat_messages?"));
+    const timeline = page.waitForRequest(req => req.url().startsWith(api + "/rest/v1/event_chat_messages?"));
     await page.evaluate(({ event, user }) => {
       session = { user: { id: user }, access_token: "offline-member" };
       participants = [{ event_id: event, user_id: user }];
       openEventChat({ id: event, name: "Hike", organizer_id: crypto.randomUUID() });
     }, { event, user });
     const read = await timeline;
-    assert.equal(read.headers().apikey, key);
+    assert.ok(read.headers().apikey === target.key);
     assert.equal(read.headers().authorization, "Bearer offline-member");
     assert.equal(new URL(read.url()).searchParams.get("select").includes("event_chat_photos"), site === origin);
     const chat = page.locator("dialog[data-event-chat]"), file = chat.locator("input[data-chat-file]");
@@ -97,7 +110,7 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
       assert.equal(headers.origin, site, "The HTTPS upload proxy requires the exact app origin");
       assert.equal(headers.cookie, undefined);
       assert.equal(headers.referer, undefined);
-      assert.equal(headers.apikey, undefined);
+      assert.ok(headers.apikey === undefined);
       assert.equal(headers["content-type"], "image/webp");
       assert.equal(uploads[0].postDataBuffer().toString("ascii", 8, 12), "WEBP");
       const save = chat.locator("[data-chat-download]");
@@ -108,8 +121,9 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
       const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
       assert.equal(download.suggestedFilename(), "ZAZIMO-" + receipt.id + ".webp");
       assert.deepEqual(await readFile(await download.path()), uploads[0].postDataBuffer());
-      assert.deepEqual(photoReads.map(req => [req.headers().apikey, req.headers().authorization]), [
-        [key, "Bearer offline-member"], [key, "Bearer rotated-member"],
+      assert.ok(photoReads.every(req => req.headers().apikey === target.key));
+      assert.deepEqual(photoReads.map(req => req.headers().authorization), [
+        "Bearer offline-member", "Bearer rotated-member",
       ]);
     } else {
       assert.equal(await file.count(), 0);
@@ -123,4 +137,5 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
     }
     assert.deepEqual(errors, []);
   });
+}
 }

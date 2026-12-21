@@ -116,7 +116,18 @@ jobs:
           node-version: '22'
       - name: Reject unsafe staging targets and verify the browser asset list
         if: matrix.chat == 'signed'
-        run: node --test tests/integration/chat-photo-https.build.cjs
+        run: node --test tests/integration/chat-photo-https.build.cjs tests/integration/chat-photo-https.release.cjs
+      - name: Exercise packaged Deno workers without network permissions
+        if: matrix.chat == 'signed'
+        run: |
+          bundle="$(mktemp -d)"
+          trap 'rm -rf -- "$bundle"' EXIT
+          ZAZIMO_CHAT_RELEASE_ORIGIN=https://chat-release.example.invalid \
+            ZAZIMO_CHAT_RELEASE_PROJECT=yurqbwylqbzuvpgdcyvv \
+            node supabase/chat-photos/build-release.mjs "$bundle/out"
+          deno cache --no-lock "$bundle/out/service/drafts/event-attachment-upload/photo-jpeg-validation.mjs"
+          deno run --cached-only --no-lock --no-prompt --allow-read="$bundle/out/service" \
+            tests/integration/chat-photo-https.runtime.mjs "$bundle/out"
       - name: Install Chromium for the local gallery test
         run: |
           npm install --no-save --ignore-scripts playwright@1.51.1 @electric-sql/pglite@0.3.14
