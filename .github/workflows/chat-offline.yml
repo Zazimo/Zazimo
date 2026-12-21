@@ -35,3 +35,7 @@ jobs:
         run: npm install --no-save --ignore-scripts playwright@1.51.1
       - name: Exercise two isolated browsers with an in-memory mailbox
         run: node tests/chat-delivery.browser.mjs
+      - name: Verify private photo compression, retries and explicit discard
+        run: node tests/chat-private-composer.browser.mjs
+      - name: Verify private photo access and slow reads on mobile and desktop
+        run: node --test tests/chat-private-photo.browser.mjs
