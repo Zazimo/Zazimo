@@ -6,10 +6,10 @@
 // Strict containers reject trailing data (including motion-photo trailers).
 // PNG: https://www.w3.org/TR/png-3/
 // WebP: https://developers.google.com/speed/webp/docs/riff_container
+export const MAX_PHOTO_BYTES=25*1024*1024;
 export function inspectAttachmentPhoto(bytes,mime,limits){
  // Bounded container inspection only. No compressed pixel/metadata decoding.
- const MAX_BYTES=25*1024*1024;
- if(!(bytes instanceof Uint8Array)||bytes.length<12||bytes.length>MAX_BYTES)throw Error('photo_size');
+ if(!(bytes instanceof Uint8Array)||bytes.length<12||bytes.length>MAX_PHOTO_BYTES)throw Error('photo_size');
  const keys=['maxSide','maxPixels','maxFrames','maxTotalPixels','maxChunks'];
  if(!limits||keys.some(k=>!Number.isSafeInteger(limits[k])||limits[k]<1))throw Error('photo_limits');
  if(!['image/jpeg','image/png','image/webp'].includes(mime))throw Error('photo_mime');

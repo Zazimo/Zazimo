@@ -1,6 +1,6 @@
 // Staging-only WebP frame validation orchestration. RFC 9649:
 // https://www.rfc-editor.org/rfc/rfc9649.html
-// A trusted worker-backed decoder is REQUIRED; none is wired to Storage.
+// Native decoding runs inside photo-validation-worker.mjs. No Storage route.
 // This adapter is not a codec, sanitizer, or hard resource sandbox.
 import {inspectAttachmentPhoto} from "./photo-preflight.mjs";
 const positive=n=>Number.isSafeInteger(n)&&n>0;
@@ -23,17 +23,38 @@ function frameContainer(b,parts,w,h,alpha){
  for(const [p,end] of parts){out.set(b.subarray(p,end),at);at+=end-p;}
  return out;
 }
-// Call on a private request-owned byte buffer. decodeFrame takes a complete
-// single-image Uint8Array and {signal,deadline}; returns width,height,data
-// (RGBA Uint8Array or Uint8ClampedArray). It must reject corrupt bitstreams,
-// not substitute pixels, and enforce hard worker memory/CPU boundaries.
-// Sequential decoding keeps only one frame output live at a time.
-export async function validateOriginalWebp(bytes,{limits,decodeFrame,deadline,signal,now=()=>performance.now()}={}){
+// The injected RGBA interface remains strict for alternate trusted decoders.
+export async function validateOriginalWebp(bytes,options={}){
+ const {decodeFrame}=options;
+ if(typeof decodeFrame!=="function")throw Error("photo_decode_limits");
+ return validateFrames(bytes,options,async(input,w,h,context)=>{
+  const result=await decodeFrame(input,context);
+  if(result?.width!==w||result?.height!==h||
+     (!(result.data instanceof Uint8Array)&&!(result.data instanceof Uint8ClampedArray))||
+     result.data.byteLength!==w*h*4)fail();
+ });
+}
+
+// Worker-only native path. Deno 2.7+ decodes WebP via createImageBitmap.
+// Decode individual frames: a successful first frame says nothing about the rest.
+// https://docs.deno.com/runtime/reference/web_platform_apis/#createimagebitmap
+export async function validateWebpBitmaps(bytes,options){
+ if(typeof createImageBitmap!=="function"||typeof ImageBitmap!=="function")
+  throw Error("photo_decoder_unavailable");
+ return validateFrames(bytes,options,async(input,w,h)=>{
+  const bitmap=await createImageBitmap(new Blob([input],{type:"image/webp"}),{colorSpaceConversion:"none"});
+  try{
+   if(!(bitmap instanceof ImageBitmap)||bitmap.width!==w||bitmap.height!==h)fail();
+  }finally{bitmap.close();}
+ });
+}
+
+async function validateFrames(bytes,{limits,deadline,signal,now=()=>performance.now()},verify){
  if(!limits||!positive(limits.maxPixels)||limits.maxPixels>8_000_000||
     !positive(limits.maxTotalPixels)||limits.maxTotalPixels>32_000_000||
     !positive(limits.maxFrames)||limits.maxFrames>64||
     !positive(limits.maxChunks)||limits.maxChunks>1024||
-    typeof decodeFrame!=="function"||typeof now!=="function"||!Number.isFinite(deadline))throw Error("photo_decode_limits");
+    typeof now!=="function"||!Number.isFinite(deadline))throw Error("photo_decode_limits");
  const remaining=()=>{
   const t=now();
   if(signal?.aborted||!Number.isFinite(t)||t>=deadline)throw Error("photo_decode_timeout");
@@ -59,12 +80,11 @@ export async function validateOriginalWebp(bytes,{limits,decodeFrame,deadline,si
  async function check(input,w,h){
   remaining();
   if(controller.signal.aborted)throw Error("photo_decode_timeout");
-  let result;
   try{
-   result=await Promise.race([cancelled,Promise.resolve().then(()=>{
+   await Promise.race([cancelled,Promise.resolve().then(()=>{
     remaining();
     if(controller.signal.aborted)throw Error("photo_decode_timeout");
-    return decodeFrame(input,{signal:controller.signal,deadline});
+    return verify(input,w,h,{signal:controller.signal,deadline});
    })]);
   }catch{
    remaining();
@@ -73,28 +93,34 @@ export async function validateOriginalWebp(bytes,{limits,decodeFrame,deadline,si
   }
   remaining();
   if(controller.signal.aborted)throw Error("photo_decode_timeout");
-  if(result?.width!==w||result?.height!==h||
-     (!(result.data instanceof Uint8Array)&&!(result.data instanceof Uint8ClampedArray))||
-     result.data.byteLength!==w*h*4)fail();
  }
  try{
-  if(!expected.animated){await check(bytes.slice(),expected.width,expected.height);return expected;}
+  // Discard metadata from the temporary decoder input only. EXIF orientation
+  // must not change the stored pixel dimensions checked here. Rebuilding the
+  // container also isolates Buffer views whose slice() aliases the original.
+  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  async function checkChunks(start,end,w,h){
+   const parts=[];let alpha=false;
+   for(let q=start;q<end;){
+    const n=v.getUint32(q+4,true),next=q+8+n+(n&1),name=type(bytes,q);
+    if(name==="ALPH"||name==="VP8 "||name==="VP8L"){parts.push([q,next]);if(name==="ALPH")alpha=true;}
+    q=next;
+   }
+   await check(frameContainer(bytes,parts,w,h,alpha),w,h);
+  }
+  if(!expected.animated){
+   await checkChunks(12,bytes.length,expected.width,expected.height);
+   return expected;
+  }
   // Preflight has checked all RIFF lengths/padding, subchunk order,
   // frame bounds and matching bitstream dimensions. Rewalk only ANMF
   // image chunks; do not ask a still-image decoder to ignore later frames.
-  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   let count=0;
   for(let p=12;p<bytes.length;){
    const len=v.getUint32(p+4,true),start=p+8,end=start+len;
    if(type(bytes,p)==="ANMF"){
     const w=1+u24(bytes,start+6),h=1+u24(bytes,start+9);
-    const parts=[];let alpha=false;
-    for(let q=start+16;q<end;){
-     const n=v.getUint32(q+4,true),next=q+8+n+(n&1),name=type(bytes,q);
-     if(name==="ALPH"||name==="VP8 "||name==="VP8L"){parts.push([q,next]);if(name==="ALPH")alpha=true;}
-     q=next;
-    }
-    await check(frameContainer(bytes,parts,w,h,alpha),w,h);
+    await checkChunks(start+16,end,w,h);
     count++;
    }
    p=end+(len&1);

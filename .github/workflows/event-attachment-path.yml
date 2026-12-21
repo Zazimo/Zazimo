@@ -66,7 +66,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Validate bounded original photo containers without hosted credentials
-        run: deno test supabase/drafts/event-attachment-upload/photo-preflight_test.mjs
+      - name: Validate original photo containers and worker decodes without hosted credentials
+        run: deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs
       - name: Verify actual Storage operation and membership enforcement
         run: bash tests/integration/run-event-attachment-local.sh

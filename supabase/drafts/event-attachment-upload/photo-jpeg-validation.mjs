@@ -33,7 +33,7 @@ export function validateOriginalJpeg(bytes,{limits,memoryMiB,deadline,signal,now
  // an unbounded gateway.
  let decoded;
  try{
-  decoded=jpeg.decode(bytes.slice(),{
+  decoded=jpeg.decode(new Uint8Array(bytes),{
    useTArray:true,formatAsRGBA:true,tolerantDecoding:false,
    maxResolutionInMP:limits.maxPixels/1_000_000,maxMemoryUsageInMB:memoryMiB
   });

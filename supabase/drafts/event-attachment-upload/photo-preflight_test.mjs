@@ -1,3 +1,5 @@
+import {Buffer} from "node:buffer";
+import {validateAttachmentPhoto} from "./photo-validation.mjs";
 import assert from "node:assert/strict";
 import { inspectAttachmentPhoto } from "./photo-preflight.mjs";
 import { validateOriginalJpeg } from "./photo-jpeg-validation.mjs";
@@ -240,4 +242,67 @@ Deno.test("WebP validation fails closed on a later decoder failure, invalid outp
  assert.equal(count,1);
  await assert.rejects(()=>validateOriginalWebp(bytes,{limits,deadline:0,decodeFrame:async()=>good}),/photo_decode_timeout/);
  await assert.rejects(()=>validateOriginalWebp(bytes,{...opts(),decodeFrame:async()=>good,limits:{...limits,maxFrames:1}}),/photo_resource_limit/);
+});
+
+// A lossless 3x2 full frame, followed by a lossy translucent 1x2 tile at
+// x=2 (ALPH with odd-length padding + VP8). Only synthetic colors.
+const mixedWebp="UklGRqYAAABXRUJQVlA4WAoAAAASAAAAAgAAAQAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAAAAAAAAAIAAAEAAGQAAAJWUDhMEQAAAC8CQAAAB1C8UhS+/4GI6H8AAEFOTUZIAAAAAQAAAAAAAAAAAQAAZAAAAEFMUEgDAAAAAD9AAFZQOCAkAAAAcAEAnQEqAQACAAIANCWgAnQCLCAA/vFM37f7g/UH8QTwAAAA";
+// Valid lengths and dimensions but only the VP8L header in the second frame.
+const brokenWebp="UklGRnwAAABXRUJQVlA4WAoAAAACAAAAAgAAAQAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAAAAAAAAAIAAAEAAGQAAAJWUDhMEQAAAC8CQAAAB1C8UhS+/4GI6H8AAEFOTUYeAAAAAAAAAAAAAgAAAQAAZAAAAFZQOEwFAAAALwJAAAAA";
+const workerOpts=()=>({limits,memoryMiB:8,maxInflatedBytes:4096,deadline:performance.now()+10_000});
+
+Deno.test("WebP decoder isolation preserves a sliced Buffer and adjacent bytes",async()=>{
+ const source=decode(fixtures.webpLossless[1]);
+ const backing=Buffer.alloc(source.length+11,0xac);
+ backing.set(source,5);
+ const before=Buffer.from(backing);
+ const view=backing.subarray(5,5+source.length);
+ await validateOriginalWebp(view,{...workerOpts(),decodeFrame:async input=>{
+  input.fill(0);
+  return {width:3,height:2,data:new Uint8Array(24)};
+ }});
+ assert.deepEqual(backing,before);
+});
+
+Deno.test("worker validates all three formats and a transparent WebP subframe without changing originals",async()=>{
+ for(const [name,[mime,b64]] of Object.entries({...fixtures,mixed:["image/webp",mixedWebp]})){
+  const source=decode(b64);
+  const pool=Buffer.alloc(source.length+13,0x55);
+  pool.set(source,7);
+  const copy=Buffer.from(pool),view=pool.subarray(7,7+source.length);
+  const actual=await validateAttachmentPhoto(view,mime,workerOpts());
+  assert.deepEqual(actual,inspectAttachmentPhoto(source,mime,limits),name);
+  assert.deepEqual(pool,copy,name+" original buffer");
+ }
+});
+
+Deno.test("worker rejects undecodable WebP pixels in a still or a later frame even after successful preflight",async()=>{
+ const animated=decode(brokenWebp);
+ const still=decode(fixtures.webpLossless[1]).slice(0,26);
+ still[4]=18;still[16]=5;still[25]=0;
+ for(const [input,frames] of [[still,1],[animated,2]]){
+  assert.equal(inspectAttachmentPhoto(input,"image/webp",limits).frames,frames);
+  await assert.rejects(()=>validateAttachmentPhoto(input,"image/webp",workerOpts()),/photo_decode_invalid/);
+ }
+});
+
+Deno.test("worker enforces type, byte and frame budgets and refuses concurrent work, abort and late results",async()=>{
+ const b=decode(mixedWebp),run=(opts={})=>validateAttachmentPhoto(b,"image/webp",{...workerOpts(),...opts});
+ await assert.rejects(()=>validateAttachmentPhoto(b,"image/jpeg",workerOpts()),/photo_structure/);
+ await assert.rejects(()=>validateAttachmentPhoto(new Uint8Array(25*1024*1024+1),"image/webp",workerOpts()),/photo_size/);
+ await assert.rejects(()=>run({limits:{...limits,maxFrames:1}}),/photo_resource_limit/);
+ await assert.rejects(()=>run({deadline:0}),/photo_decode_timeout/);
+ await assert.rejects(()=>run({deadline:Infinity}),/photo_decode_limits/);
+ const controller=new AbortController();
+ const pending=run({signal:controller.signal});
+ await assert.rejects(()=>run(),/photo_decoder_busy/);
+ controller.abort();
+ await assert.rejects(()=>pending,/photo_decode_timeout/);
+ await assert.rejects(()=>run({signal:controller.signal}),/photo_decode_timeout/);
+ // Delay delivery to the parent beyond the deadline, even if a worker finishes.
+ const deadline=performance.now()+15;
+ const late=run({deadline});
+ while(performance.now()<=deadline+2){/* hold parent event loop for this test */}
+ await assert.rejects(()=>late,/photo_decode_timeout/);
+ assert.equal((await run()).frames,2);
 });
