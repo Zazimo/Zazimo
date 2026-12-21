@@ -154,6 +154,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.equal(rows.length,1);assertApprox(rows[0],0,0);
   }
   assert.deepEqual(await read(c,id),[]);
+  assert.deepEqual(await readLegacy(c,id),[],'Observer cannot read an active grant on legacy API');
   // Probe the actual fixture row, not just an empty table query. Even the
   // sender must use the RPCs. The duplicate ID makes the INSERT probe bounded
   // to a grant created by this run; no unrelated row is targeted.
@@ -268,13 +269,32 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   await checkGridWrite(a,b,renewed,0,12.345,67.89);
   assert.deepEqual(await read(b,forward),[]);
   assert.deepEqual(await readLegacy(b,forward),[]);
+  // Stop a grant containing a real precise fix, not just an empty or
+  // approximate grant. Both reader APIs and both writer APIs must fail
+  // closed even if cron has not deleted the stopped row yet.
+  assert.equal(await precision(a,renewed,true,0),true);
+  assert.equal(await fixV2(a,renewed,12.345,67.89,1),true);
+  const [beforeStop]=await read(b,renewed);
+  assert.deepEqual([beforeStop.precision_mode,beforeStop.precision_revision,beforeStop.latitude,beforeStop.longitude],['precise',1,12.345,67.89]);
+  await checkLegacy(b,renewed,beforeStop);
   assert.equal(await stop(a,renewed),true);
-  assert.deepEqual(await read(b,renewed),[]);
+  for(const s of [a,b,c]){
+   assert.deepEqual(await read(s,renewed),[],'Stopped precise grant must not be readable');
+   assert.deepEqual(await readLegacy(s,renewed),[],'Stopped precise grant must not be readable on legacy API');
+  }
+  assert.deepEqual(await recovery(a),[],'Stopped precise grant must not be recoverable');
+  assert.equal(await fix(a,renewed),false,'Stopped precise grant must reject legacy writes');
+  assert.equal(await fixV2(a,renewed,12.345,67.89,1),false,'Stopped precise grant must reject delayed versioned writes');
+  assert.equal(await precision(a,renewed,true,1),false,'Stopped precise grant must reject renewed consent');
   // Natural expiry is a separate hosted acceptance case, not a forced DB
   // timestamp update. Keep the fixture exclusive and the wait bounded.
   const expiring=await start(a,b,15);
-  assert.equal(await fix(a,expiring),true);
-  const expiry=Date.parse((await read(b,expiring))[0].expires_at);
+  assert.equal(await precision(a,expiring,true,0),true);
+  assert.equal(await fixV2(a,expiring,12.345,67.89,1),true);
+  const [beforeExpiry]=await read(b,expiring);
+  assert.deepEqual([beforeExpiry.precision_mode,beforeExpiry.precision_revision,beforeExpiry.latitude,beforeExpiry.longitude],['precise',1,12.345,67.89]);
+  await checkLegacy(b,expiring,beforeExpiry);
+  const expiry=Date.parse(beforeExpiry.expires_at);
   const untilExpired=Math.max(0,expiry-Date.now()+2000);
   assert(Number.isFinite(untilExpired)&&untilExpired<=16*60000,'Invalid expiry wait');
   await wait(untilExpired);
@@ -284,7 +304,8 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   }
   assert.deepEqual(await recovery(a),[],'Expired grant must not be recoverable');
   assert.equal(await fix(a,expiring),false,'Expired grant cannot accept a fix');
-  assert.equal(await precision(a,expiring,true,0),false,'Expired grant cannot opt in');
+  assert.equal(await fixV2(a,expiring,12.345,67.89,1),false,'Expired grant cannot accept a delayed versioned fix');
+  assert.equal(await precision(a,expiring,true,1),false,'Expired grant cannot renew consent');
   // The stop RPC can still clear an expired row before cron purges it.
   // Its boolean describes the row mutation, not access to the expired grant.
   assert.equal(typeof await stop(a,expiring),'boolean','Expired grant cleanup response');
@@ -423,6 +444,11 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   expiry:['Expired grant must not be readable',2],
   'legacy-expiry':['Expired grant must not be readable on legacy API',2],
   'legacy-stop':['Stopped grant must not be readable on legacy API',0],
+  'legacy-observer':['Observer cannot read an active grant on legacy API',0],
+  'precise-stop-leak':['Stopped precise grant must not be readable on legacy API',1],
+  'precise-stop-write':['Stopped precise grant must reject delayed versioned writes',1],
+  'precise-expiry-write':['Expired grant cannot accept a delayed versioned fix',2],
+  'precise-expiry-consent':['Expired grant cannot renew consent',2],
   anonymous:['Anonymous GPS RPC allowed: start_live_location',0],
   'anonymous-start':['Anonymous GPS RPC allowed: start_live_location',0],
   'direct-patch':['Direct GPS table',0],
@@ -507,7 +533,9 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     // reads by the sender unaffected in the stopped-grant scenario.
     const stoppedLeak=legacy&&mode==='legacy-stop'&&row?.stopped&&row.recipient_id===actor;
     const expiryLeak=legacy&&mode==='legacy-expiry'&&row?.expired;
-    if(!row||(row.stopped&&!reveal&&!stoppedLeak)||(row.expired&&!expiryLeak)||![row.sender,row.recipient_id].includes(actor))return json([]);
+    const preciseStopLeak=legacy&&mode==='precise-stop-leak'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.recipient_id===actor;
+    const observerLeak=legacy&&mode==='legacy-observer'&&row&&!row.stopped&&!row.expired&&actor===config.fixtures[2].id;
+    if(!row||(row.stopped&&!reveal&&!stoppedLeak&&!preciseStopLeak)||(row.expired&&!expiryLeak)||(![row.sender,row.recipient_id].includes(actor)&&!observerLeak))return json([]);
     if(legacy&&mode==='legacy-downgrade-leak'&&row.precision_revision===2&&row.updated_at===null){
      return json([{latitude:12.345,longitude:67.89,accuracy_m:3,updated_at:timestamp(),expires_at:row.expires_at}]);
     }
@@ -516,6 +544,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at,...(path.endsWith('_v2')?{precision_mode:row.precision_mode,precision_revision:row.precision_revision}:{})}]);
    }
    if(path==='/rest/v1/rpc/set_live_location_precision'){
+    if(mode==='precise-expiry-consent'&&row?.expired&&row.sender===actor)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(mode==='recipient-precision'&&row?.recipient_id===actor);
     if(payload.expected_revision!==row.precision_revision)return json(false);
     const next=payload.precise?'precise':'approximate';
@@ -529,6 +558,8 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
     const v2=path.endsWith('_v2');
     if(v2&&mode==='late-precise-write'&&row?.revoked&&unblocked)return json(true);
+    if(v2&&mode==='precise-stop-write'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.sender===actor)return json(true);
+    if(v2&&mode==='precise-expiry-write'&&row?.expired&&row.sender===actor)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
     if(v2&&payload.expected_revision!==row.precision_revision&&mode!=='stale-precision')return json(false);
     if(!v2&&row.precision_mode==='precise')return json(false);
