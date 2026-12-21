@@ -20,7 +20,7 @@ async function check(browser, width) {
   page.setDefaultTimeout(7500);
   const errors = [];
   let refuseSigning = false, wrongSigning = false, refuseListing = false, uploadRequests = 0;
-  let paged = false, partialDownload = false;
+  let paged = false, partialDownload = false, forgedPhoto = false;
   const secondPages = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
@@ -63,6 +63,7 @@ async function check(browser, width) {
       const i=Number(signed[1]);
       assert.equal(p,'/storage/v1/object/sign/event-attachments/'+trip+'/'+holders[i]+'/'+encodeURIComponent(name(i)));
       if(partialDownload)return route.fulfill({status:206,contentType:'image/png',headers:{'content-range':'bytes 0-7/'+originals[i].length},body:originals[i].subarray(0,8)});
+      if(forgedPhoto)return route.fulfill({contentType:'image/png',body:Buffer.from('<html>not an original photo</html>')});
       return route.fulfill({contentType:'image/png',body:originals[i]});
     }
     if (req.method() === 'POST' && p.startsWith('/storage/v1/object/event-attachments/')) {
@@ -207,6 +208,33 @@ async function check(browser, width) {
     isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:200,headers:{'Content-Range':'bytes 0-0/2'}}))
   ]);
   assert.deepEqual(fullResponseChecks,[true,false,false,false]);
+
+  // A file name and successful Storage MIME response are not sufficient.
+  // Reject a direct-upload forgery in both original and ZIP paths without
+  // creating any browser object URL. Selection survives and retry works.
+  const beforeForged=await page.evaluate(()=>window.galleryBlobURLs.length);
+  forgedPhoto=true;
+  await firstOriginal.click();
+  await status.getByText('Download fehlgeschlagen.',{exact:true}).waitFor();
+  assert.equal(await firstOriginal.isEnabled(),true);
+  await partialZipControl.click();
+  await status.getByText('ZIP-Download fehlgeschlagen. Bitte versuche es erneut.',{exact:true}).waitFor();
+  assert.equal(await partialZipControl.isEnabled(),true);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(),3);
+  assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),beforeForged);
+  forgedPhoto=false;
+  assert.deepEqual(await readFile(await (await takeDownload(firstOriginal)).path()),originals[0]);
+  const headerChecks=await page.evaluate(()=>{
+    const png=Uint8Array.of(137,80,78,71,13,10,26,10);
+    const jpeg=Uint8Array.of(255,216,255);
+    const webp=Uint8Array.of(82,73,70,70,0,0,0,0,87,69,66,80);
+    return [hasEventPhotoHeader(png,'png'),hasEventPhotoHeader(jpeg,'jpg'),
+      hasEventPhotoHeader(jpeg,'jpeg'),hasEventPhotoHeader(webp,'webp'),
+      hasEventPhotoHeader(jpeg,'png'),hasEventPhotoHeader(png,'webp'),
+      hasEventPhotoHeader(png.subarray(0,7),'png'),
+      hasEventPhotoHeader(webp.subarray(0,11),'webp')];
+  });
+  assert.deepEqual(headerChecks,[true,true,true,true,false,false,false,false]);
 
   // Refresh must release a blocked original transfer without waiting for
   // a signer that ignores abort. Its late reply cannot hand off private bytes
