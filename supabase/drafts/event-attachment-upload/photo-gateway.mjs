@@ -85,8 +85,10 @@ async function providerJson(response, signal) {
 }
 
 export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetch }) {
-  if (supabaseUrl !== "http://127.0.0.1:54321" || typeof apiKey !== "string" ||
-      !apiKey || typeof gate !== "string" || !/^[0-9a-f]{64}$/.test(gate) || gate === apiKey) {
+  // Even a disposable gateway must not be configured with a service-role
+  // credential. Use the same public-key guard as the signed chat service.
+  if (supabaseUrl !== "http://127.0.0.1:54321" || !isPublicKey(apiKey) ||
+      typeof gate !== "string" || !/^[0-9a-f]{64}$/.test(gate) || gate === apiKey) {
     throw Error("local_photo_configuration_required");
   }
   return createHandler({ supabaseUrl, apiKey, gate, fetchImpl });

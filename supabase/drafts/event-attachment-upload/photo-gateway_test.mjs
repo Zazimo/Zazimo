@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { createPhotoGateway } from "./photo-gateway.mjs";
 import { MAX_PHOTO_BYTES } from "./photo-preflight.mjs";
 import { fixtures } from "./photo-test-fixtures.mjs";
@@ -6,7 +7,7 @@ import { fixtures } from "./photo-test-fixtures.mjs";
 const event = "10000000-0000-0000-0000-000000000001";
 const uid = "20000000-0000-0000-0000-000000000001";
 const other = "20000000-0000-0000-0000-000000000002";
-const config = { supabaseUrl: "http://127.0.0.1:54321", apiKey: "test-public-key", gate: "a".repeat(64) };
+const config = { supabaseUrl: "http://127.0.0.1:54321", apiKey: "sb_publishable_test_public_key", gate: "a".repeat(64) };
 const png = Uint8Array.from(atob(fixtures.png[1]), c => c.charCodeAt(0));
 const auth = "Bearer synthetic.member.token";
 const root = "/storage/v1/object/";
@@ -40,10 +41,17 @@ function mock({ user = { id: uid, role: "authenticated" }, owner = uid, members 
   } });
   return { handle, calls, writes };
 }
-Deno.test("gateway only targets the disposable local stack and requires its own gate", () => {
-  for (const change of [{ supabaseUrl: "https://example.invalid" }, { gate: "" }, { gate: config.apiKey }]) {
+Deno.test("gateway only targets the disposable local stack and requires a public key and its own gate", () => {
+  const fixtureKey = role => "header." + Buffer.from(JSON.stringify({ role })).toString("base64url") + ".signature";
+  for (const change of [
+    { supabaseUrl: "https://example.invalid" }, { gate: "" }, { gate: config.apiKey },
+    { apiKey: "" }, { apiKey: "sb_secret_fixture" }, { apiKey: fixtureKey("service_role") },
+    { apiKey: fixtureKey("authenticated") }, { apiKey: "arbitrary-key" }, { apiKey: "header.bad.signature" },
+  ]) {
     assert.throws(() => createPhotoGateway({ ...config, ...change }), /local_photo_configuration_required/);
   }
+  assert.equal(typeof createPhotoGateway(config), "function");
+  assert.equal(typeof createPhotoGateway({ ...config, apiKey: fixtureKey("anon") }), "function");
 });
 Deno.test("gateway rejects wrong route, method, media type, encoding, length and bearer before any lookup", async () => {
   const { handle, calls } = mock();
