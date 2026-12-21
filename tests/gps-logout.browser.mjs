@@ -45,6 +45,12 @@ function installMocks(){
   if(path.endsWith("/update_live_location"))result=false;
   if(path.endsWith("/update_live_location_v2"))result=payload.expected_revision===state.revision;
   if(path.endsWith("/stop_live_location"))result=state.failStop?null:true;
+  if(path.endsWith("/read_live_location_v2")){
+   result=state.liveReadRows??[];
+   if(state.holdRead)result=await new Promise(resolve=>{
+    state.releaseRead=()=>{state.releaseRead=null;resolve(state.liveReadRows??[]);};
+   });
+  }
   if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
    state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]);};
   });
@@ -217,6 +223,64 @@ async function exerciseLogout(){
  check(session?.user?.id==="charlie","Old logout cleared the next account");
 }
 
+// Exercise the real DOM anchor, not only the simulated receiver element.
+// The request is held deliberately so the pending state is observable.
+async function exerciseReceiverLinks(){
+ const state=window.gpsTest,byId=id=>document.getElementById(id);
+ function check(value,message){if(!value)throw Error(message);}
+ async function wait(condition){
+  for(let i=0;i<200;i++){
+   if(condition())return;
+   await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  throw Error("Timeout waiting for held receiver response");
+ }
+ const viewer=session.user.id,other=state.peer,share="12345678-1234-1234-1234-123456789abc";
+ const selector=byId("messageRecipient");
+ selector.replaceChildren(new Option("Bob",other));
+ selector.value=other;
+ lastRenderedConversation=viewer+":"+other;
+ byId("messagesPanel").classList.remove("hidden");
+ const wrapper=document.createElement("div"),open=document.createElement("button"),hide=document.createElement("button"),body=document.createElement("div");
+ wrapper.append(open,hide,body);
+ document.body.append(wrapper);
+ attachLiveLocationViewer(open,hide,body,share,viewer,other);
+ const expires_at=new Date(Date.now()+900000).toISOString();
+ const row=(revision,mode)=>({latitude:48.12345,longitude:11.54321,accuracy_m:5,
+  updated_at:new Date().toISOString(),expires_at,precision_mode:mode,precision_revision:revision});
+ try{
+  state.holdRead=false;
+  state.liveReadRows=[row(0,"precise")];
+  await open.onclick();
+  const old=body.querySelector("a[href]");
+  check(old&&old.href.includes("48.12345"),"Initial authorized precise link missing");
+  state.holdRead=true;
+  const refresh=open.onclick();
+  await wait(()=>!!state.releaseRead);
+  check(open.disabled&&!old.hasAttribute("href")&&old.href==="","Pending read retained a native link URL");
+  const aux=new MouseEvent("auxclick",{button:1,cancelable:true,bubbles:true});
+  check(!old.dispatchEvent(aux)&&aux.defaultPrevented,"Retired link accepted auxiliary activation");
+  state.liveReadRows=[row(1,"approximate")];
+  state.releaseRead();
+  await refresh;
+  const fresh=body.querySelector("a[href]");
+  check(fresh&&fresh!==old&&!old.hasAttribute("href")&&!fresh.href.includes("48.12345"),"Downgrade failed to retire precise link");
+  const denied=open.onclick();
+  await wait(()=>!!state.releaseRead);
+  check(!fresh.hasAttribute("href")&&fresh.href==="","Second pending read retained map URL");
+  state.liveReadRows=[];
+  state.releaseRead();
+  await denied;
+  check(!body.querySelector("a[href]")&&!open.disabled&&!open.dataset.liveOpened,"Denied read retained location navigation");
+ }finally{
+  state.holdRead=false;
+  state.releaseRead?.();
+  open._closeLocation();
+  wrapper.remove();
+  delete state.liveReadRows;
+ }
+}
+
 const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
 const browser=await chromium.launch({channel:"chrome"});
 try{
@@ -231,8 +295,9 @@ try{
   await page.addInitScript(installMocks);
   await page.goto(url);
   await page.evaluate(exerciseLogout);
+  await page.evaluate(exerciseReceiverLinks);
   assert.deepEqual(errors,[]);
-  console.log("GPS and private file retirement, logout, retry, page lifecycle and account switching passed",viewport.width);
+  console.log("GPS receiver link retirement, private file retirement, logout, retry, page lifecycle and account switching passed",viewport.width);
   await page.close();
  }
 }finally{await browser.close();}
