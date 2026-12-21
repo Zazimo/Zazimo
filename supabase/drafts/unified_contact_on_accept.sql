@@ -12,7 +12,8 @@
 -- LOCK also rejects accidental autocommit execution before any function changes.
 -- Bound subsequent DDL lock upgrades (including DROP TRIGGER).
 lock table public.direct_messages, public.friendships,
-  private.new_contact_log, private.friend_request_log
+  private.new_contact_log, private.friend_request_log,
+  public.premium_entitlements, private.account_suspensions
   in share row exclusive mode nowait;
 set local lock_timeout = '2s';
 do $quota_preflight$
@@ -92,6 +93,46 @@ begin
       ),false)
   ) then
     raise exception 'Contact quota ledger owner, RLS or effective ACL mismatch';
+  end if;
+  -- Quota and moderation are server authorities. A client-reachable
+  -- INSERT/UPDATE/DELETE (including column-level grants) on either table
+  -- could mint Premium or remove a suspension without going through the
+  -- contact guards. Read access is not part of this write-boundary check.
+  if exists (
+    select 1
+    from (values ('public.premium_entitlements'), ('private.account_suspensions')) expected(relation)
+    left join pg_catalog.pg_class c on c.oid=pg_catalog.to_regclass(expected.relation)
+    where not coalesce(
+      c.relkind='r' and not exists (
+        select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+        where a.rolname in ('anon','authenticated')
+          and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+          and (reachable.oid=c.relowner or reachable.rolsuper or reachable.rolcreaterole
+            or pg_catalog.has_table_privilege(reachable.oid,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+            or pg_catalog.has_any_column_privilege(reachable.oid,c.oid,'INSERT,UPDATE'))
+      ),false)
+  ) then
+    raise exception 'Contact quota entitlement or suspension authority writable by application role';
+  end if;
+  -- DM accounting runs on actual INSERTs. A client must not repoint an
+  -- existing message to a new pair (or change its id to interfere with
+  -- transition-table identity). Leave read-receipt updates and the existing
+  -- friend status grants unchanged; friendship identity is trigger-guarded.
+  if exists (
+    select 1 from pg_catalog.pg_class c
+    cross join pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+    where c.oid in ('public.direct_messages'::pg_catalog.regclass,'public.friendships'::pg_catalog.regclass)
+      and a.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and (reachable.oid=c.relowner or reachable.rolsuper or reachable.rolcreaterole
+        or pg_catalog.has_table_privilege(reachable.oid,c.oid,'TRUNCATE,TRIGGER')
+        or (c.oid='public.direct_messages'::pg_catalog.regclass and (
+          pg_catalog.has_column_privilege(reachable.oid,c.oid,'id','UPDATE')
+          or pg_catalog.has_column_privilege(reachable.oid,c.oid,'sender_id','UPDATE')
+          or pg_catalog.has_column_privilege(reachable.oid,c.oid,'recipient_id','UPDATE')
+        )))
+  ) then
+    raise exception 'Contact quota message identity or trigger boundary writable by application role';
   end if;
   if not exists (
     select 1 from pg_catalog.pg_constraint c
