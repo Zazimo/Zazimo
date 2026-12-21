@@ -62,7 +62,8 @@ jobs:
           test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = "$EXPECTED_PG_MAJOR"
           psql -X -v ON_ERROR_STOP=1 -f tests/db/event-attachment-canonical.test.sql
   local-storage:
-    runs-on: ubuntu-latest
+    # Match browser-smoke.yml for the pinned Playwright Chromium build.
+    runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
