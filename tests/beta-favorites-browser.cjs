@@ -105,7 +105,13 @@ async function check(browser,width){
    navigator.locks.request(name,()=>new Promise(release=>{window.releaseFavorites=release;ready();}));
   }),key);
   await Promise.all([trip.click(),beta.locator("#events .favorite").nth(1).click()]);
-  await beta.waitForFunction(async name=>(await navigator.locks.query()).pending.filter(lock=>lock.name===name).length===2,key);
+  // Check the resolved count explicitly. A Promise returned from a polling
+  // predicate can itself be truthy before the lock snapshot is available.
+  const queued=await beta.evaluate(async name=>{
+   const snapshot=await navigator.locks.query();
+   return snapshot.pending.filter(lock=>lock.name===name).length;
+  },key);
+  assert.equal(queued,2,"Both main and beta must be waiting on the same account lock");
   assert.deepEqual(await main.evaluate(name=>JSON.parse(localStorage.getItem(name)||"[]"),key),[]);
   await beta.evaluate(()=>window.releaseFavorites());
   await main.waitForFunction(()=>document.querySelectorAll('#activities .favorite[aria-pressed="true"]').length===2);
