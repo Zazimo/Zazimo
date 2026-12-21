@@ -75,6 +75,30 @@ async function readBytes(stream, declared, max, signal) {
   }
 }
 
+// A transport or adapter may fail to settle even after its signal aborts.
+// Release the single-request gate at the deadline, and discard late bodies.
+function fetchUntilAbort(fetchImpl, target, options) {
+  const signal = options.signal;
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, { once: true });
+    Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return fetchImpl(target, options);
+    }).then(response => {
+      signal.removeEventListener("abort", stop);
+      if (signal.aborted) {
+        cancel(response.body);
+        reject(signal.reason);
+      } else resolve(response);
+    }, error => {
+      signal.removeEventListener("abort", stop);
+      reject(error);
+    });
+  });
+}
+
 async function providerJson(response, signal) {
   try {
     const bytes = await readBytes(response.body, null, 64 * 1024, signal);
@@ -177,7 +201,7 @@ function createHandler({ supabaseUrl, apiKey, gate, sign, fetchImpl }) {
       const userHeaders = { apikey: apiKey, Authorization: authorization };
       async function lookup(path, auth = false) {
         active();
-        const response = await fetchImpl(supabaseUrl + path, {
+        const response = await fetchUntilAbort(fetchImpl, supabaseUrl + path, {
           headers: userHeaders, redirect: "error", signal,
         });
         if (response.status !== 200) {
@@ -227,7 +251,7 @@ function createHandler({ supabaseUrl, apiKey, gate, sign, fetchImpl }) {
         const body = JSON.stringify(data);
         active();
         writing = true;
-        const response = await fetchImpl(supabaseUrl + "/rest/v1/rpc/send_event_chat_photo", {
+        const response = await fetchUntilAbort(fetchImpl, supabaseUrl + "/rest/v1/rpc/send_event_chat_photo", {
           method: "POST", redirect: "error", signal, body, headers,
         });
         if (response.status === 401 || response.status === 403) {
@@ -255,7 +279,7 @@ function createHandler({ supabaseUrl, apiKey, gate, sign, fetchImpl }) {
       // Once dispatched the result may be unknown. Never retry a write here.
       active();
       writing = true;
-      const stored = await fetchImpl(supabaseUrl + "/storage/v1/object/" + key, {
+      const stored = await fetchUntilAbort(fetchImpl, supabaseUrl + "/storage/v1/object/" + key, {
         method: "POST", redirect: "error", signal, body: photo.body,
         headers: { ...userHeaders, "Content-Type": photo.metadata.mime,
           "x-upsert": "false", "x-zazimo-photo-gate": gate },

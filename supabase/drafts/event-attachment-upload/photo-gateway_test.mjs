@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { createPhotoGateway } from "./photo-gateway.mjs";
+import { createPhotoGateway, createChatPhotoService } from "./photo-gateway.mjs";
 import { MAX_PHOTO_BYTES } from "./photo-preflight.mjs";
 import { fixtures } from "./photo-test-fixtures.mjs";
 
@@ -157,5 +157,71 @@ Deno.test("an explicit Storage authorization denial needs no JSON body", async (
     assert.equal(result.status, status);
     assert.deepEqual(await result.json(), { error: status === 401 ? "sign_in_required" : "storage_denied" });
     assert.equal(writes.length, 1);
+  }
+});
+
+Deno.test("abort releases a stalled upstream fetch without reporting uncertain writes as saved", async () => {
+  const stages = ["/auth/v1/user", "/rest/v1/events", "/rest/v1/event_participants", root, "/rest/v1/rpc/send_event_chat_photo"];
+  for (const stage of stages) {
+    const chat = stage.endsWith("send_event_chat_photo");
+    const controller = new AbortController();
+    const entered = Promise.withResolvers(), delayed = Promise.withResolvers(), discarded = Promise.withResolvers();
+    const calls = [];
+    let stall = true;
+    const fetchImpl = async target => {
+      const path = new URL(target).pathname;
+      calls.push(path);
+      if (stall && (path === stage || (stage === root && path.startsWith(root)))) {
+        entered.resolve();
+        return delayed.promise; // deliberately ignores the transport signal
+      }
+      if (path === "/auth/v1/user") return Response.json({ id: uid, role: "authenticated" });
+      if (path === "/rest/v1/events") return Response.json([{ id: event, organizer_id: other }]);
+      if (path === "/rest/v1/event_participants") return Response.json([{ event_id: event, user_id: uid }]);
+      if (path.startsWith(root)) return Response.json({ Key: path.slice(root.length) });
+      if (chat && path === stages.at(-1)) return Response.json({ id: event, event_id: event, author_id: uid });
+      throw Error("unexpected_request");
+    };
+    const handle = chat
+      ? createChatPhotoService({ supabaseUrl: config.supabaseUrl, apiKey: config.apiKey, signingKey: "b".repeat(64), fetchImpl })
+      : createPhotoGateway({ ...config, fetchImpl });
+    const makeRequest = signal => chat
+      ? new Request("http://localhost/event-chat-photos/" + event + "/trip.png", {
+        method: "POST", signal, body: png,
+        headers: { authorization: auth, "content-type": "image/png", "x-zazimo-request-id": other },
+      })
+      : request({ signal });
+    const first = handle(makeRequest(controller.signal));
+    let timer;
+    try {
+      await Promise.race([entered.promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("did not enter " + stage)), 5000);
+      })]);
+      clearTimeout(timer);
+      assert.equal((await handle(makeRequest())).status, 503);
+      const before = calls.length;
+      controller.abort();
+      const result = await Promise.race([first, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("abort did not settle " + stage)), 1000);
+      })]);
+      clearTimeout(timer);
+      const writing = stage === root || chat;
+      assert.equal(result.status, writing ? 502 : 408);
+      assert.deepEqual(await result.json(), { error: writing ? "upload_unknown" : "photo_timeout" });
+      assert.equal(calls.length, before, "no follow-on request after cancellation");
+      stall = false;
+      assert.equal((await handle(makeRequest())).status, 201);
+      const after = calls.length;
+      delayed.resolve(new Response(new ReadableStream({ cancel() { discarded.resolve(); } })));
+      await Promise.race([discarded.promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("late body was not discarded")), 1000);
+      })]);
+      assert.equal(calls.length, after);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+      delayed.resolve(new Response(null));
+      await first;
+    }
   }
 });
