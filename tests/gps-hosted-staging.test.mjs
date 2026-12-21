@@ -250,8 +250,8 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert(Date.parse(freshPrecise.updated_at)>Date.parse(lastPrecise.updated_at),'Precise refresh has a newer server timestamp');
   await checkLegacy(a,preciseStale,freshPrecise);
   assert.equal(await stop(b,preciseStale),true);
-  assert.deepEqual(await read(a,preciseStale),[]);
-  assert.deepEqual(await readLegacy(a,preciseStale),[]);
+  assert.deepEqual(await read(a,preciseStale),[],'Stopped precise grant must not be readable');
+  assert.deepEqual(await readLegacy(a,preciseStale),[],'Stopped precise grant must not be readable on legacy API');
   assert.equal(await fix(a,id,1,2),true);
   const refreshed=await read(b,id);
   assert.equal(refreshed.length,1);
