@@ -243,16 +243,25 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   const [visible]=await read(b,forward);
   assert.deepEqual([visible.precision_mode,visible.precision_revision,visible.latitude,visible.longitude],['precise',1,12.345,67.89]);
   await checkLegacy(b,forward,visible);
-  assert.equal(await fix(b,reverse),true);
+  // Both directions hold a real precise fix before blocking. Otherwise a
+  // reverse-direction legacy leak can go unnoticed despite a passing v2 check.
+  assert.equal(await precision(b,reverse,true,0),true);
+  assert.equal(await fixV2(b,reverse,-33.925,18.424,1),true);
+  const [reverseVisible]=await read(a,reverse);
+  assert.deepEqual([reverseVisible.precision_mode,reverseVisible.precision_revision,reverseVisible.latitude,reverseVisible.longitude],['precise',1,-33.925,18.424]);
+  await checkLegacy(a,reverse,reverseVisible);
   const checkRevocation=async()=>{
-   for(const s of [a,b]){
+   for(const s of [a,b,c]){
     assert.deepEqual(await read(s,forward),[],'Revoked precise grant must remain hidden');
     assert.deepEqual(await readLegacy(s,forward),[],'Revoked precise grant must remain hidden on legacy reads');
+    assert.deepEqual(await read(s,reverse),[],'Revoked reverse grant must remain hidden');
+    assert.deepEqual(await readLegacy(s,reverse),[],'Revoked reverse grant must remain hidden on legacy reads');
     assert.deepEqual(await recovery(s),[]);
    }
-   assert.deepEqual(await read(a,reverse),[]);
    assert.equal(await fixV2(a,forward,12.345,67.89,1),false,'Revoked grant cannot accept a delayed precise fix');
    assert.equal(await precision(a,forward,true,1),false,'Revoked grant cannot renew consent');
+   assert.equal(await fixV2(b,reverse,-33.925,18.424,1),false,'Revoked reverse grant cannot accept a delayed precise fix');
+   assert.equal(await precision(b,reverse,true,1),false,'Revoked reverse grant cannot renew consent');
   };
   blockAttempted=true;
   const blocked=await call('/rest/v1/user_blocks',b.token,{blocker_id:b.id,blocked_id:a.id});
@@ -463,6 +472,9 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'downgraded-grid-no-op':['Approximate location must use canonical grid',0],
   'legacy-downgrade-leak':['Legacy read must match the authorized v2 fix',0],
   'legacy-block-leak':['Revoked precise grant must remain hidden on legacy reads',1],
+  'legacy-reverse-block-leak':['Revoked reverse grant must remain hidden on legacy reads',1],
+  'reverse-block-write':['Revoked reverse grant cannot accept a delayed precise fix',1],
+  'reverse-block-consent':['Revoked reverse grant cannot renew consent',1],
   'revive-on-unblock':['Revoked precise grant must remain hidden',1],
   'late-precise-write':['Revoked grant cannot accept a delayed precise fix',1],
   'carry-precise-consent':['Fresh grant after unblock must reset consent',1]
@@ -528,7 +540,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
    if(path==='/rest/v1/rpc/read_live_location'||path==='/rest/v1/rpc/read_live_location_v2'){
     if(!actor)return json({},401);
     const legacy=!path.endsWith('_v2');
-    const reveal=legacy&&blocked&&mode==='legacy-block-leak'&&row?.revoked&&row.precision_mode==='precise';
+    const reveal=legacy&&blocked&&row?.revoked&&row.precision_mode==='precise'&&((mode==='legacy-block-leak'&&row.sender===a.id)||(mode==='legacy-reverse-block-leak'&&row.sender===b.id));
     // Inject legacy-only leaks for revoked or expired grants. Leave cleanup
     // reads by the sender unaffected in the stopped-grant scenario.
     const stoppedLeak=legacy&&mode==='legacy-stop'&&row?.stopped&&row.recipient_id===actor;
@@ -545,6 +557,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
    }
    if(path==='/rest/v1/rpc/set_live_location_precision'){
     if(mode==='precise-expiry-consent'&&row?.expired&&row.sender===actor)return json(true);
+    if(mode==='reverse-block-consent'&&row?.revoked&&blocked&&row.sender===b.id&&actor===b.id)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(mode==='recipient-precision'&&row?.recipient_id===actor);
     if(payload.expected_revision!==row.precision_revision)return json(false);
     const next=payload.precise?'precise':'approximate';
@@ -558,6 +571,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
     const v2=path.endsWith('_v2');
     if(v2&&mode==='late-precise-write'&&row?.revoked&&unblocked)return json(true);
+    if(v2&&mode==='reverse-block-write'&&row?.revoked&&blocked&&row.sender===b.id&&actor===b.id)return json(true);
     if(v2&&mode==='precise-stop-write'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.sender===actor)return json(true);
     if(v2&&mode==='precise-expiry-write'&&row?.expired&&row.sender===actor)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
