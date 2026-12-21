@@ -1158,3 +1158,47 @@ test('Blocking a peer during an uncertain friendship write invalidates an interv
   assert.equal(writes,1);
   assert.equal(run('friendships[0].id'),uid(88));
 });
+
+test('A connection gap with the directory closed requires a fresh relationship read before a retained card can write', async t => {
+  let rows=[],writes=0,reads=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes++;return new Response(null,{status:201});}
+    reads++;return friendshipPage(url,rows);
+  });
+  const {run,byId,tick}=app;
+  const card=run('friendControls(fixtures.profile(6,"Bravo")).children[0]');
+  assert.equal(run('friendshipSnapshotVerified'),true);
+  byId('peopleClose').click();
+  network(app,false);
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  rows=[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'accepted'}];
+  network(app,true);await tick();
+  const before=reads;
+  await card.onclick();
+  assert.ok(reads>before);
+  assert.equal(writes,0);
+  assert.equal(run('friendships[0].status'),'accepted');
+});
+
+test('A pre-disconnect friendship response cannot become authoritative after reconnect with the directory closed', async t => {
+  const delayed=Promise.withResolvers();
+  let hold=false;
+  const app=await openDirectory(t,url=>{
+    if(!url.includes('/friendships'))return;
+    if(hold){hold=false;return delayed.promise;}
+    return friendshipPage(url,[]);
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  hold=true;
+  const pending=run('loadFriendships()');
+  await tick();
+  network(app,false);
+  network(app,true);await tick();
+  delayed.resolve(Response.json([{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]));
+  assert.equal(await pending,false);
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  assert.equal(run('friendships.length'),0);
+  assert.equal(await run('loadFriendships()'),true);
+});

@@ -2065,6 +2065,11 @@ document.getElementById("peopleOpen").addEventListener("click",()=>{
 });
 window.addEventListener("offline",()=>{
  ++directoryOpenRequest;
+ // A connection gap invalidates the friendship authority even when the
+ // directory is closed. Retain the display cache, but require a new read
+ // before a mutation and discard pre-disconnect responses after reconnect.
+ ++friendshipLoadGeneration;
+ friendshipSnapshotVerified=false;
  profileRefreshFlight=null;
  ++peoplePremiumGeneration;
  clearMemberSearch();
