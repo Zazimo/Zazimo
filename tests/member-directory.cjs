@@ -1202,3 +1202,52 @@ test('A pre-disconnect friendship response cannot become authoritative after rec
   assert.equal(run('friendships.length'),0);
   assert.equal(await run('loadFriendships()'),true);
 });
+
+test('A friendship request waiting for token refresh cannot cross an offline/online cycle', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0,rows=[];
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes++;return new Response(null,{status:201});}
+    return friendshipPage(url,rows);
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  fixtures.refresh=refresh;
+  run('session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();assert.equal(writes,0);
+  network(app,false);
+  rows=[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'accepted'}];
+  network(app,true);await tick();
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  refresh.resolve();await pending;await tick();
+  assert.equal(writes,0);
+  assert.equal(run('friendships[0].status'),'accepted');
+  assert.equal(run('friendshipMutation'),null);
+});
+
+test('A stale acceptance waiting for token refresh is not sent after reconnect; a new explicit action may proceed', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0,status='pending';
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){writes++;status='accepted';return new Response(null,{status:204});}
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  fixtures.refresh=refresh;
+  run('session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();assert.equal(writes,0);
+  network(app,false);network(app,true);await tick();
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  refresh.resolve();await pending;await tick();
+  assert.equal(writes,0);
+  assert.equal(run('friendships[0].status'),'pending');
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  assert.equal(writes,1);
+  assert.equal(run('friendships[0].status'),'accepted');
+});

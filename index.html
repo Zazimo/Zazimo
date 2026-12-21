@@ -1567,6 +1567,8 @@ themeButton.addEventListener("click",()=>{const next=document.documentElement.da
 document.getElementById("mobileNav").addEventListener("click",e=>{const target=e.target.closest("button[data-destination]");if(!target)return;switch(target.dataset.destination){case "home":window.scrollTo({top:0,behavior:"smooth"});break;case "discover":document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});break;case "create":showForm();break;case "messages":if(!session?.user){showAuth();break;}if(document.getElementById("messagesPanel").classList.contains("hidden"))document.getElementById("messagesOpen").click();else document.getElementById("messagesPanel").scrollIntoView({behavior:"smooth"});break;case "profile":if(!session?.user){showAuth();break;}document.getElementById("profilePanel").scrollIntoView({behavior:"smooth"});break;}});
 let friendships=[];
 let friendshipLoadGeneration=0;
+// A boolean online check cannot detect an intervening offline/online cycle.
+let friendshipConnectionGeneration=0;
 // A retained display snapshot is not authority for a new mutation after a failed read.
 let friendshipSnapshotVerified=false;
 // One mutation per account: controls can exist in several rendered cards.
@@ -1653,7 +1655,9 @@ function friendControls(p){
    if(!current()||b.disabled||friendshipMutation)return;
    const status=document.getElementById("friendStatus");
    if(!navigator.onLine){status.textContent=memberNotice("offlineWrite");return;}
-   const canSend=()=>current()&&navigator.onLine;
+   const connectionGeneration=friendshipConnectionGeneration;
+   const sameConnection=()=>connectionGeneration===friendshipConnectionGeneration;
+   const canSend=()=>current()&&navigator.onLine&&sameConnection();
    const mutation={};friendshipMutation=mutation;
    b.disabled=true;
    let writeError=null,writeAttempted=false;
@@ -1668,7 +1672,7 @@ function friendControls(p){
     const latest=relation(p);
     // A retained card must not mutate a relationship whose state has changed.
     if(latest?.id!==f?.id||latest?.status!==f?.status){status.textContent=memberNotice("friendUnknown");return;}
-    if(!canSend())throw Error(memberNotice("offlineWrite"));
+    if(!canSend())throw Error(memberNotice(navigator.onLine?"friendUnknown":"offlineWrite"));
     // Reject a snapshot begun before this write; a lost reply may still commit.
     ++friendshipLoadGeneration;friendshipSnapshotVerified=false;
     try{
@@ -1700,7 +1704,7 @@ function friendControls(p){
       :action==="send"
        ?friendships.some(row=>row.requester_id===viewer&&row.recipient_id===p.id&&["pending","accepted"].includes(row.status))
        :!relation(p);
-     if(!confirmed)status.textContent=writeError?.message||memberNotice("friendUnknown");
+     if(!confirmed)status.textContent=(sameConnection()?writeError?.message:null)||memberNotice("friendUnknown");
     }
    }catch(e){if(current()){
     // The quota is charged to the requester on acceptance, not to the
@@ -2069,6 +2073,7 @@ window.addEventListener("offline",()=>{
  // directory is closed. Retain the display cache, but require a new read
  // before a mutation and discard pre-disconnect responses after reconnect.
  ++friendshipLoadGeneration;
+ ++friendshipConnectionGeneration;
  friendshipSnapshotVerified=false;
  profileRefreshFlight=null;
  ++peoplePremiumGeneration;
