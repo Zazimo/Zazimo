@@ -41,6 +41,9 @@ function chat({write, messages, hidden = false} = {}) {
   const state = {writes: [], notifications: 0, rows: [message(2), message(1)], document, session};
   const context = {
     document, session, URLSearchParams, queueMicrotask, currentLanguage: "sk",
+    // The isolated text-only dialog has no browser decoder or file control.
+    // The enabled build runs in event-attachment-gateway.browser.cjs.
+    eventPhotoGatewayEnabled: false,
     console: {warn() {}}, recentChatReports: [], pendingChatReports: new Map(),
     publicProfiles: [], presenceAvatar: () => new Element(),
     setInterval(fn) { state.poll = fn; }, clearInterval() {},
