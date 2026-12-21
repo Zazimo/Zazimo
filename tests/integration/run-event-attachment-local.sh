@@ -13,6 +13,9 @@ cleanup() {
   rm -rf -- "$tmp"
 }
 trap cleanup EXIT
+if [[ "${ZAZIMO_CHAT_TEST_MODE:-legacy}" == signed && "${GITHUB_ACTIONS:-}" == true ]]; then
+  bash "$repo/tests/integration/chat-photo-https.host.sh"
+fi
 cd "$tmp"
 supabase init
 initialized=1

@@ -46,6 +46,32 @@ deno run --cached-only --no-lock --no-prompt \
 
 The packaged service listens only on loopback. Apply the same resource limits, logging restrictions, isolated validation and pause procedure as for staging. The release tests intercept every HTTP call in Chromium. The packaged decoder check runs without Deno network permission, using simulated Auth and REST responses. Neither check publishes to the configured project.
 
+## Build a single-host HTTPS bundle
+
+The signed uploader runs Web Workers for isolated decoding and cancellation. [Supabase Edge Functions limits](https://supabase.com/docs/guides/functions/limits) exclude this API. The host bundle keeps the existing decoder and the same-origin browser route. Building it never starts a service or changes DNS, the database or GitHub Pages.
+
+Use Node 22 or later on a clean checkout and choose an output directory that does not exist. Replace the example origin with the final HTTPS origin. The public project and key are checked against the same pins as the release build.
+
+```sh
+ZAZIMO_CHAT_RELEASE_PROJECT=yurqbwylqbzuvpgdcyvv \
+  ZAZIMO_CHAT_RELEASE_ORIGIN=https://chat.example.invalid \
+  node supabase/chat-photos/build-host.mjs /srv/zazimo/new-host
+```
+
+The two Docker Compose build contexts are separate. Only nginx serves web assets. The Deno container shares the network namespace of nginx and listens on loopback. Its decoder dependencies are cached during the image build. Both containers run as unprivileged users with read-only filesystems, bounded temporary storage, memory and process limits. The only published port is HTTPS. It binds to 127.0.0.1 by default.
+
+For deployment on an approved server with Docker Compose v2, mount three independent files outside both build contexts. Set these environment variables to absolute paths. Keep the parent directory private and make the files readable only by the intended container identities. Compose file mounts preserve host permissions, so check the UID mapping on the actual host.
+
+| Variable | File | Container UID |
+| --- | --- | --- |
+| ZAZIMO_TLS_CERT_FILE | PEM certificate chain for the configured hostname | 10001 |
+| ZAZIMO_TLS_KEY_FILE | Corresponding TLS private key | 10001 |
+| ZAZIMO_SIGNING_KEY_FILE | Unique 32-byte signing key encoded as 64 lowercase hex characters, matching the private database key | 10002 |
+
+Complete the database preflight, migration, key provisioning and Auth redirect checks described below before any traffic switch. In the generated directory use `docker compose -p zazimo-chat -f compose.json config --quiet` and `docker compose -p zazimo-chat -f compose.json up -d --build`. Check the published port locally first. To expose HTTPS directly, set `ZAZIMO_BIND_IP` to the approved host interface and recreate both services together. Keep the public host, port and origin intact. Rotate the certificate files and recreate the containers before expiration. Keep the previous site available for rollback. To withdraw this bundle, restore the previous route, stop the new Compose project and follow the pause procedure below. Preserve existing message and photo rows.
+
+The signed CI job uses a one-day local certificate, a disposable key and an invalid test hostname. It checks private paths, host, origin and missing-login rejections over loopback HTTPS. It exercises the image decoders inside the upload container with networking disabled and simulated Auth and REST. The disposable Supabase integration separately verifies real sessions, delivery and withdrawal. Before beta, verify the approved hostname and certificate, login redirect, mobile upload, download, loss of membership and rollback on the intended host.
+
 ## Prepare a staging web root
 
 Use Node 22 or later from the repository root. Supply the following public settings to the build process only. Keep the signing secret and database credentials out of its environment.

@@ -11,7 +11,7 @@ const modules = [
     .map(name => "drafts/event-attachment-upload/photo-" + name + ".mjs"),
 ];
 
-export async function buildRelease(output, env = process.env) {
+export async function releaseAssets(env) {
   // A build process never needs to hold the runtime signing key or DB access.
   if (Object.keys(env).some(name => name.startsWith("ZAZIMO_STAGING") || [
     "ZAZIMO_ALLOW_STAGING_TESTS", "ZAZIMO_CHAT_STAGING_ORIGIN", "ZAZIMO_CHAT_SIGNING_KEY",
@@ -40,7 +40,11 @@ export async function buildRelease(output, env = process.env) {
   for (const file of modules) assets.set("service/" + file, await sourceText("supabase/" + file));
   assets.set("service/chat-photos/release.json", JSON.stringify(config) + "\n");
   assets.set("proxy/nginx-chat.conf", await sourceText("supabase/chat-photos/nginx-chat.conf"));
-  await writeTree(output, assets);
+  return assets;
+}
+
+export async function buildRelease(output, env = process.env) {
+  await writeTree(output, await releaseAssets(env));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
