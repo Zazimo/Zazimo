@@ -32,7 +32,7 @@ Deno.test("disposable Storage attachment direct-operation and membership checks"
  const json=(method,body)=>({method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
  const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf5sAAAAASUVORK5CYII="),c=>c.charCodeAt(0));
  const root="/storage/v1/object/";
- const upload=(b,p,t,method="POST",upsert="false")=>call(root+b+"/"+p,t,{method,headers:{"Content-Type":"image/png","x-upsert":upsert},body:bytes});
+ const upload=(b,p,t,method="POST",upsert="false",mime="image/png",body=bytes)=>call(root+b+"/"+p,t,{method,headers:{"Content-Type":mime,"x-upsert":upsert},body});
  const issueUpload=(b,p,t)=>call(root+"upload/sign/"+b+"/"+p,t,json("POST",{}));
  const sign=(b,p,t)=>call(root+"sign/"+b+"/"+p,t,json("POST",{expiresIn:60}));
  const read=(b,p,t)=>call(root+"authenticated/"+b+"/"+p,t);
@@ -40,6 +40,19 @@ Deno.test("disposable Storage attachment direct-operation and membership checks"
  const ownerPath=path(ownerId,"owner.png"),memberPath=path(memberId,"member.png");
  await ok(await upload(bucket,ownerPath,owner),"Owner standard upload");
  await ok(await upload(bucket,memberPath,member),"Participant standard upload");
+ // The real API must expose the declared MIME to the INSERT authorization
+ // probe. All negative files use a valid canonical path and allowed bucket MIME.
+ // This is a header contract, not a byte decoder.
+ await denied(await upload(bucket,path(ownerId,"wrong.jpg"),owner),"PNG MIME on JPEG extension");
+ await denied(await upload(bucket,path(ownerId,"wrong.webp"),owner),"PNG MIME on WebP extension");
+ await denied(await upload(bucket,path(ownerId,"wrong.png"),owner,"POST","false","application/octet-stream"),"Generic MIME on photo extension");
+ await denied(await upload(bucket,path(ownerId,"wrong.pdf"),owner),"Photo MIME on non-photo extension");
+ const xml=new TextEncoder().encode('<?xml version="1.0"?><gpx version="1.1"/>');
+ const xmlPath=path(ownerId,"route.gpx");
+ await ok(await upload(bucket,xmlPath,owner,"POST","false","application/gpx+xml",xml),"Canonical GPX still supported");
+ const xmlRead=await read(bucket,xmlPath,member);
+ assert.equal(xmlRead.ok,true,"Participant GPX read");
+ assert.deepEqual(new Uint8Array(await xmlRead.arrayBuffer()),xml,"Non-photo original bytes preserved");
  // The same account can use signed upload and copy in the control bucket.
  // These positive controls rule out a wrong route or broken token as the
  // explanation for rejection in the protected bucket.
@@ -73,5 +86,5 @@ Deno.test("disposable Storage attachment direct-operation and membership checks"
  await ok(await read(bucket,memberPath,owner),"Organizer may read existing former-member attachment");
  // No direct storage metadata writes or deletes; stack disposal removes all
  // synthetic data and objects. Previously signed URLs are not revocable here.
- console.log("Actual local Storage direct upload, signed-upload/copy denial, original bytes and membership revocation passed; no Auth accounts created");
+ console.log("Actual local Storage direct upload, declared MIME, signed-upload/copy denial, original bytes and membership revocation passed; no Auth accounts created");
 });

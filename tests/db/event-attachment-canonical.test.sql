@@ -23,7 +23,8 @@ create function storage.allow_only_operation(expected_operation text) returns bo
 $$;
 create table storage.buckets(id text primary key, "public" boolean not null,file_size_limit bigint,allowed_mime_types text[]);
 insert into storage.buckets values ('event-attachments',false,26214400,array['image/jpeg','image/png','image/webp','video/mp4','application/pdf','application/gpx+xml','application/octet-stream','text/xml','application/xml']),('avatars',true,null,null);
-create table storage.objects(bucket_id text not null, name text not null, primary key(bucket_id,name));
+create table storage.objects(bucket_id text not null, name text not null,
+ metadata jsonb default '{"mimetype":"image/jpeg"}'::jsonb, primary key(bucket_id,name));
 create table public.events(id uuid primary key, organizer_id uuid not null);
 create table public.event_participants(event_id uuid not null,user_id uuid not null);
 insert into public.events values
@@ -94,16 +95,23 @@ declare
   prefix constant text:='10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/';
   bad text;
   ext text;
+  mime text;
 begin
   foreach ext in array array['jpg','JPEG','png','webp','mp4','pdf','gpx','xml'] loop
-    insert into storage.objects values ('event-attachments',prefix||'image_01.'||ext);
+    mime:=case lower(ext)
+      when 'jpg' then 'image/jpeg' when 'jpeg' then 'image/jpeg'
+      when 'png' then 'image/png' when 'webp' then 'image/webp'
+      when 'mp4' then 'video/mp4' when 'pdf' then 'application/pdf'
+      when 'gpx' then 'application/gpx+xml' when 'xml' then 'application/xml'
+    end;
+    insert into storage.objects values ('event-attachments',prefix||'image_01.'||ext,jsonb_build_object('mimetype',mime));
   end loop;
   if (select count(*) from storage.objects where bucket_id='event-attachments')<>9 then
     raise exception 'Organizer canonical uploads or legacy read failed';
   end if;
   foreach bad in array array[
     prefix||'nested/photo.jpg', prefix||'/photo.jpg', prefix||'../photo.jpg',
-    prefix||'photo.jpg/', prefix||'bad name.png', prefix||'bad%2fphoto.png',
+    prefix||'photo.jpg/', prefix||'bad name.jpg', prefix||'bad%2fphoto.jpg',
     prefix||'photo.html', prefix||'photo.svg', prefix||'photo', prefix||'',
     prefix||repeat('x',256)||'.jpg',
     prefix||E'photo\n.jpg',
@@ -123,7 +131,7 @@ begin
 end $organizer$;
 
 select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000003',true);
-insert into storage.objects values ('event-attachments','10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000003/attendee.png');
+insert into storage.objects values ('event-attachments','10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000003/attendee.png','{"mimetype":"image/png"}');
 do $attendee$
 begin
   if (select count(*) from storage.objects where bucket_id='event-attachments')<>10 then
@@ -198,6 +206,39 @@ begin
       raise exception 'Normalized direct upload operation failed';
     end if;
     perform set_config('storage.operation','storage.object.upload',true);
+  end;
+  -- Declared MIME must match photo extensions, even under permissive drift.
+  -- Missing/malformed metadata fails closed. These fixtures do not inspect bytes.
+  declare
+    item record;
+    prefix constant text:='10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/';
+  begin
+    for item in select * from (values
+      ('wrong.jpg','{"mimetype":"image/png"}'::jsonb),
+      ('wrong.png','{"mimetype":"application/octet-stream"}'::jsonb),
+      ('wrong.webp','{"mimetype":"image/jpeg"}'::jsonb),
+      ('photo-as.pdf','{"mimetype":"image/png"}'::jsonb),
+      ('photo-as.xml','{"mimetype":"image/webp"}'::jsonb),
+      ('missing.png','{}'::jsonb),
+      ('null.jpg',null::jsonb),
+      ('nonstring.jpg','{"mimetype":7}'::jsonb),
+      ('html.xml','{"mimetype":"text/html"}'::jsonb)
+    ) v(filename,meta) loop
+      begin
+        insert into storage.objects values ('event-attachments',prefix||item.filename,item.meta);
+        raise exception 'MIME drift accepted: %',item.filename;
+      exception when insufficient_privilege then null;
+      end;
+    end loop;
+    -- Existing non-photo XML variants and octet-stream remain supported.
+    -- Use a savepoint via an exception subtransaction to keep fixture counts.
+    begin
+      insert into storage.objects values
+        ('event-attachments',prefix||'legacy.gpx','{"mimetype":"text/xml"}'),
+        ('event-attachments',prefix||'legacy.pdf','{"mimetype":"application/octet-stream"}');
+      raise exception using errcode='ZX001',message='Rollback positive MIME controls';
+    exception when sqlstate 'ZX001' then null;
+    end;
   end;
   -- Neither the owner nor any other member can delete an existing original
   -- through a future permissive policy. Unrelated buckets remain unaffected.
@@ -278,4 +319,4 @@ begin
 end $anonymous$;
 reset role;
 rollback;
-select 'attachment direct-operation, insert/read/update/delete and membership revocation RLS regression passed (disposable metadata only)' as result;
+select 'attachment direct-operation, declared MIME, insert/read/update/delete and membership revocation RLS regression passed (disposable metadata only)' as result;
