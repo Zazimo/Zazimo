@@ -43,3 +43,15 @@ One active hourly ZAZIMO development automation; duplicate paused. Check newest 
 - Maintain a short prioritized backlog and final pre-beta manual acceptance checklist. Defer manual/practical user testing until final pre-beta; continue technical verification during development.
 - Preserve one active hourly automation, no duplicate jobs, no unsolicited progress reports. Current focus: issue #55 branch feature/unified-contact-quota-55, then GPS #53/#54 and beta-critical modules.
 - **Resolve policy conflict before deployment**: original contact rule counts on first DM or accepted friendship; experimental reservation design counts on outbound initiation. Do not silently replace approved product semantics. Record the tradeoff and request a decision only when genuinely blocking safe implementation.
+
+## Chat photos on the integration branch (2026-12-21)
+
+The private chat still uses the existing JPEG RPC. The composer resizes high-detail inputs to fit its limit and preserves the caption if preparation fails. A private photo opens on demand. A new message or receipt in the same conversation keeps the pending read or open image. Switching conversations, hiding the page or removing the message retires it. The offline chat workflow runs the composer and viewer against simulated responses in Chromium.
+
+Activity chat uses the separate event attachment gateway. Its tests run against disposable infrastructure. Keep its deployment checks in [the gateway notes](../supabase/drafts/event-attachment-upload/README.md) separate from the private chat checks.
+
+### Final pre-beta acceptance, deferred
+
+- [ ] Use two dedicated accounts on a phone and desktop. Exchange a detailed private photo with a caption in both directions. Check the preview after a failed attempt and retry.
+- [ ] During a slow read, send another message and have the recipient read it. Check that the original photo finishes once. Switch contacts, background the app and delete the message for both participants in separate runs. Verify that late responses cannot display the previous photo.
+- [ ] In an isolated environment with the activity gateway enabled, verify captions at the 500-character limit, retry after a lost response, removal and loss of access. Check that each accepted photo appears only once.
