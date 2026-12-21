@@ -16,7 +16,9 @@ Install Playwright 1.51.1 and @electric-sql/pglite 0.3.14 with the matching Chro
 
 ## Keep text chat available during a rollout
 
-The signed test checks the local PostgREST response before and after the migration, requesting zero rows. The browser retries the same timeline without the optional photo relationship only for HTTP 400 with `PGRST200` naming both chat tables. It keeps the original event, account, ordering, deadline and cancellation signal. Other errors, including access denials, never trigger this retry.
+The signed test uses two disposable Auth accounts in the local CLI stack. A participant sends a text before the migration. The second account can read it and reply after installation only once admitted to the event. Withdrawal hides the timeline and prevents further sends in both phases. Only membership changes use the service key in this test.
+
+The browser retries the same timeline without the optional photo relationship only for HTTP 400 with `PGRST200` naming both chat tables. It keeps the original event, account, ordering, deadline and cancellation signal. Other errors, including access denials, never trigger this retry.
 
 While photos are unavailable, the browser retires cached tiles, interrupts photo transfers and keeps the local draft. The user can remove the draft photo and send just the text. A manual refresh checks the relationship immediately. Automatic polling checks it again after one minute. Neither action resubmits the draft. A busy upload service leaves text and existing photos available.
 
