@@ -1476,7 +1476,7 @@ function chatPhotoBlob(encoded,mime){
  if(!matchesEventPhotoBytes(bytes,ext))throw new ChatPhotoUnavailable();
  return new Blob([bytes],{type:mime});
 }
-function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload){
+function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,clearChatHistory){
  const labels=eventFileLabels();
  const language=["de","sk","en","cs","pl","hu"].indexOf(currentLanguage);
  const tr=(...values)=>values[language]||values[2];
@@ -1498,7 +1498,15 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
  const lifetime=new AbortController();
  const active=()=>!lifetime.signal.aborted&&d.open&&d.isConnected&&!logoutInProgress&&session?.user?.id===user;
  let draft=null,view=null,pollScope=null;
+ // A role check can interrupt a send without discarding the local preview or
+ // the request ID. Only a deliberate retry may submit the same bytes again.
+ function interruptUpload(){
+  if(!draft?.upload||draft.upload.signal.aborted)return;
+  draft.upload.abort();
+  status.textContent=unknown;
+ }
  function clear(){
+  draft?.upload?.abort();
   draft?.controller.abort();
   if(draft?.url)URL.revokeObjectURL(draft.url);
   draft=null;picker.value="";input.required=true;input.placeholder=plain;
@@ -1529,13 +1537,14 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
  };
  async function submit(){
   const item=draft;
-  if(!active()||send.disabled||!item)return;
+  if(!active()||form.inert||send.disabled||!item)return;
   if(!item.body){status.textContent=item.error||labels.photoPreparing;return;}
   const caption=input.value.trim();
   if([...caption].length>500){status.textContent=captionLimit;return;}
   // A retry after a lost response reuses the same immutable bytes and ID.
   if(item.caption!==caption){item.caption=caption;item.id=crypto.randomUUID();}
-  const current=()=>active()&&draft===item;
+  const upload=item.upload=new AbortController();
+  const current=()=>active()&&!form.inert&&draft===item&&!upload.signal.aborted;
   send.disabled=pick.disabled=remove.disabled=picker.disabled=input.readOnly=true;
   status.textContent=labels.uploadBusy;
   try{
@@ -1544,7 +1553,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
     "/event-chat-photos/"+encodeURIComponent(eventId)+"/photo."+ext,
     {method:"POST",body:item.body,signal,headers:{"Content-Type":item.body.type,
      "x-zazimo-caption":encodeURIComponent(caption),"x-zazimo-request-id":item.id}},guard),
-    item.controller,current,90000);
+    upload,current,90000);
    if(!current())return;
    if(!validEventAttachmentFolder(receipt?.id)||receipt.event_id!==eventId||receipt.author_id!==user)throw Error("upload_unknown");
    // Confirmation finishes the send. A slow timeline must not lock the next draft.
@@ -1552,11 +1561,16 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
   }catch(error){
    if(!current())return;
    const code=error.message;
-   status.textContent=["membership_required","storage_denied","sign_in_required"].includes(code)?labels.photoDenied:
+   const denied=[401,403].includes(error?.status)||["membership_required","storage_denied","sign_in_required"].includes(code);
+   if(denied)clearChatHistory();
+   status.textContent=denied?labels.photoDenied:
     ["photo_limit","body_too_large"].includes(code)?labels.photoLimit:
     code==="invalid_photo"?labels.photoRejected:code==="invalid_caption"?captionLimit:
     code==="chat_rate_limit"?rateLimit:unknown;
-  }finally{if(active())send.disabled=pick.disabled=remove.disabled=picker.disabled=input.readOnly=false;}
+  }finally{
+   item.upload=null;
+   if(active())send.disabled=pick.disabled=remove.disabled=picker.disabled=input.readOnly=false;
+  }
  }
  // Use a single deadline across the timeline, pin, roles and pinned body.
  // This also bounds a non-cooperative token refresh or response body read.
@@ -1711,7 +1725,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
  document.addEventListener("visibilitychange",()=>{
   if(document.hidden)retire();else if(active())void reload();
  },{signal:lifetime.signal});
- return {hasDraft:()=>!!draft,submit,begin,retire,poll,close,dropBlocked:()=>view?.dropBlocked(),pause:()=>view?.pause(),resume:()=>view?.resume()};
+ return {hasDraft:()=>!!draft,submit,begin,retire,interruptUpload,poll,close,dropBlocked:()=>view?.dropBlocked(),pause:()=>view?.pause(),resume:()=>view?.resume()};
 }
 const pendingChatReports=new Map();
 const recentChatReports=new Set();
@@ -1720,7 +1734,7 @@ function openEventChat(a){const user=session?.user?.id;if(!user||!a.id)return;co
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
  d.append(h,pinned,list,form,status,reportStatus,attachments,gallery,mute,refresh,close);document.body.append(d);d.addEventListener("close",()=>d.remove());let displayedReadTime=null,savedReadMicros=null,writingRead=false;
- const photos=(eventPhotoGatewayEnabled||(typeof hostedChatPhotosEnabled==="function"&&hostedChatPhotosEnabled()))?mountEventChatPhotos(d,form,input,send,status,list,a.id,user,load):null;
+ const photos=(eventPhotoGatewayEnabled||(typeof hostedChatPhotosEnabled==="function"&&hostedChatPhotosEnabled()))?mountEventChatPhotos(d,form,input,send,status,list,a.id,user,load,clearChatHistory):null;
 function chatListAtBottom(){
  return list.clientHeight>0&&list.scrollHeight-list.scrollTop-list.clientHeight<=2;
 }
@@ -1769,7 +1783,15 @@ list.addEventListener("scroll",markVisibleChatRead,{passive:true});
 document.addEventListener("visibilitychange",markVisibleChatRead);
 d.addEventListener("close",()=>document.removeEventListener("visibilitychange",markVisibleChatRead),{once:true});
 const loadErrorMessage=currentLanguage==="sk"?"Správy sa nepodarilo načítať.":"Chat konnte nicht geladen werden.";
-let roleCheck=null;
+let roleCheck=null,historyRevision=0,busy=false,loadQueued=false;
+function clearChatHistory(){
+ // Discard pre-denial polls, even a result resolved just before cancellation.
+ // A later successful read may restore history without resending the draft.
+ historyRevision++;loadQueued=false;
+ photos?.retire();photos?.interruptUpload();
+ displayedReadTime=null;list.replaceChildren();
+ pinned.hidden=true;pinned.replaceChildren();pinned._chatAuthor=null;
+}
 const chatActive=()=>d.open&&!roleCheck&&session?.user?.id===user&&(!photos||!document.hidden);
 if(photos){
  // A block or a confirmed attendance update can arrive while a poll still
@@ -1792,8 +1814,7 @@ if(photos){
   // published content while checking that independent grant, even on timeout.
   roleCheck?.abort();
   const scope=roleCheck=new AbortController();
-  photos.retire();displayedReadTime=null;list.replaceChildren();
-  pinned.hidden=true;pinned.replaceChildren();form.inert=true;
+  form.inert=true;clearChatHistory();
   const current=()=>roleCheck===scope&&d.open&&session?.user?.id===user&&!logoutInProgress;
   try{
    const roles=await readEventAttachmentMetadata((signal,guard)=>api(
@@ -1830,14 +1851,14 @@ async function readTimeline(get,current){
   "&event_id=eq."+event+"&select=body,author_id,created_at"):[];
  return {rows,renderPhoto,pinId,pinRows,coordinatorIds:new Set(coordinators.map(c=>c.user_id))};
 }
-let busy=false,loadQueued=false;
 async function load(){
  if(!chatActive())return;
  if(busy){loadQueued=true;return;}
+ const revision=historyRevision;
  busy=true;
  try{
   const result=await (photos?photos.poll(readTimeline):readTimeline(path=>api(path,{},chatActive),chatActive));
-  if(!result||!chatActive())return;
+  if(!result||revision!==historyRevision||!chatActive())return;
   const {renderPhoto,pinId,coordinatorIds}=result;
  // Apply the latest local blocks even to responses dispatched before the block.
  const allowed=row=>!photos||!blockedIds.includes(row.author_id);
@@ -1873,16 +1894,35 @@ photos?.resume();
 displayedReadTime=rows.length?rows[rows.length-1].created_at:null;
 if(status.textContent===loadErrorMessage)status.textContent="";
 void markVisibleChatRead();
-}catch{
- photos?.retire();
+}catch(error){
+ if(revision!==historyRevision)return;
+ if([401,403].includes(error?.status))clearChatHistory();
+ else photos?.retire();
  if(chatActive()&&!status.textContent)status.textContent=loadErrorMessage;
 }finally{busy=false;if(loadQueued){loadQueued=false;if(d.open&&session?.user?.id===user)queueMicrotask(load);}}}refresh.onclick=load;
 let draftRevision=0;
 input.addEventListener("input",()=>{draftRevision++;});
 form.onsubmit=async e=>{e.preventDefault();if(session?.user?.id!==user||!d.open||send.disabled||roleCheck)return;
 if(photos?.hasDraft())return photos.submit();
-const submittedRevision=draftRevision;
-const body=input.value.trim();if(!body)return;send.disabled=true;try{await api("/rest/v1/event_chat_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_id:a.id,author_id:user,body})},()=>d.open&&session?.user?.id===user);if(d.open&&session?.user?.id===user){if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";status.textContent="";void load();}}catch{if(d.open&&session?.user?.id===user)status.textContent="Nachricht konnte nicht gesendet werden.";}finally{send.disabled=false;}};d.showModal();load();const poll=setInterval(()=>{if(!d.open||session?.user?.id!==user){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
+const submittedRevision=draftRevision,revision=historyRevision;
+const current=()=>d.open&&session?.user?.id===user&&!roleCheck&&revision===historyRevision;
+const body=input.value.trim();if(!body)return;
+send.disabled=true;
+try{
+ await api("/rest/v1/event_chat_messages",{method:"POST",headers:{Prefer:"return=minimal"},
+  body:JSON.stringify({event_id:a.id,author_id:user,body})},current);
+ if(current()){
+  if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";
+  status.textContent="";void load();
+ }
+}catch(error){
+ if(current()){
+  if([401,403].includes(error?.status))clearChatHistory();
+  status.textContent=currentLanguage==="sk"?"Správu sa nepodarilo odoslať.":"Nachricht konnte nicht gesendet werden.";
+ }
+}finally{send.disabled=false;}
+};
+d.showModal();load();const poll=setInterval(()=>{if(!d.open||session?.user?.id!==user){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
 function showEventMembers(a){const user=session?.user?.id;if(!user||!a.id)return;const d=document.createElement("dialog");d.className="detail-dialog";d.dataset.memberProfileDialog="true";const h=document.createElement("h2");h.textContent=(currentLanguage==="sk"?"Účastníci · ":"Teilnehmende · ")+a.name;const list=document.createElement("div");const close=document.createElement("button");close.textContent=currentLanguage==="sk"?"Zavrieť":"Schließen";close.onclick=()=>d.close();d.append(h,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();list.textContent=currentLanguage==="sk"?"Načítava sa…":"Wird geladen…";Promise.all([api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id&limit=1000"),api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id").catch(()=>[])]).then(([rows,coordinators])=>{if(!d.open||session?.user?.id!==user)return;list.replaceChildren();const coordinatorIds=new Set(coordinators.map(x=>x.user_id));const ids=[...new Set([a.organizer_id,...coordinatorIds,...rows.map(x=>x.user_id)].filter(Boolean))];if(!ids.length){list.textContent=currentLanguage==="sk"?"Zatiaľ žiadni účastníci.":"Noch keine Teilnehmenden.";return;}for(const id of ids){const p=publicProfiles.find(x=>x.id===id);const row=document.createElement("div");row.className="chat-identity";const name=document.createElement("button");name.type="button";name.textContent=(p?.display_name||"ZAZIMO Mitglied")+(id===a.organizer_id?" · "+(currentLanguage==="sk"?"Organizátor":"Organisation"):coordinatorIds.has(id)?" · "+(currentLanguage==="sk"?"Koordinátor":"Koordinator"):"");name.disabled=!p;name.onclick=()=>openMemberProfile(p);row.append(presenceAvatar(id,id===a.organizer_id?"organizer":coordinatorIds.has(id)?"coordinator":""),name);if(id!==a.organizer_id&&rows.some(x=>x.user_id===id)&&(user===a.organizer_id||coordinatorIds.has(user))){const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent=currentLanguage==="sk"?"Odobrať":"Entfernen";remove.onclick=async()=>{if(!d.open||session?.user?.id!==user||remove.disabled)return;if(!confirm(currentLanguage==="sk"?"Odobrať účastníka z aktivity?":"Teilnehmer aus der Aktivität entfernen?"))return;if(!d.open||session?.user?.id!==user)return;if(!navigator.onLine){alert(currentLanguage==="sk"?"Bez internetového pripojenia nemožno odobrať účastníka.":"Ohne Internetverbindung kann der Teilnehmer nicht entfernt werden.");return;}remove.disabled=true;try{const [freshEvents,freshCoordinators]=await Promise.all([api("/rest/v1/events?id=eq."+encodeURIComponent(a.id)+"&select=id,organizer_id&limit=1"),api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id&limit=1")]);if(!d.open||session?.user?.id!==user)return;const freshEvent=freshEvents[0];if(!freshEvent||(freshEvent.organizer_id!==user&&!freshCoordinators.some(c=>c.user_id===user))||id===freshEvent.organizer_id)throw Error(currentLanguage==="sk"?"Nemáte oprávnenie odobrať tohto účastníka.":"Keine Berechtigung, diesen Teilnehmer zu entfernen.");const currentMembership=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(id)+"&select=user_id&limit=1");if(!d.open||session?.user?.id!==user)return;if(!currentMembership.some(p=>p.user_id===id)){row.remove();throw Error(currentLanguage==="sk"?"Účastník už nie je prihlásený na aktivitu.":"Der Teilnehmer ist bereits abgemeldet.");}const result=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(id)+"&select=user_id",{method:"DELETE",headers:{"Prefer":"return=representation"}});if(!d.open||session?.user?.id!==user)return;if(!Array.isArray(result)||!result.some(x=>x.user_id===id))throw Error(currentLanguage==="sk"?"Účastníka sa nepodarilo odobrať.":"Teilnehmer konnte nicht entfernt werden.");row.remove();await refreshParticipants();}catch(error){if(d.open&&session?.user?.id===user)alert(error.message|| (currentLanguage==="sk"?"Odstránenie zlyhalo.":"Entfernen fehlgeschlagen."));}finally{remove.disabled=false;}};row.append(remove);}list.append(row);}refreshPresence();}).catch(()=>{if(d.open&&session?.user?.id===user)list.textContent=currentLanguage==="sk"?"Účastníkov sa nepodarilo načítať.":"Teilnehmende konnten nicht geladen werden.";});}
 function eventShareLink(a){const url=new URL(location.href);url.search="";url.hash="";if(a.id!=null&&String(a.id).trim())url.searchParams.set("event",String(a.id).trim());return url.href;}
 // No provider requests on export. Both exports and the clipboard use the

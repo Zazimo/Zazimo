@@ -74,7 +74,8 @@ test("activity recipient saves once, loses access, then reopens only with a fres
   browser = await chromium.launch();
   const errors = [], reads = [], downloads = [];
   const caption = "Spoločný výlet ⛰️";
-  let bytes;
+  const replyCaption = "Návrh trasy";
+  let bytes, deniedUploads = 0;
 
   async function open(user, width) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: "block" });
@@ -91,9 +92,24 @@ test("activity recipient saves once, loses access, then reopens only with a fres
       const headers = req.headers();
       assert.equal(headers.authorization, "Bearer " + token);
       if (req.method() === "POST" && url.href === site + "/event-chat-photos/" + event + "/photo.webp") {
-        assert.equal(user, owner);
         assert.equal(headers.apikey, undefined);
         assert.equal(headers["content-type"], "image/webp");
+        if (user === member) {
+          assert.equal(decodeURIComponent(headers["x-zazimo-caption"]), replyCaption);
+          assert.equal(req.postDataBuffer().toString("ascii", 8, 12), "WEBP");
+          // Withdraw the final role after the browser sent the photo but
+          // before the writer inserts the message under the author's RLS.
+          const allowed = "select local_event_chat_private.can_write($1) as allowed";
+          assert.deepEqual(await asUser(db, user, allowed, [event]), [{ allowed: true }]);
+          await db.query("delete from event_coordinators where event_id=$1 and user_id=$2", [event, user]);
+          assert.deepEqual(await asUser(db, user, allowed, [event]), [{ allowed: false }]);
+          await assert.rejects(asUser(db, user,
+            "insert into event_chat_messages(event_id,author_id,body) values($1,$2,$3)",
+            [event, user, replyCaption]), { code: "42501" });
+          deniedUploads++;
+          return route.fulfill({ status: 403, json: { error: "membership_required" } });
+        }
+        assert.equal(user, owner);
         assert.equal(decodeURIComponent(headers["x-zazimo-caption"]), caption);
         assert.equal(bytes, undefined);
         bytes = req.postDataBuffer();
@@ -181,8 +197,29 @@ test("activity recipient saves once, loses access, then reopens only with a fres
   await db.query("insert into event_coordinators values ($1,$2)", [event, member]);
   await retry.click();
   await receiver.save.waitFor();
-  // The coordinator grant restored the thumbnail. Deleting its parent must
-  // remove the stored photo, even though the same viewer still holds a role.
+  // Losing permission during a reply removes prior content but preserves
+  // the author's unsent preview and caption. A new read must not resend it.
+  const composer = receiver.chat.locator("textarea");
+  await composer.fill(replyCaption);
+  await receiver.chat.locator("input[data-chat-file]").setInputFiles({
+    name: "Route.png", mimeType: "image/png", buffer: Buffer.from(fixtures.png[1], "base64")
+  });
+  const preview = receiver.chat.locator("form img");
+  await preview.waitFor();
+  await receiver.chat.locator("button[type=submit]").click();
+  await receiver.chat.getByText("Do tejto aktivity nemôžeš nahrať fotku.", { exact: true }).waitFor();
+  assert.equal(await receiver.chat.locator("article").count(), 0);
+  assert.ok(await preview.isVisible());
+  assert.equal(await composer.inputValue(), replyCaption);
+  assert.deepEqual((await db.query("select id from event_chat_messages")).rows, [{ id: message }]);
+  assert.deepEqual((await db.query("select message_id from event_chat_photos")).rows, [{ message_id: message }]);
+  await db.query("insert into event_coordinators values ($1,$2)", [event, member]);
+  await receiver.chat.getByRole("button", { name: "Aktualisieren", exact: true }).click();
+  await receiver.save.waitFor();
+  assert.equal(deniedUploads, 1);
+  assert.equal(await composer.inputValue(), replyCaption);
+  // Deleting the parent must remove the stored photo even though the same
+  // viewer has regained a role.
   const removed = await asUser(db, owner, "delete from event_chat_messages where id=$1 returning id", [message]);
   assert.deepEqual(removed, [{ id: message }]);
   assert.equal((await db.query("select message_id from event_chat_photos where message_id=$1", [message])).rows.length, 0);
@@ -190,7 +227,7 @@ test("activity recipient saves once, loses access, then reopens only with a fres
   await retry.waitFor();
   assert.equal(await img.getAttribute("src"), null);
   assert.ok(await receiver.save.isHidden());
-  assert.deepEqual(reads.filter(r => r.user === member).map(r => r.count), [1, 1, 0, 1, 0]);
+  assert.deepEqual(reads.filter(r => r.user === member).map(r => r.count), [1, 1, 0, 1, 1, 0]);
   assert.deepEqual(downloads, [file.suggestedFilename()]);
   assert.deepEqual(errors, []);
 });

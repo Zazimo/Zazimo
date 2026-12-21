@@ -71,6 +71,7 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
       errors.push("unexpected request " + req.method() + " " + url.pathname);
       return route.abort();
     });
+    await page.context().addCookies([{ url: site + "/", name: "zazimo_cookie_probe", value: "1", secure: true }]);
     await page.goto(site + "/Zazimo/");
     const timeline = page.waitForRequest(req => req.url().startsWith(apiOrigin + "/rest/v1/event_chat_messages?"));
     await page.evaluate(({ event, user }) => {
@@ -93,6 +94,9 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
       assert.equal(uploads.length, 1);
       const headers = await uploads[0].allHeaders();
       assert.equal(headers.authorization, "Bearer offline-member");
+      assert.equal(headers.origin, site, "The HTTPS upload proxy requires the exact app origin");
+      assert.equal(headers.cookie, undefined);
+      assert.equal(headers.referer, undefined);
       assert.equal(headers.apikey, undefined);
       assert.equal(headers["content-type"], "image/webp");
       assert.equal(uploads[0].postDataBuffer().toString("ascii", 8, 12), "WEBP");

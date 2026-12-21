@@ -10,7 +10,7 @@ The signed run also requires Linux Docker with host networking, OpenSSL and curl
 
 ### Recipient access test without Docker
 
-Install Playwright 1.51.1 and @electric-sql/pglite 0.3.14 with the matching Chromium build. Run `node --test tests/integration/chat-photo-https.access.cjs` from the repository root. Two browser contexts share an in-memory PostgreSQL database. The test uses the disposable message policies and the photo table, grants and read policies from `install.sql`. It checks the received WebP bytes, denial after withdrawal, a fresh read as coordinator and cascading deletion. Authentication, HTTP responses and the photo writer use fixtures. The signed Docker test above covers the actual upload service and PostgREST.
+Install Playwright 1.51.1 and @electric-sql/pglite 0.3.14 with the matching Chromium build. Run `node --test tests/integration/chat-photo-https.access.cjs` from the repository root. Two browser contexts share an in-memory PostgreSQL database. The test uses the disposable message policies and the photo table, grants and read policies from `install.sql`. It checks the received WebP bytes, denial after withdrawal, a fresh read as coordinator and cascading deletion. It also removes the coordinator role after the browser submits a reply. The test verifies that PostgreSQL rejects the message insert, both tables retain only the original records and the browser clears previously shared content while keeping the local draft. Authentication, HTTP responses and the photo writer use fixtures. The signed Docker test above covers the actual upload service and PostgREST.
 
 ## Prepare a staging web root
 

@@ -58,9 +58,16 @@ Each click reads the same message again under the current session, bypasses the 
 
 Automated Chromium checks use simulated accounts and responses at 390 and 1280 pixels. They cover downloaded contents, access changes, retries and the staging build with separate upload and read origins. The production database had private photo support but no activity chat photo table at the 2026-12-21 schema check. The activity service remains disabled in the default build.
 
+### Loss of activity chat access
+
+The integration build clears the visible history, pinned announcement and cached images after a 401 or 403 on a timeline read or a message send. It cancels pending photo transfers and ignores late replies. Checking a coordinator grant after attendance removal also interrupts the upload. While the chat remains open, the author can keep editing the unsent draft and retry explicitly. A confirmed loss of all roles closes the chat.
+
+Automated tests simulate a slow session refresh, a pending download, delayed messages and a coordinator check. The local PostgreSQL test withdraws the final role between submission and insert. It checks that the original message and photo are the only records left. The hosted upload service still requires separate verification.
+
 ### Final pre-beta acceptance, deferred
 
 - [ ] Use two dedicated accounts on a phone and desktop. Exchange a detailed private photo with a caption in both directions. Check the preview after a failed attempt and retry.
 - [ ] During a slow read, send another message and have the recipient read it. Check that the original photo finishes once. Switch contacts, background the app and delete the message for both participants in separate runs. Verify that late responses cannot display the previous photo.
 - [ ] In an isolated environment with the activity gateway enabled, verify captions at the 500-character limit, retry after a lost response, removal and loss of access. Check that each accepted photo appears only once.
 - [ ] From each account, save a received and a sent photo in both chats on Android and desktop. Compare the file to the copy stored in the chat. Repeat while deleting the message or withdrawing access during a slow download. Verify that no new file is offered after denial and that a copy already saved remains on the device.
+- [ ] Remove attendance during a slow photo upload while the sender is still a coordinator. Confirm that the draft survives, the app does not resend it automatically and one explicit retry produces at most one message. Repeat after withdrawing all roles and check that shared content disappears.

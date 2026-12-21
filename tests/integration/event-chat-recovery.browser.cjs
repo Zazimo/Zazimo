@@ -67,19 +67,35 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
           headers: Object.fromEntries(new Headers(options.headers)) });
       }
       if (![location.origin, backend].includes(url.origin)) throw Error("Unexpected origin");
-      if (url.pathname === "/auth/v1/token") return Response.json({
-        user: { id: user }, access_token: "rotated", refresh_token: "new-refresh", expires_in: 3600,
-      });
+      if (url.pathname === "/auth/v1/token") {
+        if (state.stallRefresh) await new Promise(resolve => state.resumeRefresh = resolve);
+        return Response.json({
+          user: { id: user }, access_token: "rotated", refresh_token: "new-refresh", expires_in: 3600,
+        });
+      }
       if (url.pathname === "/rest/v1/event_participants") return Response.json(state.attendance);
       if (url.pathname === "/rest/v1/events" && url.searchParams.has("id"))
         return Response.json([{ id: event, organizer_id: organizer }]);
       if (url.pathname === "/rest/v1/event_coordinators") {
+        if (state.stallCoordinator && url.searchParams.has("user_id"))
+          await new Promise(resolve => state.resumeCoordinator = resolve);
         if (state.coordinator) state.checkedCoordinator = true;
         return Response.json(state.coordinator ? [{ event_id: event, user_id: user }] : []);
       }
       if (url.pathname === "/rest/v1/user_blocks") return Response.json(state.blocked ? [{ blocked_id: author }] : []);
       if (url.pathname === "/rest/v1/event_chat_messages") {
+        if (options.method === "POST" && state.denyText) {
+          state.textPosts = (state.textPosts || 0) + 1;
+          return Response.json({ message: "Permission denied" }, { status: 403 });
+        }
         state.query = url.searchParams.get("select");
+        if (!url.searchParams.has("id")) {
+          if (state.stallTimeline) await new Promise(resolve => state.resumeTimeline = resolve);
+          if (state.denyTimeline) {
+            state.timelineDenied = true;
+            return Response.json({ message: "Permission denied" }, { status: state.denyTimeline });
+          }
+        }
         return Response.json(url.searchParams.has("id") ? [row] : state.rows);
       }
       if (url.pathname === "/rest/v1/event_chat_pins") {
@@ -108,6 +124,7 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
       }
       if (url.pathname === "/event-chat-photos/" + event + "/photo.webp" && options.method === "POST") {
         state.posts++;
+        if (state.denyPost) return Response.json({ error: "membership_required" }, { status: 403 });
         const requestId = new Headers(options.headers).get("x-zazimo-request-id");
         if (state.rateLimited) {
           state.firstKey = requestId;
@@ -133,7 +150,7 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
     await dialog.getByAltText("Náhľad fotky", { exact: true }).waitFor();
   };
   const visible = () => page.waitForFunction(() => document.querySelector("img[data-event-chat-photo]")?.naturalWidth === 3);
-  if (!local && pin !== origin) await dialog.locator("article").waitFor();
+  if (!local && pin !== origin) await dialog.locator("article").first().waitFor();
   else if (delayPhoto) await page.waitForFunction(() => !!fixture.resumePhoto);
   else await visible();
   return { page, dialog, select, visible };
@@ -226,6 +243,152 @@ for (const failure of ["denied", "missing", "changed bytes", "wrong message", "w
     }
   });
 }
+
+async function assertPublishedChatCleared(dialog) {
+  assert.equal(await dialog.locator("article").count(), 0);
+  assert.equal(await dialog.locator("img[data-event-chat-photo]").count(), 0);
+  assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 0);
+  assert.equal(await dialog.getByText("Meeting point", { exact: true }).count(), 0);
+  assert.ok(await dialog.locator(':scope > div.card').first().isHidden());
+}
+
+test("photo POST denial cancels stale poll and download, clears history and pins, and preserves the draft", async t => {
+  const { page, dialog, select, visible } = await thread(t, 390, false, true, origin);
+  assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+  const old = await dialog.locator("img[data-event-chat-photo]").getAttribute("src");
+  await select();
+  const preview = dialog.locator("form img"), caption = dialog.locator("textarea");
+  const draft = await preview.getAttribute("src");
+  assert.match(draft, /^blob:/);
+  await caption.fill("Nový výlet");
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.evaluate(() => { fixture.stallPins = fixture.stallPhoto = true; });
+  await page.clock.fastForward(10_050);
+  await page.waitForFunction(() => !!fixture.resumePins);
+  await dialog.locator("[data-chat-download]").click();
+  await page.waitForFunction(() => !!fixture.resumePhoto);
+  // Hold any fresh authorization check until both stale requests have replied.
+  await page.evaluate(() => { fixture.denyPost = fixture.stallTimeline = true; });
+  await dialog.locator("button[type=submit]").click();
+  await dialog.getByText(/Do tejto aktivity nemôžeš nahrať fotku/).waitFor();
+  assert.deepEqual(await page.evaluate(url => [
+    fixture.pinSignal.aborted, fixture.photoSignal.aborted, fixture.revoked.includes(url),
+  ], old), [true, true, true]);
+  await assertPublishedChatCleared(dialog);
+  await page.evaluate(() => { fixture.resumePins(); fixture.resumePhoto(); });
+  await page.clock.fastForward(250);
+  await assertPublishedChatCleared(dialog);
+  assert.equal(downloads, 0);
+  assert.ok(await preview.isVisible());
+  assert.equal(await preview.getAttribute("src"), draft);
+  assert.equal(await caption.inputValue(), "Nový výlet");
+  // A fresh successful read can restore messages but cannot resubmit the draft.
+  await page.evaluate(() => {
+    fixture.stallTimeline = fixture.stallPhoto = false;
+    fixture.resumeTimeline?.();
+  });
+  await page.clock.fastForward(10_050);
+  await visible();
+  assert.deepEqual(await page.evaluate(url => [
+    fixture.reads, fixture.posts, fixture.revoked.includes(url),
+  ], draft), [3, 1, false]);
+  assert.equal(await caption.inputValue(), "Nový výlet");
+  assert.ok(await caption.isEditable());
+  assert.ok(await dialog.locator("button[type=submit]").isEnabled());
+});
+
+for (const status of [401, 403]) {
+  test("timeline denial " + status + " clears cached photos, history and pins", async t => {
+    const { page, dialog } = await thread(t, 1280, false, true, origin);
+    assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+    const old = await dialog.locator("img[data-event-chat-photo]").getAttribute("src");
+    await page.evaluate(code => { fixture.denyTimeline = code; }, status);
+    await page.clock.fastForward(10_050);
+    await page.waitForFunction(url => fixture.timelineDenied && fixture.revoked.includes(url), old);
+    await assertPublishedChatCleared(dialog);
+  });
+}
+
+for (const pin of ["", origin]) {
+  test("text POST denial clears history and pins and preserves the draft with photos " + (pin ? "on" : "off"), async t => {
+    const { page, dialog } = await thread(t, 390, false, true, pin);
+    assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+    const input = dialog.locator("textarea");
+    await input.fill("Čakám na stanici");
+    await page.evaluate(() => { fixture.denyText = true; });
+    await dialog.locator("button[type=submit]").click();
+    await dialog.getByText("Správu sa nepodarilo odoslať.", { exact: true }).waitFor();
+    await assertPublishedChatCleared(dialog);
+    assert.equal(await input.inputValue(), "Čakám na stanici");
+    assert.ok(await input.isEditable());
+    assert.equal(await page.evaluate(() => fixture.textPosts), 1);
+  });
+}
+
+test("token renewal cannot dispatch a queued photo during a role check", async t => {
+  const { page, dialog, select, visible } = await thread(t, 1280, false, false, origin);
+  await select();
+  await dialog.locator("textarea").fill("Čakám");
+  await page.evaluate(() => {
+    fixture.stallRefresh = true;
+    Object.assign(session, { expires_at: 1, refresh_token: "expired" });
+  });
+  const send = dialog.locator("button[type=submit]");
+  await send.click();
+  await page.waitForFunction(() => !!fixture.resumeRefresh);
+  await page.evaluate(() => {
+    fixture.coordinator = fixture.stallCoordinator = true;
+    participants = [];
+    syncEventChatAccess(true);
+    fixture.resumeRefresh();
+  });
+  await page.waitForFunction(() => !!fixture.resumeCoordinator);
+  assert.equal(await page.evaluate(() => fixture.posts), 0);
+  await page.evaluate(() => { fixture.stallCoordinator = false; fixture.resumeCoordinator(); });
+  await visible();
+  assert.equal(await page.evaluate(() => fixture.posts), 0);
+  assert.equal(await dialog.locator("textarea").inputValue(), "Čakám");
+  assert.ok(await dialog.locator("form img").isVisible());
+  await send.click();
+  await dialog.locator("form img").waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => fixture.posts), 1);
+});
+
+test("coordinator role check cancels a pending upload and keeps its request ID for explicit retry", async t => {
+  const { page, dialog, select, visible } = await thread(t, 390, false, false, origin);
+  await select();
+  const preview = dialog.locator("form img"), caption = dialog.locator("textarea");
+  const draft = await preview.getAttribute("src"), send = dialog.locator("button[type=submit]");
+  await caption.fill("Trasa výletu");
+  await page.evaluate(() => { fixture.stallPost = true; });
+  await send.click();
+  await page.waitForFunction(() => !!fixture.resumePost);
+  const key = await page.evaluate(() => fixture.lastKey);
+  assert.ok(key);
+  await page.evaluate(async () => {
+    fixture.attendance = [];
+    fixture.coordinator = fixture.stallCoordinator = true;
+    await refreshParticipants();
+  });
+  await page.waitForFunction(() => !!fixture.resumeCoordinator);
+  assert.equal(await page.evaluate(() => fixture.postSignal.aborted), true);
+  assert.equal(await dialog.locator("form").evaluate(form => form.inert), true);
+  await page.evaluate(() => { fixture.stallCoordinator = false; fixture.resumeCoordinator(); });
+  await visible();
+  // Even after the coordinator regains access, the original successful response
+  // must not complete the cancelled attempt or consume the draft.
+  await page.evaluate(() => { fixture.stallPost = false; fixture.resumePost(); });
+  await page.waitForFunction(() => fixture.caption === "Trasa výletu");
+  assert.equal(await page.evaluate(() => fixture.posts), 1);
+  assert.equal(await preview.getAttribute("src"), draft);
+  assert.equal(await caption.inputValue(), "Trasa výletu");
+  assert.ok(await caption.isEditable());
+  await send.click();
+  await preview.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => [fixture.posts, fixture.lastKey]), [2, key]);
+  assert.equal(await caption.inputValue(), "");
+});
 
 for (const width of [390, 1280]) {
   test("chat download rechecks the message and saves the stored bytes at " + width, async t => {
