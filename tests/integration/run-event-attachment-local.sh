@@ -61,7 +61,14 @@ case "${ZAZIMO_CHAT_TEST_MODE:-legacy}" in
       PGPASSWORD=postgres "${local_psql[@]}" -x -f supabase/chat-photos/preflight.sql
       exit 1
     fi
+    check_chat_projection() {
+      deno run --no-prompt --allow-read="$tmp/status.json" --allow-net=127.0.0.1:54321 \
+        tests/integration/chat-photo-https.schema.mjs "$tmp/status.json" "$1"
+    }
+    PGPASSWORD=postgres "${local_psql[@]}" -c "notify pgrst, 'reload schema'"
+    check_chat_projection before
     PGPASSWORD=postgres "${local_psql[@]}" -f supabase/chat-photos/install.sql
+    check_chat_projection after
     checks="$(preflight)"
     [[ "$checks" == f\|* ]] || { echo 'Expected existing chat photo installation' >&2; exit 1; }
     # Fresh key only in the isolated database and the mode-0600 status file.

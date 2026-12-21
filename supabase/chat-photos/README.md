@@ -14,6 +14,12 @@ An additional browser view of the same participant saves the organizer's photo a
 
 Install Playwright 1.51.1 and @electric-sql/pglite 0.3.14 with the matching Chromium build. Run `node --test tests/integration/chat-photo-https.access.cjs` from the repository root. Two browser contexts share an in-memory PostgreSQL database. The test uses the disposable message policies and the photo table, grants and read policies from `install.sql`. It checks the received WebP bytes, denial after withdrawal, a fresh read as coordinator and cascading deletion. It also removes the coordinator role after the browser submits a reply. The test verifies that PostgreSQL rejects the message insert, both tables retain only the original records and the browser clears previously shared content while keeping the local draft. Authentication, HTTP responses and the photo writer use fixtures. The signed Docker test above covers the actual upload service and PostgREST.
 
+## Keep text chat available during a rollout
+
+The signed test checks the local PostgREST response before and after the migration, requesting zero rows. The browser retries the same timeline without the optional photo relationship only for HTTP 400 with `PGRST200` naming both chat tables. It keeps the original event, account, ordering, deadline and cancellation signal. Other errors, including access denials, never trigger this retry.
+
+While photos are unavailable, the browser retires cached tiles, interrupts photo transfers and keeps the local draft. The user can remove the draft photo and send just the text. A manual refresh checks the relationship immediately. Automatic polling checks it again after one minute. Neither action resubmits the draft. A busy upload service leaves text and existing photos available.
+
 ## Prepare a release without publishing
 
 Run `preflight.sql` as a read-only query on the intended database before the first installation. It checks catalog metadata only. Investigate any false result, including the review flags. Existing objects make a repeated install fail the check. Review the actual policy predicates and grants separately. The query cannot confirm the API schema cache, user sessions, service availability or secret provisioning.

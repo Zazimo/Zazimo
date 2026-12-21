@@ -227,6 +227,7 @@ async function api(path,options={},canSend=null,onHeaders=null){
  }catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=await response.json().catch(()=>null);if(!response.ok){
   const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
   error.status=response.status;
+  if(typeof body?.code==="string"&&/^PGRST[0-9]{3}$/.test(body.code))error.postgrestCode=body.code;
   throw error;
  }
  if(onHeaders)onHeaders(response.headers);return body;}
@@ -1044,6 +1045,9 @@ function eventFileLabels(language=currentLanguage){
   photoPreparing:["Foto wird vorbereitet …","Pripravujem fotku…","Preparing photo…","Připravuji fotku…","Przygotowywanie zdjęcia…","A kép előkészítése…"],
   photoRejected:["Das Foto ist beschädigt oder wird nicht unterstützt.", "Fotka je poškodená alebo má nepodporovaný formát.", "The photo is damaged or unsupported.", "Fotka je poškozená nebo má nepodporovaný formát.", "Zdjęcie jest uszkodzone lub ma nieobsługiwany format.", "A kép sérült vagy nem támogatott formátumú."],
   photoLimit:["Bitte wähle ein kleineres Foto oder eine kürzere Animation.", "Vyber menšiu fotku alebo kratšiu animáciu.", "Choose a smaller photo or a shorter animation.", "Vyber menší fotku nebo kratší animaci.", "Wybierz mniejsze zdjęcie lub krótszą animację.", "Válassz kisebb képet vagy rövidebb animációt."],
+  chatPhotosUnavailable:["Fotos sind vorübergehend nicht verfügbar. Du kannst weiterhin Textnachrichten senden.","Fotky sú dočasne nedostupné. Textové správy môžeš posielať ďalej.","Photos are temporarily unavailable. You can still send text messages.","Fotky jsou dočasně nedostupné. Textové zprávy můžeš posílat dál.","Zdjęcia są chwilowo niedostępne. Nadal możesz wysyłać wiadomości tekstowe.","A fotók átmenetileg nem érhetők el. Szöveges üzeneteket továbbra is küldhetsz."],
+  chatPhotoPaused:["Fotos sind vorübergehend nicht verfügbar. Entferne das Foto, um nur den Text zu senden.","Fotky sú dočasne nedostupné. Ak chceš poslať iba text, odstráň fotku.","Photos are temporarily unavailable. Remove the photo to send just the text.","Fotky jsou dočasně nedostupné. Pokud chceš poslat jen text, odeber fotku.","Zdjęcia są chwilowo niedostępne. Usuń zdjęcie, aby wysłać sam tekst.","A fotók átmenetileg nem érhetők el. Ha csak a szöveget szeretnéd elküldeni, távolítsd el a fotót."],
+  chatPhotoBusy:["Der Fotoupload ist gerade nicht verfügbar. Versuche es später erneut oder entferne das Foto, um nur den Text zu senden.","Fotku teraz nemožno nahrať. Skús to o chvíľu znova alebo odstráň fotku a pošli iba text.","Photo uploads are temporarily unavailable. Try again later or remove the photo to send just the text.","Fotku teď nelze nahrát. Zkus to později nebo odeber fotku a pošli jen text.","Teraz nie można przesłać zdjęcia. Spróbuj później lub usuń zdjęcie, aby wysłać sam tekst.","Most nem lehet fotót feltölteni. Próbáld újra később, vagy távolítsd el a fotót, és küldd el csak a szöveget."],
   photoDenied:["Du kannst hier keine Fotos hochladen.", "Do tejto aktivity nemôžeš nahrať fotku.", "You cannot upload photos to this activity.", "Do této aktivity nemůžeš nahrát fotku.", "Nie możesz przesyłać zdjęć do tej aktywności.", "Ehhez a programhoz nem tölthetsz fel képet."],
   checkPrevious:["Dateiauswahl geändert. Status des vorherigen Uploads prüfen.", "Výber súboru sa zmenil. Skontroluj stav predchádzajúceho nahrávania.", "File selection changed. Check the previous upload.", "Výběr souboru se změnil. Zkontroluj stav předchozího nahrávání.", "Wybrano inny plik. Sprawdź stan przesyłania poprzedniego pliku.", "Megváltozott a kijelölt fájl. Ellenőrizd az előző feltöltés állapotát."],
   chooseFile:["Datei auswählen", "Vybrať súbor", "Choose file", "Vybrat soubor", "Wybierz plik", "Fájl kiválasztása"],
@@ -1497,7 +1501,30 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  form.insertBefore(picker,send);form.insertBefore(pick,send);form.insertBefore(preview,send);form.insertBefore(remove,send);
  const lifetime=new AbortController();
  const active=()=>!lifetime.signal.aborted&&d.open&&d.isConnected&&!logoutInProgress&&session?.user?.id===user;
- let draft=null,view=null,pollScope=null;
+ const notice=document.createElement("p");
+ notice.dataset.chatPhotoUnavailable="";notice.setAttribute("role","status");
+ notice.className="small";notice.hidden=true;form.after(notice);
+ let draft=null,view=null,pollScope=null,textOnly=false,textReady=false;
+ function updateControls(){
+  const posting=!!draft?.upload;
+  pick.disabled=picker.disabled=posting||textOnly;
+  // A text send owns its button while no local photo is attached.
+  if(draft)send.disabled=posting||textOnly;
+  notice.hidden=!textOnly||!textReady;
+  if(!notice.hidden)notice.textContent=draft?labels.chatPhotoPaused:labels.chatPhotosUnavailable;
+  else notice.textContent="";
+ }
+ function setTextOnly(value){
+  if(textOnly===value)return;
+  textOnly=value;textReady=false;
+  if(value){
+   // The current poll still needs its signal for a fresh text query.
+   view?.controller.abort();view=null;
+   for(const tile of list.querySelectorAll("[data-chat-tile]"))tile.remove();
+   interruptUpload();
+  }
+  updateControls();
+ }
  // A role check can interrupt a send without discarding the local preview or
  // the request ID. Only a deliberate retry may submit the same bytes again.
  function interruptUpload(){
@@ -1509,13 +1536,15 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
   draft?.upload?.abort();
   draft?.controller.abort();
   if(draft?.url)URL.revokeObjectURL(draft.url);
+  if(draft)send.disabled=false;
   draft=null;picker.value="";input.required=true;input.placeholder=plain;
   preview.removeAttribute("src");preview.hidden=remove.hidden=true;
+  updateControls();
  }
- pick.onclick=()=>{if(active()&&!send.disabled)picker.click();};
+ pick.onclick=()=>{if(active()&&!textOnly&&!send.disabled)picker.click();};
  remove.onclick=()=>{if(!remove.disabled){clear();status.textContent="";input.focus();}};
  picker.onchange=async()=>{
-  const file=picker.files[0];if(!file||!active()||send.disabled)return;
+  const file=picker.files[0];if(!file||!active()||textOnly||send.disabled)return;
   clear();
   const item=draft={controller:new AbortController()};
   const current=()=>active()&&item===draft;
@@ -1537,14 +1566,14 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  };
  async function submit(){
   const item=draft;
-  if(!active()||form.inert||send.disabled||!item)return;
+  if(!active()||textOnly||form.inert||send.disabled||!item)return;
   if(!item.body){status.textContent=item.error||labels.photoPreparing;return;}
   const caption=input.value.trim();
   if([...caption].length>500){status.textContent=captionLimit;return;}
   // A retry after a lost response reuses the same immutable bytes and ID.
   if(item.caption!==caption){item.caption=caption;item.id=crypto.randomUUID();}
   const upload=item.upload=new AbortController();
-  const current=()=>active()&&!form.inert&&draft===item&&!upload.signal.aborted;
+  const current=()=>active()&&!textOnly&&!form.inert&&draft===item&&!upload.signal.aborted;
   send.disabled=pick.disabled=remove.disabled=picker.disabled=input.readOnly=true;
   status.textContent=labels.uploadBusy;
   try{
@@ -1566,10 +1595,11 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
    status.textContent=denied?labels.photoDenied:
     ["photo_limit","body_too_large"].includes(code)?labels.photoLimit:
     code==="invalid_photo"?labels.photoRejected:code==="invalid_caption"?captionLimit:
-    code==="chat_rate_limit"?rateLimit:unknown;
+    code==="chat_rate_limit"?rateLimit:
+    ["photo_busy","photo_unavailable","authorization_unavailable"].includes(code)?labels.chatPhotoBusy:unknown;
   }finally{
    item.upload=null;
-   if(active())send.disabled=pick.disabled=remove.disabled=picker.disabled=input.readOnly=false;
+   if(active()){remove.disabled=input.readOnly=false;updateControls();}
   }
  }
  // Use a single deadline across the timeline, pin, roles and pinned body.
@@ -1581,7 +1611,13 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
     read(path=>api(path,{signal},current),current),scope,()=>active()&&!document.hidden,15000);
   }finally{if(pollScope===scope)pollScope=null;}
  }
+ function resume(){
+  // Only advertise text mode after an authorized timeline has rendered.
+  if(textOnly&&!textReady){textReady=true;updateControls();}
+  view?.resume();
+ }
  function retire(){
+  if(textReady){textReady=false;updateControls();}
   pollScope?.abort();pollScope=null;
   view?.controller.abort();view=null;
  }
@@ -1725,7 +1761,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  document.addEventListener("visibilitychange",()=>{
   if(document.hidden)retire();else if(active())void reload();
  },{signal:lifetime.signal});
- return {hasDraft:()=>!!draft,submit,begin,retire,interruptUpload,poll,close,dropBlocked:()=>view?.dropBlocked(),pause:()=>view?.pause(),resume:()=>view?.resume()};
+ return {hasDraft:()=>!!draft,submit,begin,retire,interruptUpload,setTextOnly,poll,close,dropBlocked:()=>view?.dropBlocked(),pause:()=>view?.pause(),resume};
 }
 const pendingChatReports=new Map();
 const recentChatReports=new Set();
@@ -1829,14 +1865,30 @@ if(photos){
  };
  d.addEventListener("close",()=>{roleCheck?.abort();roleCheck=null;},{once:true});
 }
+let retryPhotosAt=0;
 async function readTimeline(get,current){
  const event=encodeURIComponent(a.id);
- const rows=await get("/rest/v1/event_chat_messages?event_id=eq."+event+
-  "&select=id,author_id,body,created_at"+(photos?",event_chat_photos(message_id)":"")+
+ const messages=withPhotos=>get("/rest/v1/event_chat_messages?event_id=eq."+event+
+  "&select=id,author_id,body,created_at"+(withPhotos?",event_chat_photos(message_id)":"")+
   "&order=created_at.desc,id.desc&limit=100");
+ let withPhotos=!!photos&&performance.now()>=retryPhotosAt;
+ let rows;
+ try{rows=await messages(withPhotos);}
+ catch(error){
+  // Only the missing optional relationship can trigger a reduced query.
+  // Never downgrade an access denial or retry a send. Keep the same session,
+  // deadline, cancellation signal, event filter and row-level policies.
+  if(!withPhotos||!current()||error?.status!==400||error.postgrestCode!=="PGRST200"||
+     !/\bevent_chat_messages\b/.test(error.message)||!/\bevent_chat_photos\b/.test(error.message))throw error;
+  photos.setTextOnly(true);
+  retryPhotosAt=performance.now()+60000;
+  withPhotos=false;
+  rows=await messages(false);
+ }
  if(!current())return;
  if(!Array.isArray(rows))throw Error("Invalid chat response");
- const renderPhoto=photos?.begin(rows);
+ if(withPhotos){retryPhotosAt=0;photos.setTextOnly(false);}
+ const renderPhoto=withPhotos?photos.begin(rows):null;
  if(photos&&!rows.length){
   // Clear a withdrawn conversation even if secondary requests later fail.
   displayedReadTime=null;list.replaceChildren();pinned.replaceChildren();pinned.hidden=true;
@@ -1899,7 +1951,8 @@ void markVisibleChatRead();
  if([401,403].includes(error?.status))clearChatHistory();
  else photos?.retire();
  if(chatActive()&&!status.textContent)status.textContent=loadErrorMessage;
-}finally{busy=false;if(loadQueued){loadQueued=false;if(d.open&&session?.user?.id===user)queueMicrotask(load);}}}refresh.onclick=load;
+}finally{busy=false;if(loadQueued){loadQueued=false;if(d.open&&session?.user?.id===user)queueMicrotask(load);}}}
+refresh.onclick=()=>{retryPhotosAt=0;return load();};
 let draftRevision=0;
 input.addEventListener("input",()=>{draftRevision++;});
 form.onsubmit=async e=>{e.preventDefault();if(session?.user?.id!==user||!d.open||send.disabled||roleCheck)return;

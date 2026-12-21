@@ -7,6 +7,10 @@ const { chromium } = require("playwright");
 
 const origin = "https://event-chat.test";
 const backend = "https://synthetic-storage.invalid";
+const missingRelationship = {
+  status: 400, code: "PGRST200",
+  message: "Could not find a relationship between 'event_chat_messages' and 'event_chat_photos' in the schema cache",
+};
 const hostedSwitch = 'const eventChatPhotoGatewayOrigin="";';
 let browser, html, standard, png;
 before(async () => {
@@ -51,7 +55,8 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
     currentLanguage = "sk";
     session = { user: { id: user }, access_token: "test-session" };
     participants = [{ event_id: event, user_id: user }];
-    const state = window.fixture = { rows: [row], writes: [], event, attendance: participants, reads: 0, pins: 0, posts: 0, revoked: [] };
+    const state = window.fixture = { rows: [row], writes: [], event, attendance: participants, reads: 0,
+      pins: 0, posts: 0, textPosts: 0, timelineReads: [], revoked: [] };
     const organizer = mixed ? crypto.randomUUID() : author;
     if (mixed) state.rows.push({ id: crypto.randomUUID(), author_id: organizer, body: "Meeting point",
       created_at: new Date(Date.now() - 60_000).toISOString() });
@@ -84,21 +89,37 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
       }
       if (url.pathname === "/rest/v1/user_blocks") return Response.json(state.blocked ? [{ blocked_id: author }] : []);
       if (url.pathname === "/rest/v1/event_chat_messages") {
-        if (options.method === "POST" && state.denyText) {
-          state.textPosts = (state.textPosts || 0) + 1;
-          return Response.json({ message: "Permission denied" }, { status: 403 });
+        if (options.method === "POST") {
+          state.textPosts++;
+          state.textBody = JSON.parse(options.body);
+          if (state.denyText) return Response.json({ message: "Permission denied" }, { status: 403 });
+          return Response.json([]);
         }
         state.query = url.searchParams.get("select");
         if (!url.searchParams.has("id")) {
+          state.timelineReads.push(Object.fromEntries(url.searchParams));
+          const embedded = state.query.includes("event_chat_photos");
+          if (embedded && state.failEmbed) {
+            const { status, code, message } = state.failEmbed;
+            return Response.json({ code, message }, { status });
+          }
+          if (!embedded && state.stallFallback) {
+            state.fallbackSignal = options.signal;
+            await new Promise(resolve => state.resumeFallback = resolve);
+          }
           if (state.stallTimeline) await new Promise(resolve => state.resumeTimeline = resolve);
           if (state.denyTimeline) {
             state.timelineDenied = true;
             return Response.json({ message: "Permission denied" }, { status: state.denyTimeline });
           }
+          if (!embedded) return Response.json(state.rows.map(({ event_chat_photos, ...text }) => text));
         }
         return Response.json(url.searchParams.has("id") ? [row] : state.rows);
       }
-      if (url.pathname === "/rest/v1/event_chat_pins") {
+      // Notification refreshes also read this table. Only the current chat's
+      // own pin query belongs to the timeline and can be stalled with it.
+      if (url.pathname === "/rest/v1/event_chat_pins" && (options.method || "GET") === "GET" &&
+          url.searchParams.get("event_id") === "eq." + event && url.searchParams.get("select") === "message_id") {
         state.pins++;
         if (state.stallPins) {
           state.stallPins = false;
@@ -241,6 +262,181 @@ for (const failure of ["denied", "missing", "changed bytes", "wrong message", "w
       assert.notEqual(await image.getAttribute("src"), old);
       assert.equal(downloads, 0, "Retrying a preview must not save a file");
     }
+  });
+}
+
+test("hosted photo fallback cancels a stale download, keeps text and draft, then recovers on refresh", async t => {
+  const { page, dialog, select, visible } = await thread(t, 390, false, true, origin);
+  const refresh = dialog.getByRole("button", { name: "Aktualisieren", exact: true });
+  const photo = dialog.locator("img[data-event-chat-photo]"), old = await photo.getAttribute("src");
+  const input = dialog.locator("textarea"), preview = dialog.locator("form img");
+  const picker = dialog.locator("input[data-chat-file]"), alert = dialog.locator("[data-chat-photo-unavailable]");
+  await select();
+  const draft = await preview.getAttribute("src");
+  await input.fill("Na vrchole");
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await page.evaluate(() => { fixture.stallPhoto = true; });
+  await dialog.locator("[data-chat-download]").click();
+  await page.waitForFunction(() => !!fixture.resumePhoto);
+  await page.evaluate(failure => {
+    fixture.failEmbed = failure;
+    fixture.stallFallback = true;
+    // A changed caption and text message prove we got a new list and pin.
+    fixture.rows[0].body = "Nová trasa";
+    fixture.rows[1].body = "Nové miesto";
+  }, missingRelationship);
+  await refresh.click();
+  await page.waitForFunction(() => !!fixture.resumeFallback);
+  assert.ok(await alert.isHidden(), "Wait for the text read before advertising text chat");
+  const [first, failed, reduced, ...extra] = await page.evaluate(() => fixture.timelineReads);
+  assert.deepEqual(failed, first);
+  assert.match(first.select, /,event_chat_photos\(message_id\)$/);
+  assert.deepEqual(reduced, { ...first, select: "id,author_id,body,created_at" });
+  assert.equal(extra.length, 0);
+  assert.deepEqual(await page.evaluate(url => [
+    fixture.revoked.includes(url), fixture.photoSignal.aborted,
+  ], old), [true, true], "Retire old bytes before the text response arrives");
+  assert.equal(await dialog.locator("img[data-event-chat-photo][src]").count(), 0);
+  await page.evaluate(() => {
+    fixture.stallPhoto = fixture.stallFallback = false;
+    fixture.resumePhoto();
+    fixture.resumeFallback();
+  });
+  await alert.waitFor();
+  await dialog.getByText("Nové miesto", { exact: true }).waitFor();
+  assert.equal(await dialog.getByText("Nová trasa", { exact: true }).count(), 2);
+  assert.equal(await dialog.locator("[data-chat-download]").count(), 0);
+  assert.ok(await picker.isDisabled());
+  assert.ok(await dialog.locator('button[aria-label="Pridať fotku"]').isDisabled());
+  assert.ok(await input.isEditable());
+  // Form submission must never turn a selected photo's caption into a message.
+  await dialog.locator("form").evaluate(form => form.requestSubmit());
+  await page.clock.fastForward(250);
+  assert.equal(await preview.getAttribute("src"), draft);
+  assert.equal(await input.inputValue(), "Na vrchole");
+  assert.deepEqual(await page.evaluate(() => [fixture.timelineReads.length, fixture.posts, fixture.textPosts]), [3, 0, 0]);
+  assert.equal(downloads, 0);
+  await page.evaluate(() => { fixture.failEmbed = null; });
+  await refresh.click();
+  await visible();
+  assert.ok(await alert.isHidden());
+  assert.ok(await picker.isEnabled());
+  assert.notEqual(await photo.getAttribute("src"), old);
+  assert.deepEqual(await page.evaluate(() => fixture.timelineReads.slice(3)), [first]);
+  assert.deepEqual(await page.evaluate(url => [
+    fixture.reads, fixture.posts, fixture.textPosts, fixture.revoked.includes(url),
+  ], draft), [3, 0, 0, false]);
+  await dialog.locator("button[type=submit]").click();
+  await preview.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => [fixture.posts, fixture.textPosts, fixture.caption]), [1, 0, "Na vrchole"]);
+});
+
+test("hosted photo fallback allows explicit text-only sending after removing the draft photo", async t => {
+  const { page, dialog, select } = await thread(t, 1280, false, true, origin);
+  await select();
+  const input = dialog.locator("textarea");
+  await input.fill("Ideme spolu");
+  await page.evaluate(failure => { fixture.failEmbed = failure; }, missingRelationship);
+  await page.clock.fastForward(10_050);
+  await dialog.locator("[data-chat-photo-unavailable]").waitFor();
+  await dialog.getByRole("button", { name: "Odstrániť fotku", exact: true }).click();
+  assert.equal(await input.inputValue(), "Ideme spolu");
+  assert.ok(await input.isEditable());
+  assert.deepEqual(await page.evaluate(() => [fixture.posts, fixture.textPosts]), [0, 0]);
+  await dialog.locator("button[type=submit]").click();
+  await page.waitForFunction(() => fixture.textPosts === 1);
+  assert.equal(await input.inputValue(), "");
+  assert.deepEqual(await page.evaluate(() => [
+    fixture.posts, fixture.textBody.event_id === fixture.event,
+    fixture.textBody.author_id === session.user.id, fixture.textBody.body,
+  ]), [0, true, true, "Ideme spolu"]);
+});
+
+test("hosted photo fallback polls text for 59 seconds then rechecks photos once at 60 without sending", async t => {
+  const { page, dialog, select, visible } = await thread(t, 1280, false, true, origin);
+  const caption = dialog.locator("textarea"), preview = dialog.locator("form img");
+  await select();
+  await caption.fill("Pri rozhľadni");
+  const draft = await preview.getAttribute("src");
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await page.evaluate(failure => { fixture.failEmbed = failure; }, missingRelationship);
+  await page.clock.fastForward(10_000);
+  const notice = dialog.locator("[data-chat-photo-unavailable]");
+  await notice.waitFor();
+  const [first, failed, plain] = await page.evaluate(() => fixture.timelineReads);
+  assert.deepEqual(failed, first);
+  assert.equal(plain.select, "id,author_id,body,created_at");
+  await page.evaluate(() => { fixture.failEmbed = null; });
+  // Keep the 10-second poll cadence while advancing the monotonic clock.
+  for (let tick = 0; tick < 5; tick++) await page.clock.fastForward(10_000);
+  await page.clock.fastForward(9_000);
+  assert.deepEqual(await page.evaluate(() => fixture.timelineReads.slice(3)), Array(5).fill(plain));
+  assert.ok(await notice.isVisible());
+  await page.clock.fastForward(1_000);
+  await page.clock.resume();
+  await visible();
+  assert.deepEqual(await page.evaluate(() => fixture.timelineReads.slice(8)), [first]);
+  assert.ok(await notice.isHidden());
+  assert.equal(await caption.inputValue(), "Pri rozhľadni");
+  assert.equal(await preview.getAttribute("src"), draft);
+  assert.deepEqual(await page.evaluate(() => [fixture.posts, fixture.textPosts, fixture.reads]), [0, 0, 2]);
+});
+
+test("hosted photo fallback clears cached history and pins if the text read returns 403", async t => {
+  const { page, dialog } = await thread(t, 390, false, true, origin);
+  assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+  const old = await dialog.locator("img[data-event-chat-photo]").getAttribute("src");
+  await page.evaluate(failure => {
+    fixture.failEmbed = failure;
+    fixture.denyTimeline = 403;
+  }, missingRelationship);
+  await page.clock.fastForward(10_050);
+  await page.waitForFunction(() => fixture.timelineDenied);
+  await assertPublishedChatCleared(dialog);
+  assert.ok(await dialog.locator("[data-chat-photo-unavailable]").isHidden(),
+    "Never promise that text works after the same account has been denied");
+  const [first, failed, ...later] = await page.evaluate(() => fixture.timelineReads);
+  assert.deepEqual(failed, first);
+  assert.deepEqual(later, [{ ...first, select: "id,author_id,body,created_at" }]);
+  assert.deepEqual(await page.evaluate(url => [
+    fixture.revoked.includes(url), fixture.pins, fixture.reads,
+  ], old), [true, 1, 1]);
+});
+
+test("hosted photo fallback ignores a late text response after attendance loss", async t => {
+  const { page, dialog } = await thread(t, 390, false, true, origin);
+  await page.evaluate(failure => {
+    fixture.failEmbed = failure;
+    fixture.stallFallback = true;
+  }, missingRelationship);
+  await page.clock.fastForward(10_050);
+  await page.waitForFunction(() => !!fixture.resumeFallback);
+  await page.evaluate(async () => { fixture.attendance = []; await refreshParticipants(); });
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => fixture.fallbackSignal.aborted), true);
+  await page.evaluate(() => fixture.resumeFallback());
+  await page.clock.fastForward(250);
+  assert.equal(await dialog.count(), 0);
+  assert.deepEqual(await page.evaluate(() => [
+    fixture.timelineReads.length, fixture.pins, fixture.reads, fixture.posts, fixture.textPosts,
+  ]), [3, 1, 1, 0, 0]);
+});
+
+for (const failure of [
+  { ...missingRelationship, code: "PGRST100" },
+  { ...missingRelationship, message: missingRelationship.message.replace("event_chat_photos", "event_chat_photos_archive") },
+  ...[401, 403, 429, 500].map(status => ({ ...missingRelationship, status })),
+]) {
+  const reason = failure.message === missingRelationship.message ? failure.code : "a different relationship";
+  test("hosted photo fallback never retries HTTP " + failure.status + " with " + reason, async t => {
+    const { page, dialog } = await thread(t, 390, false, true, origin);
+    await page.evaluate(failure => { fixture.failEmbed = failure; }, failure);
+    await page.clock.fastForward(10_050);
+    await dialog.getByText("Správy sa nepodarilo načítať.", { exact: true }).waitFor();
+    const [first, ...later] = await page.evaluate(() => fixture.timelineReads);
+    assert.deepEqual(later, [first]);
+    assert.ok(await dialog.locator("[data-chat-photo-unavailable]").isHidden());
   });
 }
 
