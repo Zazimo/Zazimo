@@ -86,7 +86,7 @@ outside = install_candidate("-f", str(candidate))
 assert outside.returncode != 0 and "transaction" in outside.stderr.lower(), outside.stderr
 assert psql(guard_state_sql).stdout.strip() == original_guard
 
-for table in ("public.direct_messages", "public.friendships", "private.new_contact_log", "private.friend_request_log"):
+for table in ("public.direct_messages", "public.friendships", "private.new_contact_log", "private.friend_request_log", "public.premium_entitlements", "private.account_suspensions"):
     # Interactive psql holds a writer-compatible table lock until explicitly
     # rolled back. The readiness marker avoids timing-dependent sleeps.
     holder = subprocess.Popen(
@@ -186,6 +186,51 @@ for ddl, reason in (
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
     assert psql("select count(*) from pg_roles where rolname='quota_ledger_fixture'").stdout.strip() == "0"
 print("PASS: ledger direct/indirect ACL, RLS, owner and pair-key drift refused atomically")
+
+# A direct or role-reachable write to the Premium/moderation authority or
+# DM identity can bypass the shared quota even with private ledgers intact.
+# Check the actual grants in the disposable DB and roll back all ACL probes.
+authority_acl = """
+select string_agg(c.oid::text||':'||c.relowner::text||':'||coalesce(c.relacl::text,''),',' order by c.oid)
+from pg_class c where c.oid in ('public.premium_entitlements'::regclass,
+ 'private.account_suspensions'::regclass,'public.direct_messages'::regclass,
+ 'public.friendships'::regclass)
+"""
+authority_columns = """
+select string_agg(a.attrelid::text||':'||a.attnum::text||':'||coalesce(a.attacl::text,''),','
+ order by a.attrelid,a.attnum)
+from pg_attribute a where a.attrelid in ('public.premium_entitlements'::regclass,
+ 'private.account_suspensions'::regclass,'public.direct_messages'::regclass,
+ 'public.friendships'::regclass) and a.attnum>0 and not a.attisdropped
+"""
+original_authority_acl = psql(authority_acl).stdout.strip()
+original_authority_columns = psql(authority_columns).stdout.strip()
+for ddl, reason in (
+    ("grant insert on public.premium_entitlements to authenticated", "entitlement or suspension authority writable"),
+    ("grant update(valid_until) on public.premium_entitlements to anon", "entitlement or suspension authority writable"),
+    ("grant delete on private.account_suspensions to authenticated", "entitlement or suspension authority writable"),
+    ("grant update(revoked_at) on private.account_suspensions to public", "entitlement or suspension authority writable"),
+    ("create role quota_authority_fixture; grant quota_authority_fixture to anon with inherit false, set true; "
+     "grant insert(user_id) on public.premium_entitlements to quota_authority_fixture", "entitlement or suspension authority writable"),
+    ("grant update(recipient_id) on public.direct_messages to authenticated", "message identity or trigger boundary writable"),
+    ("grant update(sender_id) on public.direct_messages to anon", "message identity or trigger boundary writable"),
+    ("grant update(id) on public.direct_messages to public", "message identity or trigger boundary writable"),
+    ("grant trigger on public.friendships to authenticated", "message identity or trigger boundary writable"),
+    ("grant truncate on public.direct_messages to anon", "message identity or trigger boundary writable"),
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and reason in refused.stderr, refused.stderr
+    assert psql(authority_acl).stdout.strip() == original_authority_acl
+    assert psql(authority_columns).stdout.strip() == original_authority_columns
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+    assert psql("select count(*) from pg_roles where rolname='quota_authority_fixture'").stdout.strip() == "0"
+# Reading one's entitlement is compatible with server-authoritative writes.
+allowed = install_candidate("-c", "begin; grant select on public.premium_entitlements to authenticated",
+                            "-f", str(candidate), "-c", "rollback")
+assert allowed.returncode == 0, allowed.stderr
+assert psql(authority_acl).stdout.strip() == original_authority_acl
+print("PASS: quota authority and DM identity ACL drift refused atomically; entitlement reads remain compatible")
 
 # The candidate relies on a single undirected friendship pair, even while
 # pending. A similarly named index or uniqueness on only one orientation
