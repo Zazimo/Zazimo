@@ -344,6 +344,17 @@ async function check(browser, width) {
     return {calls,expired,revived,lateRejected,retiredCalls,retiredRejected,timely:ok.type==='application/zip'&&ok.size>22};
   });
   assert.deepEqual(aggregateZip,{calls:[['a',100],['b',60]],expired:true,revived:false,lateRejected:true,retiredCalls:['a'],retiredRejected:true,timely:true});
+  // Simulate a gallery retirement while the CPU-bound CRC is in progress.
+  const crcRetirement=await page.evaluate(async()=>{
+    let active=true,retired=false;
+    const pending=prepareEventPhotoZip(new Map([['large','large.png']]),async()=>{
+      setTimeout(()=>{active=false;},0);
+      return new Uint8Array(3*1024*1024);
+    },()=>active,eventAttachmentLease(10000));
+    try{await pending;}catch(e){retired=/interrupted/.test(e.message);}
+    return {active,retired};
+  });
+  assert.deepEqual(crcRetirement,{active:false,retired:true});
   // Metadata has its own cancellable deadline. A non-cooperative signing
   // response cannot pin an explicit open control or a speculative queue slot.
   const metadata=await page.evaluate(async()=>{

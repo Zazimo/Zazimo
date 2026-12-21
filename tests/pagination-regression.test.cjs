@@ -260,10 +260,10 @@ test('gallery stops when Storage repeats a full page ignoring the offset', async
   }
 });
 
-const zipStart = html.indexOf('function eventPhotoZip(');
+const zipStart = html.indexOf('async function eventPhotoZip(');
 const zipEnd = html.indexOf('// Bound actual streamed bytes', zipStart);
 assert.ok(zipStart >= 0 && zipEnd > zipStart);
-const zip = vm.runInNewContext(html.slice(zipStart, zipEnd) + '\n({ eventPhotoZip, eventPhotoZipEntryBudget, eventPhotoZipEntryOverhead, eventPhotoZipMaxBytes, eventPhotoMaxBytes, eventPhotoZipMaxEntries, uniqueEventPhotoName })', { TextEncoder, Blob });
+const zip = vm.runInNewContext(html.slice(zipStart, zipEnd) + '\n({ eventPhotoZip, eventPhotoZipEntryBudget, eventPhotoZipEntryOverhead, eventPhotoZipMaxBytes, eventPhotoMaxBytes, eventPhotoZipMaxEntries, uniqueEventPhotoName })', { TextEncoder, Blob, setTimeout });
 
 test('ZIP budget includes UTF-8 headers, central directory and end record', async () => {
   const name = 'žluťoučký 🐕.jpg', bytes = Uint8Array.of(1,2,3);
@@ -272,30 +272,47 @@ test('ZIP budget includes UTF-8 headers, central directory and end record', asyn
   assert.equal(zip.eventPhotoZipEntryBudget(22,name), zip.eventPhotoMaxBytes);
   assert.equal(zip.eventPhotoZipEntryBudget(zip.eventPhotoZipMaxBytes-overhead-3,name),3);
   assert.throws(() => zip.eventPhotoZipEntryBudget(zip.eventPhotoZipMaxBytes-overhead,name), /ZIP size limit/);
-  const archive = zip.eventPhotoZip([{name,bytes}]);
+  const archive = await zip.eventPhotoZip([{name,bytes}]);
   assert.equal(archive.size,22+overhead+bytes.length);
   const view = new DataView(await archive.arrayBuffer());
   assert.equal(view.getUint32(0,true),0x04034b50);
   assert.equal(view.getUint32(archive.size-22,true),0x06054b50);
   assert.equal(view.getUint16(archive.size-12,true),1);
 });
-test('ZIP entry count and actual total size fail closed before assembly', () => {
+test('ZIP entry count and actual total size fail closed before assembly', async () => {
   const one = {name:'a.jpg',bytes:Uint8Array.of(1)};
-  assert.throws(() => zip.eventPhotoZip([]), /ZIP entry limit/);
-  assert.throws(() => zip.eventPhotoZip(Array(zip.eventPhotoZipMaxEntries+1).fill(one)), /ZIP entry limit/);
-  assert.throws(() => zip.eventPhotoZip([{name:'empty.jpg',bytes:new Uint8Array(0)}]), /ZIP size limit/);
+  await assert.rejects(() => zip.eventPhotoZip([]), /ZIP entry limit/);
+  await assert.rejects(() => zip.eventPhotoZip(Array(zip.eventPhotoZipMaxEntries+1).fill(one)), /ZIP entry limit/);
+  await assert.rejects(() => zip.eventPhotoZip([{name:'empty.jpg',bytes:new Uint8Array(0)}]), /ZIP size limit/);
   const bytes = new Uint8Array(zip.eventPhotoMaxBytes);
-  assert.throws(() => zip.eventPhotoZip(Array.from({length:4},(_,i)=>({name:i+'.jpg',bytes}))), /ZIP size limit/);
-  assert.throws(() => zip.eventPhotoZip([{name:'large.jpg',bytes:{length:zip.eventPhotoMaxBytes+1}}]), /ZIP size limit/);
+  await assert.rejects(() => zip.eventPhotoZip(Array.from({length:4},(_,i)=>({name:i+'.jpg',bytes}))), /ZIP size limit/);
+  await assert.rejects(() => zip.eventPhotoZip([{name:'large.jpg',bytes:{length:zip.eventPhotoMaxBytes+1}}]), /ZIP size limit/);
 });
 test('ZIP counts disambiguated names and caps classic ZIP entry count', async () => {
   const used = new Set(), entries = Array.from({length:zip.eventPhotoZipMaxEntries},()=>({
     name:zip.uniqueEventPhotoName('foto.jpg',used),bytes:Uint8Array.of(7)
   }));
   assert.equal(used.size,entries.length);
-  const archive=zip.eventPhotoZip(entries);
+  const archive=await zip.eventPhotoZip(entries);
   const expected=22+entries.reduce((n,e)=>n+zip.eventPhotoZipEntryOverhead(e.name)+1,0);
   assert.equal(archive.size,expected);
   const view=new DataView(await archive.arrayBuffer());
   assert.equal(view.getUint16(archive.size-12,true),entries.length);
+});
+
+ test('ZIP CRC is correct and a scope retired during CRC cannot produce an archive', async () => {
+  const name='known.jpg',bytes=new TextEncoder().encode('123456789');
+  const archive=await zip.eventPhotoZip([{name,bytes}]);
+  const view=new DataView(await archive.arrayBuffer());
+  assert.equal(view.getUint32(14,true),0xcbf43926);
+  assert.equal(view.getUint32(30+name.length+bytes.length+16,true),0xcbf43926);
+  let current=true,yields=0;
+  await assert.rejects(()=>zip.eventPhotoZip([{name,bytes:new Uint8Array(3*1024*1024)}],()=>{
+    if(!current)throw Error('ZIP preparation interrupted');
+  },async()=>{yields++;current=false;}),/ZIP preparation interrupted/);
+  assert.equal(yields,1);
+  let boundaries=0;
+  const many=await zip.eventPhotoZip([{name:'a.jpg',bytes:new Uint8Array(700000)},{name:'b.jpg',bytes:new Uint8Array(500000)}],()=>{},async()=>{boundaries++;});
+  assert.equal(boundaries,1);
+  assert.equal(many.size,22+zip.eventPhotoZipEntryOverhead('a.jpg')+zip.eventPhotoZipEntryOverhead('b.jpg')+1200000);
 });

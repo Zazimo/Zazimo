@@ -593,7 +593,8 @@ document.getElementById("commentBody").addEventListener("input",()=>{commentRevi
 document.getElementById("commentForm").addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget;const button=form.querySelector('button[type="submit"]');const status=document.getElementById("commentStatus");const user=session?.user?.id,eventId=currentEventId;if(!user){status.textContent="Bitte zuerst anmelden.";return;}if(!eventId||button.disabled)return;const field=document.getElementById("commentBody");const revision=commentRevision,context=commentContext;
 const active=()=>context===commentContext&&currentEventId===eventId&&session?.user?.id===user&&document.getElementById("eventDialog").open;
 const body=field.value.trim();if(!body)return;invalidateEventLocation();button.disabled=true;try{await api("/rest/v1/event_comments",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:user,body})},active);if(active()){if(revision===commentRevision&&field.value.trim()===body)field.value="";status.textContent="Kommentar veröffentlicht.";await loadComments();}}catch(err){if(active())status.textContent=err.message;}finally{button.disabled=false;}});
-function eventPhotoZip(entries){
+async function eventPhotoZip(entries,ensure=()=>{},yieldControl=()=>new Promise(resolve=>setTimeout(resolve,0))){
+ ensure();
  // Bound the classic ZIP entry count and actual archive size before CRCs.
  if(!entries.length||entries.length>eventPhotoZipMaxEntries)throw new RangeError("ZIP entry limit");
  let used=22;
@@ -602,7 +603,23 @@ function eventPhotoZip(entries){
   if(!Number.isSafeInteger(entry.bytes?.length)||entry.bytes.length<=0||entry.bytes.length>budget)throw new RangeError("ZIP size limit");
   used+=eventPhotoZipEntryOverhead(entry.name)+entry.bytes.length;
  }
- const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};for(const e of entries){const n=enc.encode(e.name),b=e.bytes,c=crc(b);const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:"application/zip"});}
+ const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const table=new Uint32Array(256);
+ for(let n=0;n<256;n++){let c=n;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);table[n]=c;}
+ // Yield between bounded CRC chunks, so logout/refresh/expiry can retire a
+ // large private download before handing a completed archive to the browser.
+ const chunkSize=1024*1024;let sinceYield=0;
+ const crc=async b=>{
+  let c=0xffffffff;
+  for(let offset=0;offset<b.length;){
+   ensure();
+   const end=Math.min(b.length,offset+chunkSize-sinceYield);
+   sinceYield+=end-offset;
+   for(;offset<end;offset++)c=(c>>>8)^table[(c^b[offset])&255];
+   if(sinceYield===chunkSize){sinceYield=0;await yieldControl();ensure();}
+  }
+  return (c^0xffffffff)>>>0;
+ };
+ for(const e of entries){ensure();const n=enc.encode(e.name),b=e.bytes,c=await crc(b);ensure();const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);ensure();return new Blob([...parts,...central,end],{type:"application/zip"});}
 // Storage object names are untrusted: direct Storage callers need not use our uploader.
 const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024,eventPhotoZipMaxEntries=1000;
 function eventPhotoZipEntryOverhead(name){
@@ -658,7 +675,7 @@ async function prepareEventPhotoZip(selection,read,current,lease){
   total+=eventPhotoZipEntryOverhead(filename)+bytes.length;entries.push({name:filename,bytes});
  }
  ensure();
- const archive=eventPhotoZip(entries);
+ const archive=await eventPhotoZip(entries,ensure);
  ensure();
  return archive;
 }
