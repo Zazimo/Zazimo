@@ -128,14 +128,15 @@ const demo={name:'Demo',place:'Here',date:'2027-01-01',description:'Local'};
 const event={id:'event-one',name:'Private name',place:'Private place',date:'2027-01-01',description:'Private description'};
 const oldKey='zazimo.demo.favorites.v1',guestKey='zazimo.favorites.v2:guest';
 const saved=new Map([[oldKey,JSON.stringify([Object.values(demo).join('|'),[event.name,event.place,event.date,event.description].join('|')])]]);
-let rerenders=0,alerts=0,failWrite=false,failRead=false;
+let rerenders=0,failWrite=false,failRead=false;
+const favFields={favoritesOnly:{checked:true},favoriteStatus:{},favoriteRetry:{}};
 const handlers={};
 const pipeA={...demo,name:'A|B',place:'C'},pipeB={...demo,name:'A',place:'B|C'};
-const favCtx={session:null,sampleActivities:[demo],localActivitiesForDisplay:()=>[pipeA,pipeB],
+const favCtx={session:null,avatarAccountEpoch:0,sampleActivities:[demo],localActivitiesForDisplay:()=>[pipeA,pipeB],
  window:{addEventListener:(name,fn)=>{handlers[name]=fn;}},
- document:{getElementById:()=>({checked:true})},localStorage:{
+ document:{getElementById:id=>favFields[id]},localStorage:{
  getItem(key){if(failRead)throw Error('storage unavailable');return saved.get(key)??null;},setItem(key,value){if(failWrite)throw Error('quota');saved.set(key,value);}
-},render(){rerenders++;},alert(){alerts++;},uiText:x=>x};
+},render(){rerenders++;},uiText:x=>x};
 const {favoriteActivityId:fid,readFavorites:readFav,setFavorite:setFav}=new Script(html.slice(favStart,favEnd)+';({favoriteActivityId,readFavorites,setFavorite})').runInNewContext(favCtx);
 assert.equal(readFav(null).size,1);assert.ok(readFav(null).has(fid(demo)));assert.ok(!readFav(null).has(fid(event)));
 setFav(event,null,true);assert.equal(rerenders,0);
@@ -153,21 +154,42 @@ assert.equal(readFav('bob').size,0);const before=rerenders;setFav(event,'alice',
 setFav(event,'bob',true);assert.ok(readFav('bob').has(fid(event)));
 favCtx.session=null;assert.equal(readFav(null).size,0);setFav(event,'bob',true);
 assert.equal(saved.get(aliceKey),JSON.stringify(['event:event-one']));
-favCtx.session={user:{id:'alice'}};failWrite=true;setFav(event,'alice',false);assert.equal(alerts,1);assert.ok(readFav('alice').has(fid(event)));failWrite=false;
+favCtx.session={user:{id:'alice'}};failWrite=true;setFav(event,'alice',false);assert.match(favFields.favoriteStatus.textContent,/nicht gespeichert/);favFields.favoriteStatus.textContent="";assert.ok(readFav('alice').has(fid(event)));failWrite=false;
 const beforeReadFailure=saved.get(aliceKey);
 failRead=true;
 setFav({...event,id:'different'},'alice',true);
 failRead=false;
 assert.equal(saved.get(aliceKey),beforeReadFailure,'A failed read must never overwrite an existing list');
-assert.equal(alerts,2);
+assert.match(favFields.favoriteStatus.textContent,/nicht gespeichert/);favFields.favoriteStatus.textContent="";
 setFav(event,'alice',true);
 assert.ok(readFav('alice').has(fid(event)),'Two tabs saving the same activity must not undo the first save');
 setFav(event,'alice',false);
 setFav(event,'alice',false);
 assert.equal(readFav('alice').size,0);assert.ok(readFav('bob').has(fid(event)));
-saved.set(aliceKey,'broken-json');assert.equal(readFav('alice').size,0);
+saved.set(aliceKey,'broken-json');assert.equal(readFav('alice'),null);
 assert.match(html,/favoriteOwner=favoriteViewer\(\),favorites=readFavorites\(favoriteOwner\)/);
-setFav(event,'alice',true);assert.equal(saved.get(aliceKey),'broken-json');assert.equal(alerts,3);
+setFav(event,'alice',true);assert.equal(saved.get(aliceKey),'broken-json');assert.match(favFields.favoriteStatus.textContent,/nicht gespeichert/);favFields.favoriteStatus.textContent="";
+// A failed lock must never be retried outside the lock.
+favCtx.window.navigator={locks:{request:async()=>{throw Error('denied');}}};
+saved.set(aliceKey,'[]');
+await setFav(event,'alice',true);
+assert.equal(saved.get(aliceKey),'[]');
+assert.match(favFields.favoriteStatus.textContent,/nicht gespeichert/);
+assert.equal(favFields.favoriteRetry.hidden,false);
+let releaseLock;
+favCtx.window.navigator.locks.request=(name,action)=>{
+  assert.equal(name,aliceKey);
+  return new Promise(resolve=>{releaseLock=()=>resolve(action());});
+};
+const staleSave=setFav(event,'alice',true);
+favCtx.avatarAccountEpoch+=2; // logout + sign back in to the same account
+releaseLock();await staleSave;
+assert.equal(saved.get(aliceKey),'[]');
+const queuedSave=setFav(event,'alice',true);
+saved.set(aliceKey,'["event:other"]');
+releaseLock();await queuedSave;
+assert.deepEqual([...readFav('alice')],['event:other','event:event-one']);
+delete favCtx.window.navigator;
 const previousRenders=rerenders;
 handlers.storage({key:'zazimo.favorites.v2:user:bob',storageArea:favCtx.localStorage});
 handlers.storage({key:aliceKey,storageArea:{}});

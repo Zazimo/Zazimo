@@ -285,7 +285,7 @@ async function check(browser, width) {
   await other.evaluate(key => localStorage.removeItem(key),key);
   await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor({state:'detached'});
   await favoriteFor('Neu').click();
-  assert.equal(await favoriteFor('Neu').getAttribute('aria-pressed'),'true');
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor();
   assert.equal(await page.evaluate(()=>localStorage.getItem('zazimo.favorites.v2:user:viewer')),'["event:new"]');
   await page.evaluate(()=>{
     document.getElementById('favoritesOnly').checked=true;
@@ -314,6 +314,8 @@ async function check(browser, width) {
   await page.evaluate(()=>{session=window.fixturePreviousSession;delete window.fixturePreviousSession;render();});
   assert.deepEqual(await titles(),['Neu']);
   await favoriteFor('Neu').click();
+  await cards.waitFor({state:'detached'});
+  assert.ok(await page.locator('#favoritesOnly').evaluate(el=>el===document.activeElement));
   assert.deepEqual(await titles(),[]);
   await page.evaluate(()=>{
     document.getElementById('favoritesOnly').checked=false;
@@ -326,9 +328,11 @@ async function check(browser, width) {
     render();
   },saved);
   await favoriteFor('A|B').click();
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor();
   assert.equal(await favoriteFor('A|B').getAttribute('aria-pressed'),'true');
   assert.equal(await favoriteFor('A').getAttribute('aria-pressed'),'false');
   await favoriteFor('A|B').click();
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor({state:'detached'});
   await page.evaluate(()=>{savedActivities.splice(-2);render();});
   const german = await combinedSports(page, 'Sport');
   await page.selectOption('#categoryFilter', 'Sport');
