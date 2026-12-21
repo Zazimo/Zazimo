@@ -680,9 +680,23 @@ async function prepareEventPhotoZip(selection,read,current,lease){
  return archive;
 }
 // Bound actual streamed bytes before assembling an original or ZIP entry.
-async function readEventAttachmentBytes(response,limit,current){
-  if(!response.body||!Number.isSafeInteger(limit)||limit<0||!current())throw Error("Download");
+function discardEventAttachmentResponse(response){
+  // A retired scope or rejected status must not leave an unread private
+  // response streaming, even when the transport does not honor fetch abort.
+  try{void response.body?.cancel().catch(()=>{});}catch{}
+}
+async function readEventAttachmentBytes(response,limit,current,signal){
+  if(!response.body||!Number.isSafeInteger(limit)||limit<0||signal?.aborted||!current()){
+    discardEventAttachmentResponse(response);throw Error("Download");
+  }
   const reader=response.body.getReader();
+  let cancellationRequested=false;
+  const cancel=()=>{
+    if(cancellationRequested)return;
+    cancellationRequested=true;
+    try{void reader.cancel().catch(()=>{});}catch{}
+  };
+  signal?.addEventListener("abort",cancel,{once:true});
   // Copy each chunk immediately; a geometrically growing buffer bounds the
   // number of retained allocations even for fragmented or reused chunks.
   let bytes=new Uint8Array(0),total=0,complete=false;
@@ -690,9 +704,9 @@ async function readEventAttachmentBytes(response,limit,current){
     const declared=response.headers.get("content-length");
     if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw new RangeError("Attachment size limit");
     while(true){
-      if(!current())throw Error("Download context changed");
+      if(signal?.aborted||!current())throw Error("Download context changed");
       const {done,value}=await reader.read();
-      if(!current())throw Error("Download context changed");
+      if(signal?.aborted||!current())throw Error("Download context changed");
       if(done){complete=true;break;}
       if(!(value instanceof Uint8Array)||value.byteLength>limit-total)throw new RangeError("Attachment size limit");
       if(value.byteLength){
@@ -707,7 +721,11 @@ async function readEventAttachmentBytes(response,limit,current){
     }
     if(!total)throw Error("Empty attachment");
     return total===bytes.length?bytes:bytes.slice(0,total);
-  }finally{if(!complete)void reader.cancel().catch(()=>{});reader.releaseLock();}
+  }finally{
+    signal?.removeEventListener("abort",cancel);
+    if(!complete)cancel();
+    reader.releaseLock();
+  }
 }
 // Object URLs contain private bytes, not just a short-lived Storage token.
 // Keep the browser handoff window, but revoke on scope retirement as well.
@@ -857,8 +875,10 @@ async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout
   if(!valid()){cancel();await interrupted;}
   const bytes=await Promise.race([interrupted,(async()=>{
    const response=await fetchSignedEventAttachment(()=>sign(signal,valid),operation,valid,path);
-   if(!valid()||!isCompleteEventAttachmentResponse(response))throw Error("Download");
-   return readEventAttachmentBytes(response,limit,valid);
+   if(!valid()||!isCompleteEventAttachmentResponse(response)){
+    discardEventAttachmentResponse(response);throw Error("Download");
+   }
+   return readEventAttachmentBytes(response,limit,valid,signal);
   })()]);
   if(!valid())throw Error("Attachment download interrupted");
   return bytes;

@@ -316,3 +316,85 @@ test('ZIP counts disambiguated names and caps classic ZIP entry count', async ()
   assert.equal(boundaries,1);
   assert.equal(many.size,22+zip.eventPhotoZipEntryOverhead('a.jpg')+zip.eventPhotoZipEntryOverhead('b.jpg')+1200000);
 });
+
+
+// Private downloads must release unread response streams even if an injected
+// transport ignores abort. Exercise the actual production functions, not a copy.
+function privateDownloadHarness(fetch) {
+  const part=(first,last)=>{
+    const start=html.indexOf(first),end=html.indexOf(last,start);
+    assert.ok(start>=0&&end>start,'download source delimiters');
+    return html.slice(start,end);
+  };
+  return vm.runInNewContext(
+    part('function discardEventAttachmentResponse(','// Object URLs contain private bytes')+
+    part('function eventAttachmentLease(','// Storage list rows are untrusted metadata')+
+    part('function validEventAttachmentName(','// A signed preview is a short-lived capability')+
+    '\n({readEventAttachmentDownload,readEventAttachmentBytes})',
+    {fetch,API:'https://example.test',URL,URLSearchParams,AbortController,Uint8Array,
+      performance,setTimeout,clearTimeout}
+  );
+}
+const attachmentPath='event/uploader/photo.png';
+const signAttachment=async()=>({signedURL:'/object/sign/event-attachments/'+attachmentPath+'?token=ok'});
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('rejected original response cancels unread body without waiting for cancellation',async()=>{
+  for(const options of [{status:403},{status:206},{status:200,headers:{'Content-Range':'bytes 0-0/2'}}]){
+    let cancelled=0;
+    const response=new Response(new ReadableStream({
+      cancel(){cancelled++;return new Promise(()=>{});}
+    }),options);
+    const scope=new AbortController();
+    const h=privateDownloadHarness(async()=>response);
+    await assert.rejects(h.readEventAttachmentDownload(signAttachment,scope,()=>true,attachmentPath,10,1000),/Download/);
+    assert.equal(cancelled,1);
+    assert.equal(response.body.locked,false);
+  }
+});
+
+test('late response after scope retirement cancels unread private stream',async()=>{
+  let deliver,cancelled=0;
+  const scope=new AbortController(),h=privateDownloadHarness(()=>new Promise(resolve=>deliver=resolve));
+  const pending=h.readEventAttachmentDownload(signAttachment,scope,()=>true,attachmentPath,10,1000);
+  await tick();
+  assert.equal(typeof deliver,'function');
+  scope.abort();
+  await assert.rejects(pending,/interrupted/);
+  const response=new Response(new ReadableStream({cancel(){cancelled++;}}));
+  deliver(response);
+  await tick();
+  assert.equal(cancelled,1);
+  assert.equal(response.body.locked,false);
+});
+
+test('scope abort cancels a stalled locked body and releases its reader',async()=>{
+  let pulled=0,cancelled=0;
+  const response=new Response(new ReadableStream({
+    pull(){pulled++;return new Promise(()=>{});},
+    cancel(){cancelled++;return new Promise(()=>{});}
+  }));
+  const scope=new AbortController(),h=privateDownloadHarness(async()=>response);
+  const pending=h.readEventAttachmentDownload(signAttachment,scope,()=>true,attachmentPath,10,1000);
+  await tick();
+  assert.ok(pulled>0);
+  assert.equal(response.body.locked,true);
+  scope.abort();
+  await assert.rejects(pending,/interrupted/);
+  await tick();
+  assert.equal(cancelled,1);
+  assert.equal(response.body.locked,false);
+});
+
+test('invalid byte-reader preconditions cancel the body; a complete original is unchanged',async()=>{
+  const h=privateDownloadHarness(async()=>{throw Error('unused');});
+  for(const [limit,current] of [[-1,()=>true],[10,()=>false]]){
+    let cancelled=0;
+    const response=new Response(new ReadableStream({cancel(){cancelled++;}}));
+    await assert.rejects(h.readEventAttachmentBytes(response,limit,current),/Download/);
+    assert.equal(cancelled,1);
+  }
+  const original=Uint8Array.of(0,255,1,128);
+  const good=privateDownloadHarness(async()=>new Response(original));
+  assert.deepEqual(await good.readEventAttachmentDownload(signAttachment,new AbortController(),()=>true,attachmentPath,10,1000),original);
+});
