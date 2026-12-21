@@ -282,7 +282,12 @@ async function exerciseReceiverLinks(){
   updated_at:new Date().toISOString(),expires_at,precision_mode:mode,precision_revision:revision});
  try{
   state.holdRead=false;
+  // No opt-in has occurred at revision zero. An inconsistent response must
+  // expose neither an exact URL nor a button that could request map tiles.
   state.liveReadRows=[row(0,"precise")];
+  await open.onclick();
+  check(!body.querySelector("a,button")&&!open._liveMap&&!open.disabled,"Precise link exposed without a consent revision");
+  state.liveReadRows=[row(1,"precise")];
   await open.onclick();
   const old=body.querySelector("a[href]");
   check(old&&old.href.includes("48.12345"),"Initial authorized precise link missing");
@@ -304,7 +309,7 @@ async function exerciseReceiverLinks(){
   check(open.disabled&&!old.hasAttribute("href")&&old.href==="","Pending read retained a native link URL");
   const aux=new MouseEvent("auxclick",{button:1,cancelable:true,bubbles:true});
   check(!mappedLink.dispatchEvent(aux)&&aux.defaultPrevented,"Retired link accepted auxiliary activation");
-  state.liveReadRows=[row(1,"approximate")];
+  state.liveReadRows=[row(2,"approximate")];
   state.releaseRead();
   await refresh;
   const fresh=body.querySelector("a[href]");
@@ -331,7 +336,7 @@ const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
 const browser=await chromium.launch({channel:"chrome"});
 try{
  console.log("Chrome",browser.version());
- for(const viewport of [{width:390,height:844},{width:1280,height:800}]){
+ for(const viewport of [{width:360,height:800},{width:390,height:844},{width:1280,height:800}]){
   const page=await browser.newPage({viewport,serviceWorkers:"block"});
   const errors=[];
   page.on("pageerror",error=>errors.push(error.message));

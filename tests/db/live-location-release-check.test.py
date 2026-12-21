@@ -322,7 +322,24 @@ returns boolean language plpgsql security invoker set search_path='' as $fixture
         ("precision_immutable_read", "alter function public.read_live_location_v2(uuid) immutable;", {"gps_rpc_acl"}),
         ("precision_exact_fix_disguised", "update public.live_location_shares set latitude=48.137154,longitude=11.576124,accuracy_m=1000,updated_at=started_at where id='00000000-0000-4000-8000-000000000013';", {"precision_stored_fixes"}),
         ("precision_valid_grid", "update public.live_location_shares s set latitude=q.latitude,longitude=q.longitude,accuracy_m=1000,updated_at=started_at from private.approximate_location_1km(48.137154,11.576124) q where s.id='00000000-0000-4000-8000-000000000013';", set()),
-        ("precision_zero_consent", "update public.live_location_shares set precision_mode='precise',precision_revision=0 where id='00000000-0000-4000-8000-000000000013';", {"precision_stored_fixes"}),
+        ("precision_missing_consent_check", "alter table public.live_location_shares drop constraint live_location_precision_consent_check;", {"precision_schema"}),
+        ("precision_unvalidated_consent", """
+alter table public.live_location_shares drop constraint live_location_precision_consent_check;
+alter table public.live_location_shares add constraint live_location_precision_consent_check
+ check (precision_mode <> 'precise' or precision_revision > 0) not valid;
+""", {"precision_schema"}),
+        ("precision_weakened_consent", """
+alter table public.live_location_shares drop constraint live_location_precision_consent_check;
+alter table public.live_location_shares add constraint live_location_precision_consent_check
+ check (precision_mode <> 'precise' or precision_revision >= 0);
+""", {"precision_schema"}),
+        # Simulate both a missing constraint and a bad pre-existing row. The
+        # independent data audit must still catch the impossible consent state.
+        ("precision_zero_consent", """
+alter table public.live_location_shares drop constraint live_location_precision_consent_check;
+update public.live_location_shares set precision_mode='precise',precision_revision=0
+ where id='00000000-0000-4000-8000-000000000013';
+""", {"precision_schema","precision_stored_fixes"}),
         ("precision_rewrite", "create rule gps_fixture_no_delete as on delete to public.live_location_shares do instead nothing;", {"precision_write_paths"}),
         ("precision_legacy_body_drift", """
 create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)

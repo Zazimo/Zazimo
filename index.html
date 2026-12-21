@@ -2333,6 +2333,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(!Number.isFinite(reportedExpiry)||reportedExpiry>Date.now()+1440*60000+60000){closeLocation(expired());return;}
       const mode=loc.precision_mode,revision=loc.precision_revision;
       if(!["approximate","precise"].includes(mode)||!Number.isSafeInteger(revision)||revision<0||revision<observedRevision||(revision===observedRevision&&mode!==observedMode))throw Error("Invalid consent revision");
+      // Every share starts approximate. Only a later consent decision can
+      // authorize an exact fix, including on the viewer's very first read.
+      if(mode==="precise"&&revision===0)throw Error("Missing precise consent");
       const local=owned();
       if(local&&(revision<local.revision||(mode==="precise"&&local.precision!=="precise")))throw Error("Superseded sender consent");
       if(observedRevision>=0&&revision>observedRevision){

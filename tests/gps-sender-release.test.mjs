@@ -1323,6 +1323,20 @@ async function runGpsReceiverTests(html){
   await h.hooks.read();
   check(h.mapped.every(p=>p[0]===point.lat&&p[1]===point.lon),"Canonical refresh does not move the approximate marker");
  }
+ {
+  const h=harness();
+  h.respond(async()=>h.row({precision_mode:"precise",precision_revision:0}));
+  await h.hooks.read();
+  check(!h.hooks.state().children.length&&!h.hooks.state().map&&!h.mapLoads(),"Initial revision cannot expose precise coordinates");
+  check(!h.hooks.state().disabled&&!h.timers.size,"Invalid initial precision leaves a clean retry");
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:0}));
+  await h.hooks.read();
+  check(h.hooks.state().children[0]?.href.includes("#map=12/"),"Invalid zero revision must not poison the valid initial grid");
+  h.respond(async()=>h.row({precision_mode:"precise",precision_revision:1}));
+  await h.hooks.chooseMap();
+  check(!h.hooks.state().map&&!h.mapLoads()&&h.hooks.state().children[0]?.href.includes("#map=16/"),"A precise opt-in requires a new map choice after the initial grid");
+  h.hooks.close();
+ }
  for(const patch of [{precision_mode:null},{precision_revision:null},{precision_revision:-1},{precision_revision:1.5},{precision_mode:"approximate"}]){
   const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();
   check(!h.hooks.state().children.length&&!h.hooks.state().map,"Invalid or inconsistent precision metadata clears previous location");

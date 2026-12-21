@@ -10,6 +10,7 @@ Acceptance tests: all six durations for Premium; Free 15 minutes allowed and all
 
 Sharing starts only after confirmation, with a roughly 1 km grid by default. A sender must choose precise sharing separately for each grant. Loading the embedded map also requires a separate action from the viewer.
 
+- Revision zero is reserved for approximate sharing. The draft database constraint prevents a precise row at revision zero. The viewer also rejects such a response before creating a link or map. A positive revision alone does not grant access. The sender-only operation, participant checks, mode, expiry, revocation and blocking still apply.
 - Changing to approximate or stopping a share closes all matching previews in the sender’s chat before the request leaves the client. A pending stop or downgrade prevents reopening that preview. A failed stop remains pending until retried.
 - A recipient’s open chat normally checks every 15 seconds. At the start of each check the client removes the old marker, map and link. A change in the server’s consent revision requires a new map choice. A delayed or failed initial map library load triggers a fresh permission check before displaying a point or fallback link.
 - The receiver can learn about a remote change only when it contacts the server. Polling, background tabs and connectivity can delay detection. These controls cannot retract coordinates already copied or sent to an external map service.
@@ -17,5 +18,6 @@ Sharing starts only after confirmation, with a roughly 1 km grid by default. A s
 ### Verification before release
 
 1. Run `node tests/gps-sender-release.test.mjs`, `node tests/check-html.mjs`, `node --test tests/notification-event-pages.test.cjs` and `node tests/gps-logout.browser.mjs` with the browser dependencies used by CI. The browser test uses simulated GPS, map tiles, accounts and HTTP responses.
-2. On isolated hosted staging, verify a precise-to-approximate change and a stop during an open receiver map. Check that the old point has been cleared in the database, that an older revision cannot restore it, and that blocked or unrelated accounts have no access. Exercise the six durations and verify cleanup.
-3. Before production, verify migration and recovery steps and repeat the two-device test on Android and desktop. Keep the versioned client and server changes together.
+2. Run the precision SQL fixture in its disposable database. Confirm the release check rejects a missing, unvalidated or weakened consent constraint. Run `ZAZIMO_RUN_HOSTED_GPS=false node --test tests/gps-hosted-staging.test.mjs` to check the acceptance runner offline. Only the separate hosted run verifies the target service.
+3. On isolated hosted staging, verify a precise-to-approximate change and a stop during an open receiver map. Check that the old point has been cleared in the database, that an older revision cannot restore it, and that blocked or unrelated accounts have no access. Exercise the six durations and verify cleanup.
+4. Before production, verify migration and recovery steps and repeat the two-device test on Android and desktop. Keep the versioned client and server changes together.

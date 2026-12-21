@@ -18,7 +18,7 @@ function assertApprox(row,lat,lon,revision=0){
  assert.equal(row.precision_mode,'approximate','Approximate mode required');
  assert.equal(row.precision_revision,revision,'Approximate consent epoch');
  const expected=grid(lat,lon);
- assert(Math.abs(row.latitude-expected[0])<1e-8&&Math.abs(row.longitude-expected[1])<1e-8&&row.accuracy_m===1000,'Approximate location must use canonical grid');
+ assert(Number.isFinite(row.latitude)&&Number.isFinite(row.longitude)&&Math.abs(row.latitude-expected[0])<1e-8&&Math.abs(row.longitude-expected[1])<1e-8&&row.accuracy_m===1000,'Approximate location must use canonical grid');
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,8 +62,25 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
  const success=async(p,label)=>{const r=await p;assert.equal(r.status,200,label);return r.data;};
  const recovery=s=>success(rpc(s,'my_active_live_locations',{},'?order=share_id.asc&limit=2'),'Recovery');
  const read=(s,id)=>success(rpc(s,'read_live_location_v2',{share:id}),'Read');
+ const readLegacy=(s,id)=>success(rpc(s,'read_live_location',{share:id}),'Legacy read');
+ const checkLegacy=async(s,id,row)=>{
+  const {latitude,longitude,accuracy_m,updated_at,expires_at}=row;
+  assert.deepEqual(await readLegacy(s,id),[{latitude,longitude,accuracy_m,updated_at,expires_at}],'Legacy read must match the authorized v2 fix');
+ };
  const precision=(s,id,precise,expected_revision)=>success(rpc(s,'set_live_location_precision',{share:id,precise,expected_revision}),'Precision consent');
- const fixV2=(s,id,lat,lon,expected_revision)=>success(rpc(s,'update_live_location_v2',{share:id,lat,lon,accuracy:3,expected_revision}),'Versioned fix');
+ const fixV2=(s,id,lat,lon,expected_revision,accuracy=3)=>success(rpc(s,'update_live_location_v2',{share:id,lat,lon,accuracy,expected_revision}),'Versioned fix');
+ // Current clients send a cell center and grid label, even on the first fix.
+ // Use a different cell from the preceding legacy write to detect a silent no-op.
+ const checkGridWrite=async(sender,recipient,id,revision,lat,lon)=>{
+  const [centerLat,centerLon,accuracy]=grid(lat,lon);
+  assert.equal(await fixV2(sender,id,centerLat,centerLon,revision,accuracy),true,'Versioned grid write must succeed');
+  for(const s of [sender,recipient]){
+   const rows=await read(s,id);
+   assert.equal(rows.length,1);
+   assertApprox(rows[0],lat,lon,revision);
+   await checkLegacy(s,id,rows[0]);
+  }
+ };
  const stop=(s,id)=>success(rpc(s,'stop_live_location',{share:id}),'Stop');
  const fix=(s,id,lat=0,lon=0)=>success(rpc(s,'update_live_location',{share:id,lat,lon,accuracy:3}),'Update');
  const rememberAttempt=(s,target)=>{attempted.set(s.id,{s,target});};
@@ -174,6 +191,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.deepEqual(await recovery(s),[]);
   }
   assert.equal((await recovery(a))[0].share_id,id);
+  await checkGridWrite(a,b,id,0,48.137154,11.576124);
   assert.equal(await precision(a,id,true,0),true);
   const optedIn=(await read(b,id))[0];
   assert.deepEqual([optedIn.precision_mode,optedIn.precision_revision,optedIn.latitude,optedIn.longitude,optedIn.accuracy_m],['precise',1,null,null,null],'Opt-in clears earlier fix');
@@ -187,10 +205,13 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.equal(await precision(a,id,false,1),true);
   const downgraded=(await read(b,id))[0];
   assert.deepEqual([downgraded.precision_mode,downgraded.precision_revision,downgraded.latitude,downgraded.longitude,downgraded.accuracy_m],['approximate',2,null,null,null],'Downgrade must erase the precise fix');
+  assert.equal(downgraded.updated_at,null,'Downgrade must clear the fix timestamp');
+  await checkLegacy(b,id,downgraded);
   assert.equal(await precision(a,id,true,0),false,'Delayed opt-in cannot undo downgrade');
   assert.equal(await fixV2(a,id,12.345,67.89,1),false,'Delayed precise sample cannot repopulate downgrade');
   assert.equal(await fix(a,id,12.345,67.89),true);
   assertApprox((await read(b,id))[0],12.345,67.89,2);
+  await checkGridWrite(a,b,id,2,-33.925,18.424);
   // Wait past the 120-second server freshness window, not the 15-minute grant.
   // This is executed only in the manual, exclusive hosted acceptance job.
   const lastFix=(await read(b,id))[0];
@@ -201,6 +222,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.deepEqual([stale[0].latitude,stale[0].longitude,stale[0].accuracy_m],[null,null,null],'Stale coordinates must be hidden by server');
    assert.equal(stale[0].updated_at,lastFix.updated_at);
    assert.equal(stale[0].expires_at,lastFix.expires_at);
+   await checkLegacy(s,id,stale[0]);
   }
   assert.equal(await fix(a,id,1,2),true);
   const refreshed=await read(b,id);
@@ -214,22 +236,37 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.equal(await fix(a,id),false);
   assert.equal(await precision(a,id,true,2),false,'Stopped share cannot opt in');
   const forward=await start(a,b,15),reverse=await start(b,a,15);
-  assert.equal(await fix(a,forward),true);assert.equal(await fix(b,reverse),true);
+  assert.equal(await precision(a,forward,true,0),true);
+  assert.equal(await fixV2(a,forward,12.345,67.89,1),true);
+  const [visible]=await read(b,forward);
+  assert.deepEqual([visible.precision_mode,visible.precision_revision,visible.latitude,visible.longitude],['precise',1,12.345,67.89]);
+  await checkLegacy(b,forward,visible);
+  assert.equal(await fix(b,reverse),true);
+  const checkRevocation=async()=>{
+   for(const s of [a,b]){
+    assert.deepEqual(await read(s,forward),[],'Revoked precise grant must remain hidden');
+    assert.deepEqual(await readLegacy(s,forward),[],'Revoked precise grant must remain hidden on legacy reads');
+    assert.deepEqual(await recovery(s),[]);
+   }
+   assert.deepEqual(await read(a,reverse),[]);
+   assert.equal(await fixV2(a,forward,12.345,67.89,1),false,'Revoked grant cannot accept a delayed precise fix');
+   assert.equal(await precision(a,forward,true,1),false,'Revoked grant cannot renew consent');
+  };
   blockAttempted=true;
   const blocked=await call('/rest/v1/user_blocks',b.token,{blocker_id:b.id,blocked_id:a.id});
   assert.equal(blocked.status,201,'Block creation');
-  assert.deepEqual(await read(b,forward),[]);assert.deepEqual(await read(a,reverse),[]);
-  assert.deepEqual(await recovery(a),[]);assert.deepEqual(await recovery(b),[]);
+  await checkRevocation();
   await reject(a,b,15,'Sharing unavailable');await reject(b,a,15,'Sharing unavailable');
   await unblock(b,a);blockAttempted=false;
-  assert.deepEqual(await read(b,forward),[]);assert.deepEqual(await read(a,reverse),[]);
+  await checkRevocation();
   assert.equal(await fix(a,forward),false);assert.equal(await fix(b,reverse),false);
-  assert.deepEqual(await recovery(a),[]);assert.deepEqual(await recovery(b),[]);
   const renewed=await start(a,b,15);
   assert.notEqual(renewed,forward,'Unblocking requires a new grant');
-  assert.equal(await fix(a,renewed),true);
-  assert.equal((await read(b,renewed)).length,1);
+  const [fresh]=await read(b,renewed);
+  assert.deepEqual([fresh.precision_mode,fresh.precision_revision,fresh.latitude,fresh.longitude,fresh.accuracy_m],['approximate',0,null,null,null],'Fresh grant after unblock must reset consent');
+  await checkGridWrite(a,b,renewed,0,12.345,67.89);
   assert.deepEqual(await read(b,forward),[]);
+  assert.deepEqual(await readLegacy(b,forward),[]);
   assert.equal(await stop(a,renewed),true);
   assert.deepEqual(await read(b,renewed),[]);
   // Natural expiry is a separate hosted acceptance case, not a forced DB
@@ -373,11 +410,35 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
 });
 // This tests the acceptance runner itself, not Supabase authorization. In
 // particular, the injected wait must detect a stale-coordinate leak and clean up.
-test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expiry, anonymous, duplicate and direct-table defects',async()=>{
- for(const mode of ['normal','stale','duplicate','expiry','anonymous','anonymous-start','direct-patch','direct-delete','direct-post','direct-recipient-read','raw-approx','recipient-precision','stale-precision','downgrade-keeps-fix']){
+test('hosted runner checks both read APIs, grid writes, precision, revocation, expiry and access restrictions',async()=>{
+ // Each injected fault must fail at the intended assertion and still clean up.
+ // The count tracks how many simulated waits were reached before rejection.
+ const faults={
+  stale:['Stale coordinates must be hidden',1],
+  duplicate:['Expected one exclusive active grant',0],
+  expiry:['Expired grant must not be readable',2],
+  anonymous:['Anonymous GPS RPC allowed: start_live_location',0],
+  'anonymous-start':['Anonymous GPS RPC allowed: start_live_location',0],
+  'direct-patch':['Direct GPS table',0],
+  'direct-delete':['Direct GPS table',0],
+  'direct-post':['Direct GPS table',0],
+  'direct-recipient-read':['Direct GPS table',0],
+  'raw-approx':['Approximate location must use canonical grid',0],
+  'recipient-precision':['Recipient or observer cannot change precision',0],
+  'stale-precision':['Stale consent epoch cannot write',0],
+  'downgrade-keeps-fix':['Downgrade must erase the precise fix',0],
+  'initial-grid-rejected':['Versioned grid write must succeed',0],
+  'downgraded-grid-no-op':['Approximate location must use canonical grid',0],
+  'legacy-downgrade-leak':['Legacy read must match the authorized v2 fix',0],
+  'legacy-block-leak':['Revoked precise grant must remain hidden on legacy reads',1],
+  'revive-on-unblock':['Revoked precise grant must remain hidden',1],
+  'late-precise-write':['Revoked grant cannot accept a delayed precise fix',1],
+  'carry-precise-consent':['Fresh grant after unblock must reset consent',1]
+ };
+ for(const mode of ['normal',...Object.keys(faults)]){
   const leakStale=mode==='stale',duplicateGrant=mode==='duplicate',leakExpiry=mode==='expiry',allowAnonymous=mode==='anonymous',allowAnonymousStart=mode==='anonymous-start';
   const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
-  const shares=new Map();let blocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
+  const shares=new Map();let blocked=false,unblocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
   const timestamp=()=>new Date(lastTime=Math.max(Date.now(),lastTime+1)).toISOString();
   const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
   const transport=async(url,options)=>{
@@ -397,10 +458,16 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
    if(path==='/rest/v1/user_blocks'){
     if(options.method==='POST'){
      assert.equal(actor,b.id);blocked=true;
-     for(const row of shares.values())if((row.sender===a.id&&row.recipient_id===b.id)||(row.sender===b.id&&row.recipient_id===a.id))row.stopped=true;
+     for(const row of shares.values())if(!row.stopped&&((row.sender===a.id&&row.recipient_id===b.id)||(row.sender===b.id&&row.recipient_id===a.id))){
+      row.stopped=true;row.revoked=true;
+     }
      return new Response(null,{status:201});
     }
-    if(options.method==='DELETE'){assert.equal(actor,b.id);blocked=false;return new Response(null,{status:204});}
+    if(options.method==='DELETE'){
+     assert.equal(actor,b.id);blocked=false;unblocked=true;
+     if(mode==='revive-on-unblock')for(const row of shares.values())if(row.revoked&&row.precision_mode==='precise')row.stopped=false;
+     return new Response(null,{status:204});
+    }
     return json(blocked&&actor===b.id?[{blocker_id:b.id}]:[]);
    }
    if(path.startsWith('/rest/v1/rpc/')&&!actor){return json({},allowAnonymous||(allowAnonymousStart&&path.endsWith('/start_live_location'))?200:401);}
@@ -418,6 +485,7 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
     if(actor===a.id&&duration!==15)return json({message:'Premium required'},400);
     const id='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
     shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(Date.now()+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stale:false,stopped:false});
+    if(unblocked&&mode==='carry-precise-consent')Object.assign(shares.get(id),{precision_mode:'precise',precision_revision:1});
     if(duplicateGrant&&shares.size===1){
      const duplicate='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
      shares.set(duplicate,{...shares.get(id),share_id:duplicate});
@@ -427,7 +495,12 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
    const row=shares.get(payload.share);
    if(path==='/rest/v1/rpc/read_live_location'||path==='/rest/v1/rpc/read_live_location_v2'){
     if(!actor)return json({},401);
-    if(!row||row.stopped||row.expired||![row.sender,row.recipient_id].includes(actor))return json([]);
+    const legacy=!path.endsWith('_v2');
+    const reveal=legacy&&blocked&&mode==='legacy-block-leak'&&row?.revoked&&row.precision_mode==='precise';
+    if(!row||(row.stopped&&!reveal)||row.expired||![row.sender,row.recipient_id].includes(actor))return json([]);
+    if(legacy&&mode==='legacy-downgrade-leak'&&row.precision_revision===2&&row.updated_at===null){
+     return json([{latitude:12.345,longitude:67.89,accuracy_m:3,updated_at:timestamp(),expires_at:row.expires_at}]);
+    }
     const {latitude,longitude,accuracy_m,updated_at,expires_at}=row;
     const mask=row.stale&&!leakStale;
     return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at,...(path.endsWith('_v2')?{precision_mode:row.precision_mode,precision_revision:row.precision_revision}:{})}]);
@@ -444,10 +517,16 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
    if(path==='/rest/v1/rpc/update_live_location'||path==='/rest/v1/rpc/update_live_location_v2'){
     const {lat,lon,accuracy}=payload;
     if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
-    if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
     const v2=path.endsWith('_v2');
+    if(v2&&mode==='late-precise-write'&&row?.revoked&&unblocked)return json(true);
+    if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
     if(v2&&payload.expected_revision!==row.precision_revision&&mode!=='stale-precision')return json(false);
     if(!v2&&row.precision_mode==='precise')return json(false);
+    if(v2&&row.precision_mode==='approximate'){
+     assert.deepEqual([lat,lon,accuracy],grid(lat,lon),'Client should send the canonical cell and grid label');
+     if(mode==='initial-grid-rejected'&&row.precision_revision===0)return json(false);
+     if(mode==='downgraded-grid-no-op'&&row.precision_revision===2)return json(true);
+    }
     const [latitude,longitude,accuracy_m]=row.precision_mode==='precise'||mode==='raw-approx'?[lat,lon,accuracy]:grid(lat,lon);
     Object.assign(row,{latitude,longitude,accuracy_m,updated_at:timestamp(),stale:false});
     return json(true);
@@ -464,16 +543,9 @@ test('hosted runner covers fresh/stale/re-consent/expiry and detects stale, expi
    else{assert(ms>0&&ms<=16*60000);if(!leakExpiry)for(const row of shares.values())if(!row.stopped)row.expired=true;}
   };
   const run=runGps(config,transport,wait);
-  if(leakStale)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Stale coordinates must be hidden')));
-  else if(duplicateGrant)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes('Expected one exclusive active grant'));
-  else if(leakExpiry)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Expired grant must not be readable')));
-  else if(allowAnonymous||allowAnonymousStart)await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Anonymous GPS RPC allowed: start_live_location')));
-  else if(mode.startsWith('direct-'))await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes('Direct GPS table')));
-  else if(['raw-approx','recipient-precision','stale-precision','downgrade-keeps-fix'].includes(mode)){
-   const message={'raw-approx':'Approximate location must use canonical grid','recipient-precision':'Recipient or observer cannot change precision','stale-precision':'Stale consent epoch cannot write','downgrade-keeps-fix':'Downgrade must erase the precise fix'}[mode];
-   await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.some(x=>x.message.includes(message)));
-  }else await run;
-  assert.equal(waited,duplicateGrant||allowAnonymous||allowAnonymousStart||mode.startsWith('direct-')||['raw-approx','recipient-precision','stale-precision','downgrade-keeps-fix'].includes(mode)?0:leakStale?1:2);
+  if(mode==='normal')await run;
+  else await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes(faults[mode][0]),mode);
+  assert.equal(waited,mode==='normal'?2:faults[mode][1],mode);
   assert.equal(logout,3);
   assert.equal(blocked,false);
   assert([...shares.values()].every(row=>row.stopped||row.expired),'Every test grant stopped or expired');
