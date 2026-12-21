@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import {createHmac} from "node:crypto";
 import {Buffer} from "node:buffer";
+import {prepareAttachmentPhoto} from "../../supabase/drafts/event-attachment-upload/photo-validation.mjs";
+import {fixtures,mixedWebp,brokenWebp} from "../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs";
 
 Deno.test("disposable Storage attachment direct-operation and membership checks",async()=>{
  const statusPath=Deno.env.get("ZAZIMO_LOCAL_ATTACHMENT_STATUS");
@@ -40,6 +42,34 @@ Deno.test("disposable Storage attachment direct-operation and membership checks"
  const ownerPath=path(ownerId,"owner.png"),memberPath=path(memberId,"member.png");
  await ok(await upload(bucket,ownerPath,owner),"Owner standard upload");
  await ok(await upload(bucket,memberPath,member),"Participant standard upload");
+ // Exercise the candidate's actual output against the disposable bucket.
+ // Deliberately reuse the caller buffer before the worker returns. Only send
+ // the approved Blob, under the participant's own authorization. This does
+ // not prevent unrelated clients from using the existing direct upload path.
+ const prepare=(b,mime)=>prepareAttachmentPhoto(b,mime,{
+  limits:{maxSide:100,maxPixels:1000,maxFrames:5,maxTotalPixels:2000,maxChunks:1000},
+  deadline:performance.now()+10_000,memoryMiB:8,maxInflatedBytes:4096
+ });
+ const postPrepared=(name,photo)=>upload(bucket,path(memberId,name),member,"POST","false",photo.metadata.mime,photo.body);
+ const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+ const originals=[
+  ["validated.jpg",fixtures.jpegProgressive],
+  ["validated.png",fixtures.apng],
+  ["validated.webp",["image/webp",mixedWebp]]
+ ];
+ for(const [name,[mime,b64]] of originals){
+  const original=decode(b64),input=original.slice();
+  const pending=prepare(input,mime);
+  input.fill(0);
+  const photo=await pending;
+  await ok(await postPrepared(name,photo),"Participant validated "+name);
+  const saved=await read(bucket,path(memberId,name),owner);
+  assert.equal(saved.ok,true,"Organizer reads "+name);
+  assert.deepEqual(new Uint8Array(await saved.arrayBuffer()),original,"Exact validated bytes for "+name);
+ }
+ await assert.rejects(()=>prepare(decode(brokenWebp),"image/webp"),/photo_decode_invalid/);
+ // Finish validation as a current member, then lose membership before POST.
+ const delayedPhoto=await prepare(decode(mixedWebp),"image/webp");
  // The real API must expose the declared MIME to the INSERT authorization
  // probe. All negative files use a valid canonical path and allowed bucket MIME.
  // This is a header contract, not a byte decoder.
@@ -79,6 +109,8 @@ Deno.test("disposable Storage attachment direct-operation and membership checks"
  const removed=await call("/rest/v1/event_participants?event_id=eq."+event+"&user_id=eq."+memberId,service,{key:service,method:"DELETE",headers:{Prefer:"return=representation"}});
  assert.equal(removed.ok,true,"Remove local membership");
  assert.equal((await removed.json()).length,1,"Exactly one fixture membership removed");
+ await denied(await postPrepared("after-removal.webp",delayedPhoto),"Validated photo cannot outlive upload authorization");
+ await denied(await read(bucket,path(memberId,"validated.webp"),member),"Former member loses access to their own upload");
  await denied(await upload(bucket,path(memberId,"after-removal.png"),member),"Former member upload");
  await denied(await sign(bucket,ownerPath,member),"Former member cannot mint new read URL");
  await denied(await read(bucket,ownerPath,member),"Former member direct read");
@@ -86,5 +118,5 @@ Deno.test("disposable Storage attachment direct-operation and membership checks"
  await ok(await read(bucket,memberPath,owner),"Organizer may read existing former-member attachment");
  // No direct storage metadata writes or deletes; stack disposal removes all
  // synthetic data and objects. Previously signed URLs are not revocable here.
- console.log("Actual local Storage direct upload, declared MIME, signed-upload/copy denial, original bytes and membership revocation passed; no Auth accounts created");
+ console.log("Actual local Storage direct upload, declared MIME, signed-upload/copy denial, validated JPEG/APNG/WebP bytes and membership revocation before POST passed; no Auth accounts created");
 });

@@ -24,4 +24,4 @@ if ! supabase start -x studio,postgres-meta,edge-runtime,realtime,logflare,vecto
 fi
 supabase status -o json >"$tmp/status.json"
 cd "$repo"
-ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json" --allow-net=127.0.0.1:54321 tests/integration/event-attachment.local.mjs
+ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json",supabase/drafts/event-attachment-upload --allow-net=127.0.0.1:54321 tests/integration/event-attachment.local.mjs

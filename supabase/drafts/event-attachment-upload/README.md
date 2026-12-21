@@ -10,7 +10,9 @@ deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/e
 
 ## Validation contract
 
-Call `validateAttachmentPhoto(bytes, mime, options)` from `photo-validation.mjs` with private, request-owned bytes. Keep the original immutable throughout validation and publication. The validator copies only the supplied view and transfers the copy to one worker. On success it returns MIME type, width, height, frame count and animation status. It never issues upload rights.
+Call `validateAttachmentPhoto(bytes, mime, options)` from `photo-validation.mjs` with private, request-owned bytes. The validator copies only the supplied view and transfers the copy to one worker. On success it returns MIME type, width, height, frame count and animation status. It never issues upload rights.
+
+Use `prepareAttachmentPhoto(bytes, mime, options)` when the validated original will be written. It returns a frozen pair of `metadata` and an immutable `body` Blob made from the same private byte range passed to the worker. Use that Blob for the authorized write even if the caller's buffer is reused. Budget for an extra copy of the encoded file. The disposable Storage test checks byte identity for progressive JPEG, APNG and animated WebP and removes membership between validation and a delayed upload.
 
 Supply trusted positive integer limits for `maxSide`, `maxPixels`, `maxTotalPixels`, `maxChunks` and `maxFrames` inside `options.limits`. Also pass a JPEG `memoryMiB` or PNG `maxInflatedBytes` budget as appropriate. The individual validators enforce experimental ceilings. Set `options.deadline` using the caller's monotonic `performance.now()` with at most 30 seconds remaining. Pass the request's `AbortSignal` in `options.signal`. A busy isolate rejects concurrent work with `photo_decoder_busy`. A missing decoder, abort, timeout or other error must stop publication.
 

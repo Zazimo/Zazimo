@@ -1,6 +1,6 @@
 // Draft, for an isolated Deno service only. No Storage or authorization side effects.
 // Copy the exact input range before yielding; never transfer the original backing
-// buffer or siblings. The caller must privately retain those bytes until publication.
+// buffer or siblings. Only the immutable snapshot is eligible for a later write.
 import {MAX_PHOTO_BYTES} from "./photo-preflight.mjs";
 
 const errors=new Set(["photo_structure","photo_size","photo_limits","photo_mime",
@@ -8,10 +8,21 @@ const errors=new Set(["photo_structure","photo_size","photo_limits","photo_mime"
  "photo_decoder_unavailable"]);
 let busy=false;
 
+export function validateAttachmentPhoto(bytes,mime,options){
+ return run(bytes,mime,options,false);
+}
+
+// Keep an immutable Blob made from the same private copy sent to the worker.
+// A successful decode confers no upload rights. The eventual writer must still
+// authorize the operation and use the returned body without rereading input.
+export function prepareAttachmentPhoto(bytes,mime,options){
+ return run(bytes,mime,options,true);
+}
+
 // One active decode per isolate. Don't queue uploads or retain their bytes.
 // The parent owns the deadline, including worker startup and result delivery.
 // Worker termination alone does not impose a native memory or CPU quota.
-export async function validateAttachmentPhoto(bytes,mime,{limits,deadline,signal,memoryMiB,maxInflatedBytes}={}){
+async function run(bytes,mime,{limits,deadline,signal,memoryMiB,maxInflatedBytes}={},keepBody){
  if(!(bytes instanceof Uint8Array)||bytes.length<12||bytes.length>MAX_PHOTO_BYTES)throw Error("photo_size");
  if(!["image/jpeg","image/png","image/webp"].includes(mime))throw Error("photo_mime");
  if(!limits||(signal!=null&&!(signal instanceof AbortSignal))||
@@ -25,6 +36,7 @@ export async function validateAttachmentPhoto(bytes,mime,{limits,deadline,signal
   const {maxSide,maxPixels,maxTotalPixels,maxFrames,maxChunks}=limits;
   const budget={maxSide,maxPixels,maxTotalPixels,maxFrames,maxChunks};
   const copy=new Uint8Array(bytes);
+  const body=keepBody?new Blob([copy],{type:mime}):null;
   if(expired())throw Error("photo_decode_timeout");
   try{
    worker=new Worker(new URL("./photo-validation-worker.mjs",import.meta.url).href,{type:"module"});
@@ -59,7 +71,7 @@ export async function validateAttachmentPhoto(bytes,mime,{limits,deadline,signal
    worker.postMessage({bytes:copy,mime,limits:budget,memoryMiB,maxInflatedBytes,remaining},[copy.buffer]);
   });
   if(expired())throw Error("photo_decode_timeout");
-  return result;
+  return keepBody?Object.freeze({body,metadata:Object.freeze(result)}):result;
  }finally{
   clearTimeout(timer);
   if(abort)signal?.removeEventListener("abort",abort);

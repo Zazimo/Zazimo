@@ -1,57 +1,12 @@
 import {Buffer} from "node:buffer";
-import {validateAttachmentPhoto} from "./photo-validation.mjs";
+import {prepareAttachmentPhoto,validateAttachmentPhoto} from "./photo-validation.mjs";
 import assert from "node:assert/strict";
 import { inspectAttachmentPhoto } from "./photo-preflight.mjs";
 import { validateOriginalJpeg } from "./photo-jpeg-validation.mjs";
 import { validateOriginalPng } from "./photo-png-validation.mjs";
 import { validateOriginalWebp } from "./photo-webp-validation.mjs";
 import { deflateSync } from "node:zlib";
-// Real 3x2 images generated from solid synthetic colors (Pillow); no user data.
-// Includes baseline/progressive JPEG, lossy/lossless WebP, APNG and animated WebP.
-const fixtures={
-  "png": [
-    "image/png",
-    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR4nGMUqfjAwMDAwMDAxAADABoYAYBDiWchAAAAAElFTkSuQmCC",
-    1,
-    false
-  ],
-  "jpeg": [
-    "image/jpeg",
-    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ADf/Z",
-    1,
-    false
-  ],
-  "jpegProgressive": [
-    "image/jpeg",
-    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wgALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABP/aAAgBAQAAAAEP/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9oACAEBAAAAEH//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/EH//2Q==",
-    1,
-    false
-  ],
-  "webp": [
-    "image/webp",
-    "UklGRjwAAABXRUJQVlA4IDAAAADwAQCdASoDAAIAAgA0JaACdLoB+AAETAAA/us2//2Dv5wH5wH9MH/5+Z3bi/nMAAA=",
-    1,
-    false
-  ],
-  "webpLossless": [
-    "image/webp",
-    "UklGRh4AAABXRUJQVlA4TBEAAAAvAkAAAAdQvFIUvv+BiOh/AAA=",
-    1,
-    false
-  ],
-  "apng": [
-    "image/png",
-    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAADAAAAAgAAAAAAAAAAAAEACgAAP7ZcWAAAABVJREFUeJxjFKn4wMDAwMDAwMQAAwAaGAGAQ4lnIQAAABpmY1RMAAAAAQAAAAMAAAACAAAAAAAAAAAAAQAKAACkxbaMAAAAGWZkQVQAAAACeJxjvKPhxsDAwMDAwMQAAwAYBgFOuBsKkAAAAABJRU5ErkJggg==",
-    2,
-    true
-  ],
-  "webpAnimated": [
-    "image/webp",
-    "UklGRogAAABXRUJQVlA4WAoAAAACAAAAAgAAAQAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAAAAAAAAAIAAAEAAGQAAAJWUDhMEQAAAC8CQAAAB1C8UhS+/4GI6H8AAEFOTUYqAAAAAAAAAAAAAgAAAQAAZAAAAFZQOEwRAAAALwJAAAAHUJRy16j/gYjofwAA",
-    2,
-    true
-  ]
-};
+import {fixtures,mixedWebp,brokenWebp} from "./photo-test-fixtures.mjs";
 const limits={maxSide:100,maxPixels:1000,maxFrames:5,maxTotalPixels:2000,maxChunks:1000};
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 Deno.test("photo preflight accepts complete static and animated containers without modifying originals",()=>{
@@ -244,11 +199,6 @@ Deno.test("WebP validation fails closed on a later decoder failure, invalid outp
  await assert.rejects(()=>validateOriginalWebp(bytes,{...opts(),decodeFrame:async()=>good,limits:{...limits,maxFrames:1}}),/photo_resource_limit/);
 });
 
-// A lossless 3x2 full frame, followed by a lossy translucent 1x2 tile at
-// x=2 (ALPH with odd-length padding + VP8). Only synthetic colors.
-const mixedWebp="UklGRqYAAABXRUJQVlA4WAoAAAASAAAAAgAAAQAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAAAAAAAAAIAAAEAAGQAAAJWUDhMEQAAAC8CQAAAB1C8UhS+/4GI6H8AAEFOTUZIAAAAAQAAAAAAAAAAAQAAZAAAAEFMUEgDAAAAAD9AAFZQOCAkAAAAcAEAnQEqAQACAAIANCWgAnQCLCAA/vFM37f7g/UH8QTwAAAA";
-// Valid lengths and dimensions but only the VP8L header in the second frame.
-const brokenWebp="UklGRnwAAABXRUJQVlA4WAoAAAACAAAAAgAAAQAAQU5JTQYAAAAAAAAAAABBTk1GKgAAAAAAAAAAAAIAAAEAAGQAAAJWUDhMEQAAAC8CQAAAB1C8UhS+/4GI6H8AAEFOTUYeAAAAAAAAAAAAAgAAAQAAZAAAAFZQOEwFAAAALwJAAAAA";
 const workerOpts=()=>({limits,memoryMiB:8,maxInflatedBytes:4096,deadline:performance.now()+10_000});
 
 Deno.test("WebP decoder isolation preserves a sliced Buffer and adjacent bytes",async()=>{
@@ -305,4 +255,24 @@ Deno.test("worker enforces type, byte and frame budgets and refuses concurrent w
  while(performance.now()<=deadline+2){/* hold parent event loop for this test */}
  await assert.rejects(()=>late,/photo_decode_timeout/);
  assert.equal((await run()).frames,2);
+});
+
+Deno.test("only an immutable snapshot of the exact validated range can leave preparation",async()=>{
+ const original=decode(mixedWebp);
+ const input=Buffer.alloc(original.length+12,0x55);
+ input.set(original,6);
+ const pending=prepareAttachmentPhoto(input.subarray(6,6+original.length),"image/webp",workerOpts());
+ input.fill(0); // caller reuses the buffer before decode completes
+ const prepared=await pending;
+ assert.ok(Object.isFrozen(prepared)&&Object.isFrozen(prepared.metadata));
+ assert.equal(prepared.body.type,"image/webp");
+ assert.equal(prepared.metadata.frames,2);
+ const copy=new Uint8Array(await prepared.body.arrayBuffer());
+ assert.deepEqual(copy,original);
+ copy.fill(1);
+ assert.deepEqual(new Uint8Array(await prepared.body.arrayBuffer()),original);
+ const damaged=decode(brokenWebp);
+ const invalid=prepareAttachmentPhoto(damaged,"image/webp",workerOpts());
+ damaged.fill(0);
+ await assert.rejects(()=>invalid,/photo_decode_invalid/);
 });
