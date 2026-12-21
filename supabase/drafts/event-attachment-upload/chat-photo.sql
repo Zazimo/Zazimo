@@ -70,11 +70,13 @@ create policy chat_photo_immutable on public.event_chat_photos as restrictive fo
 create policy chat_photo_parent_delete_only on public.event_chat_photos as restrictive for delete to authenticated
   using (false);
 
+-- Compile the validated digest as a quoted literal just as the RLS
+-- predicate does. No function-local custom parameter or elevated role.
+select pg_catalog.format($ddl$
 create function public.send_event_chat_photo(
   p_event_id uuid, p_request_id uuid, p_body text, p_mime text, p_photo text
 ) returns jsonb language plpgsql volatile security invoker
 set search_path = ''
-set zazimo.local_gate_digest = :'photo_gate_digest'
 as $send$
 declare
   actor uuid := auth.uid();
@@ -85,7 +87,7 @@ begin
   -- Check even the replay path before looking up an existing receipt.
   if actor is null or pg_catalog.sha256(pg_catalog.convert_to(
        nullif(pg_catalog.current_setting('request.headers',true),'')::jsonb->>'x-zazimo-photo-gate',
-       'UTF8')) is distinct from pg_catalog.decode(current_setting('zazimo.local_gate_digest'),'hex') then
+       'UTF8')) is distinct from pg_catalog.decode(%L,'hex') then
     raise exception 'Authenticated photo gateway required' using errcode='42501';
   end if;
   if p_event_id is null or p_request_id is null or char_length(caption)>4000
@@ -112,6 +114,7 @@ begin
   end if;
   return jsonb_build_object('id',mid,'event_id',p_event_id,'author_id',actor);
 end $send$;
+$ddl$, :'photo_gate_digest') \gexec
 revoke all on function public.send_event_chat_photo(uuid,uuid,text,text,text) from public,anon,authenticated;
 grant execute on function public.send_event_chat_photo(uuid,uuid,text,text,text) to authenticated;
 notify pgrst, 'reload schema';
