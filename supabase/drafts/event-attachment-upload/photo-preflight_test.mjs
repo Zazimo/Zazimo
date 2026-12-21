@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { inspectAttachmentPhoto } from "./photo-preflight.mjs";
 import { validateOriginalJpeg } from "./photo-jpeg-validation.mjs";
+import { validateOriginalPng } from "./photo-png-validation.mjs";
+import { deflateSync } from "node:zlib";
 // Real 3x2 images generated from solid synthetic colors (Pillow); no user data.
 // Includes baseline/progressive JPEG, lossy/lossless WebP, APNG and animated WebP.
 const fixtures={
@@ -130,4 +132,73 @@ Deno.test("JPEG decoder rejects expired, aborted, excessive and non-JPEG inputs"
  assert.throws(()=>validateOriginalJpeg(bytes,{...opts,now:()=>++calls>=3?100:0}),/photo_decode_timeout/);
  assert.throws(()=>validateOriginalJpeg(bytes,{...opts,limits:{...limits,maxPixels:5}}),/photo_resource_limit/);
  assert.throws(()=>validateOriginalJpeg(decode(fixtures.png[1]),opts),/photo_structure/);
+});
+
+const pngConcat=(...parts)=>{
+ const result=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;
+ for(const part of parts){result.set(part,at);at+=part.length;}return result;
+};
+const pngU32=n=>Uint8Array.of(n>>>24,n>>>16,n>>>8,n);
+const pngChunk=(type,data)=>{
+ const body=pngConcat(new TextEncoder().encode(type),data);let crc=0xffffffff;
+ for(const b of body){crc^=b;for(let i=0;i<8;i++)crc=crc&1?(crc>>>1)^0xedb88320:crc>>>1;}
+ return pngConcat(pngU32(data.length),body,pngU32((crc^0xffffffff)>>>0));
+};
+const pngSignature=Uint8Array.of(137,80,78,71,13,10,26,10);
+function testPng({width=3,height=2,depth=8,color=2,interlace=0,raw,compressed,palette,split=false}){
+ const header=pngChunk("IHDR",pngConcat(pngU32(width),pngU32(height),Uint8Array.of(depth,color,0,0,interlace)));
+ const payload=compressed||deflateSync(raw);
+ const data=split?[pngChunk("IDAT",payload.subarray(0,3)),pngChunk("IDAT",payload.subarray(3))]:[pngChunk("IDAT",payload)];
+ return pngConcat(pngSignature,header,...(palette?[pngChunk("PLTE",palette)]:[]),...data,pngChunk("IEND",new Uint8Array()));
+}
+const pngOpts=()=>({limits,maxInflatedBytes:4096,deadline:performance.now()+10_000});
+Deno.test("PNG pixel validation reads originals, all APNG streams, split IDAT and Adam7 without modifying bytes",async()=>{
+ for(const key of ["png","apng"]){
+  const bytes=decode(fixtures[key][1]),copy=bytes.slice();
+  assert.deepEqual(await validateOriginalPng(bytes,pngOpts()),inspectAttachmentPhoto(bytes,"image/png",limits));
+  assert.deepEqual(bytes,copy);
+ }
+ // 3x2 truecolor, two filtered rows. Arbitrary IDAT split inside zlib header/data.
+ const split=testPng({raw:new Uint8Array(20),split:true});
+ assert.equal((await validateOriginalPng(split,pngOpts())).width,3);
+ // 3x2 Adam7: four nonempty passes, lengths including filter 4+4+4+10.
+ const adam=testPng({interlace:1,raw:new Uint8Array(22)});
+ assert.equal((await validateOriginalPng(adam,pngOpts())).height,2);
+ // Exercise all five PNG filter types on a 1x5 truecolor image.
+ const filtered=Uint8Array.from({length:20},(_,i)=>i%4===0?i/4:1);
+ assert.equal((await validateOriginalPng(testPng({width:1,height:5,raw:filtered}),pngOpts())).height,5);
+});
+Deno.test("valid CRCs and headers cannot hide invalid compressed pixels or an APNG later frame",async()=>{
+ for(const raw of [Uint8Array.of(5,...new Uint8Array(19)),new Uint8Array(19),new Uint8Array(21),new Uint8Array(10000)]){
+  const bytes=testPng({raw});assert.equal(inspectAttachmentPhoto(bytes,"image/png",limits).width,3);
+  await assert.rejects(()=>validateOriginalPng(bytes,pngOpts()),/photo_decode_invalid/);
+ }
+ const good=deflateSync(new Uint8Array(20)),bad=Uint8Array.from(good);bad[bad.length-1]^=1;
+ for(const compressed of [bad,good.subarray(0,good.length-1),pngConcat(good,Uint8Array.of(1)),pngConcat(good,good)])
+  await assert.rejects(()=>validateOriginalPng(testPng({compressed}),pngOpts()),/photo_decode_invalid/);
+ const palette=Uint8Array.of(0,0,0);
+ const indexed=testPng({width:1,height:1,depth:1,color:3,palette,raw:Uint8Array.of(0,0)});
+ assert.equal((await validateOriginalPng(indexed,pngOpts())).width,1);
+ const badIndex=testPng({width:1,height:1,depth:1,color:3,palette,raw:Uint8Array.of(0,128)});
+ await assert.rejects(()=>validateOriginalPng(badIndex,pngOpts()),/photo_decode_invalid/);
+ const apng=decode(fixtures.apng[1]),v=new DataView(apng.buffer),parts=[apng.subarray(0,8)];
+ let replaced=0;
+ for(let p=8;p<apng.length;){
+  const len=v.getUint32(p),name=String.fromCharCode(...apng.subarray(p+4,p+8)),end=p+12+len;
+  if(name==="fdAT"){
+   replaced++;parts.push(pngChunk(name,pngConcat(apng.subarray(p+8,p+12),deflateSync(Uint8Array.of(5,...new Uint8Array(19))))));
+  }else parts.push(apng.subarray(p,end));
+  p=end;
+ }
+ assert.equal(replaced,1);
+ const damaged=pngConcat(...parts);assert.equal(inspectAttachmentPhoto(damaged,"image/png",limits).frames,2);
+ await assert.rejects(()=>validateOriginalPng(damaged,pngOpts()),/photo_decode_invalid/);
+});
+Deno.test("PNG validation fails closed on output budget or expired/aborted request",async()=>{
+ const bytes=decode(fixtures.png[1]),opts=pngOpts();
+ await assert.rejects(()=>validateOriginalPng(bytes,{...opts,maxInflatedBytes:19}),/photo_resource_limit/);
+ await assert.rejects(()=>validateOriginalPng(bytes,{...opts,maxInflatedBytes:64*1024*1024+1}),/photo_decode_limits/);
+ await assert.rejects(()=>validateOriginalPng(bytes,{...opts,deadline:0}),/photo_decode_timeout/);
+ const controller=new AbortController();controller.abort();
+ await assert.rejects(()=>validateOriginalPng(bytes,{...opts,signal:controller.signal}),/photo_decode_timeout/);
 });
