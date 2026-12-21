@@ -553,6 +553,28 @@ BEGIN
  END;
 END $missing_subject$;
 RESET ROLE;
+-- A role reachable by an application identity via SET ROLE is not a
+-- trusted null-JWT writer. The fixture models a two-hop delegated role
+-- with no inherited privileges; the current production roles have no
+-- such extra membership at the time of this change.
+CREATE ROLE fixture_friend_bridge NOLOGIN;
+CREATE ROLE fixture_friend_delegate NOLOGIN;
+GRANT fixture_friend_bridge TO authenticated WITH INHERIT FALSE, SET TRUE;
+GRANT fixture_friend_delegate TO fixture_friend_bridge WITH INHERIT FALSE, SET TRUE;
+GRANT USAGE ON SCHEMA public,private,auth TO fixture_friend_delegate;
+GRANT INSERT(requester_id,recipient_id,status) ON public.friendships TO fixture_friend_delegate;
+CREATE POLICY fixture_delegate_subject ON public.friendships FOR INSERT TO fixture_friend_delegate WITH CHECK (true);
+SET LOCAL ROLE fixture_friend_delegate;
+DO $missing_subject$
+BEGIN
+ BEGIN
+  INSERT INTO public.friendships(requester_id,recipient_id) VALUES(private.fixture_id(3900),private.fixture_id(3904));
+  RAISE EXCEPTION 'Unexpected delegated missing subject success';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Authentication required for friend request' THEN RAISE; END IF;
+ END;
+END $missing_subject$;
+RESET ROLE;
 DO $missing_subject$
 DECLARE u uuid:=private.fixture_id(3900);
 BEGIN
@@ -598,6 +620,20 @@ BEGIN
  END;
 END $missing_subject$;
 RESET ROLE;
+SET LOCAL ROLE fixture_friend_delegate;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3910); p uuid:=private.fixture_id(3911);
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ PERFORM private.assert_ok(auth.uid()=u,'valid delegated subject before late trigger');
+ BEGIN
+  INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+  RAISE EXCEPTION 'Unexpected delegated late missing subject success';
+ EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM<>'Authentication required for friend request' THEN RAISE; END IF;
+ END;
+END $missing_subject$;
+RESET ROLE;
 DO $missing_subject$
 DECLARE u uuid:=private.fixture_id(3910);
 BEGIN
@@ -622,6 +658,24 @@ BEGIN
   AND (SELECT count(*)=1 FROM private.friend_request_log WHERE user_id=u)
   AND NOT EXISTS(SELECT 1 FROM private.new_contact_log WHERE user_id=u),
   'explicit valid retry charges spam only once after late missing subject rejection');
+END $missing_subject$;
+-- A delegated writer with a valid subject remains governed by the same
+-- pending-only spam charge, not a blanket denial of delegated roles.
+SET LOCAL ROLE fixture_friend_delegate;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3912); p uuid:=private.fixture_id(3913);
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',u::text,true);
+ INSERT INTO public.friendships(requester_id,recipient_id) VALUES(u,p);
+END $missing_subject$;
+RESET ROLE;
+DO $missing_subject$
+DECLARE u uuid:=private.fixture_id(3912);
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM public.friendships WHERE requester_id=u AND status='pending')
+  AND (SELECT count(*)=1 FROM private.friend_request_log WHERE user_id=u)
+  AND NOT EXISTS(SELECT 1 FROM private.new_contact_log WHERE user_id=u),
+  'valid delegated pending request charged spam only');
 END $missing_subject$;
 ROLLBACK TO SAVEPOINT missing_friend_subject;
 RELEASE SAVEPOINT missing_friend_subject;

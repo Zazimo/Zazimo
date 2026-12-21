@@ -187,9 +187,14 @@ declare uid uuid:=auth.uid();
 begin
   if uid is null then
     -- SECURITY DEFINER changes current_user, not the outer SET ROLE.
-    -- Reject missing subjects from application roles even if RLS drifts.
-    if pg_catalog.current_setting('role',true) in ('anon','authenticated')
-      or session_user in ('anon','authenticated') then
+    -- A client may also have SET ROLE access to a delegated role. Reject
+    -- missing subjects along those membership paths, even if RLS drifts.
+    if exists (
+      select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles outer_role
+      where a.rolname in ('anon','authenticated')
+        and outer_role.rolname::text in (pg_catalog.current_setting('role',true),session_user::text)
+        and pg_catalog.pg_has_role(a.oid,outer_role.oid,'MEMBER')
+    ) then
       raise exception 'Authentication required for friend request' using errcode='42501';
     end if;
     return new;
@@ -324,10 +329,12 @@ begin
   end if;
   -- Repeat at the final row boundary: a later trigger or definer caller
   -- must not convert a client request into a trusted null-subject write.
-  if actor is null and (
-    pg_catalog.current_setting('role',true) in ('anon','authenticated')
-    or session_user in ('anon','authenticated')
-  ) then
+  if actor is null and exists (
+      select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles outer_role
+      where a.rolname in ('anon','authenticated')
+        and outer_role.rolname::text in (pg_catalog.current_setting('role',true),session_user::text)
+        and pg_catalog.pg_has_role(a.oid,outer_role.oid,'MEMBER')
+    ) then
     raise exception 'Authentication required for friend request' using errcode='42501';
   end if;
   if actor is not null and new.requester_id is distinct from actor then
