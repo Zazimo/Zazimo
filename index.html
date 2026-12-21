@@ -2276,6 +2276,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     if(open.disabled)return;
     if(!visible()){closeLocation();return;}
     const current=++request;
+    // Native link actions can bypass JS handlers (e.g. copying a URL).
+    // Retire the href before awaiting authorization, not after its response.
+    retireLocationLink();
     // The session epoch and visible() reject account switches and closed chats.
     // A verified same-account token rotation alone is not a new viewer context.
     const active=()=>current===request && visible();

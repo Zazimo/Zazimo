@@ -1230,6 +1230,7 @@ async function runGpsReceiverTests(html){
  {
   const h=harness();await h.hooks.read();const old=h.hooks.state().children[0];
   const d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
+  check(!old.href,"Pending authorization removes the old href before any response");
   check(!activateLink(old)&&h.hooks.state().disabled,"Old map link cannot navigate while new authorization is pending");
   check(h.calls.at(-1).canSend(),"Rejected old link does not cancel pending authorization");
   d.resolve(h.row());await request;const fresh=h.hooks.state().children[0];
