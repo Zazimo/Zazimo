@@ -101,10 +101,10 @@ begin
   end;
 end $outsider$;
 reset role;
--- Simulate future permissive policy drift. Restrictive path/identity guard
--- must still reject noncanonical writes; membership remains a separate gate.
-create policy deliberately_permissive_test on storage.objects for insert to authenticated,anon
-with check(bucket_id='event-attachments');
+-- Simulate permissive policy drift in an isolated transaction. The new
+-- restrictive rules must preserve activity membership, identity and immutability.
+create policy deliberately_permissive_test on storage.objects for all to authenticated,anon
+using(true) with check(true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000001',true);
 do $drift$
@@ -119,18 +119,56 @@ begin
     raise exception 'Permissive policy bypassed uploader identity';
   exception when insufficient_privilege then null;
   end;
+  -- Canonical path but no membership in the second event.
+  begin
+    insert into storage.objects values ('event-attachments','10000000-0000-0000-0000-000000000002/20000000-0000-0000-0000-000000000001/drift.jpg');
+    raise exception 'Permissive policy bypassed event membership';
+  exception when insufficient_privilege then null;
+  end;
+  -- Direct mutation or movement must not overwrite attachment originals.
+  update storage.objects set name='renamed.jpg' where bucket_id='event-attachments';
+  if found then raise exception 'Permissive update bypassed attachment immutability'; end if;
+  begin
+    update storage.objects set bucket_id='event-attachments',
+      name='10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/moved.jpg'
+    where bucket_id='avatars';
+    raise exception 'Permissive update moved object into attachment bucket';
+  exception when insufficient_privilege then null;
+  end;
+  update storage.objects set name='other-avatar.any' where bucket_id='avatars';
+  if not found then raise exception 'Other bucket UPDATE affected'; end if;
+  if (select count(*) from storage.objects where bucket_id='event-attachments')<>10 then
+    raise exception 'Authorized member lost legacy reads under drift';
+  end if;
 end $drift$;
+select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000002',true);
+do $drift_read$
+begin
+  if exists(select 1 from storage.objects where bucket_id='event-attachments') then
+    raise exception 'Permissive SELECT bypassed event membership';
+  end if;
+end $drift_read$;
 reset role;
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
 do $anonymous$
 begin
+  if exists(select 1 from storage.objects where bucket_id='event-attachments') then
+    raise exception 'Anonymous read bypassed restriction';
+  end if;
+  if not exists(select 1 from storage.objects where bucket_id='avatars') then
+    raise exception 'Anonymous unrelated bucket read affected by restrictive policy';
+  end if;
   begin
     insert into storage.objects values ('event-attachments','10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/anon.jpg');
     raise exception 'Anonymous insert bypassed restriction';
   exception when insufficient_privilege then null;
   end;
+  update storage.objects set name='anon-moved.jpg' where bucket_id='event-attachments';
+  if found then raise exception 'Anonymous update bypassed restriction'; end if;
+  delete from storage.objects where bucket_id='event-attachments';
+  if found then raise exception 'Anonymous delete bypassed restriction'; end if;
 end $anonymous$;
 reset role;
 rollback;
-select 'canonical attachment insert RLS regression passed (disposable metadata only)' as result;
+select 'attachment insert/read/update RLS regression passed (disposable metadata only)' as result;

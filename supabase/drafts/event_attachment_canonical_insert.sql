@@ -1,5 +1,5 @@
--- DRAFT ONLY: harden new event attachment object paths, not file bytes.
--- Existing organizer/participant authorization and read policies remain intact.
+-- DRAFT ONLY: harden attachment authorization and object paths, not file bytes.
+-- Preserve existing organizer/participant access and legacy read paths.
 -- Does not deploy a gateway, certify MIME, inspect objects, or rewrite old data.
 -- Requires isolated Storage API acceptance before any production application.
 begin;
@@ -32,11 +32,13 @@ begin
 end $preflight$;
 
 -- Restrictive: cannot grant access on its own and cannot be bypassed by
--- another permissive INSERT policy. Other buckets are deliberately unaffected.
+-- another permissive INSERT policy. Repeat the existing membership predicate
+-- to guard both identity and activity scope against permissive policy drift.
+-- Other buckets are deliberately unaffected.
 -- Only canonical event/user UUID folders and one filename segment are accepted.
 -- Match the existing app's photo and non-photo extension allowlist.
 create policy event_attachment_canonical_insert
-on storage.objects as restrictive for insert to anon, authenticated
+on storage.objects as restrictive for insert to authenticated
 with check (
   bucket_id is distinct from 'event-attachments'
   or (
@@ -44,6 +46,47 @@ with check (
     and pg_catalog.split_part(name,'/',2)=(select auth.uid())::text
     and name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[A-Za-z0-9._-]{1,255}$'
     and pg_catalog.lower(name) ~ '[.](jpg|jpeg|png|webp|mp4|pdf|gpx|xml)$'
+    and exists (
+      select 1 from public.events e
+      where e.id::text=pg_catalog.split_part(objects.name,'/',1)
+        and (e.organizer_id=(select auth.uid()) or exists (
+          select 1 from public.event_participants p
+          where p.event_id=e.id and p.user_id=(select auth.uid())
+        ))
+    )
   )
 );
+-- Keep legacy objects readable by the same members as before; do not make
+-- read access depend on new filename rules. A signed URL already issued
+-- remains usable until its Storage expiry.
+create policy event_attachment_member_read
+on storage.objects as restrictive for select to authenticated
+using (
+  bucket_id is distinct from 'event-attachments'
+  or (
+    (select auth.uid()) is not null
+    and exists (
+      select 1 from public.events e
+      where e.id::text=(storage.foldername(objects.name))[1]
+        and (e.organizer_id=(select auth.uid()) or exists (
+          select 1 from public.event_participants p
+          where p.event_id=e.id and p.user_id=(select auth.uid())
+        ))
+    )
+  )
+);
+-- Existing clients use append-only object uploads (x-upsert:false).
+-- Prevent overwrite and moving into/out of this bucket via a future broad
+-- permissive UPDATE policy; leave other buckets' existing rules alone.
+create policy event_attachment_no_overwrite
+on storage.objects as restrictive for update to authenticated
+using (bucket_id is distinct from 'event-attachments')
+with check (bucket_id is distinct from 'event-attachments');
+
+-- Anonymous Storage requests cannot access this private bucket. Separate
+-- from membership checks so anon needs no additional public table grants.
+create policy event_attachment_anonymous_deny
+on storage.objects as restrictive for all to anon
+using (bucket_id is distinct from 'event-attachments')
+with check (bucket_id is distinct from 'event-attachments');
 commit;
