@@ -19,10 +19,16 @@ export function prepareAttachmentPhoto(bytes,mime,options){
  return run(bytes,mime,options,true);
 }
 
+// Only this pathway is used by the gallery. The returned bytes have been
+// stripped of private metadata and fully decoded in the same worker.
+export function prepareGalleryUpload(bytes,mime,options){
+ return run(bytes,mime,options,true,true);
+}
+
 // One active decode per isolate. Don't queue uploads or retain their bytes.
 // The parent owns the deadline, including worker startup and result delivery.
 // Worker termination alone does not impose a native memory or CPU quota.
-async function run(bytes,mime,{limits,deadline,signal,memoryMiB,maxInflatedBytes}={},keepBody){
+async function run(bytes,mime,{limits,deadline,signal,memoryMiB,maxInflatedBytes}={},keepBody,gallery=false){
  if(!(bytes instanceof Uint8Array)||bytes.length<12||bytes.length>MAX_PHOTO_BYTES)throw Error("photo_size");
  if(!["image/jpeg","image/png","image/webp"].includes(mime))throw Error("photo_mime");
  if(!limits||(signal!=null&&!(signal instanceof AbortSignal))||
@@ -36,7 +42,7 @@ async function run(bytes,mime,{limits,deadline,signal,memoryMiB,maxInflatedBytes
   const {maxSide,maxPixels,maxTotalPixels,maxFrames,maxChunks}=limits;
   const budget={maxSide,maxPixels,maxTotalPixels,maxFrames,maxChunks};
   const copy=new Uint8Array(bytes);
-  const body=keepBody?new Blob([copy],{type:mime}):null;
+  let body=keepBody&&!gallery?new Blob([copy],{type:mime}):null;
   if(expired())throw Error("photo_decode_timeout");
   try{
    worker=new Worker(new URL("./photo-validation-worker.mjs",import.meta.url).href,{type:"module"});
@@ -65,10 +71,17 @@ async function run(bytes,mime,{limits,deadline,signal,memoryMiB,maxInflatedBytes
      reject(Error("photo_decode_invalid"));
      return;
     }
+    if(gallery){
+     if(!(data.clean instanceof Uint8Array)||data.clean.length<12||data.clean.length>MAX_PHOTO_BYTES||
+        (!animated&&Math.max(width,height)>2048)){
+      reject(Error("photo_decode_invalid"));return;
+     }
+     body=new Blob([data.clean],{type:mime});
+    }
     resolve({mime,width,height,frames,animated});
    };
    // Worker performance.now() can have a different time origin.
-   worker.postMessage({bytes:copy,mime,limits:budget,memoryMiB,maxInflatedBytes,remaining},[copy.buffer]);
+   worker.postMessage({bytes:copy,mime,gallery,limits:budget,memoryMiB,maxInflatedBytes,remaining},[copy.buffer]);
   });
   if(expired())throw Error("photo_decode_timeout");
   return keepBody?Object.freeze({body,metadata:Object.freeze(result)}):result;

@@ -647,6 +647,11 @@ function eventPhotoZip(entries){
 // Build-time opt-in only. Enable together with the private upload route and
 // its matching Storage policy. Never switch endpoints after a failed POST.
 const eventPhotoGatewayEnabled=false;
+async function prepareGalleryPhoto(file,signal){
+ if(signal.aborted)throw Error("cancelled");
+ const {compressGalleryPhoto}=await import("./supabase/drafts/event-attachment-upload/gallery-photo-client.mjs");
+ return compressGalleryPhoto(file,signal);
+}
 const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024,eventPhotoZipMaxEntries=1000;
 function eventPhotoZipEntryOverhead(name){
  // Local header + central directory header + two UTF-8 file names.
@@ -984,6 +989,8 @@ function eventFileLabels(language=currentLanguage){
   uploadBusy:["Datei wird hochgeladen …", "Nahrávam súbor…", "Uploading file…", "Nahrávám soubor…", "Przesyłanie pliku…", "A fájl feltöltése folyamatban…"],
   uploadUnknown:["Upload nicht bestätigt. Aktualisiere die Liste und prüfe die Datei vor einem erneuten Upload.", "Nahrávanie nie je potvrdené. Pred opakovaním obnov zoznam a skontroluj súbor.", "Upload not confirmed. Refresh the list and check the file before retrying.", "Nahrávání není potvrzeno. Před opakováním obnov seznam a zkontroluj soubor.", "Przesłanie niepotwierdzone. Odśwież listę i sprawdź plik przed ponowną próbą.", "A feltöltés nincs megerősítve. Újrapróbálkozás előtt frissítsd a listát és ellenőrizd a fájlt."],
   uploadFailed:["Upload fehlgeschlagen.", "Nahrávanie zlyhalo.", "Upload failed.", "Nahrání souboru se nezdařilo.", "Nie udało się przesłać pliku.", "A feltöltés sikertelen."],
+  photoInfo:["Fotos werden vor dem Hochladen auf maximal 2048 Pixel verkleinert. Das Original bleibt auf deinem Gerät.", "Fotky sa pred nahraním zmenšia na najviac 2 048 pixelov na dlhšej strane. Originál zostane v tvojom zariadení.", "Photos are resized to at most 2,048 pixels on the long side before upload. The original stays on your device.", "Fotky se před nahráním zmenší na nejvýše 2 048 pixelů na delší straně. Originál zůstane ve tvém zařízení.", "Dłuższy bok zdjęcia będzie miał maksymalnie 2048 pikseli. Oryginał pozostanie na urządzeniu.", "Feltöltés előtt a fotó hosszabbik oldalát legfeljebb 2048 képpontra méretezzük. Az eredeti a készülékeden marad."],
+  photoPreparing:["Foto wird vorbereitet …","Pripravujem fotku…","Preparing photo…","Připravuji fotku…","Przygotowywanie zdjęcia…","A kép előkészítése…"],
   photoRejected:["Das Foto ist beschädigt oder wird nicht unterstützt.", "Fotka je poškodená alebo má nepodporovaný formát.", "The photo is damaged or unsupported.", "Fotka je poškozená nebo má nepodporovaný formát.", "Zdjęcie jest uszkodzone lub ma nieobsługiwany format.", "A kép sérült vagy nem támogatott formátumú."],
   photoLimit:["Bitte wähle ein kleineres Foto oder eine kürzere Animation.", "Vyber menšiu fotku alebo kratšiu animáciu.", "Choose a smaller photo or a shorter animation.", "Vyber menší fotku nebo kratší animaci.", "Wybierz mniejsze zdjęcie lub krótszą animację.", "Válassz kisebb képet vagy rövidebb animációt."],
   photoDenied:["Du kannst hier keine Fotos hochladen.", "Do tejto aktivity nemôžeš nahrať fotku.", "You cannot upload photos to this activity.", "Do této aktivity nemůžeš nahrát fotku.", "Nie możesz przesyłać zdjęć do tej aktywności.", "Ehhez a programhoz nem tölthetsz fel képet."],
@@ -1100,6 +1107,10 @@ function retireEventAttachmentDialogs(){
 function openEventAttachments(a,photosOnly=false){
  const user=session?.user?.id;if(!user||!a.id)return;
  const labels=eventFileLabels();
+ if(eventPhotoGatewayEnabled){
+  labels.original=labels.photo;
+  labels.originalBusy=labels.photoPreparing;
+ }
  const d=document.createElement("dialog");d.setAttribute("data-event-files","");d.className="detail-dialog";
  const h=document.createElement("h2");h.textContent=(photosOnly?labels.gallery:labels.attachments)+" · "+a.name;
  d.setAttribute("aria-label",h.textContent);
@@ -1109,6 +1120,10 @@ function openEventAttachments(a,photosOnly=false){
  const close=document.createElement("button");close.textContent=labels.close;close.onclick=retireGallery;
  const refresh=document.createElement("button");refresh.textContent=labels.refresh;
  d.append(h,file,upload,status,refresh,list,close);document.body.append(d);
+ if(eventPhotoGatewayEnabled){
+  const hint=document.createElement("p");hint.textContent=labels.photoInfo;
+  file.before(hint);
+ }
  const transfers=new AbortController();let readScope=new AbortController();
 // A private gallery is not a reusable back/forward-cache view. Retire its
 // capabilities before navigation, and require an explicit new open on return.
@@ -1310,14 +1325,21 @@ upload.onclick=async()=>{
    if(!valid){status.textContent=labels.mismatch;return;}
   }
   if(!selected()){changed();return;}
-  const safe=f.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);
+  let body=f;
+  if(viaGateway){
+   status.textContent=labels.photoPreparing;
+   body=await readEventAttachmentMetadata(signal=>prepareGalleryPhoto(f,signal),transfers,active);
+   if(!selected()){changed();return;}
+   status.textContent=labels.uploadBusy;
+  }
+  const safe=body.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);
   const target=viaGateway?"/event-photos/"+enc(prefix+safe):
    bucket+"event-attachments/"+enc(prefix+user+"/"+crypto.randomUUID()+"-"+safe);
   // A transfer can commit even if its response is lost. Never auto-retry,
   // and do not let an abandoned operation dispatch after its deadline.
   attempted=true;
   const receipt=await readEventAttachmentMetadata((signal,guard)=>api(target,{
-   method:"POST",headers:viaGateway?{"Content-Type":types[ext]}:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal
+   method:"POST",headers:viaGateway?{"Content-Type":body.type}:{"Content-Type":types[ext],"x-upsert":"false"},body,signal
   },()=>guard()&&selected()),transfers,active,90000);
   if(viaGateway){
    const parts=typeof receipt?.path==="string"?receipt.path.split("/"):[];
@@ -1330,7 +1352,7 @@ upload.onclick=async()=>{
    await load();
   }
  }catch(error){
-  if(viaGateway&&attempted&&selected()){
+  if(viaGateway&&selected()){
    if(error?.message==="invalid_photo"){status.textContent=labels.photoRejected;return;}
    if(error?.message==="photo_limit"){status.textContent=labels.photoLimit;return;}
    if(["storage_denied","membership_required","sign_in_required"].includes(error?.message)){status.textContent=labels.photoDenied;return;}

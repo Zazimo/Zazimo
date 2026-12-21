@@ -1,7 +1,7 @@
 // Disposable Deno server candidate. Intentionally restricted to local Supabase.
 // No service-role key, client-provided path, signed upload URL or direct fallback.
 import { MAX_PHOTO_BYTES } from "./photo-preflight.mjs";
-import { prepareAttachmentPhoto } from "./photo-validation.mjs";
+import { prepareGalleryUpload } from "./photo-validation.mjs";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const mimeTypes = new Map([
@@ -140,7 +140,7 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       active();
       const bytes = await readBytes(request.body, length, MAX_PHOTO_BYTES, signal);
       active();
-      const photo = await prepareAttachmentPhoto(bytes, mime, {
+      const photo = await prepareGalleryUpload(bytes, mime, {
         limits, deadline: Math.min(deadline, performance.now() + 15_000),
         signal, memoryMiB: 64, maxInflatedBytes: 64 * 1024 * 1024,
       });

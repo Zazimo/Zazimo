@@ -52,7 +52,11 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
    return fetch(input,init);
   }
   writes++;
-  if(/-Trip_(390|1280)\.png$/.test(target.pathname))browserPaths.push(target.pathname.slice((root+bucket).length));
+  if(/-(Trip|Movement)_(390|1280)\.(webp|png)$/.test(target.pathname)){
+   const path=target.pathname.slice((root+bucket).length);
+   const encoded=new Uint8Array(await init.body.arrayBuffer());
+   browserPaths.push({path,encoded});
+  }
   assert.ok(headers.get("x-zazimo-photo-gate")===gate,"Gateway supplies its own proof");
   if(!revoke)return fetch(input,init);
   // Intercept the authorized write after the decode, just before sending
@@ -98,14 +102,18 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  await check(await direct("fake.jpg","image/jpeg",decode(fixtures.jpeg[1]),forged),"Fake proof denied",false);
  await check(await call(root+"upload/sign/"+bucket+event+"/"+member.id+"/signed.webp",member.token,post({})),"Signed upload denied",false);
  await check(await direct("route.gpx","application/gpx+xml",new TextEncoder().encode('<gpx version="1.1"/>')),"Direct GPX still allowed");
+ // Even a caller skipping the browser compressor cannot persist EXIF.
+ const raw=decode(fixtures.jpegProgressive[1]);
+ const location=new TextEncoder().encode("Exif\0\0GPSLatitude=48.1234;GPSLongitude=16.9876");
+ const tagged=btoa(String.fromCharCode(...raw.subarray(0,2),255,225,0,location.length+2,...location,...raw.subarray(2)));
  const originals=[
-  [owner,member,"organizer.jpg",fixtures.jpegProgressive],
+  [owner,member,"organizer.jpg",fixtures.jpegProgressive,["image/jpeg",tagged]],
   [member,owner,"participant.png",fixtures.apng],
   [member,owner,"participant.webp",["image/webp",mixedWebp]]
  ];
  let memberPath;
- for(const [sender,reader,name,photo] of originals){
-  const {path}=JSON.parse(await expectStatus(upload(sender,name,photo,forged),201,"Gateway accepts "+name));
+ for(const [sender,reader,name,photo,source=photo] of originals){
+  const {path}=JSON.parse(await expectStatus(upload(sender,name,source,forged),201,"Gateway accepts "+name));
   const parts=path.split("/");
   assert.equal(parts.length,3);
   assert.equal(parts[0],event);
@@ -128,15 +136,21 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  await writer.write(new TextEncoder().encode(JSON.stringify({event,member})));
  await writer.close();
  assert.equal((await process.status).success,true,"Chromium mobile and desktop photo uploads");
- assert.equal(browserPaths.length,2);
- for(const path of browserPaths){
+ assert.equal(browserPaths.length,4);
+ for(const {path,encoded} of browserPaths){
   const stored=await read(owner,path);
   assert.ok(stored.ok,"Organizer can read gallery UI upload");
-  assert.deepEqual(new Uint8Array(await stored.arrayBuffer()),decode(fixtures.png[1]));
+  const saved=new Uint8Array(await stored.arrayBuffer());
+  assert.deepEqual(saved,encoded,"Exact server-verified bytes returned to organizer");
+  if(path.endsWith(".webp")){
+   assert.equal(new TextDecoder().decode(saved.slice(8,12)),"WEBP");
+  }else{
+   assert.deepEqual(saved,decode(fixtures.apng[1]),"APNG frames retained");
+  }
  }
- const beforeRemoval=originals.length+2;
- assert.equal(writes,beforeRemoval,"Only the two valid UI photos reached Storage");
- console.log("Chromium 390 and 1280: invalid WebP, wrong receipt, exact PNG round trip and no direct fallback passed");
+ const beforeRemoval=originals.length+4;
+ assert.equal(writes,beforeRemoval,"Only the four valid UI photos reached Storage");
+ console.log("Chromium 390 and 1280: invalid WebP, wrong receipt, compressed WebP and animated PNG round trips, EXIF removal and no direct fallback passed");
  revoke=true;
  await expectStatus(upload(member,"delayed.png",fixtures.png),403,"Membership revoked before publication");
  assert.equal(writes,beforeRemoval+1);

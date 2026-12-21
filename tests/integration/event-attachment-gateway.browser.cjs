@@ -26,6 +26,9 @@ async function main() {
       await page.route("**/*", async route => {
         const req = route.request(), url = new URL(req.url());
         if (url.origin !== origin) return route.abort();
+        if (/^\/supabase\/drafts\/event-attachment-upload\/(gallery-photo-client|photo-preflight|photo-privacy)\.mjs$/.test(url.pathname)) {
+          return route.fulfill({ contentType: "text/javascript", path: url.pathname.slice(1) });
+        }
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: html });
         if (url.pathname === "/storage/v1/object/list/event-attachments" || url.pathname.startsWith("/rest/v1/")) {
           return route.fulfill({ json: [] });
@@ -40,7 +43,7 @@ async function main() {
           posts.push(url.pathname.split("/").pop());
           // A successful HTTP status with a mismatched receipt must not
           // clear the selection or initiate a fallback upload.
-          if (url.pathname.endsWith("/wrong.png")) return route.fulfill({ status: 201, json: { path: "wrong" } });
+          if (url.pathname.endsWith("/wrong.webp")) return route.fulfill({ status: 201, json: { path: "wrong" } });
           return route.continue();
         }
         return route.abort();
@@ -63,7 +66,8 @@ async function main() {
       await send("broken.webp", ["image/webp", brokenWebp], "Fotka je poškodená alebo má nepodporovaný formát.");
       await send("wrong.png", fixtures.png, "Nahrávanie nie je potvrdené. Pred opakovaním obnov zoznam a skontroluj súbor.");
       await send("Trip " + width + ".png", fixtures.png, "Súbor je uložený.", true);
-      assert.deepEqual(posts, ["broken.webp", "wrong.png", "Trip_" + width + ".png"]);
+      await send("Movement " + width + ".png", fixtures.apng, "Súbor je uložený.", true);
+      assert.deepEqual(posts, ["broken.webp", "wrong.webp", "Trip_" + width + ".webp", "Movement_" + width + ".png"]);
       assert.equal(direct, 0);
       assert.deepEqual(errors, []);
       await page.close();

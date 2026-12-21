@@ -1,12 +1,18 @@
-# Original attachment photo validation
+# Gallery upload and privacy candidate
 
 The candidate runs only on a disposable loopback Supabase stack. The live gallery still uses direct uploads. The gallery build flag stays off by default. No production policy or deployment is included.
+
+## Browser processing
+
+With the isolated build flag on, the gallery and the attachment picker prepare still JPEG, PNG and WebP files on the device. They apply the source orientation, preserve aspect ratio and transparency, and encode WebP at quality 0.85 with a maximum long edge of 2,048 pixels. Small photos are never enlarged. Browsers returning PNG instead of WebP use a fresh JPEG for JPEG input and PNG for images that might have transparency. No unsuccessful conversion sends the raw still image. The source file stays on the device. Downloads and ZIPs contain the saved gallery copy.
+
+The browser checks the compressed file size (25 MiB), source dimensions (52 million pixels, at most 12,288 per side), and structure before decoding. A source below these limits can still exceed available device memory. Animated PNG and WebP retain their encoded frames within the server budget instead of being flattened into a still. Both client and server remove EXIF, XMP, text, thumbnails and other ancillary metadata. Color profiles are discarded, which can affect color rendering. The server independently checks the input, strips metadata again and decodes the exact sanitized data that it sends to Storage. No changes are made to previously stored files. Filenames, visible landmarks and text in the pixels may still identify a location.
 
 ## Local HTTP path
 
 `createPhotoGateway({supabaseUrl, apiKey, gate})` creates a Fetch handler for Deno. Instantiate it once per server. It accepts a raw `POST /event-photos/<event UUID>/<safe filename>` with a user bearer token and the matching JPEG, PNG or WebP content type. The filename follows the gallery's ASCII convention and 100-character limit. The server verifies the token with Auth, checks the organizer or participant through PostgREST, decodes the original and sends only the verified Blob to Storage. It generates the user directory from Auth and prefixes the filename with a fresh UUID. The gateway has no administrator credentials.
 
-A 201 response includes the confirmed private object path. On `upload_unknown`, refresh the gallery before any manual retry. A lost response or disconnect after dispatch can still leave a committed object. No automatic retry or fallback to a direct photo POST is allowed. The local candidate accepts one in-flight request per handler. Its experimental limits are 25 MiB encoded, 8,000,000 pixels in total including animation frames, 8,192 pixels per side, 64 frames, 1,024 chunks, 15 seconds for decoding and 60 seconds overall. These limits can reject common full-resolution phone images.
+A 201 response includes the confirmed private object path. On `upload_unknown`, refresh the gallery before any manual retry. A lost response or disconnect after dispatch can still leave a committed object. No automatic retry or fallback to a direct photo POST is allowed. The local candidate accepts one in-flight request per handler. Its experimental limits are 25 MiB encoded, 8,000,000 pixels in total including animation frames, 8,192 pixels per side, 64 frames, 1,024 chunks, 15 seconds for decoding and 60 seconds overall. The server also rejects a still with either side above 2,048 pixels. Large source images are resized in the browser first.
 
 ## Two-stage Storage test
 
@@ -23,10 +29,14 @@ This local proof is a reusable bearer secret for the lifetime of the test stack.
 Run the suite from the repository root with Deno 2.7 or later. The local worker needs read access to this directory. The test uses synthetic images and needs no Supabase credentials.
 
 ```sh
-deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs supabase/drafts/event-attachment-upload/photo-gateway_test.mjs
+deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs supabase/drafts/event-attachment-upload/photo-gateway_test.mjs supabase/drafts/event-attachment-upload/photo-privacy_test.mjs
 ```
 
+The standalone browser check uses `node tests/integration/event-photo-compression.browser.cjs` after installing Chromium.
+
 ## Validation contract
+
+The gallery calls `prepareGalleryUpload`. Only its worker-returned, sanitized Blob is eligible for the authenticated POST. The separate original helpers below support baseline validation tests and do not implement gallery privacy.
 
 Call `validateAttachmentPhoto(bytes, mime, options)` from `photo-validation.mjs` with private, request-owned bytes. The validator copies only the supplied view and transfers the copy to one worker. On success it returns MIME type, width, height, frame count and animation status. It never issues upload rights.
 
@@ -41,4 +51,4 @@ The worker uses the existing JPEG decoder and PNG/APNG scanline validator. For W
 - Verify module loading, worker and [WebP bitmap support](https://docs.deno.com/runtime/reference/web_platform_apis/#createimagebitmap) in the intended isolated runtime. A Deno CLI pass does not establish hosted Edge compatibility.
 - Enforce native memory, CPU and aggregate concurrency limits outside the worker. Termination and deadline checks reject late results but cannot guarantee immediate interruption of native code.
 - Verify the client switch, coordinated policy cutover, expiry of old signed uploads and a safe rollback in staging. Keep the bucket private. Test cancellation, cleanup, revocation during transfer and retries there. Review rate limits for slow or unauthenticated callers before public access.
-- Review location metadata, original downloads and retention before release. Pixel decoding does not sanitize EXIF or scan for malware.
+- Test real devices, including high-resolution camera input and fallback codecs, and review filename privacy, older uploads, download labels and retention before release. This is not a malware scanner.
