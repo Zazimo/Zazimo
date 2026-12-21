@@ -5,3 +5,17 @@ Allowed durations (minutes): 15, 60, 240, 480, 720, 1440. Free senders: 15 minut
 First scope: direct messages, explicit recipient and sender consent. Never publish live coordinates to the public feed. Server must enforce expiration and revocation on every read and update, verify sender identity and recipient access, and deny blocked pairs. No location history: overwrite latest fix only; purge expired/revoked coordinates. No automatic restart or extension. Display last update timestamp and stale status. Stop geolocation watch on logout, revocation or expiry. Browser background tracking is not guaranteed. Group/event sharing requires separate membership authorization and explicit audience confirmation.
 
 Acceptance tests: all six durations for Premium; Free 15 minutes allowed and all longer durations rejected server-side; Free recipients can view authorized shares; unauthorized third party denied; expired and revoked sessions unreadable; blocked pair denied; sender-only updates; no location access before consent; stale location indicator; no automatic restart. This document is a specification, not a deployed implementation.
+
+## Precision and map refresh candidate · 21 December 2026
+
+Sharing starts only after confirmation, with a roughly 1 km grid by default. A sender must choose precise sharing separately for each grant. Loading the embedded map also requires a separate action from the viewer.
+
+- Changing to approximate or stopping a share closes all matching previews in the sender’s chat before the request leaves the client. A pending stop or downgrade prevents reopening that preview. A failed stop remains pending until retried.
+- A recipient’s open chat normally checks every 15 seconds. At the start of each check the client removes the old marker, map and link. A change in the server’s consent revision requires a new map choice. A delayed or failed initial map library load triggers a fresh permission check before displaying a point or fallback link.
+- The receiver can learn about a remote change only when it contacts the server. Polling, background tabs and connectivity can delay detection. These controls cannot retract coordinates already copied or sent to an external map service.
+
+### Verification before release
+
+1. Run `node tests/gps-sender-release.test.mjs`, `node tests/check-html.mjs`, `node --test tests/notification-event-pages.test.cjs` and `node tests/gps-logout.browser.mjs` with the browser dependencies used by CI. The browser test uses simulated GPS, map tiles, accounts and HTTP responses.
+2. On isolated hosted staging, verify a precise-to-approximate change and a stop during an open receiver map. Check that the old point has been cleared in the database, that an older revision cannot restore it, and that blocked or unrelated accounts have no access. Exercise the six durations and verify cleanup.
+3. Before production, verify migration and recovery steps and repeat the two-device test on Android and desktop. Keep the versioned client and server changes together.

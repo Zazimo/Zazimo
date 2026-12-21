@@ -7,7 +7,8 @@ const block=(a,b)=>{
  assert.ok(i>=0&&j>i);
  return html.slice(i,j);
 };
-const code=block("async function api(path","let profileRefreshFlight")+
+// Include the real logout and token refresh state used by api().
+const code=block("let logoutInProgress=false","let profileRefreshFlight")+
  block("const notificationMessages=","notificationSettings.addEventListener")+
  block("let notificationRefreshGeneration=",'document.addEventListener("visibilitychange"')+
  block("function resetNotificationView","function syncNotifications");
@@ -210,4 +211,16 @@ test("turning off activity changes clears previously expanded pages",async()=>{
  assert.equal(h.calls.length,2);
  assert.doesNotMatch(h.list.textContent,/Activity/);
  assert.equal(h.bell.textContent,"🔔");
+});
+
+test("notification reads stop during GPS logout cleanup and can resume after a failed logout",async()=>{
+ const h=inbox({total:1});
+ vm.runInContext("logoutInProgress=true;logoutCleanupSession=session",h.context);
+ await h.load();
+ assert.equal(h.calls.length,0);
+ vm.runInContext("logoutInProgress=false;logoutCleanupSession=null",h.context);
+ await h.load();
+ assert.equal(h.calls.length,1);
+ assert.equal(h.bell.textContent,"🔔 1");
+ assert.equal(h.entries().length,1);
 });
