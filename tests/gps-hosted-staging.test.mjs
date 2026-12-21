@@ -130,11 +130,12 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert([401,403,404].includes(r.status),'Direct GPS table access allowed');
   }
   for(const duration of durations.slice(1))await reject(a,b,duration,'Premium required');
-  for(const duration of [0,16,1441])await reject(b,a,duration,'Invalid duration');
+  for(const duration of [null,-1,0,16,1441])await reject(b,a,duration,'Invalid duration');
   for(const duration of durations){
    const id=await start(b,a,duration);
    assert.equal(await stop(b,id),true);
    assert.deepEqual(await read(a,id),[]);
+   assert.deepEqual(await readLegacy(a,id),[],'Stopped grant must not be readable on legacy API');
   }
   const id=await start(a,b,15);
   const unreadFix=await read(b,id);
@@ -277,7 +278,10 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   const untilExpired=Math.max(0,expiry-Date.now()+2000);
   assert(Number.isFinite(untilExpired)&&untilExpired<=16*60000,'Invalid expiry wait');
   await wait(untilExpired);
-  for(const participant of [a,b,c])assert.deepEqual(await read(participant,expiring),[],'Expired grant must not be readable');
+  for(const participant of [a,b,c]){
+   assert.deepEqual(await read(participant,expiring),[],'Expired grant must not be readable');
+   assert.deepEqual(await readLegacy(participant,expiring),[],'Expired grant must not be readable on legacy API');
+  }
   assert.deepEqual(await recovery(a),[],'Expired grant must not be recoverable');
   assert.equal(await fix(a,expiring),false,'Expired grant cannot accept a fix');
   assert.equal(await precision(a,expiring,true,0),false,'Expired grant cannot opt in');
@@ -417,6 +421,8 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   stale:['Stale coordinates must be hidden',1],
   duplicate:['Expected one exclusive active grant',0],
   expiry:['Expired grant must not be readable',2],
+  'legacy-expiry':['Expired grant must not be readable on legacy API',2],
+  'legacy-stop':['Stopped grant must not be readable on legacy API',0],
   anonymous:['Anonymous GPS RPC allowed: start_live_location',0],
   'anonymous-start':['Anonymous GPS RPC allowed: start_live_location',0],
   'direct-patch':['Direct GPS table',0],
@@ -497,7 +503,11 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     if(!actor)return json({},401);
     const legacy=!path.endsWith('_v2');
     const reveal=legacy&&blocked&&mode==='legacy-block-leak'&&row?.revoked&&row.precision_mode==='precise';
-    if(!row||(row.stopped&&!reveal)||row.expired||![row.sender,row.recipient_id].includes(actor))return json([]);
+    // Inject legacy-only leaks for revoked or expired grants. Leave cleanup
+    // reads by the sender unaffected in the stopped-grant scenario.
+    const stoppedLeak=legacy&&mode==='legacy-stop'&&row?.stopped&&row.recipient_id===actor;
+    const expiryLeak=legacy&&mode==='legacy-expiry'&&row?.expired;
+    if(!row||(row.stopped&&!reveal&&!stoppedLeak)||(row.expired&&!expiryLeak)||![row.sender,row.recipient_id].includes(actor))return json([]);
     if(legacy&&mode==='legacy-downgrade-leak'&&row.precision_revision===2&&row.updated_at===null){
      return json([{latitude:12.345,longitude:67.89,accuracy_m:3,updated_at:timestamp(),expires_at:row.expires_at}]);
     }
