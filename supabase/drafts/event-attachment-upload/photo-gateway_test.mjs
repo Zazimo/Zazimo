@@ -142,3 +142,12 @@ Deno.test("failed, mismatched and interrupted writes are never retried or report
     assert.equal(writes.length, 1);
   }
 });
+Deno.test("an explicit Storage authorization denial needs no JSON body", async () => {
+  for (const status of [401, 403]) {
+    const { handle, writes } = mock({ store: () => new Response(null, { status }) });
+    const result = await handle(request());
+    assert.equal(result.status, status);
+    assert.deepEqual(await result.json(), { error: status === 401 ? "sign_in_required" : "storage_denied" });
+    assert.equal(writes.length, 1);
+  }
+});

@@ -44,4 +44,4 @@ PY
 local_psql=(psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1)
 test "$(PGPASSWORD=postgres "${local_psql[@]}" -qAt -c "select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname='local_deliberately_permissive_test'")" = 1
 PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/photo-gate.sql
-ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json",supabase/drafts/event-attachment-upload --allow-net=127.0.0.1:54321,127.0.0.1:54988 tests/integration/event-attachment-gateway.local.mjs
+ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json",supabase/drafts/event-attachment-upload --allow-run=node --allow-net=127.0.0.1:54321,127.0.0.1:54988 tests/integration/event-attachment-gateway.local.mjs

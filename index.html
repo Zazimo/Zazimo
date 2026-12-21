@@ -644,6 +644,9 @@ function eventPhotoZip(entries){
  }
  const enc=new TextEncoder(),parts=[],central=[];let offset=0,centralSize=0;const crc=b=>{let c=0xffffffff;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};for(const e of entries){const n=enc.encode(e.name),b=e.bytes,c=crc(b);const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,2048,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);l.set(n,30);const h=new Uint8Array(46+n.length),w=new DataView(h.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,2048,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);h.set(n,46);parts.push(l,b);central.push(h);offset+=l.length+b.length;centralSize+=h.length;}const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...parts,...central,end],{type:"application/zip"});}
 // Storage object names are untrusted: direct Storage callers need not use our uploader.
+// Build-time opt-in only. Enable together with the private upload route and
+// its matching Storage policy. Never switch endpoints after a failed POST.
+const eventPhotoGatewayEnabled=false;
 const eventPhotoMaxBytes=25*1024*1024,eventPhotoZipMaxBytes=100*1024*1024,eventPhotoZipMaxEntries=1000;
 function eventPhotoZipEntryOverhead(name){
  // Local header + central directory header + two UTF-8 file names.
@@ -981,6 +984,9 @@ function eventFileLabels(language=currentLanguage){
   uploadBusy:["Datei wird hochgeladen …", "Nahrávam súbor…", "Uploading file…", "Nahrávám soubor…", "Przesyłanie pliku…", "A fájl feltöltése folyamatban…"],
   uploadUnknown:["Upload nicht bestätigt. Aktualisiere die Liste und prüfe die Datei vor einem erneuten Upload.", "Nahrávanie nie je potvrdené. Pred opakovaním obnov zoznam a skontroluj súbor.", "Upload not confirmed. Refresh the list and check the file before retrying.", "Nahrávání není potvrzeno. Před opakováním obnov seznam a zkontroluj soubor.", "Przesłanie niepotwierdzone. Odśwież listę i sprawdź plik przed ponowną próbą.", "A feltöltés nincs megerősítve. Újrapróbálkozás előtt frissítsd a listát és ellenőrizd a fájlt."],
   uploadFailed:["Upload fehlgeschlagen.", "Nahrávanie zlyhalo.", "Upload failed.", "Nahrání souboru se nezdařilo.", "Nie udało się przesłać pliku.", "A feltöltés sikertelen."],
+  photoRejected:["Das Foto ist beschädigt oder wird nicht unterstützt.", "Fotka je poškodená alebo má nepodporovaný formát.", "The photo is damaged or unsupported.", "Fotka je poškozená nebo má nepodporovaný formát.", "Zdjęcie jest uszkodzone lub ma nieobsługiwany format.", "A kép sérült vagy nem támogatott formátumú."],
+  photoLimit:["Bitte wähle ein kleineres Foto oder eine kürzere Animation.", "Vyber menšiu fotku alebo kratšiu animáciu.", "Choose a smaller photo or a shorter animation.", "Vyber menší fotku nebo kratší animaci.", "Wybierz mniejsze zdjęcie lub krótszą animację.", "Válassz kisebb képet vagy rövidebb animációt."],
+  photoDenied:["Du kannst hier keine Fotos hochladen.", "Do tejto aktivity nemôžeš nahrať fotku.", "You cannot upload photos to this activity.", "Do této aktivity nemůžeš nahrát fotku.", "Nie możesz przesyłać zdjęć do tej aktywności.", "Ehhez a programhoz nem tölthetsz fel képet."],
   checkPrevious:["Dateiauswahl geändert. Status des vorherigen Uploads prüfen.", "Výber súboru sa zmenil. Skontroluj stav predchádzajúceho nahrávania.", "File selection changed. Check the previous upload.", "Výběr souboru se změnil. Zkontroluj stav předchozího nahrávání.", "Wybrano inny plik. Sprawdź stan przesyłania poprzedniego pliku.", "Megváltozott a kijelölt fájl. Ellenőrizd az előző feltöltés állapotát."],
   chooseFile:["Datei auswählen", "Vybrať súbor", "Choose file", "Vybrat soubor", "Wybierz plik", "Fájl kiválasztása"],
  };
@@ -1293,9 +1299,11 @@ upload.onclick=async()=>{
  if((photosOnly&&!/^(jpg|jpeg|png|webp)$/.test(ext))||!Object.prototype.hasOwnProperty.call(types,ext)||f.size>26214400||!f.size){status.textContent=labels.invalid;return;}
  upload.disabled=true;
  status.textContent=labels.uploadBusy;
+ const isPhoto=/^(jpg|jpeg|png|webp)$/.test(ext);
+ const viaGateway=isPhoto&&eventPhotoGatewayEnabled;
  let attempted=false;
  try{
-  if(/^(jpg|jpeg|png|webp)$/.test(ext)){
+  if(isPhoto){
    // A stalled local file read must not hold the upload control indefinitely.
    const valid=await readEventAttachmentMetadata(()=>matchesEventPhotoHeader(f,ext),transfers,active);
    if(!selected()){changed();return;}
@@ -1303,19 +1311,31 @@ upload.onclick=async()=>{
   }
   if(!selected()){changed();return;}
   const safe=f.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);
-  const path=prefix+user+"/"+crypto.randomUUID()+"-"+safe;
+  const target=viaGateway?"/event-photos/"+enc(prefix+safe):
+   bucket+"event-attachments/"+enc(prefix+user+"/"+crypto.randomUUID()+"-"+safe);
   // A transfer can commit even if its response is lost. Never auto-retry,
   // and do not let an abandoned operation dispatch after its deadline.
   attempted=true;
-  await readEventAttachmentMetadata((signal,guard)=>api(bucket+"event-attachments/"+enc(path),{
-   method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal
+  const receipt=await readEventAttachmentMetadata((signal,guard)=>api(target,{
+   method:"POST",headers:viaGateway?{"Content-Type":types[ext]}:{"Content-Type":types[ext],"x-upsert":"false"},body:f,signal
   },()=>guard()&&selected()),transfers,active,90000);
+  if(viaGateway){
+   const parts=typeof receipt?.path==="string"?receipt.path.split("/"):[];
+   if(parts.length!==3||parts[0]!==a.id||parts[1]!==user||
+      !validEventAttachmentFolder(parts[2].slice(0,36))||parts[2].slice(36)!=="-"+safe)throw Error("upload_unknown");
+  }
   if(active()){
    if(selected())file.value="";
    status.textContent=labels.saved;
    await load();
   }
- }catch{
+ }catch(error){
+  if(viaGateway&&attempted&&selected()){
+   if(error?.message==="invalid_photo"){status.textContent=labels.photoRejected;return;}
+   if(error?.message==="photo_limit"){status.textContent=labels.photoLimit;return;}
+   if(["storage_denied","membership_required","sign_in_required"].includes(error?.message)){status.textContent=labels.photoDenied;return;}
+   if(["photo_busy","photo_timeout","photo_unavailable","authorization_unavailable"].includes(error?.message)){status.textContent=labels.uploadFailed;return;}
+  }
   if(active())status.textContent=attempted?(selected()?labels.uploadUnknown:labels.checkPrevious):(selected()?labels.uploadFailed:labels.changed);
  }finally{upload.disabled=false;}
 };d.showModal();load();}

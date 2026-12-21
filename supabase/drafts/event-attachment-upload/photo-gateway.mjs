@@ -155,11 +155,14 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
         headers: { ...userHeaders, "Content-Type": photo.metadata.mime,
           "x-upsert": "false", "x-zazimo-photo-gate": gate },
       });
+      if (stored.status === 401 || stored.status === 403) {
+        cancel(stored.body);
+        reject(stored.status, stored.status === 401 ? "sign_in_required" : "storage_denied");
+      }
       const result = await providerJson(stored, signal);
       active();
-      if (stored.status === 401) reject(401, "sign_in_required");
-      if (stored.status === 403 || (stored.status === 400 &&
-          (String(result?.statusCode) === "403" || result?.error === "AccessDenied"))) {
+      if (stored.status === 400 &&
+          (String(result?.statusCode) === "403" || result?.error === "AccessDenied")) {
         reject(403, "storage_denied");
       }
       if (![200, 201].includes(stored.status) || result?.Key !== key) reject(502, "upload_unknown");

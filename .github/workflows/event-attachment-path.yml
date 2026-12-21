@@ -7,6 +7,8 @@ on:
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
+      - 'tests/integration/event-attachment-gateway.browser.cjs'
+      - 'index.html'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
@@ -17,6 +19,8 @@ on:
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
+      - 'tests/integration/event-attachment-gateway.browser.cjs'
+      - 'index.html'
       - 'tests/integration/event-attachment-local-fixture.sql'
       - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
@@ -70,5 +74,12 @@ jobs:
           deno-version: v2.x
       - name: Validate original photo containers and worker decodes without hosted credentials
         run: deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs supabase/drafts/event-attachment-upload/photo-gateway_test.mjs
-      - name: Verify actual Storage operation and membership enforcement
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium for the local gallery test
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Verify gallery, Auth, Storage and membership enforcement
         run: bash tests/integration/run-event-attachment-local.sh

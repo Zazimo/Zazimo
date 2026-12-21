@@ -41,6 +41,7 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  const root="/storage/v1/object/",bucket="event-attachments/";
  const read=(user,path)=>call(root+"authenticated/"+bucket+path,user.token);
  const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+ const browserPaths=[];
  let writes=0,revoke=false,removed=false,deniedPath=null,deniedStatus=null;
  const fetchImpl=async(input,init)=>{
   const target=new URL(input instanceof Request?input.url:input);
@@ -51,6 +52,7 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
    return fetch(input,init);
   }
   writes++;
+  if(/-Trip_(390|1280)\.png$/.test(target.pathname))browserPaths.push(target.pathname.slice((root+bucket).length));
   assert.ok(headers.get("x-zazimo-photo-gate")===gate,"Gateway supplies its own proof");
   if(!revoke)return fetch(input,init);
   // Intercept the authorized write after the decode, just before sending
@@ -116,15 +118,34 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   if(sender===member)memberPath=path;
  }
  assert.equal(writes,originals.length);
+ // Exercise the real gallery upload control against the loopback server
+ // before removing the participant. Only send the short-lived member session.
+ const process=new Deno.Command("node",{
+  args:["tests/integration/event-attachment-gateway.browser.cjs"],
+  env:{ZAZIMO_LOCAL_ATTACHMENT_STATUS:""},stdin:"piped",stdout:"null",stderr:"inherit"
+ }).spawn();
+ const writer=process.stdin.getWriter();
+ await writer.write(new TextEncoder().encode(JSON.stringify({event,member})));
+ await writer.close();
+ assert.equal((await process.status).success,true,"Chromium mobile and desktop photo uploads");
+ assert.equal(browserPaths.length,2);
+ for(const path of browserPaths){
+  const stored=await read(owner,path);
+  assert.ok(stored.ok,"Organizer can read gallery UI upload");
+  assert.deepEqual(new Uint8Array(await stored.arrayBuffer()),decode(fixtures.png[1]));
+ }
+ const beforeRemoval=originals.length+2;
+ assert.equal(writes,beforeRemoval,"Only the two valid UI photos reached Storage");
+ console.log("Chromium 390 and 1280: invalid WebP, wrong receipt, exact PNG round trip and no direct fallback passed");
  revoke=true;
  await expectStatus(upload(member,"delayed.png",fixtures.png),403,"Membership revoked before publication");
- assert.equal(writes,originals.length+1);
+ assert.equal(writes,beforeRemoval+1);
  assert.ok(removed&&deniedStatus>=400&&deniedStatus<500,"Storage itself rejected the former member");
  await check(await read(owner,deniedPath),"Rejected path not published",false);
  await check(await read(member,memberPath),"Former participant cannot read own photo",false);
  await check(await read(owner,memberPath),"Organizer retains read access");
  await expectStatus(upload(member,"retry.png",fixtures.png),403,"Retry as former member");
- assert.equal(writes,originals.length+1,"No retry write after removal");
+ assert.equal(writes,beforeRemoval+1,"No retry write after removal");
  } finally {
   await server.shutdown();
  }

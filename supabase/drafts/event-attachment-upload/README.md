@@ -1,6 +1,6 @@
 # Original attachment photo validation
 
-The candidate runs only on a disposable loopback Supabase stack. The live gallery still uses direct uploads. No production policy or frontend change is included.
+The candidate runs only on a disposable loopback Supabase stack. The live gallery still uses direct uploads. The gallery build flag stays off by default. No production policy or deployment is included.
 
 ## Local HTTP path
 
@@ -10,7 +10,9 @@ A 201 response includes the confirmed private object path. On `upload_unknown`, 
 
 ## Two-stage Storage test
 
-Run `bash tests/integration/run-event-attachment-local.sh` with Docker, the pinned Supabase CLI, psql, Python 3 and Deno. This launches and removes its own temporary stack. It checks the baseline canonical policy, then installs `photo-gate.sql` as an additional restrictive policy. The HTTP test uses two temporary Auth accounts, a local Deno listener, PostgREST and the private Storage API. Only the fixture runner gets the local service credential.
+Run `bash tests/integration/run-event-attachment-local.sh` with Docker, the pinned Supabase CLI, psql, Python 3, Deno, Node 22 and Playwright with Chromium as pinned in the workflow. This launches and removes its own temporary stack. It checks the baseline canonical policy, then installs `photo-gate.sql` as an additional restrictive policy. The HTTP test uses two temporary Auth accounts, a local Deno listener, PostgREST and the private Storage API. Only the fixture runner gets the local service credential.
+
+The browser test turns on `eventPhotoGatewayEnabled` in an in-memory copy of the app pointed at loopback. It uses a temporary participant session and blocks external requests. Gallery listing is simulated. The actual photo POST, decoding, Storage write and organizer's read-back run against the disposable stack. The intentionally wrong receipt is a synthetic response. An invalid upload or missing receipt must keep the selection and must never fall back to direct Storage.
 
 The runner creates a new 256-bit random value per stack. Only its digest is stored in the policy. Only the internal Storage POST receives the value in `x-zazimo-photo-gate`. The client cannot supply or override it through the handler. The existing user token and canonical rules still govern membership, operation, MIME, namespace and immutability. GPX, XML, PDF and MP4 retain the original direct path. Non-photo file contents are outside this decoder's scope.
 
