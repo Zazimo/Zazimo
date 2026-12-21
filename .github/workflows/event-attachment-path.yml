@@ -4,11 +4,17 @@ on:
     paths:
       - 'supabase/drafts/event_attachment_canonical_insert.sql'
       - 'tests/db/event-attachment-canonical.test.sql'
+      - 'tests/integration/event-attachment.local.mjs'
+      - 'tests/integration/event-attachment-local-fixture.sql'
+      - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
   pull_request:
     paths:
       - 'supabase/drafts/event_attachment_canonical_insert.sql'
       - 'tests/db/event-attachment-canonical.test.sql'
+      - 'tests/integration/event-attachment.local.mjs'
+      - 'tests/integration/event-attachment-local-fixture.sql'
+      - 'tests/integration/run-event-attachment-local.sh'
       - '.github/workflows/event-attachment-path.yml'
   workflow_dispatch:
 permissions:
@@ -47,3 +53,16 @@ jobs:
         run: |
           test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = "$EXPECTED_PG_MAJOR"
           psql -X -v ON_ERROR_STOP=1 -f tests/db/event-attachment-canonical.test.sql
+  local-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Verify actual Storage operation and membership enforcement
+        run: bash tests/integration/run-event-attachment-local.sh
