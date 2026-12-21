@@ -263,6 +263,33 @@ for ddl in (
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
 print("PASS: disabled conversation RLS and direct/SET ROLE bypass drift refused atomically")
 
+# A delegated parameter SET privilege can suppress normal quota triggers
+# even with RLS enabled. Check direct grants, inherited/SET ROLE grants,
+# and the install session itself; every attempted migration rolls back.
+replication_set = """
+select count(*) from pg_roles a cross join pg_roles r
+where a.rolname in ('anon','authenticated') and pg_has_role(a.oid,r.oid,'MEMBER')
+ and has_parameter_privilege(r.oid,'session_replication_role','SET')
+"""
+assert psql(replication_set).stdout.strip() == "0"
+for ddl in (
+    "grant set on parameter session_replication_role to authenticated",
+    "create role quota_replication_fixture; "
+    "grant set on parameter session_replication_role to quota_replication_fixture; "
+    "grant quota_replication_fixture to anon with inherit false, set true",
+    "set local session_replication_role = replica",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0, refused.stdout
+    assert "requires origin triggers and no client-reachable replication SET" in refused.stderr, refused.stderr
+    assert psql(replication_set).stdout.strip() == "0"
+    assert psql("show session_replication_role").stdout.strip() == "origin"
+    assert psql("select count(*) from pg_roles where rolname='quota_replication_fixture'").stdout.strip() == "0"
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+    assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert','unified_contact_pending_recheck')").stdout.strip() == "4"
+print("PASS: replica-mode installer and direct/SET ROLE parameter grants refused atomically")
+
 # The candidate relies on a single undirected friendship pair, even while
 # pending. A similarly named index or uniqueness on only one orientation
 # is not sufficient. Failed installs must restore the original index/guards.

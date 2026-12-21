@@ -33,6 +33,19 @@ begin
     ) then
     raise exception 'Contact quota requires enabled conversation RLS and no client-reachable RLS bypass';
   end if;
+  -- Ordinary trigger bindings do not fire in replica mode. A delegated
+  -- SET privilege on session_replication_role would bypass both quotas
+  -- and foreign-key checks even without BYPASSRLS. Refuse that catalog
+  -- state and refuse an installer already running in replica mode.
+  if pg_catalog.current_setting('session_replication_role') = 'replica'
+    or exists (
+      select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+      where a.rolname in ('anon','authenticated')
+        and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+        and pg_catalog.has_parameter_privilege(reachable.oid,'session_replication_role','SET')
+    ) then
+    raise exception 'Contact quota requires origin triggers and no client-reachable replication SET';
+  end if;
   if not exists (
     select 1 from pg_catalog.pg_trigger t
     where t.tgrelid='public.direct_messages'::pg_catalog.regclass
