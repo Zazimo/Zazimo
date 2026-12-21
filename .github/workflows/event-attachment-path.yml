@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'supabase/drafts/event_attachment_canonical_insert.sql'
+      - 'supabase/drafts/event-attachment-upload/**'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-local-fixture.sql'
@@ -11,6 +12,7 @@ on:
   pull_request:
     paths:
       - 'supabase/drafts/event_attachment_canonical_insert.sql'
+      - 'supabase/drafts/event-attachment-upload/**'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-local-fixture.sql'
@@ -64,5 +66,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - name: Validate bounded original photo containers without hosted credentials
+        run: deno test supabase/drafts/event-attachment-upload/photo-preflight_test.mjs
       - name: Verify actual Storage operation and membership enforcement
         run: bash tests/integration/run-event-attachment-local.sh
