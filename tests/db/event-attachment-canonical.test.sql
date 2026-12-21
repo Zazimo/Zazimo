@@ -42,6 +42,36 @@ create policy avatar_insert on storage.objects for insert to authenticated with 
 create policy avatar_read on storage.objects for select to authenticated using(bucket_id='avatars');
 -- Retain a legacy noncanonical object: this migration never changes existing reads.
 insert into storage.objects values ('event-attachments','10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/legacy/sub/photo.jpg');
+-- Negative preflights: the migration transaction must leave no policy
+-- behind when the reviewed bucket configuration is unsafe. Deliberately
+-- suppress psql's stop-on-error ONLY for these expected failed transactions.
+-- Restore settings and run the same migration normally afterward.
+update storage.buckets set file_size_limit=null where id='event-attachments';
+\set ON_ERROR_STOP off
+\ir ../../supabase/drafts/event_attachment_canonical_insert.sql
+\set ON_ERROR_STOP on
+do $missing_cap$
+begin
+  if exists(select 1 from pg_policy where polrelid='storage.objects'::regclass
+    and polname in ('event_attachment_canonical_insert','event_attachment_member_read',
+      'event_attachment_no_overwrite','event_attachment_no_client_delete','event_attachment_anonymous_deny')) then
+    raise exception 'Missing size cap did not abort migration atomically';
+  end if;
+end $missing_cap$;
+update storage.buckets set file_size_limit=26214400,
+  allowed_mime_types=array_append(allowed_mime_types,'text/html') where id='event-attachments';
+\set ON_ERROR_STOP off
+\ir ../../supabase/drafts/event_attachment_canonical_insert.sql
+\set ON_ERROR_STOP on
+do $extra_mime$
+begin
+  if exists(select 1 from pg_policy where polrelid='storage.objects'::regclass
+    and polname in ('event_attachment_canonical_insert','event_attachment_member_read',
+      'event_attachment_no_overwrite','event_attachment_no_client_delete','event_attachment_anonymous_deny')) then
+    raise exception 'Extra MIME type did not abort migration atomically';
+  end if;
+end $extra_mime$;
+update storage.buckets set allowed_mime_types=array_remove(allowed_mime_types,'text/html') where id='event-attachments';
 \ir ../../supabase/drafts/event_attachment_canonical_insert.sql
 
 begin;
