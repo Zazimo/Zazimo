@@ -18,6 +18,21 @@ lock table public.direct_messages, public.friendships,
 set local lock_timeout = '2s';
 do $quota_preflight$
 begin
+  -- RLS protects reads, deletes and other operations outside the quota
+  -- triggers. Reject a drifted table or a client-reachable BYPASSRLS role;
+  -- installing contact accounting cannot repair either privacy boundary.
+  if (select count(*) from pg_catalog.pg_class c
+      where c.oid in ('public.direct_messages'::pg_catalog.regclass,
+                      'public.friendships'::pg_catalog.regclass)
+        and c.relkind='r' and c.relrowsecurity)<>2
+    or exists (
+      select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+      where a.rolname in ('anon','authenticated')
+        and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+        and (reachable.rolbypassrls or reachable.rolsuper)
+    ) then
+    raise exception 'Contact quota requires enabled conversation RLS and no client-reachable RLS bypass';
+  end if;
   if not exists (
     select 1 from pg_catalog.pg_trigger t
     where t.tgrelid='public.direct_messages'::pg_catalog.regclass

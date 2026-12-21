@@ -232,6 +232,37 @@ assert allowed.returncode == 0, allowed.stderr
 assert psql(authority_acl).stdout.strip() == original_authority_acl
 print("PASS: quota authority and DM identity ACL drift refused atomically; entitlement reads remain compatible")
 
+# The quota triggers do not protect unrelated SELECT or DELETE operations.
+# Refuse installation if conversation RLS is off or application roles can
+# bypass it, and verify rollback restores the catalog and both guards.
+conversation_rls = """
+select count(*) from pg_class where oid in ('public.direct_messages'::regclass,
+ 'public.friendships'::regclass) and relrowsecurity
+"""
+reachable_bypass = """
+select count(*) from pg_roles a cross join pg_roles r
+where a.rolname in ('anon','authenticated') and pg_has_role(a.oid,r.oid,'MEMBER')
+ and (r.rolbypassrls or r.rolsuper)
+"""
+assert psql(conversation_rls).stdout.strip() == "2"
+assert psql(reachable_bypass).stdout.strip() == "0"
+for ddl in (
+    "alter table public.direct_messages disable row level security",
+    "alter table public.friendships disable row level security",
+    "alter role authenticated bypassrls",
+    "create role quota_bypass_fixture bypassrls; "
+    "grant quota_bypass_fixture to anon with inherit false, set true",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0, refused.stdout
+    assert "requires enabled conversation RLS and no client-reachable RLS bypass" in refused.stderr, refused.stderr
+    assert psql(conversation_rls).stdout.strip() == "2"
+    assert psql(reachable_bypass).stdout.strip() == "0"
+    assert psql("select count(*) from pg_roles where rolname='quota_bypass_fixture'").stdout.strip() == "0"
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: disabled conversation RLS and direct/SET ROLE bypass drift refused atomically")
+
 # The candidate relies on a single undirected friendship pair, even while
 # pending. A similarly named index or uniqueness on only one orientation
 # is not sufficient. Failed installs must restore the original index/guards.

@@ -80,6 +80,9 @@ BEGIN
  THEN RAISE EXCEPTION 'ACL release dependency failed or changed allowed read'; END IF;
  RAISE NOTICE 'PASS: actual #39 ACL migration precedes #55 quota installation';
 END $acl_order$;
+-- Enable conversation RLS before candidate installation, as in production.
+ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.friendships ENABLE ROW LEVEL SECURITY;
 CREATE TEMP TABLE quota_original_friend_guard AS
  SELECT pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure) AS definition,
         oid AS trigger_oid FROM pg_trigger WHERE tgrelid='public.friendships'::regclass
@@ -124,8 +127,6 @@ BEGIN
 END $quota_install$;
 DROP TABLE quota_original_guard;
 DROP TABLE quota_original_friend_guard;
-ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.friendships ENABLE ROW LEVEL SECURITY;
 GRANT USAGE ON SCHEMA public,private,auth TO authenticated;
 GRANT INSERT ON public.direct_messages TO authenticated;
 GRANT SELECT,DELETE ON public.friendships TO authenticated;
