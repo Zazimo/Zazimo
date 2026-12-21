@@ -14,6 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 if [[ "${ZAZIMO_CHAT_TEST_MODE:-legacy}" == signed && "${GITHUB_ACTIONS:-}" == true ]]; then
+  (cd "$repo" && node --test tests/integration/chat-photo-https.reader.cjs tests/integration/chat-photo-https.reader.browser.cjs)
   bash "$repo/tests/integration/chat-photo-https.host.sh"
 fi
 cd "$tmp"
@@ -91,17 +92,19 @@ p.write_text(json.dumps(cfg))' "$tmp/status.json"
     mkdir "$edge"
     cp supabase/chat-photos/nginx-chat.conf "$edge/"
     cp tests/integration/chat-photo-https.conf "$edge/nginx.conf"
+    cp tests/integration/chat-photo-https.read.conf "$edge/read.conf"
     python3 -c 'import json,pathlib,sys
 cfg=json.loads(pathlib.Path(sys.argv[1]).read_text())
 if cfg["ANON_KEY"] == cfg["SERVICE_ROLE_KEY"]:
     raise SystemExit("Local anonymous credential required")
 print(cfg["ANON_KEY"],end="")' "$tmp/status.json" |
       node --input-type=module -e '
-        import {buildLoopback} from "./supabase/chat-photos/build-staging.mjs";
+        import {buildLoopback, buildLoopbackReader} from "./supabase/chat-photos/build-staging.mjs";
         let anon="";
         for await(const part of process.stdin) anon+=part;
         await buildLoopback(process.argv[1],anon);
-      ' "$edge/public"
+        await buildLoopbackReader(process.argv[2],anon);
+      ' "$edge/public" "$edge/reader"
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
       -addext 'subjectAltName=IP:127.0.0.1' -keyout "$edge/test.key" -out "$edge/test.crt" >/dev/null 2>&1
     openssl x509 -in "$edge/test.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
@@ -122,6 +125,11 @@ p.write_text(json.dumps(cfg))' "$tmp/status.json"
       exit 1
     fi
     node tests/integration/chat-photo-https.check.mjs "$edge/test.crt"
+    # No upload route or forwarding to a writer on the reader's listener.
+    code="$(curl --noproxy '*' --cacert "$edge/test.crt" --silent --show-error --max-time 5 \
+      -H 'Origin: https://127.0.0.1:54990' -H 'Content-Type: image/webp' --data-binary x \
+      -o /dev/null -w '%{http_code}' https://127.0.0.1:54990/event-chat-photos/abcde012-3456-4abc-8123-abcde0123456/photo.webp)"
+    [[ "$code" == 404 ]] || { echo "Unexpected static reader upload route" >&2; exit 1; }
     ;;
   legacy)
     PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/chat-photo.sql

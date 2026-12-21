@@ -20,9 +20,20 @@ export function checkOrigin(origin) {
       !host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) reject();
 }
 
-export function checkRelease(config, project, origin) {
-  checkOrigin(origin);
+function checkProject(config, project, origin) {
   if (project !== liveRef || !config || Object.keys(config).length !== 3 ||
       config.origin !== origin || config.api !== "https://" + liveRef + ".supabase.co" ||
       !isLivePublicKey(config.key)) throw Error("Unexpected release configuration");
+}
+
+export function checkRelease(config, project, origin) {
+  checkOrigin(origin);
+  checkProject(config, project, origin);
+}
+
+// Pages is an option only for the static reader. Never accept it as an
+// upload host, and never allow a different Pages organization here.
+export function checkReader(config, project, origin) {
+  if (origin !== "https://zazimo.github.io") checkOrigin(origin);
+  checkProject(config, project, origin);
 }

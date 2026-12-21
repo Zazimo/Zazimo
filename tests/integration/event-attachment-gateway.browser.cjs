@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 
 // Wait for the preview first. Only the subsequent fresh read for this
 // message may authorize a save. Both authors use the same source PNG.
-async function photoControl({chat, page}, id) {
+async function photoControl({chat, page, chatOrigin}, id) {
   assert.match(id, /^[a-f0-9-]{36}$/);
   const tile = chat.locator('[data-chat-tile="' + id + '"]');
   const image = tile.locator("img"), button = tile.locator("[data-chat-download]");
@@ -15,7 +15,7 @@ async function photoControl({chat, page}, id) {
   await button.waitFor();
   const read = () => page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.origin === "https://127.0.0.1:54989" && url.pathname === "/rest/v1/event_chat_photos" &&
+    return url.origin === chatOrigin && url.pathname === "/rest/v1/event_chat_photos" &&
       url.searchParams.get("message_id") === "eq." + id && response.request().method() === "GET";
   });
   return { tile, image, button, read };
@@ -114,15 +114,17 @@ async function main() {
     // Reopen the same activity in two separate browser contexts. Route
     // timeline/photo reads to real loopback PostgREST under each user's JWT.
     const chatPosts = [], errors = [];
-    const chatOrigin = signed ? httpsOrigin : origin;
+    const writerOrigin = signed ? httpsOrigin : origin;
     const base = signed ? "/Zazimo/" : "/";
-    const upload = chatOrigin + "/event-chat-photos/" + event + "/photo.webp";
+    const upload = writerOrigin + "/event-chat-photos/" + event + "/photo.webp";
     let loseResponse = true;
-    async function openThread(account, width, holdPoll = false) {
+    async function openThread(account, width, holdPoll = false, reader = false) {
+      if (reader) assert.ok(signed);
+      const chatOrigin = reader ? "https://127.0.0.1:54990" : writerOrigin;
       const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:"block"});
       page.setDefaultTimeout(10_000);
       page.on("pageerror", () => errors.push("chat page error"));
-      if (signed) {
+      if (signed && !reader) {
         await page.context().addCookies([{url:upload,name:"zazimo_tls_probe",value:"1",secure:true}]);
         // Lose only the first committed response in each context. Keep the
         // actual HTTPS request and response inside Chromium, including retries.
@@ -141,6 +143,11 @@ async function main() {
       }
       async function handle(route){
         const req=route.request(), url=new URL(req.url());
+        if(reader&&req.method()==="POST"&&
+          (url.pathname.startsWith("/event-chat-photos/")||url.pathname.includes("send_event_chat_photo")||
+           url.pathname.startsWith("/storage/"))){
+          errors.push("static reader attempted upload");return route.abort();
+        }
         if(url.origin!==chatOrigin)return route.abort();
         if(req.method()==="GET"&&url.pathname===base)
           return signed?route.continue():route.fulfill({contentType:"text/html",body:html});
@@ -188,8 +195,10 @@ async function main() {
       if(holdPoll)await page.clock.pauseAt(new Date(Date.now()+1000));
       if(signed){
         assert.ok(doc.ok()&&doc.url()===chatOrigin+base&&await doc.securityDetails());
-        assert.ok(await page.evaluate(()=>window.isSecureContext&&!eventPhotoGatewayEnabled&&
-          eventChatPhotoGatewayOrigin===location.origin&&API===location.origin));
+        assert.ok(await page.evaluate(reader=>window.isSecureContext&&!eventPhotoGatewayEnabled&&
+          API===location.origin&&(reader
+            ? eventChatPhotoReaderOrigin===location.origin&&chatPhotoReaderEnabled()&&!hostedChatPhotosEnabled()
+            : eventChatPhotoGatewayOrigin===location.origin&&hostedChatPhotosEnabled()&&!chatPhotoReaderEnabled()),reader));
       }
       await page.evaluate(({event,account,organizer})=>{
         currentLanguage="sk";
@@ -205,7 +214,11 @@ async function main() {
       };
       const send=()=>chat.getByRole("button",{name:"Odoslať",exact:true}).click();
       const visiblePhoto=()=>page.waitForFunction(()=>[...document.querySelectorAll("img[data-event-chat-photo]")].some(im=>im.complete&&im.naturalWidth===3&&im.naturalHeight===2));
-      return {page,chat,send,select,visiblePhoto};
+      if(reader){
+        assert.equal(await picker.count(),0);
+        assert.equal(await chat.getByRole("button",{name:"Pridať fotku",exact:true}).count(),0);
+      }
+      return {page,chat,send,select,visiblePhoto,chatOrigin};
     }
     const mobile=await openThread(member,390);
     const caption="Spoločný výlet ⛰️";
@@ -280,6 +293,19 @@ async function main() {
       assert.equal(await viewer.page.evaluate(()=>window.saveClicks),1);
       assert.equal(downloads,1);
 
+      // The same participant on a static HTTPS origin has no photo writer.
+      // Compare both saved copies before withdrawal, then reject both stale
+      // previews using fresh reads against the same database.
+      const reader=await openThread(member,1280,true,true);
+      let readerDownloads=0;
+      reader.page.on("download",()=>readerDownloads++);
+      const staticCopy=await saveReceived(reader,ownerPhoto);
+      assert.deepEqual(await readFile(await staticCopy.path()),before);
+      const staticControl=await photoControl(reader,ownerPhoto);
+      const staticPreview=await staticControl.image.getAttribute("src");
+      assert.match(staticPreview,/^blob:/);
+      assert.equal(readerDownloads,1);
+
       // The loopback parent removes the member between validation and the
       // actual PostgreSQL insert. The browser has no administrative key.
       const draft="withdraw-at-write";
@@ -309,7 +335,17 @@ async function main() {
       await cached.tile.getByRole("button",{name:"Znova načítať náhľad",exact:true}).waitFor();
       assert.equal(await cached.image.getAttribute("src"),null);
       assert.ok(await cached.button.isHidden());
+      assert.equal(await staticControl.image.getAttribute("src"),staticPreview);
+      const [hidden]=await Promise.all([staticControl.read(),staticControl.button.click()]);
+      assert.equal(hidden.status(),200);
+      assert.deepEqual(await hidden.json(),[]);
+      await staticControl.tile.getByRole("button",{name:"Znova načítať náhľad",exact:true}).waitFor();
+      assert.equal(await staticControl.image.getAttribute("src"),null);
+      assert.ok(await staticControl.button.isHidden());
       await saveReceived(desktop,memberPhoto);
+      assert.equal(readerDownloads,1);
+      assert.deepEqual(await readFile(await staticCopy.path()),before);
+      await reader.page.close();
       assert.equal(await viewer.page.evaluate(()=>window.saveClicks),1);
       assert.equal(downloads,1);
       assert.deepEqual(await readFile(await saved.path()),before);

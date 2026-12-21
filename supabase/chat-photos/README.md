@@ -22,6 +22,22 @@ The browser retries the same timeline without the optional photo relationship on
 
 While photos are unavailable, the browser retires cached tiles, interrupts photo transfers and keeps the local draft. The user can remove the draft photo and send just the text. A manual refresh checks the relationship immediately. Automatic polling checks it again after one minute. Neither action resubmits the draft. A busy upload service leaves text and existing photos available.
 
+## Keep existing chat photos readable while uploads are paused
+
+The static reader needs the existing photo table, relationship, read policies and authenticated sessions. It serves only the public application files. The browser requests the stored bytes directly from Supabase using the current session on preview and again on every download. The reader has no chat upload route or file picker. Text chat still supports sending. Private messages and the activity gallery keep their existing paths.
+
+Build the reader with Node 22 or later. Set only the public release project and the exact reader origin. The example uses the ZAZIMO GitHub Pages site. A dedicated HTTPS origin is also supported. The reader requires the exact origin and either `/Zazimo/` or `/Zazimo/index.html`. This check prevents accidental activation on a different deployment. Database policies decide access to every photo.
+
+```sh
+ZAZIMO_CHAT_RELEASE_PROJECT=yurqbwylqbzuvpgdcyvv \
+  ZAZIMO_CHAT_READER_ORIGIN=https://zazimo.github.io \
+  node supabase/chat-photos/build-reader.mjs /tmp/zazimo-reader
+```
+
+The command creates a new directory without publishing. For a project site, map the contents of the generated `Zazimo/` directory to the project root exactly once. The reader cannot create missing photo records. When the relationship is absent, text-only recovery still applies. Never enable the writer on a static host. Disable the writer at the proxy and in the database when pausing, since previously opened clients can still attempt sends.
+
+Automated tests intercept all requests for the Pages build. An independent loopback HTTPS site without the upload route also checks the same saved bytes and the loss of access against disposable Auth sessions and real PostgREST policies. Before beta, verify sign-in, a full download on Android, removal from the activity and the return to an upload-enabled site on the approved origin.
+
 ## Prepare a release without publishing
 
 Run `preflight.sql` as a read-only query on the intended database before the first installation. It checks catalog metadata only. Investigate any false result, including the review flags. Existing objects make a repeated install fail the check. Review the actual policy predicates and grants separately. The query cannot confirm the API schema cache, user sessions, service availability or secret provisioning.
@@ -159,4 +175,4 @@ The service uses the verified user's session, checks membership, decodes the pho
 
 ## Pausing and resuming
 
-Apply `pause.sql` to remove the active database key. Writes and replays stop after the transaction commits. The existing message and photo rows and read policies remain available. Disable the upload route at the proxy, and retire the service secret. Removing the browser switch also hides existing photos in that build. To resume, provision a fresh matching key, restart the service and verify with staging accounts. Do not drop the tables for rollback.
+Apply `pause.sql` to remove the active database key. Writes and replays stop after the transaction commits. The existing message and photo rows and read policies remain available. Disable the upload route at the proxy, and retire the service secret. Use the static reader to keep existing photos visible. Leaving both browser settings empty disables all activity chat photo reads and uploads. To resume, provision a fresh matching key, restart the service and verify with staging accounts. Do not drop the tables for rollback.

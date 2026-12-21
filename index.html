@@ -667,8 +667,16 @@ const eventPhotoGatewayEnabled=false;
 // HTTPS origin serving this app, with no trailing slash. Never infer it from
 // the current host, a URL parameter, or local storage.
 const eventChatPhotoGatewayOrigin="";
+// This switch permits session-scoped reads only. A static project site can
+// share its origin with other repositories, so also pin its entry paths.
+const eventChatPhotoReaderOrigin="";
+function chatPhotoReaderEnabled(){
+ return !eventPhotoGatewayEnabled&&!eventChatPhotoGatewayOrigin&&!!eventChatPhotoReaderOrigin&&
+  location.protocol==="https:"&&location.origin===eventChatPhotoReaderOrigin&&window.origin===eventChatPhotoReaderOrigin&&
+  (location.pathname==="/Zazimo/"||location.pathname==="/Zazimo/index.html");
+}
 function hostedChatPhotosEnabled(){
- return !!eventChatPhotoGatewayOrigin&&location.protocol==="https:"&&
+ return !eventChatPhotoReaderOrigin&&!!eventChatPhotoGatewayOrigin&&location.protocol==="https:"&&
   location.origin===eventChatPhotoGatewayOrigin&&window.origin===eventChatPhotoGatewayOrigin;
 }
 function postHostedChatPhoto(path,options,token){
@@ -1480,7 +1488,7 @@ function chatPhotoBlob(encoded,mime){
  if(!matchesEventPhotoBytes(bytes,ext))throw new ChatPhotoUnavailable();
  return new Blob([bytes],{type:mime});
 }
-function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,clearChatHistory){
+function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,clearChatHistory,canUpload){
  const labels=eventFileLabels();
  const language=["de","sk","en","cs","pl","hu"].indexOf(currentLanguage);
  const tr=(...values)=>values[language]||values[2];
@@ -1498,7 +1506,9 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  send.textContent=tr("Senden","Odoslať","Send","Odeslat","Wyślij","Küldés");
  const plain=tr("Nachricht schreiben","Napíš správu","Write a message","Napiš zprávu","Napisz wiadomość","Üzenet írása");
  input.placeholder=plain;
- form.insertBefore(picker,send);form.insertBefore(pick,send);form.insertBefore(preview,send);form.insertBefore(remove,send);
+ if(canUpload){
+  form.insertBefore(picker,send);form.insertBefore(pick,send);form.insertBefore(preview,send);form.insertBefore(remove,send);
+ }
  const lifetime=new AbortController();
  const active=()=>!lifetime.signal.aborted&&d.open&&d.isConnected&&!logoutInProgress&&session?.user?.id===user;
  const notice=document.createElement("p");
@@ -1507,7 +1517,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  let draft=null,view=null,pollScope=null,textOnly=false,textReady=false;
  function updateControls(){
   const posting=!!draft?.upload;
-  pick.disabled=picker.disabled=posting||textOnly;
+  pick.disabled=picker.disabled=!canUpload||posting||textOnly;
   // A text send owns its button while no local photo is attached.
   if(draft)send.disabled=posting||textOnly;
   notice.hidden=!textOnly||!textReady;
@@ -1541,10 +1551,10 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
   preview.removeAttribute("src");preview.hidden=remove.hidden=true;
   updateControls();
  }
- pick.onclick=()=>{if(active()&&!textOnly&&!send.disabled)picker.click();};
+ pick.onclick=()=>{if(canUpload&&active()&&!textOnly&&!send.disabled)picker.click();};
  remove.onclick=()=>{if(!remove.disabled){clear();status.textContent="";input.focus();}};
  picker.onchange=async()=>{
-  const file=picker.files[0];if(!file||!active()||textOnly||send.disabled)return;
+  const file=picker.files[0];if(!canUpload||!file||!active()||textOnly||send.disabled)return;
   clear();
   const item=draft={controller:new AbortController()};
   const current=()=>active()&&item===draft;
@@ -1566,7 +1576,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  };
  async function submit(){
   const item=draft;
-  if(!active()||textOnly||form.inert||send.disabled||!item)return;
+  if(!canUpload||!active()||textOnly||form.inert||send.disabled||!item)return;
   if(!item.body){status.textContent=item.error||labels.photoPreparing;return;}
   const caption=input.value.trim();
   if([...caption].length>500){status.textContent=captionLimit;return;}
@@ -1770,7 +1780,9 @@ function openEventChat(a){const user=session?.user?.id;if(!user||!a.id)return;co
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
  d.append(h,pinned,list,form,status,reportStatus,attachments,gallery,mute,refresh,close);document.body.append(d);d.addEventListener("close",()=>d.remove());let displayedReadTime=null,savedReadMicros=null,writingRead=false;
- const photos=(eventPhotoGatewayEnabled||(typeof hostedChatPhotosEnabled==="function"&&hostedChatPhotosEnabled()))?mountEventChatPhotos(d,form,input,send,status,list,a.id,user,load,clearChatHistory):null;
+ const canUpload=eventPhotoGatewayEnabled||(typeof hostedChatPhotosEnabled==="function"&&hostedChatPhotosEnabled());
+ const canReadPhotos=canUpload||(typeof chatPhotoReaderEnabled==="function"&&chatPhotoReaderEnabled());
+ const photos=canReadPhotos?mountEventChatPhotos(d,form,input,send,status,list,a.id,user,load,clearChatHistory,canUpload):null;
 function chatListAtBottom(){
  return list.clientHeight>0&&list.scrollHeight-list.scrollTop-list.clientHeight<=2;
 }

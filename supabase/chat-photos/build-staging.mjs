@@ -7,7 +7,7 @@ import { files, replaceSetting, sourceText, writeTree } from "./assets.mjs";
 import { stagingConfig } from "../../tests/integration/staging-config.mjs";
 
 const loopback = "https://127.0.0.1:54989";
-async function emit(output, origin, api, key) {
+async function emit(output, origin, api, key, reader = false) {
   const assets = new Map();
   let originalKey;
   for (const file of files) {
@@ -15,12 +15,14 @@ async function emit(output, origin, api, key) {
     if (file === "index.html") {
       if (text.match(/const eventPhotoGatewayEnabled=/g)?.length !== 1 ||
           !text.includes('const eventPhotoGatewayEnabled=false;') ||
-          !text.includes('const eventChatPhotoGatewayOrigin="";')) throw Error("Expected disabled default settings");
+          !text.includes('const eventChatPhotoGatewayOrigin="";') ||
+          !text.includes('const eventChatPhotoReaderOrigin="";') ||
+          text.match(/const eventChatPhoto(?:Gateway|Reader)Origin=/g)?.length !== 2) throw Error("Expected disabled default settings");
       originalKey = text.match(/const KEY="([^"]+)";/)?.[1];
       if (!originalKey) throw Error("Missing browser credential");
       text = replaceSetting(text, "API", api);
       text = replaceSetting(text, "KEY", key);
-      text = replaceSetting(text, "eventChatPhotoGatewayOrigin", origin);
+      text = replaceSetting(text, reader ? "eventChatPhotoReaderOrigin" : "eventChatPhotoGatewayOrigin", origin);
     }
     // Only the two replaced settings may refer to a Supabase host or key.
     const rest = file === "index.html"
@@ -36,6 +38,7 @@ async function emit(output, origin, api, key) {
 
 export async function buildStaging(output, env = process.env) {
   // URL parsing errors can include the raw value, including embedded credentials.
+  if ("ZAZIMO_CHAT_READER_ORIGIN" in env) throw Error("Unexpected reader origin in staging");
   let config;
   try { config = stagingConfig(env); }
   catch { throw Error("Invalid or disabled staging configuration"); }
@@ -51,6 +54,13 @@ export async function buildStaging(output, env = process.env) {
 export async function buildLoopback(output, anon) {
   checkPublicKey(anon);
   await emit(output, loopback, loopback, anon);
+}
+
+// Separate loopback-only listener with no upload route.
+export async function buildLoopbackReader(output, anon) {
+  checkPublicKey(anon);
+  const local = "https://127.0.0.1:54990";
+  await emit(output, local, local, anon, true);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

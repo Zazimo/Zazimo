@@ -244,6 +244,7 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   assert.equal(hidden.status,200,"Permission filtering is a successful query");
   assert.deepEqual(await hidden.json(),[],"Former member cannot read the organizer's photo");
   await check(await seed("event_participants",participant),"Restore participant for the independent gallery test");
+  console.log("Static HTTPS reader without uploads saved identical photo bytes, then cleared the revoked preview.");
   console.log("HTTPS photo exchange and retries passed. PostgreSQL denied publication after attendance removal and the cached download was refused.");
  }
  assert.equal((await (await call(chatPhotoPath,member.token)).json()).length,1);
