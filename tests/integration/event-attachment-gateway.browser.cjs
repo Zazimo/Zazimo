@@ -5,6 +5,39 @@ const { chromium } = require("playwright");
 const { readFile } = require("node:fs/promises");
 const assert = require("node:assert/strict");
 
+// Wait for the preview first. Only the subsequent fresh read for this
+// message may authorize a save. Both authors use the same source PNG.
+async function photoControl({chat, page}, id) {
+  assert.match(id, /^[a-f0-9-]{36}$/);
+  const tile = chat.locator('[data-chat-tile="' + id + '"]');
+  const image = tile.locator("img"), button = tile.locator("[data-chat-download]");
+  await image.scrollIntoViewIfNeeded();
+  await button.waitFor();
+  const read = () => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === "https://127.0.0.1:54989" && url.pathname === "/rest/v1/event_chat_photos" &&
+      url.searchParams.get("message_id") === "eq." + id && response.request().method() === "GET";
+  });
+  return { tile, image, button, read };
+}
+
+async function saveReceived(thread, id) {
+  const { button, read } = await photoControl(thread, id);
+  const [response, file] = await Promise.all([
+    read(), thread.page.waitForEvent("download"), button.click(),
+  ]);
+  assert.equal(response.status(), 200);
+  const rows = await response.json();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].message_id, id);
+  assert.equal(rows[0].mime, "image/webp");
+  assert.equal(file.suggestedFilename(), "ZAZIMO-" + id + ".webp");
+  const saved = await readFile(await file.path());
+  assert.equal(saved.toString("ascii", 8, 12), "WEBP");
+  assert.deepEqual(saved, Buffer.from(rows[0].image_base64, "base64"));
+  return file;
+}
+
 async function main() {
   let input = "";
   for await (const chunk of process.stdin) input += chunk;
@@ -85,7 +118,7 @@ async function main() {
     const base = signed ? "/Zazimo/" : "/";
     const upload = chatOrigin + "/event-chat-photos/" + event + "/photo.webp";
     let loseResponse = true;
-    async function openThread(account, width) {
+    async function openThread(account, width, holdPoll = false) {
       const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:"block"});
       page.setDefaultTimeout(10_000);
       page.on("pageerror", () => errors.push("chat page error"));
@@ -148,7 +181,11 @@ async function main() {
         errors.push("chat request failed");
         return route.abort().catch(()=>{});
       }));
+      // Hold only the extra viewer's timers. Its open preview must survive
+      // until the click, even when the CI runner takes longer than one poll.
+      if(holdPoll)await page.clock.install();
       const doc=await page.goto(chatOrigin+base);
+      if(holdPoll)await page.clock.pauseAt(new Date(Date.now()+1000));
       if(signed){
         assert.ok(doc.ok()&&doc.url()===chatOrigin+base&&await doc.securityDetails());
         assert.ok(await page.evaluate(()=>window.isSecureContext&&!eventPhotoGatewayEnabled&&
@@ -220,12 +257,74 @@ async function main() {
             receipts[0]===receipts[1]&&ids.includes(receipts[0]);
         }));
       }
+
+      // Keep another view of the same participant open. A successful save
+      // proves this exact photo was readable before the role was withdrawn.
+      const ownerPhoto=await desktop.page.evaluate(()=>window.chatReceipts[0]);
+      const memberPhoto=await mobile.page.evaluate(()=>window.chatReceipts[0]);
+      assert.notEqual(ownerPhoto,memberPhoto);
+      const viewer=await openThread(member,390,true);
+      let downloads=0;
+      viewer.page.on("download",()=>downloads++);
+      await viewer.page.evaluate(()=>{
+        window.saveClicks=0;
+        document.addEventListener("click",e=>{
+          if(e.target.closest("a[download]"))window.saveClicks++;
+        },true);
+      });
+      const saved=await saveReceived(viewer,ownerPhoto);
+      const before=await readFile(await saved.path());
+      const cached=await photoControl(viewer,ownerPhoto);
+      const preview=await cached.image.getAttribute("src");
+      assert.match(preview,/^blob:/);
+      assert.equal(await viewer.page.evaluate(()=>window.saveClicks),1);
+      assert.equal(downloads,1);
+
+      // The loopback parent removes the member between validation and the
+      // actual PostgreSQL insert. The browser has no administrative key.
+      const draft="withdraw-at-write";
+      const captionInput=mobile.chat.locator("textarea");
+      await captionInput.fill(draft);
+      await mobile.select();
+      const [denied]=await Promise.all([
+        mobile.page.waitForResponse(r=>r.url()===upload&&r.request().method()==="POST"),
+        mobile.send(),
+      ]);
+      assert.equal(denied.status(),403);
+      assert.deepEqual(await denied.json(),{error:"membership_required"});
+      await mobile.chat.getByText("Do tejto aktivity nemôžeš nahrať fotku.",{exact:true}).waitFor();
+      assert.equal(await mobile.chat.locator("article").count(),0);
+      assert.equal(await captionInput.inputValue(),draft);
+      assert.ok(await mobile.chat.locator("form img").isVisible());
+      assert.equal(chatPosts.length,5);
+      assert.ok(chatPosts[4]&&!chatPosts.slice(0,4).includes(chatPosts[4]));
+
+      // PostgREST hides the row from the old JWT. A retained preview cannot
+      // supply a second download, even though a previous copy still exists.
+      assert.equal(await cached.image.getAttribute("src"),preview);
+      assert.ok(await cached.button.isVisible());
+      const [empty]=await Promise.all([cached.read(),cached.button.click()]);
+      assert.equal(empty.status(),200);
+      assert.deepEqual(await empty.json(),[]);
+      await cached.tile.getByRole("button",{name:"Znova načítať náhľad",exact:true}).waitFor();
+      assert.equal(await cached.image.getAttribute("src"),null);
+      assert.ok(await cached.button.isHidden());
+      await saveReceived(desktop,memberPhoto);
+      assert.equal(await viewer.page.evaluate(()=>window.saveClicks),1);
+      assert.equal(downloads,1);
+      assert.deepEqual(await readFile(await saved.path()),before);
+      await viewer.page.close();
     }
-    await mobile.page.evaluate(()=>{window.previousImages=[...document.querySelectorAll("img[data-event-chat-photo]")];retireEventAttachmentDialogs();});
-    assert.ok(await mobile.page.evaluate(()=>window.previousImages.every(im=>!im.hasAttribute("src"))));
+    const cleanup=signed?desktop:mobile;
+    assert.ok(await cleanup.page.evaluate(()=>{
+      const previous=[...document.querySelectorAll("img[data-event-chat-photo]")];
+      const loaded=previous.length===2&&previous.some(im=>im.hasAttribute("src"));
+      retireEventAttachmentDialogs();
+      return loaded&&previous.every(im=>!im.hasAttribute("src"));
+    }));
     assert.deepEqual(errors,[]);
     await mobile.page.close();await desktop.page.close();
-    if(signed)console.log("TLS chat uploads passed for participant and organizer with retries.");
+    if(signed)console.log("TLS chat uploads, retries, downloads and withdrawal passed.");
   } finally { await browser.close(); }
 }
 main().catch(error => {
