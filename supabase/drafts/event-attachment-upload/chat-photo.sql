@@ -90,7 +90,7 @@ begin
        'UTF8')) is distinct from pg_catalog.decode(%L,'hex') then
     raise exception 'Authenticated photo gateway required' using errcode='42501';
   end if;
-  if p_event_id is null or p_request_id is null or char_length(caption)>4000
+  if p_event_id is null or p_request_id is null or char_length(caption)>500
      or p_mime is null or p_photo is null or octet_length(p_photo) not between 16 and 2097152 then
     raise exception 'Invalid photo message' using errcode='22023';
   end if;

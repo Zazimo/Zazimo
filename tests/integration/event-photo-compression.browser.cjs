@@ -49,6 +49,14 @@ async function main() {
         const source = new File([blob], name, { type });
         const before = new Uint8Array(await source.arrayBuffer());
         const output = await prepareGalleryPhoto(source, new AbortController().signal);
+        if (name === "small.webp") {
+          const chat = await prepareGalleryPhoto(source, new AbortController().signal, true);
+          const galleryBytes = new Uint8Array(await output.arrayBuffer());
+          const chatBytes = new Uint8Array(await chat.arrayBuffer());
+          if (chat.size !== output.size || !chatBytes.every((v, i) => v === galleryBytes[i])) {
+            throw Error("Small chat photos must not undergo another encode");
+          }
+        }
         const after = new Uint8Array(await source.arrayBuffer());
         const bitmap = await createImageBitmap(output);
         try {
@@ -74,6 +82,43 @@ async function main() {
         gradient: true, intact: true,
       }, name);
     }
+    // Seeded, high-detail pixels force a real encoder retry without external photos.
+    const dense = await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 2048;
+      canvas.height = 1536;
+      const ctx = canvas.getContext("2d");
+      const image = ctx.createImageData(canvas.width, canvas.height);
+      const pixels = new Uint32Array(image.data.buffer);
+      let state = 123456;
+      for (let i = 0; i < pixels.length; i++) {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        pixels[i] = state | 0xff000000;
+      }
+      ctx.putImageData(image, 0, 0);
+      ctx.clearRect(0, 0, 160, 160);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      canvas.width = canvas.height = 1;
+      const source = new File([blob], "detail.png", { type: blob.type });
+      const signal = new AbortController().signal;
+      const gallery = await prepareGalleryPhoto(source, signal);
+      const chat = await prepareGalleryPhoto(source, signal, true);
+      const bitmap = await createImageBitmap(chat);
+      try {
+        ctx.drawImage(bitmap, 0, 0);
+        return { gallery: gallery.size, chat: chat.size, type: chat.type,
+          width: bitmap.width, height: bitmap.height, alpha: ctx.getImageData(0, 0, 1, 1).data[3] };
+      } finally { bitmap.close(); }
+    });
+    const chatLimit = 1.5 * 1024 * 1024;
+    assert.ok(dense.gallery > chatLimit, "The same gallery image exceeds the chat limit");
+    assert.ok(dense.chat > 0 && dense.chat <= chatLimit, "Chat photo fits without manual resizing");
+    assert.equal(dense.type, "image/webp");
+    assert.ok(dense.width < 2048 && Math.abs(dense.width * 3 / 4 - dense.height) < 1);
+    assert.equal(dense.alpha, 0);
+    console.log("High-detail photo in bytes:", dense.gallery, "gallery,", dense.chat, "chat");
     const rotated = await page.evaluate(async () => {
       const canvas = document.createElement("canvas");
       canvas.width = 120;

@@ -32,7 +32,7 @@ Run the suite from the repository root with Deno 2.7 or later. The local worker 
 deno test --allow-read=supabase/drafts/event-attachment-upload supabase/drafts/event-attachment-upload/photo-preflight_test.mjs supabase/drafts/event-attachment-upload/photo-gateway_test.mjs supabase/drafts/event-attachment-upload/photo-privacy_test.mjs
 ```
 
-The standalone browser check uses `node tests/integration/event-photo-compression.browser.cjs` after installing Chromium.
+The standalone browser checks use `node tests/integration/event-photo-compression.browser.cjs` and `node --test tests/integration/event-chat-recovery.browser.cjs` after installing Playwright and Chromium. They run with synthetic images and responses at loopback or intercepted test origins.
 
 ## Validation contract
 
@@ -55,7 +55,11 @@ The worker uses the existing JPEG decoder and PNG/APNG scanline validator. For W
 
 ## Activity chat in the isolated build
 
-The private chat and the activity gallery keep their existing storage models. The new activity chat composer sends one processed image with an optional 500-character caption through `POST /event-chat-photos/<event UUID>/photo.<ext>`. Photos for the conversation do not enter the gallery. The client keeps a local preview until confirmation. The user can discard a photo without losing the text. An unchanged retry within the open draft uses the same random request ID. The server and client cap a processed chat image at 1.5 MiB. The user token, server proof and verified image go to a single invoker-rights RPC for the message and photo. A failure rolls back both rows. Replaying a request after its message was deleted is outside this deduplication guarantee.
+The private chat and the activity gallery keep their existing storage models. The new activity chat composer sends one processed image with an optional 500-character caption through `POST /event-chat-photos/<event UUID>/photo.<ext>`. Photos for the conversation do not enter the gallery. The composer, gateway and database each limit captions to 500 Unicode code points after trimming. The client keeps a local preview until confirmation. The user can discard a photo without losing the text. An unchanged retry within the open draft uses the same random request ID. The server and client cap a processed chat image at 1.5 MiB. The user token, server proof and verified image go to a single invoker-rights RPC for the message and photo. A failure rolls back both rows. Replaying a request after its message was deleted is outside this deduplication guarantee.
+
+Still images above the chat limit after their first encode get at most two further reductions in pixel dimensions. Each attempt scales from the available canvas and preserves the aspect ratio. The client rejects an oversized animation without discarding frames. The gallery keeps its own size limit.
+
+A confirmed upload immediately frees the composer. The chat refresh has a shared 15-second deadline for messages, pins, roles and the pinned body. Unchanged visible images can finish their own reads across refreshes. Missing image references are retired before loading pins. On refresh failure, the client drops rendered photo bytes and can fetch them again after the next successful refresh.
 
 The separate photo row is linked to its parent message with cascading deletion. RLS requires visibility of the parent. Polls fetch only the relationship ID. Visible photos load on demand and a refresh discards inaccessible images. Closing the chat, hiding the page or switching accounts clears rendered images and the bounded in-memory cache. Downloaded copies elsewhere cannot be revoked.
 

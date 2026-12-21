@@ -29,8 +29,10 @@ function chatFields(headers) {
   let caption;
   try { caption = decodeURIComponent(raw); }
   catch { reject(400, "invalid_caption"); }
-  if (/\p{Cc}/u.test(caption.replace(/[\r\n\t]/g, "")) || [...caption].length > 4_000) reject(400, "invalid_caption");
-  return { requestId, caption: caption.trim() || "📷" };
+  if (/\p{Cc}/u.test(caption.replace(/[\r\n\t]/g, ""))) reject(400, "invalid_caption");
+  caption = caption.trim() || "📷";
+  if ([...caption].length > 500) reject(400, "invalid_caption");
+  return { requestId, caption };
 }
 function cancel(stream) {
   if (stream && !stream.locked) void stream.cancel().catch(() => {});

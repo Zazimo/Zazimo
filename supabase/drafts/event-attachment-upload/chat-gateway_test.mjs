@@ -72,6 +72,20 @@ Deno.test("chat supports photo-only posts, explicit retry identity and the 6000-
   assert.deepEqual(writes.map(w => w.body.p_body), ["📷", "📷", caption]);
   assert.ok(writes.every(w => w.body.p_request_id === requestId));
 });
+Deno.test("chat accepts 500 caption code points and rejects 501 even below the header byte limit", async () => {
+  const { handle, calls, writes } = mock();
+  for (const unit of ["a", "š", "📷a"]) {
+    const caption = unit.repeat(500 / [...unit].length);
+    const send = text => handle(request({ headers: { "x-zazimo-caption": encodeURIComponent(text) } }));
+    assert.equal((await send(caption)).status, 201);
+    assert.equal(writes.at(-1).body.p_body, caption);
+    const count = calls.length;
+    const result = await send(caption + "a");
+    assert.equal(result.status, 400);
+    assert.deepEqual(await result.json(), { error: "invalid_caption" });
+    assert.equal(calls.length, count, "Reject long captions before contacting Auth or writing a message");
+  }
+});
 Deno.test("chat rejects invalid request IDs, malformed captions and oversized bodies before publication", async () => {
   const { handle, calls, writes } = mock();
   for (const raw of ["%", "%C0%AF", "%00", "%7F", "%C2%85", "a".repeat(4001), "%41".repeat(2001)]) {
