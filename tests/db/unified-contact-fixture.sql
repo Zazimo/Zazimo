@@ -59,6 +59,27 @@ CREATE FUNCTION private.guard_new_contacts() RETURNS trigger
   RETURN new;
  END $old_quota$;
 CREATE TRIGGER free_new_contact_guard BEFORE INSERT ON public.direct_messages FOR EACH ROW EXECUTE FUNCTION private.guard_new_contacts();
+-- Exercise the exact independently tested #39 release dependency first.
+-- Simulate legacy non-DML grants, then run its real migration (not a copy).
+CREATE TABLE public.event_comments(id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+GRANT TRIGGER, TRUNCATE, REFERENCES ON public.direct_messages, public.user_blocks, public.event_comments TO anon, authenticated;
+DO $legacy_maintain$
+BEGIN
+ IF current_setting('server_version_num')::integer >= 170000 THEN
+  EXECUTE 'GRANT MAINTAIN ON public.direct_messages, public.user_blocks, public.event_comments TO anon, authenticated';
+ END IF;
+END $legacy_maintain$;
+GRANT SELECT ON public.event_comments TO authenticated;
+\ir ../../supabase/drafts/revoke_client_non_dml_grants.sql
+DO $acl_order$
+BEGIN
+ IF has_table_privilege('authenticated','public.direct_messages','TRIGGER')
+ OR has_table_privilege('anon','public.direct_messages','TRUNCATE')
+ OR has_any_column_privilege('authenticated','public.user_blocks','REFERENCES')
+ OR NOT has_table_privilege('authenticated','public.event_comments','SELECT')
+ THEN RAISE EXCEPTION 'ACL release dependency failed or changed allowed read'; END IF;
+ RAISE NOTICE 'PASS: actual #39 ACL migration precedes #55 quota installation';
+END $acl_order$;
 CREATE TEMP TABLE quota_original_friend_guard AS
  SELECT pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure) AS definition,
         oid AS trigger_oid FROM pg_trigger WHERE tgrelid='public.friendships'::regclass
