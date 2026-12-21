@@ -19,7 +19,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function thread(t, width, delayPhoto = false) {
+async function thread(t, width, delayPhoto = false, mixed = false) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: "block" });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -38,13 +38,16 @@ async function thread(t, width, delayPhoto = false) {
   });
   await page.goto(origin);
   await page.clock.install();
-  await page.evaluate(({ png, delayPhoto }) => {
+  await page.evaluate(({ png, delayPhoto, mixed }) => {
     const user = crypto.randomUUID(), event = crypto.randomUUID(), author = crypto.randomUUID(), id = crypto.randomUUID();
     const row = { id, author_id: author, body: "Hike", created_at: new Date().toISOString(), event_chat_photos: { message_id: id } };
     currentLanguage = "sk";
     session = { user: { id: user }, access_token: "test-session" };
     participants = [{ event_id: event, user_id: user }];
-    const state = window.fixture = { rows: [row], reads: 0, pins: 0, posts: 0, revoked: [] };
+    const state = window.fixture = { rows: [row], attendance: participants, reads: 0, pins: 0, posts: 0, revoked: [] };
+    const organizer = mixed ? crypto.randomUUID() : author;
+    if (mixed) state.rows.push({ id: crypto.randomUUID(), author_id: organizer, body: "Meeting point",
+      created_at: new Date(Date.now() - 60_000).toISOString() });
     const revoke = URL.revokeObjectURL.bind(URL);
     URL.revokeObjectURL = url => { state.revoked.push(url); revoke(url); };
     // These reads intentionally ignore cancellation, allowing a late response
@@ -52,7 +55,16 @@ async function thread(t, width, delayPhoto = false) {
     window.fetch = async (input, options = {}) => {
       const url = new URL(input);
       if (url.origin !== location.origin) throw Error("Unexpected origin");
-      if (url.pathname === "/rest/v1/event_chat_messages") return Response.json(state.rows);
+      if (url.pathname === "/rest/v1/event_participants") return Response.json(state.attendance);
+      if (url.pathname === "/rest/v1/events" && url.searchParams.has("id"))
+        return Response.json([{ id: event, organizer_id: organizer }]);
+      if (url.pathname === "/rest/v1/event_coordinators") {
+        if (state.coordinator) state.checkedCoordinator = true;
+        return Response.json(state.coordinator ? [{ event_id: event, user_id: user }] : []);
+      }
+      if (url.pathname === "/rest/v1/user_blocks") return Response.json(state.blocked ? [{ blocked_id: author }] : []);
+      if (url.pathname === "/rest/v1/event_chat_messages")
+        return Response.json(url.searchParams.has("id") ? [row] : state.rows);
       if (url.pathname === "/rest/v1/event_chat_pins") {
         state.pins++;
         if (state.stallPins) {
@@ -60,6 +72,7 @@ async function thread(t, width, delayPhoto = false) {
           state.pinSignal = options.signal;
           await new Promise(resolve => state.resumePins = resolve);
         }
+        if (mixed) return Response.json([{ message_id: id }]);
       }
       if (url.pathname === "/rest/v1/event_chat_photos") {
         if (++state.reads === 1 && delayPhoto) {
@@ -70,13 +83,23 @@ async function thread(t, width, delayPhoto = false) {
       }
       if (url.pathname === "/event-chat-photos/" + event + "/photo.webp" && options.method === "POST") {
         state.posts++;
+        const requestId = new Headers(options.headers).get("x-zazimo-request-id");
+        if (state.rateLimited) {
+          state.firstKey = requestId;
+          return Response.json({ error: "chat_rate_limit" }, { status: 429 });
+        }
+        state.lastKey = requestId;
+        if (state.stallPost) {
+          state.postSignal = options.signal;
+          await new Promise(resolve => state.resumePost = resolve);
+        }
         state.caption = decodeURIComponent(new Headers(options.headers).get("x-zazimo-caption"));
         return Response.json({ id: crypto.randomUUID(), author_id: user, event_id: event }, {status:201});
       }
       return Response.json([]);
     };
-    openEventChat({ id: event, name: "Synthetic chat", organizer_id: author });
-  }, { png, delayPhoto });
+    openEventChat({ id: event, name: "Synthetic chat", organizer_id: organizer });
+  }, { png, delayPhoto, mixed });
   const dialog = page.locator("dialog[data-event-chat]");
   const select = async () => {
     await dialog.locator("input[data-chat-file]").setInputFiles({
@@ -91,6 +114,28 @@ async function thread(t, width, delayPhoto = false) {
 }
 
 for (const width of [390, 1280]) {
+  test("rate limit keeps the photo and caption for an explicit retry at " + width, async t => {
+    const { page, dialog, select } = await thread(t, width);
+    await select();
+    const preview = dialog.locator("form img"), before = await preview.getAttribute("src");
+    const send = dialog.locator("button[type=submit]"), input = dialog.locator("textarea");
+    await input.fill("Výlet");
+    await page.evaluate(() => { fixture.rateLimited = true; });
+    await send.click();
+    await dialog.getByText(/Priveľa správ/).waitFor();
+    assert.equal(await preview.getAttribute("src"), before);
+    assert.equal(await input.inputValue(), "Výlet");
+    assert.ok(await send.isEnabled());
+    await page.clock.fastForward(61_000);
+    assert.equal(await page.evaluate(() => fixture.posts), 1, "No automatic retry");
+    await page.evaluate(() => { fixture.rateLimited = false; });
+    await send.click();
+    await preview.waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(() => [
+      fixture.posts, !!fixture.firstKey && fixture.lastKey === fixture.firstKey, fixture.caption,
+    ]), [2,true,"Výlet"]);
+  });
+
   test("500-character caption counts emoji once and preserves failed drafts at " + width, async t => {
     const { page, dialog, select } = await thread(t, width);
     await select();
@@ -151,6 +196,95 @@ for (const width of [390, 1280]) {
     assert.equal(await dialog.locator("article").count(), 0);
     await page.evaluate(() => fixture.resumePins());
   });
+
+  test("confirmed attendance loss cancels photo reads and upload before delayed replies at " + width, async t => {
+    const { page, dialog, select } = await thread(t, width, true);
+    await select();
+    const draft = await dialog.locator("form img").getAttribute("src");
+    assert.match(draft, /^blob:/);
+    await page.evaluate(() => { fixture.stallPost = fixture.stallPins = true; });
+    await dialog.locator("button[type=submit]").click();
+    await page.waitForFunction(() => !!fixture.resumePost);
+    await page.clock.fastForward(10_050);
+    await page.waitForFunction(() => !!fixture.resumePins);
+    await page.evaluate(async () => {
+      fixture.previous = document.querySelector("img[data-event-chat-photo]");
+      fixture.attendance = [];
+      await refreshParticipants();
+    });
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(url => [
+      participants.length, fixture.photoSignal.aborted, fixture.pinSignal.aborted,
+      fixture.postSignal.aborted, fixture.revoked.includes(url),
+    ], draft), [0, true, true, true, true]);
+    await page.evaluate(() => { fixture.resumePhoto(); fixture.resumePins(); fixture.resumePost(); });
+    assert.deepEqual(await page.evaluate(() => [fixture.previous.hasAttribute("src"), fixture.reads, fixture.posts]), [false, 1, 1]);
+  });
+
+  test("coordinator access survives attendance removal at " + width, async t => {
+    const { page, dialog, visible } = await thread(t, width);
+    await page.evaluate(async () => {
+      fixture.attendance = [];
+      fixture.coordinator = true;
+      await refreshParticipants();
+    });
+    await page.waitForFunction(() => fixture.checkedCoordinator);
+    await page.clock.fastForward(10_050);
+    await page.waitForFunction(() => fixture.pins >= 2);
+    await visible();
+    assert.ok(await dialog.isVisible());
+    assert.equal(await page.evaluate(() => participants.length), 0);
+  });
+
+  test("blocking the organizer closes the chat and cancels the photo at " + width, async t => {
+    const { page, dialog } = await thread(t, width, true);
+    await page.evaluate(async () => {
+      fixture.previous = document.querySelector("img[data-event-chat-photo]");
+      fixture.blocked = true;
+      await loadBlocks();
+    });
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => fixture.photoSignal.aborted), true);
+    await page.evaluate(() => fixture.resumePhoto());
+    assert.equal(await page.evaluate(() => fixture.previous.hasAttribute("src")), false);
+  });
+
+  for (const delay of [true, false]) {
+    const mode = delay ? "pending" : "visible";
+    test("block clears a " + mode + " photo, caption and pin without losing other authors at " + width, async t => {
+      const { page, dialog, visible } = await thread(t, width, delay, true);
+      assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+      const old = await dialog.locator("img[data-event-chat-photo]").getAttribute("src");
+      if (!delay) assert.match(old, /^blob:/);
+      await page.evaluate(() => { fixture.stallPins = true; });
+      await page.clock.fastForward(10_050);
+      await page.waitForFunction(() => !!fixture.resumePins);
+      // The block list has already caught up while this timeline still returns
+      // the old rows. Neither its delayed pin nor the next poll may reveal them.
+      const retired = await page.evaluate(async url => {
+        fixture.previous = document.querySelector("img[data-event-chat-photo]");
+        fixture.blocked = true;
+        await loadBlocks();
+        return [blockedIds.includes(fixture.rows[0].author_id),
+          url ? fixture.revoked.includes(url) : fixture.photoSignal.aborted];
+      }, old);
+      assert.deepEqual(retired, [true, true]);
+      const check = async () => {
+        assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 0);
+        assert.equal(await dialog.locator("img[data-event-chat-photo]").count(), 0);
+        await dialog.getByText("Meeting point", { exact: true }).waitFor();
+      };
+      await check();
+      await page.evaluate(() => { fixture.resumePhoto?.(); fixture.resumePins(); });
+      await page.clock.fastForward(10_050);
+      await check();
+      assert.deepEqual(await page.evaluate(() => [fixture.previous.hasAttribute("src"), fixture.reads]), [false, 1]);
+      await page.evaluate(async () => { fixture.blocked = false; await loadBlocks(); });
+      await page.clock.fastForward(10_050);
+      await visible();
+      assert.equal(await page.evaluate(() => fixture.reads), 2, "Unblocking needs a fresh photo read");
+    });
+  }
 
   test("hidden page ignores late bytes and loads a fresh photo on return at " + width, async t => {
     const { page, dialog, visible } = await thread(t, width, true);

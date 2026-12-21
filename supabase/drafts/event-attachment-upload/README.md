@@ -63,4 +63,13 @@ A confirmed upload immediately frees the composer. The chat refresh has a shared
 
 The separate photo row is linked to its parent message with cascading deletion. RLS requires visibility of the parent. Polls fetch only the relationship ID. Visible photos load on demand and a refresh discards inaccessible images. Closing the chat, hiding the page or switching accounts clears rendered images and the bounded in-memory cache. Downloaded copies elsewhere cannot be revoked.
 
-The local harness adds a synthetic message and block schema, then `chat-photo.sql` with the same disposable proof. Test with two disposable sessions in separate Chromium contexts. Before any hosted rollout, verify the real block, suspension, coordinator and rate policies, protect the caption and proof from header logging, and review database size, retention, quota, replay expiry and backup cost. The UI only enables this path in the test build.
+### Access checks in the disposable stack
+
+The isolated Supabase test creates two Auth users and models the event visibility, coordinator, participant, blocking, suspension and message rate rules inspected on 2026-12-21. The service role sets up grants and synthetic message timestamps and checks stored row counts. Chat reads, sends, retries and deletes use the users' own sessions.
+
+- A coordinator may post to the activity chat without a participant row. This does not grant gallery access.
+- The gateway checks membership before decoding. The database checks again after the request lock, including for a replay of an existing photo. Tests remove access between these two checks.
+- Blocking the organizer hides the event. Blocking another sender removes that author's images, captions and pins. The browser discards old image URLs and ignores late replies. When attendance is withdrawn it checks for a separate coordinator grant.
+- The combined limit allows 30 messages per sender in one minute. An exact retry returns the prior receipt without another insert. A recognized database rate rejection preserves the draft until a manual retry. An ambiguous transport error still reports unconfirmed delivery.
+
+The schema and proof in this directory are disposable. Do not copy them to a hosted project. Before enabling uploads, verify the deployed policies, runtime and credential handling in an independent staging environment. Review request header redaction, retention, replay expiry and database capacity. Keep the final phone and desktop acceptance cases in the development checklist.

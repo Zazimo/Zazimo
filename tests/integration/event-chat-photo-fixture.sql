@@ -1,6 +1,6 @@
 -- Disposable Supabase CLI only. Run after event-attachment-local-fixture.sql.
--- Reproduce the event visibility, roles, pair checks and active suspension
--- predicates for disposable accounts. Production rate triggers are out of scope.
+-- Reproduce event visibility, roles, pair checks, active suspensions and the
+-- shared per-sender message rate limit for disposable accounts.
 begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '15s';
@@ -47,7 +47,7 @@ grant select,insert,update,delete on public.local_event_chat_blocks, public.loca
   public.events, public.event_participants, public.event_coordinators to service_role;
 grant select on public.events, public.event_participants, public.event_coordinators to authenticated;
 
--- Only these two helpers can inspect the hidden fixture tables. The current
+-- Only these helpers inspect the hidden blocks and suspensions. The current
 -- user is always one end of the pair and cannot test other users' suspensions.
 create function local_event_chat_private.pair_allowed(other_id uuid)
 returns boolean language sql stable security definer set search_path = '' as $pair$
@@ -119,4 +119,36 @@ create policy event_chat_delete on public.event_chat_messages for delete to auth
   author_id=(select auth.uid()) or exists (select 1 from public.events e
     where e.id=event_chat_messages.event_id and e.organizer_id=(select auth.uid()))
 );
+
+-- Only synthetic message timestamps are needed to exercise the shared
+-- budget. No recipient identities or direct-message content are stored.
+create table public.local_event_chat_recent_direct (
+  sender_id uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.local_event_chat_recent_direct enable row level security;
+revoke all on public.local_event_chat_recent_direct from public, anon, authenticated, service_role;
+grant select,insert,delete on public.local_event_chat_recent_direct to service_role;
+
+create function local_event_chat_private.guard_chat_rate()
+returns trigger language plpgsql security definer set search_path = '' as $rate$
+declare
+  uid uuid := auth.uid();
+  n bigint;
+begin
+  if uid is null then return new; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('chat-rate:'||uid::text,0));
+  select (select count(*) from public.local_event_chat_recent_direct d
+          where d.sender_id=uid and d.created_at>now()-interval '1 minute')
+       + (select count(*) from public.event_chat_messages m
+          where m.author_id=uid and m.created_at>now()-interval '1 minute')
+    into n;
+  if n>=30 then
+    raise exception 'Message rate limit reached. Try again shortly.' using errcode='P0001';
+  end if;
+  return new;
+end $rate$;
+revoke all on function local_event_chat_private.guard_chat_rate() from public, anon, authenticated;
+create trigger local_event_chat_rate before insert on public.event_chat_messages
+  for each row execute function local_event_chat_private.guard_chat_rate();
 commit;

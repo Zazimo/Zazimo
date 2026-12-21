@@ -190,6 +190,12 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
         const result = await providerJson(response, signal);
         active();
         if (response.status === 400 && result?.code === "42501") reject(403, "membership_required");
+        // Only this database exception establishes that the transaction rolled
+        // back. A proxy's HTTP 429 can still leave delivery unconfirmed.
+        if (response.status === 400 && result?.code === "P0001" &&
+            result.message === "Message rate limit reached. Try again shortly.") {
+          return reply(429, { error: "chat_rate_limit" });
+        }
         if (![200, 201].includes(response.status) || typeof result?.id !== "string" ||
             !uuid.test(result.id) || result.event_id !== event || result.author_id !== user.id) {
           reject(502, "upload_unknown");

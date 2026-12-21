@@ -252,11 +252,15 @@ let occupancyRefreshInFlight=false;
 async function refreshActivityOccupancy(){
  if(occupancyRefreshInFlight||document.hidden||!navigator.onLine||!session?.user?.id)return;
  occupancyRefreshInFlight=true;
- try{const viewer=session.user.id,epoch=avatarAccountEpoch;const [capacities,attendance]=await Promise.all([fetchAllRestRows("/rest/v1/events?select=id,capacity,title,description,location,starts_at,category,subcategory,organizer_id,group_id&order=id.asc"),fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc")]);if(session?.user?.id!==viewer||epoch!==avatarAccountEpoch)return;const capacityById=new Map(capacities.map(e=>[String(e.id),e.capacity]));const knownIds=new Set(remoteActivities.map(e=>String(e.id)));const incomingIds=new Set(capacities.map(e=>String(e.id)));if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!incomingIds.has(String(e.id)))){await refreshRemote();return;}if(session?.user?.id!==viewer)return;const latestById=new Map(capacities.map(e=>[String(e.id),normalizeActivityCategory(e)]));const previousActivities=remoteActivities;remoteActivities=remoteActivities.map(e=>{const latest=latestById.get(String(e.id));return latest?{...e,capacity:latest.capacity,name:latest.title,description:latest.description||"",place:latest.location||"",date:latest.starts_at,category:latest.category||"Sonstiges",subcategory:latest.subcategory||"",organizer_id:latest.organizer_id,group_id:latest.group_id}:e;});const previousParticipants=participants;const oldAttendanceKeys=new Set(previousParticipants.map(p=>String(p.event_id)+"|"+String(p.user_id)));const newAttendanceKeys=new Set(attendance.map(p=>String(p.event_id)+"|"+String(p.user_id)));const attendanceChanged=oldAttendanceKeys.size!==newAttendanceKeys.size||[...newAttendanceKeys].some(key=>!oldAttendanceKeys.has(key));const activitiesChanged=remoteActivities.some((e,i)=>{const old=previousActivities[i];return !old||["capacity","name","description","place","date","category","subcategory","organizer_id","group_id"].some(k=>old[k]!==e[k]);});participants=attendance;if(attendanceChanged||activitiesChanged)render();}catch(error){console.warn("Occupancy refresh failed",error);}finally{occupancyRefreshInFlight=false;}
+ try{const viewer=session.user.id,epoch=avatarAccountEpoch;const [capacities,attendance]=await Promise.all([fetchAllRestRows("/rest/v1/events?select=id,capacity,title,description,location,starts_at,category,subcategory,organizer_id,group_id&order=id.asc"),fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc")]);if(session?.user?.id!==viewer||epoch!==avatarAccountEpoch)return;const capacityById=new Map(capacities.map(e=>[String(e.id),e.capacity]));const knownIds=new Set(remoteActivities.map(e=>String(e.id)));const incomingIds=new Set(capacities.map(e=>String(e.id)));if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!incomingIds.has(String(e.id)))){await refreshRemote();return;}if(session?.user?.id!==viewer)return;const latestById=new Map(capacities.map(e=>[String(e.id),normalizeActivityCategory(e)]));const previousActivities=remoteActivities;remoteActivities=remoteActivities.map(e=>{const latest=latestById.get(String(e.id));return latest?{...e,capacity:latest.capacity,name:latest.title,description:latest.description||"",place:latest.location||"",date:latest.starts_at,category:latest.category||"Sonstiges",subcategory:latest.subcategory||"",organizer_id:latest.organizer_id,group_id:latest.group_id}:e;});const previousParticipants=participants;const oldAttendanceKeys=new Set(previousParticipants.map(p=>String(p.event_id)+"|"+String(p.user_id)));const newAttendanceKeys=new Set(attendance.map(p=>String(p.event_id)+"|"+String(p.user_id)));const attendanceChanged=oldAttendanceKeys.size!==newAttendanceKeys.size||[...newAttendanceKeys].some(key=>!oldAttendanceKeys.has(key));const activitiesChanged=remoteActivities.some((e,i)=>{const old=previousActivities[i];return !old||["capacity","name","description","place","date","category","subcategory","organizer_id","group_id"].some(k=>old[k]!==e[k]);});participants=attendance;
+ if(typeof syncEventChatAccess==="function")syncEventChatAccess(true);
+ if(attendanceChanged||activitiesChanged)render();}catch(error){console.warn("Occupancy refresh failed",error);}finally{occupancyRefreshInFlight=false;}
 }
 setInterval(refreshActivityOccupancy,45000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshActivityOccupancy();});
-window.addEventListener("online",refreshActivityOccupancy);let participantRefreshGeneration=0;async function refreshParticipants(){const generation=++participantRefreshGeneration;const user=session?.user?.id;if(!user)return;try{const rows=await fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc");if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;participants=rows;}catch{if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;/* Keep the last known attendance list on transient network failures. */}render();}
+window.addEventListener("online",refreshActivityOccupancy);let participantRefreshGeneration=0;async function refreshParticipants(){const generation=++participantRefreshGeneration;const user=session?.user?.id;if(!user)return;try{const rows=await fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc");if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;participants=rows;
+ if(typeof syncEventChatAccess==="function")syncEventChatAccess(true);
+ }catch{if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;/* Keep the last known attendance list on transient network failures. */}render();}
 const eventListColumns="id,title,description,location,starts_at,organizer_id,capacity,group_id,category,subcategory";
 function eventFromRow(x){x=normalizeActivityCategory(x);return {id:x.id,name:x.title,place:x.location||"",date:x.starts_at,description:x.description||"",category:x.category||"Sonstiges",subcategory:x.subcategory||"",organizer_id:x.organizer_id,capacity:x.capacity,group_id:x.group_id};}
 let linkedActivityRequest=null,guestInvite=null,linkedActivityMode=null;
@@ -1365,12 +1369,18 @@ upload.onclick=async()=>{
 };d.showModal();load();}
 // Activity photos follow message visibility and deletion. They are never
 // added to the shared gallery, included in text polling, or given public URLs.
+function syncEventChatAccess(checkAttendance=false){
+ for(const chat of document.querySelectorAll("dialog[data-event-chat]")){
+  if(chat.open)chat._syncChatAccess?.(checkAttendance);
+ }
+}
 function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload){
  const labels=eventFileLabels();
  const language=["de","sk","en","cs","pl","hu"].indexOf(currentLanguage);
  const tr=(...values)=>values[language]||values[2];
  const title=tr("Foto hinzufügen","Pridať fotku","Add photo","Přidat fotku","Dodaj zdjęcie","Kép hozzáadása");
  const captionLimit=tr("Maximal 500 Zeichen pro Bildunterschrift.","Popis fotky môže mať najviac 500 znakov.","Captions can have up to 500 characters.","Popisek může mít nejvýše 500 znaků.","Opis może mieć do 500 znaków.","A képaláírás legfeljebb 500 karakter lehet.");
+ const rateLimit=tr("Zu viele Nachrichten. Bitte warte kurz und sende das Foto erneut.","Priveľa správ. Chvíľu počkaj a potom fotku odošli znova.","Too many messages. Wait a moment and send the photo again.","Příliš mnoho zpráv. Chvíli počkej a pošli fotku znovu.","Za dużo wiadomości. Odczekaj chwilę i wyślij zdjęcie ponownie.","Túl sok üzenet. Várj egy kicsit, majd küldd el újra a fotót.");
  const unknown=tr("Versand unbestätigt. Prüfe den Chat vor dem erneuten Senden.","Odoslanie nie je potvrdené. Pred ďalším pokusom skontroluj čet.","Delivery unconfirmed. Check the chat before retrying.","Odeslání není potvrzeno. Před opakováním zkontroluj chat.","Sprawdź czat przed ponownym wysłaniem.","Újraküldés előtt ellenőrizd a beszélgetést.");
  const picker=document.createElement("input"),pick=document.createElement("button"),remove=document.createElement("button"),preview=document.createElement("img");
  picker.type="file";picker.accept="image/jpeg,image/png,image/webp";picker.hidden=true;picker.dataset.chatFile="";
@@ -1442,7 +1452,8 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
    const code=error.message;
    status.textContent=["membership_required","storage_denied","sign_in_required"].includes(code)?labels.photoDenied:
     ["photo_limit","body_too_large"].includes(code)?labels.photoLimit:
-    code==="invalid_photo"?labels.photoRejected:code==="invalid_caption"?captionLimit:unknown;
+    code==="invalid_photo"?labels.photoRejected:code==="invalid_caption"?captionLimit:
+    code==="chat_rate_limit"?rateLimit:unknown;
   }finally{if(active())send.disabled=pick.disabled=remove.disabled=picker.disabled=input.readOnly=false;}
  }
  // Use a single deadline across the timeline, pin, roles and pinned body.
@@ -1506,6 +1517,14 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
   },{once:true});
   // Reconcile on receipt of the authorized rows, before waiting for pins.
   // An unchanged photo can take longer than the 10-second polling interval.
+  function discard(tile){
+   observer?.unobserve(tile.image);release(tile);
+   tile.image.closest("article")?.remove();tile.image.remove();
+   cache.delete(tile.id);tiles.delete(tile.id);
+  }
+  function dropBlocked(){
+   for(const tile of tiles.values())if(blockedIds.includes(tile.author))discard(tile);
+  }
   function reconcile(rows){
    const links=new Map();
    for(const row of rows){
@@ -1515,9 +1534,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
    }
    for(const [id,tile] of tiles){
     if(links.get(id)===tile.author)continue;
-    observer?.unobserve(tile.image);release(tile);
-    tile.image.closest("article")?.remove();tile.image.remove();
-    cache.delete(id);tiles.delete(id);
+    discard(tile);
    }
    return (item,row,body)=>{
     if(!visible()||!links.has(row.id)||blockedIds.includes(row.author_id))return;
@@ -1543,7 +1560,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
   function resume(){
    if(observer)for(const tile of tiles.values())observer.observe(tile.image);
   }
-  return {controller,reconcile,pause,resume};
+  return {controller,reconcile,pause,resume,dropBlocked};
  }
  function begin(rows){
   view??=createView();
@@ -1559,7 +1576,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
  document.addEventListener("visibilitychange",()=>{
   if(document.hidden)retire();else if(active())void reload();
  },{signal:lifetime.signal});
- return {hasDraft:()=>!!draft,submit,begin,retire,poll,pause:()=>view?.pause(),resume:()=>view?.resume()};
+ return {hasDraft:()=>!!draft,submit,begin,retire,poll,close,dropBlocked:()=>view?.dropBlocked(),pause:()=>view?.pause(),resume:()=>view?.resume()};
 }
 const pendingChatReports=new Map();
 const recentChatReports=new Set();
@@ -1617,7 +1634,45 @@ list.addEventListener("scroll",markVisibleChatRead,{passive:true});
 document.addEventListener("visibilitychange",markVisibleChatRead);
 d.addEventListener("close",()=>document.removeEventListener("visibilitychange",markVisibleChatRead),{once:true});
 const loadErrorMessage=currentLanguage==="sk"?"Správy sa nepodarilo načítať.":"Chat konnte nicht geladen werden.";
-const chatActive=()=>d.open&&session?.user?.id===user&&(!photos||!document.hidden);
+let roleCheck=null;
+const chatActive=()=>d.open&&!roleCheck&&session?.user?.id===user&&(!photos||!document.hidden);
+if(photos){
+ // A block or a confirmed attendance update can arrive while a poll still
+ // contains the old authors. Retire affected media before that poll finishes.
+ d._syncChatAccess=async checkAttendance=>{
+  if(!d.open||session?.user?.id!==user||blockedIds.includes(a.organizer_id)){
+   photos.close();return;
+  }
+  photos.dropBlocked();
+  for(const item of [...list.children])if(blockedIds.includes(item._chatAuthor))item.remove();
+  if(blockedIds.includes(pinned._chatAuthor)){
+   pinned.hidden=true;pinned.replaceChildren();
+  }
+  if(!checkAttendance||a.organizer_id===user)return;
+  if(participants.some(p=>p.event_id===a.id&&p.user_id===user)){
+   if(roleCheck){roleCheck.abort();roleCheck=null;form.inert=false;void load();}
+   return;
+  }
+  // An organizer can assign a coordinator who is not a participant. Clear
+  // published content while checking that independent grant, even on timeout.
+  roleCheck?.abort();
+  const scope=roleCheck=new AbortController();
+  photos.retire();displayedReadTime=null;list.replaceChildren();
+  pinned.hidden=true;pinned.replaceChildren();form.inert=true;
+  const current=()=>roleCheck===scope&&d.open&&session?.user?.id===user&&!logoutInProgress;
+  try{
+   const roles=await readEventAttachmentMetadata((signal,guard)=>api(
+    "/rest/v1/event_coordinators?select=event_id,user_id&event_id=eq."+encodeURIComponent(a.id)+
+    "&user_id=eq."+encodeURIComponent(user)+"&limit=1",{signal},guard),scope,current,10000);
+   if(!current())return;
+   if(!Array.isArray(roles)||roles.length!==1||roles[0]?.event_id!==a.id||roles[0]?.user_id!==user){
+    photos.close();return;
+   }
+   roleCheck=null;form.inert=false;void load();
+  }catch{if(current())photos.close();}
+ };
+ d.addEventListener("close",()=>{roleCheck?.abort();roleCheck=null;},{once:true});
+}
 async function readTimeline(get,current){
  const event=encodeURIComponent(a.id);
  const rows=await get("/rest/v1/event_chat_messages?event_id=eq."+event+
@@ -1648,10 +1703,14 @@ async function load(){
  try{
   const result=await (photos?photos.poll(readTimeline):readTimeline(path=>api(path,{},chatActive),chatActive));
   if(!result||!chatActive())return;
-  const {rows,renderPhoto,pinId,pinRows,coordinatorIds}=result;
+  const {renderPhoto,pinId,coordinatorIds}=result;
+ // Apply the latest local blocks even to responses dispatched before the block.
+ const allowed=row=>!photos||!blockedIds.includes(row.author_id);
+ const rows=result.rows.filter(allowed),pinRows=result.pinRows.filter(allowed);
+ pinned._chatAuthor=pinRows[0]?.author_id;
   pinned.replaceChildren();pinned.hidden=!pinRows.length;if(pinRows.length){const pinHeading=document.createElement("strong");pinHeading.textContent=currentLanguage==="sk"?"📌 Dôležité organizačné oznámenie":"📌 Wichtige organisatorische Mitteilung";const pinBody=document.createElement("p");pinBody.textContent=pinRows[0].body;pinBody.style.whiteSpace="pre-wrap";pinned.setAttribute("role","region");pinned.setAttribute("aria-label",pinHeading.textContent);const pinMeta=document.createElement("div");pinMeta.className="chat-identity";const pinAuthor=pinRows[0].author_id;const pinLabel=document.createElement("span");pinLabel.className="small";pinLabel.textContent=(publicProfiles.find(p=>p.id===pinAuthor)?.display_name||"ZAZIMO Mitglied")+" · "+new Date(pinRows[0].created_at).toLocaleString();pinMeta.append(presenceAvatar(pinAuthor,pinAuthor===a.organizer_id?"organizer":coordinatorIds.has(pinAuthor)?"coordinator":""),pinLabel);pinned.append(pinHeading,pinMeta,pinBody);const ack=document.createElement("button");ack.type="button";ack.textContent=currentLanguage==="sk"?"Potvrdiť prečítanie":"Als gelesen bestätigen";ack.disabled=true;pinned.append(ack);api("/rest/v1/event_announcement_reads?message_id=eq."+encodeURIComponent(pinId)+"&user_id=eq."+encodeURIComponent(user)+"&select=message_id").then(reads=>{if(!d.open||session?.user?.id!==user||!ack.isConnected)return;if(reads.length){ack.textContent=currentLanguage==="sk"?"✓ Prečítané":"✓ Gelesen";}else ack.disabled=false;}).catch(()=>{if(ack.isConnected)ack.textContent=currentLanguage==="sk"?"Stav nedostupný":"Status nicht verfügbar";});ack.onclick=async()=>{if(!d.open||session?.user?.id!==user||ack.disabled)return;ack.disabled=true;try{await api("/rest/v1/event_announcement_reads",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify({user_id:user,message_id:pinId})});if(session?.user?.id===user){ack.textContent=currentLanguage==="sk"?"✓ Prečítané":"✓ Gelesen";refreshNotifications();}}catch(e){if(session?.user?.id===user){ack.disabled=false;status.textContent=e.message;}}};if(a.organizer_id===user||coordinatorIds.has(user)){const unpin=document.createElement("button");unpin.textContent=currentLanguage==="sk"?"Odopnúť oznámenie":"Lösen";unpin.onclick=async()=>{if(!d.open||session?.user?.id!==user||unpin.disabled)return;unpin.disabled=true;try{const coordinatorsNow=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id").catch(()=>[]);if(!d.open||session?.user?.id!==user)return;if(a.organizer_id!==user&&!coordinatorsNow.some(c=>c.user_id===user)){status.textContent=currentLanguage==="sk"?"Nemáš oprávnenie odopnúť oznámenie.":"Keine Berechtigung zum Lösen.";return;}await api("/rest/v1/event_chat_pins?event_id=eq."+encodeURIComponent(a.id),{method:"DELETE"});if(d.open&&session?.user?.id===user)await load();}catch{if(d.open&&session?.user?.id===user)status.textContent=currentLanguage==="sk"?"Odopnutie sa nepodarilo.":"Lösen fehlgeschlagen.";}finally{unpin.disabled=false;}};pinned.append(unpin);}}const followLatest=!list.childNodes.length||chatListAtBottom(),previousScroll=list.scrollTop;
 photos?.pause();
-list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);renderPhoto?.(item,m,body);if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.textContent=currentLanguage==="sk"?"📌 Pripnúť oznámenie":"📌 Anheften";pin.disabled=m.id===pinId;if(pin.disabled)pin.textContent=currentLanguage==="sk"?"✓ Pripnuté":"✓ Angeheftet";pin.onclick=async()=>{if(!d.open||session?.user?.id!==user||pin.disabled)return;if(pinId&&pinId!==m.id&&!confirm(currentLanguage==="sk"?"Nahradiť aktuálne pripnuté oznámenie?":"Aktuell angeheftete Mitteilung ersetzen?"))return;pin.disabled=true;try{await api("/rest/v1/event_chat_pins",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({event_id:a.id,message_id:m.id})});await load();}catch{status.textContent="Anheften fehlgeschlagen.";}finally{pin.disabled=false;}};item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent="Löschen";del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm("Nachricht wirklich löschen?"))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}});await load();}catch{status.textContent="Löschen fehlgeschlagen.";}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent="Melden";report.onclick=()=>{const key=JSON.stringify([user,m.id]);
+list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item._chatAuthor=m.author_id;item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);renderPhoto?.(item,m,body);if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.textContent=currentLanguage==="sk"?"📌 Pripnúť oznámenie":"📌 Anheften";pin.disabled=m.id===pinId;if(pin.disabled)pin.textContent=currentLanguage==="sk"?"✓ Pripnuté":"✓ Angeheftet";pin.onclick=async()=>{if(!d.open||session?.user?.id!==user||pin.disabled)return;if(pinId&&pinId!==m.id&&!confirm(currentLanguage==="sk"?"Nahradiť aktuálne pripnuté oznámenie?":"Aktuell angeheftete Mitteilung ersetzen?"))return;pin.disabled=true;try{await api("/rest/v1/event_chat_pins",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({event_id:a.id,message_id:m.id})});await load();}catch{status.textContent="Anheften fehlgeschlagen.";}finally{pin.disabled=false;}};item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent="Löschen";del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm("Nachricht wirklich löschen?"))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}});await load();}catch{status.textContent="Löschen fehlgeschlagen.";}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent="Melden";report.onclick=()=>{const key=JSON.stringify([user,m.id]);
  if(!d.open||session?.user?.id!==user)return;
  if(pendingChatReports.has(key)){
   const pending=pendingChatReports.get(key).result;
@@ -1685,7 +1744,7 @@ void markVisibleChatRead();
 }finally{busy=false;if(loadQueued){loadQueued=false;if(d.open&&session?.user?.id===user)queueMicrotask(load);}}}refresh.onclick=load;
 let draftRevision=0;
 input.addEventListener("input",()=>{draftRevision++;});
-form.onsubmit=async e=>{e.preventDefault();if(session?.user?.id!==user||!d.open||send.disabled)return;
+form.onsubmit=async e=>{e.preventDefault();if(session?.user?.id!==user||!d.open||send.disabled||roleCheck)return;
 if(photos?.hasDraft())return photos.submit();
 const submittedRevision=draftRevision;
 const body=input.value.trim();if(!body)return;send.disabled=true;try{await api("/rest/v1/event_chat_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_id:a.id,author_id:user,body})},()=>d.open&&session?.user?.id===user);if(d.open&&session?.user?.id===user){if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";status.textContent="";void load();}}catch{if(d.open&&session?.user?.id===user)status.textContent="Nachricht konnte nicht gesendet werden.";}finally{send.disabled=false;}};d.showModal();load();const poll=setInterval(()=>{if(!d.open||session?.user?.id!==user){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
@@ -1915,6 +1974,7 @@ async function loadBlocks(){
   for(const id of blockedIds)observeLiveBlock(id);
   if(blockedIds.includes(document.getElementById("messageRecipient").value))closeChatLocations();
   if(added){
+   if(typeof syncEventChatAccess==="function")syncEventChatAccess();
    if(directoryVisible())renderPeople();
    renderNearbyPage();
    if(!recToggle.disabled&&recToggle.checked)void refreshMemberRecommendations();
@@ -1940,6 +2000,7 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
   ++blocksLoadGeneration;
   blockedIds=blocked?blockedIds.filter(other=>other!==id):[...new Set([...blockedIds,id])];
   if(!blocked){observeLiveBlock(id);if(selected())closeChatLocations();}
+  if(!blocked&&typeof syncEventChatAccess==="function")syncEventChatAccess();
   updateBlockButton();
   if(selected())status.textContent=blocked?chatText(1):chatText(2);
   clearMemberSearch();

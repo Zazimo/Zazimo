@@ -165,5 +165,39 @@ export async function checkChatPhotos({owner, member, event, call, gate, service
   }
   assert.deepEqual(await rows(list, owner), []);
   assert.deepEqual(await storedIds(), [], "Cascading message deletion removes stored bytes");
+  // The combined minute limit counts direct and activity messages. Use only
+  // synthetic timestamps from the disposable sender, never private content.
+  const recent = "/rest/v1/local_event_chat_recent_direct";
+  // One timestamp is already outside the window. One more will expire in
+  // 20 seconds. Leave all rows in place until the retry has been verified.
+  const now = Date.now(), expires = now + 20_000;
+  await admin(recent,post(Array.from({length:30},(_,i)=>({
+    sender_id:member.id,created_at:new Date(i===0 ? now-300_000 : i===1 ? expires-60_000 : now).toISOString(),
+  }))));
+  const lastKey=crypto.randomUUID(),nextKey=crypto.randomUUID();
+  const last=await receipt(member,lastKey,"30");
+  const over=await upload(member,nextKey,"31");
+  assert.equal(over.status,429,"Reject the next message after 29 recent direct messages plus a photo");
+  assert.deepEqual(await over.json(),{error:"chat_rate_limit"});
+  assert.equal(await receipt(member,lastKey,"30"),last,"A retry is not another message");
+  assert.deepEqual(await storedIds(),[{message_id:last}]);
+  assert.equal((await rows(list,owner)).length,1,"Rate rejection left no orphan message");
+  await new Promise(resolve=>setTimeout(resolve,Math.max(0,expires+1_000-Date.now())));
+  const next=await receipt(member,nextKey,"31");
+  assert.notEqual(next,last);
+  assert.equal(await receipt(member,nextKey,"31"),next,"A repeated request returns the recovered receipt");
+  assert.deepEqual((await storedIds()).map(row=>row.message_id).sort(),[last,next].sort());
+  assert.deepEqual((await rows(list,owner)).map(row=>row.body).sort(),["30","31"]);
+  assert.deepEqual(await rows(photos(next),owner),[{mime:fixtures.png[0],image_base64:fixtures.png[1]}]);
+  const fullAgain=await upload(member,crypto.randomUUID(),"32");
+  assert.equal(fullAgain.status,429,"Only one slot became available");
+  assert.deepEqual(await fullAgain.json(),{error:"chat_rate_limit"});
+  await admin(recent+"?sender_id=eq."+member.id,{method:"DELETE"});
+  for (const mid of [last,next]) {
+    await expect(await call(messages+"&id=eq."+mid,member.token,{method:"DELETE"}),"Clear rate fixture");
+  }
+  assert.deepEqual(await storedIds(),[]);
+  assert.deepEqual(await rows(list,owner),[]);
+  console.log("Event chat rate: 30th accepted, 31st rejected, safe replay and retry after cooldown passed");
   console.log("Event chat photos: optional caption, corrupt input, RPC gate, replay, two-way block and deletion verified");
 }
