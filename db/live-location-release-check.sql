@@ -186,7 +186,12 @@ with release_phase as (
       and t.tgtype=required_event.trigger_type and t.tgenabled in ('O','A'))
     )
   )
- ),'Expected GPS columns, defaults, immediate primary ID and validated account foreign keys with enabled insert/update/delete enforcement; mismatched columns: '||
+ ) and ((select name from release_phase)='precision' or (
+  -- Base releases also need unmodified writes and purge. Precision has
+  -- its own explicit write-path check, retained for release-output compatibility.
+  not exists(select 1 from pg_trigger where tgrelid=to_regclass('public.live_location_shares') and not tgisinternal)
+  and not exists(select 1 from pg_rewrite where ev_class=to_regclass('public.live_location_shares'))
+  )), 'Expected GPS columns, defaults, immediate primary ID, validated account foreign keys with enabled insert/update/delete enforcement and base write paths free of custom triggers/rules; mismatched columns: '||
  coalesce(string_agg(name,', ' order by name) filter(where not ok),'none') from column_contract
  union all select 'table_acl',
   not has_table_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
@@ -251,9 +256,16 @@ with release_phase as (
    and p.proconfig=array['search_path=""']
    and p.provolatile='v' and not p.proisstrict and p.proparallel='u' and not p.proretset
    and p.prolang=(select oid from pg_language where lanname='plpgsql')
-   and not has_function_privilege('authenticated',p.oid,'EXECUTE')
-   and not has_function_privilege('anon',p.oid,'EXECUTE')
- ),'Enabled permanent block revocation trigger and restricted trigger RPC'
+   -- A NOINHERIT membership can still permit attaching the privileged
+   -- trigger function to an application-controlled table via SET ROLE.
+   and not exists(select 1 from pg_roles app cross join pg_roles reachable
+    where app.rolname in ('anon','authenticated')
+     and pg_has_role(app.oid,reachable.oid,'MEMBER')
+     and has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+   -- Existing trigger bindings survive later EXECUTE revocation. Reject
+   -- every extra binding, including disabled ones, rather than trust ACLs alone.
+   and not exists(select 1 from pg_trigger other where other.tgfoid=p.oid and other.oid<>t.oid)
+ ),'Enabled permanent block revocation trigger, sole binding and no application EXECUTE role path'
  union all select 'cron_configuration',count(*)=1 and coalesce(bool_and(
   active and schedule='*/5 * * * *' and trim(command)='select private.purge_expired_live_locations();'
   and database=current_database()

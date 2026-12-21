@@ -174,6 +174,23 @@ grant execute on function public.stop_live_location(text) to authenticated;
     ("extra_rpc_configuration", "alter function private.read_live_location(uuid) set timezone to 'UTC';", {"gps_rpc_acl"}),
     ("stable_purge", "alter function private.purge_expired_live_locations() stable;", {"purge_rpc_acl"}),
     ("stable_block_trigger", "alter function private.revoke_gps_on_block() stable;", {"block_trigger"}),
+    ("block_trigger_role_path", """
+create role gps_fixture_trigger nologin;
+grant execute on function private.revoke_gps_on_block() to gps_fixture_trigger;
+grant gps_fixture_trigger to authenticated with inherit false, set true;
+""", {"block_trigger"}),
+    ("block_trigger_extra_binding", """
+create table public.gps_fixture_other_blocks(blocker_id uuid,blocked_id uuid);
+create trigger gps_fixture_other after insert on public.gps_fixture_other_blocks
+for each row execute function private.revoke_gps_on_block();
+alter table public.gps_fixture_other_blocks disable trigger gps_fixture_other;
+""", {"block_trigger"}),
+    ("base_write_rewrite", "create rule gps_fixture_no_delete as on delete to public.live_location_shares do instead nothing;", {"table_contract"}),
+    ("base_write_trigger", """
+create function public.gps_fixture_no_delete() returns trigger language plpgsql as 'begin return null; end;';
+create trigger gps_fixture_no_delete before delete on public.live_location_shares
+for each row execute function public.gps_fixture_no_delete();
+""", {"table_contract"}),
     ("missing_rpc_schema_usage", "revoke usage on schema private from authenticated;", {"gps_rpc_acl"}),
     ("wrong_rpc_owner", """
 create role gps_fixture_owner nologin;
@@ -321,7 +338,7 @@ if precision:
     setup += "\nset local zazimo.gps_release_phase='precision';\n"
     cases = [
         ("precision_baseline", "", set()),
-        *[case for case in cases if case[0].startswith("legacy_rpc_") or case[0]=="legacy_wrapper_owner_drift"],
+        *[case for case in cases if case[0].startswith("legacy_rpc_") or case[0]=="legacy_wrapper_owner_drift" or case[0] in ("block_trigger_role_path", "block_trigger_extra_binding")],
         ("precision_legacy_gate_cannot_pass", "set local zazimo.gps_release_phase='base';", {"gps_rpc_acl", "reviewed_rpc_revision"}),
         ("precision_wrong_phase", "set local zazimo.gps_release_phase='typo';", {"gps_rpc_acl", "reviewed_rpc_revision", "precision_schema"}),
         ("precision_wrong_default", "alter table public.live_location_shares alter column precision_mode set default 'precise';", {"precision_schema"}),
@@ -359,6 +376,11 @@ update public.live_location_shares set precision_mode='precise',precision_revisi
  where id='00000000-0000-4000-8000-000000000013';
 """, {"precision_schema","precision_stored_fixes"}),
         ("precision_rewrite", "create rule gps_fixture_no_delete as on delete to public.live_location_shares do instead nothing;", {"precision_write_paths"}),
+        ("precision_write_trigger", """
+create function public.gps_fixture_no_delete() returns trigger language plpgsql as 'begin return null; end;';
+create trigger gps_fixture_no_delete before delete on public.live_location_shares
+for each row execute function public.gps_fixture_no_delete();
+""", {"precision_write_paths"}),
         ("precision_legacy_body_drift", """
 create or replace function private.update_live_location(share uuid,lat double precision,lon double precision,accuracy double precision default null)
 returns boolean language sql security definer set search_path='' as $$select true$$;
