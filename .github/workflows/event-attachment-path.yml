@@ -1,0 +1,49 @@
+name: Event attachment path regression
+on:
+  push:
+    paths:
+      - 'supabase/drafts/event_attachment_canonical_insert.sql'
+      - 'tests/db/event-attachment-canonical.test.sql'
+      - '.github/workflows/event-attachment-path.yml'
+  pull_request:
+    paths:
+      - 'supabase/drafts/event_attachment_canonical_insert.sql'
+      - 'tests/db/event-attachment-canonical.test.sql'
+      - '.github/workflows/event-attachment-path.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_attachment_test
+          POSTGRES_PASSWORD: local-attachment-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_attachment_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test draft RLS in disposable PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-attachment-fixture-only
+          PGDATABASE: zazimo_attachment_test
+          EXPECTED_PG_MAJOR: ${{ matrix.pg }}
+        run: |
+          test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = "$EXPECTED_PG_MAJOR"
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/event-attachment-canonical.test.sql
