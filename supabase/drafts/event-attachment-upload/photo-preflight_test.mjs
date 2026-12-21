@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { inspectAttachmentPhoto } from "./photo-preflight.mjs";
 import { validateOriginalJpeg } from "./photo-jpeg-validation.mjs";
 import { validateOriginalPng } from "./photo-png-validation.mjs";
+import { validateOriginalWebp } from "./photo-webp-validation.mjs";
 import { deflateSync } from "node:zlib";
 // Real 3x2 images generated from solid synthetic colors (Pillow); no user data.
 // Includes baseline/progressive JPEG, lossy/lossless WebP, APNG and animated WebP.
@@ -201,4 +202,42 @@ Deno.test("PNG validation fails closed on output budget or expired/aborted reque
  await assert.rejects(()=>validateOriginalPng(bytes,{...opts,deadline:0}),/photo_decode_timeout/);
  const controller=new AbortController();controller.abort();
  await assert.rejects(()=>validateOriginalPng(bytes,{...opts,signal:controller.signal}),/photo_decode_timeout/);
+});
+
+Deno.test("WebP validation visits every animation frame as a standalone still image and preserves originals",async()=>{
+ for(const key of ["webp","webpLossless","webpAnimated"]){
+  const bytes=decode(fixtures[key][1]),copy=bytes.slice(),seen=[];
+  const opts={limits,deadline:performance.now()+5000,decodeFrame:async(input)=>{
+   const m=inspectAttachmentPhoto(input,"image/webp",limits);
+   assert.equal(m.animated,false);assert.equal(m.frames,1);
+   seen.push(input.slice());
+   input.fill(0); // isolated copy; cannot alter request-owned original
+   return {width:m.width,height:m.height,data:new Uint8ClampedArray(m.width*m.height*4)};
+  }};
+  assert.deepEqual(await validateOriginalWebp(bytes,opts),inspectAttachmentPhoto(bytes,"image/webp",limits));
+  assert.deepEqual(bytes,copy);
+  assert.equal(seen.length,fixtures[key][2]);
+  if(key==="webpAnimated")assert.notDeepEqual(seen[0],seen[1]);
+ }
+});
+Deno.test("WebP validation fails closed on a later decoder failure, invalid output, missing codec, and request abort",async()=>{
+ const bytes=decode(fixtures.webpAnimated[1]);
+ const opts=()=>({limits,deadline:performance.now()+5000});
+ const good={width:3,height:2,data:new Uint8Array(24)};
+ let count=0;
+ await assert.rejects(()=>validateOriginalWebp(bytes,{...opts(),decodeFrame:async()=>{
+  if(++count===2)throw Error("codec rejected corrupt frame");return good;
+ }}),/photo_decode_invalid/);
+ assert.equal(count,2);
+ for(const wrong of [{...good,width:2},{...good,data:new Uint8Array(23)},{...good,data:[]}])
+  await assert.rejects(()=>validateOriginalWebp(bytes,{...opts(),decodeFrame:async()=>wrong}),/photo_decode_invalid/);
+ await assert.rejects(()=>validateOriginalWebp(bytes,opts()),/photo_decode_limits/);
+ const controller=new AbortController();
+ count=0;
+ await assert.rejects(()=>validateOriginalWebp(bytes,{...opts(),signal:controller.signal,decodeFrame:async()=>{
+  count++;controller.abort();return good;
+ }}),/photo_decode_timeout/);
+ assert.equal(count,1);
+ await assert.rejects(()=>validateOriginalWebp(bytes,{limits,deadline:0,decodeFrame:async()=>good}),/photo_decode_timeout/);
+ await assert.rejects(()=>validateOriginalWebp(bytes,{...opts(),decodeFrame:async()=>good,limits:{...limits,maxFrames:1}}),/photo_resource_limit/);
 });
