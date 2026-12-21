@@ -77,7 +77,7 @@ const timers=new Set();
 const mock={
  document:{hidden:false,createElement:()=>({style:{},removeAttribute(name){delete this[name];}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
  navigator:{onLine:true},session:{user:{id:'viewer'},access_token:'token'},blockedIds:[],
- lastRenderedConversation:'viewer:friend',liveSessionEpoch:0,logoutInProgress:false,AbortController,uiText:t=>t,
+ lastRenderedConversation:'viewer:friend',liveShare:null,recoveredLiveStops:new Map(),liveSessionEpoch:0,logoutInProgress:false,AbortController,uiText:t=>t,
  setTimeout(cb){timers.add(cb);return cb;},clearTimeout(cb){timers.delete(cb);},
  requestAnimationFrame:cb=>cb(),
  api(path,options,canSend){
@@ -105,7 +105,9 @@ assert.equal(renderCount,0,'Hide cancels a late map render');assert.equal(body.c
 assert.equal(retiredLink.href,undefined,'Hide removes the old external map href');
 assert.equal(timers.size,0);
 await view();const showing=body.children.at(-1).onclick();resolveRead([sample]);await new Promise(setImmediate);
-resolveMap();await showing;
+resolveMap();await new Promise(setImmediate);
+assert.equal(renderCount,0,'Map must wait for current consent after asset load');
+resolveRead([sample]);await showing;
 assert.equal(renderCount,1);assert.equal(timers.size,2);
 [...timers][0]();
 assert.equal(removed,1);assert.equal(body.children.length,0);assert.ok(hide.hidden);

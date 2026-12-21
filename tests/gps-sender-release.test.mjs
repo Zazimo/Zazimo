@@ -14,7 +14,7 @@ async function runGpsSenderTests(html){
   const nodes=new Map(),timers=new Map(),calls=[],handlers={},responses=new Map();
   let nextTimer=0,watch=null,cleared=0,now=100000;const fixes=[];
   function element(){const listeners=new Map();return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){for(const node of a)node.remove=()=>{this.children=this.children.filter(child=>child!==node);};this.children.push(...a);},addEventListener(name,fn){listeners.set(name,fn);},dispatchEvent(event){listeners.get(event.type)?.(event);},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
-  const document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},createElement:element,addEventListener(name,fn){handlers[name]=fn;}};
+  const document={hidden:false,querySelectorAll:()=>[],getElementById(id){if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},createElement:element,addEventListener(name,fn){handlers[name]=fn;}};
   document.getElementById("messageRecipient").value=peer;
   document.getElementById("liveLocationDuration").value="15";
   document.getElementById("liveLocationDuration").options=[15,60,240,480,720,1440].map(n=>({value:String(n),disabled:false}));
@@ -670,7 +670,11 @@ async function runGpsSenderTests(html){
   check(!root.querySelector(".card")&&!root.textContent,"A-B-A discards old recovery results");
  }
  {
-  const h=harness();const d=deferred();h.responses.set("stop_live_location",()=>d.promise);const a=h.api.requestRecoveredLiveStop(uuid,"alice"),b=h.api.requestRecoveredLiveStop(uuid,"alice");await flush();
+  const h=harness();const d=deferred();let closes=0;
+  h.document.querySelectorAll=()=>[{dataset:{liveShare:uuid},_closeLocation:()=>closes++}];
+  h.responses.set("stop_live_location",()=>d.promise);
+  const a=h.api.requestRecoveredLiveStop(uuid,"alice"),b=h.api.requestRecoveredLiveStop(uuid,"alice");await flush();
+  check(closes===1,"Stopping a recovered share closes the matching chat preview before acknowledgement");
   check(h.calls.filter(x=>x.key==="stop_live_location").length===1,"Recovered stop deduplicates");
   d.reject(Error("offline"));await Promise.allSettled([a,b]);check(h.api.state().recovered===1,"Failed recovered stop retained for retry");
   h.responses.set("stop_live_location",async()=>false);check(await h.api.retryRecoveredLiveStops(),"Recovery stop retry succeeds");check(h.api.state().recovered===0,"Confirmed recovery stop clears retry");
@@ -933,8 +937,13 @@ async function runGpsSenderTests(html){
   h.responses.set("set_live_location_precision",async()=>true);
   const previousWatch=h.watch();
   check(previousWatch.options.enableHighAccuracy===true,"Precise consent requests high accuracy");
+  const retired=[];
+  h.document.querySelectorAll=()=>[uuid,peer,uuid.toUpperCase()].map(id=>({
+   dataset:{liveShare:id},_closeLocation:()=>retired.push(id)
+  }));
   const downgradeAck=deferred();h.responses.set("set_live_location_precision",()=>downgradeAck.promise);
   const downgrade=h.document.getElementById("liveLocationDowngrade").onclick();await flush();
+  check(retired.join()===uuid+","+uuid.toUpperCase(),"Downgrade immediately closes only matching local previews, including duplicate invitations");
   check(!h.watch(),"Downgrade pauses high-accuracy watch before acknowledgement");
   check(!old.canSend(),"Downgrade invalidates old precise transport");
   h.advance(1000);const preAck=h.pos();h.advance(1000);
@@ -1064,7 +1073,7 @@ async function runGpsReceiverTests(html){
   const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
-  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],lastRenderedConversation='alice:bob';\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),pendingStop(id){recoveredLiveStops.set(id,{});},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
   return {hooks,document,navigator,handlers,recipient,calls,timers,mapped,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
@@ -1199,6 +1208,63 @@ async function runGpsReceiverTests(html){
   check(!h.hooks.state().children.length&&!h.hooks.state().map,"Delayed exact response from older revision never restores precise coordinates");
   h.hooks.close();await h.hooks.read();
   check(!h.hooks.state().children.length,"Closing and reopening does not forget a newer consent revision");
+ }
+ {
+  const h=harness(),late=deferred();
+  h.respond(()=>late.promise);
+  const pending=h.hooks.read();await flush();
+  h.hooks.pendingStop(uuid);
+  check(!h.calls.at(-1).canSend(),"Recovered stop invalidates a delayed viewer request");
+  late.resolve(h.row());await pending;
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Late read cannot restore a share queued for revocation");
+  await h.hooks.read();
+  check(h.calls.length===1,"Pending stop blocks manual reopening until retry");
+ }
+ {
+  const h=harness();h.hooks.pendingStop("abcdefab-1234-1234-1234-123456789abc");
+  await h.hooks.read();
+  check(h.hooks.state().children[0]?.href?.includes("#map=16/"),"Unrelated pending stop cannot close another share");
+ }
+ // Invalidate the whole map at the start of a read, not only its hyperlink.
+ for(const outcome of ["same","downgrade","revoked","timeout","closed"]){
+  const h=harness();await h.hooks.read();await h.hooks.chooseMap();
+  const prior=h.hooks.state(),link=prior.children[1],pending=deferred();
+  h.respond(()=>pending.promise);
+  const request=h.hooks.read();
+  check(!h.hooks.state().map&&h.removed()===1&&!link.href,"Retire marker, tiles and link synchronously: "+outcome);
+  check(!h.hooks.state().children.some(node=>prior.children.includes(node)),"Waiting view has no previous location nodes: "+outcome);
+  check(h.hooks.state().disabled&&h.hooks.state().opened,"Only one refresh in flight: "+outcome);
+  if(outcome==="timeout"){h.fire(15000);await request;}
+  if(outcome==="closed")h.hooks.close();
+  pending.resolve(outcome==="revoked"?[]:outcome==="downgrade"?h.row({precision_mode:"approximate",precision_revision:2}):h.row());
+  await request;await flush();
+  if(outcome==="same"){
+   check(h.hooks.state().map&&h.hooks.state().map!==prior.map&&h.mapLoads()===1,"Same grant restores an authorized map without reloading assets");
+  }else if(outcome==="downgrade"){
+   check(!h.hooks.state().map&&h.hooks.state().children[0]?.href?.includes("#map=12/")&&h.mapped.length===2,"Changed consent requires another map opt-in");
+  }else{
+   check(!h.hooks.state().map&&!h.hooks.state().children.length,"Rejected or cancelled read cannot restore old map: "+outcome);
+  }
+  h.hooks.close();
+  check(!h.timers.size,"No map timers retained after "+outcome);
+ }
+ for(const changed of ["downgrade","revoked","same","failed-assets"]){
+  const h=harness(),assets=deferred();
+  await h.hooks.read();h.mapRespond(()=>assets.promise);
+  const request=h.hooks.chooseMap();await flush();
+  check(h.mapLoads()===1&&!h.mapped.length,"Precise coordinates not rendered during tile library load");
+  h.respond(async()=>changed==="revoked"?[]:changed==="same"?h.row({latitude:49}):h.row({precision_mode:"approximate",precision_revision:2}));
+  if(changed==="failed-assets")assets.reject(Error("Map unavailable"));else assets.resolve();
+  await request;
+  check(h.calls.length===3,"Read fresh consent after waiting for map assets: "+changed);
+  if(changed==="same"){
+   check(h.hooks.state().map&&h.mapped.every(p=>p[0]===49),"Only the latest validated fix reaches tiles and marker");
+  }else{
+   check(!h.hooks.state().map&&!h.mapped.length,"Stale precise response cannot reach tile layer: "+changed);
+   if(changed==="revoked")check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Revocation during load closes map");
+   else check(h.hooks.state().children[0]?.href?.includes("#map=12/"),"A fresh coarse link replaces the original precise point");
+  }
+  h.hooks.close();
  }
  // External map navigation must recheck the grant and fix even if browser
  // timers or account/visibility events have not yet been delivered.

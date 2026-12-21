@@ -1237,6 +1237,13 @@ function syncLivePrecisionControls(){
  livePrecisionDowngrade.hidden=liveShare?.precision!=="precise";
  livePrecisionDowngrade.disabled=livePrecisionDowngrade.hidden||liveWatch===null||!!(liveShare?.precisionChanging||liveShare?.stopRequested||liveStopPending);
 }
+// Own invitations can also be opened locally, possibly more than once.
+function closeOwnLivePreviews(id){
+ const key=id.toLowerCase();
+ for(const button of document.querySelectorAll("#messageThread button[data-live-share]")){
+  if(button.dataset.liveShare.toLowerCase()===key)button._closeLocation?.();
+ }
+}
 function approximateLiveFix(lat,lon){
  // Match private.approximate_location_1km before any HTTP request.
  // A deterministic grid is not anonymity; the accuracy is a grid label.
@@ -1258,6 +1265,7 @@ async function downgradeLivePrecision(){
   // Stop high-accuracy acquisition as soon as the user requests less precision.
   // Do not wait for the server acknowledgement, and do not restart on failure.
   share.pauseSampling();
+  closeOwnLivePreviews(share.id);
   if(!navigator.onLine)throw Error("Offline");
   const ok=await boundedLiveRequest("/rest/v1/rpc/set_live_location_precision",{share:share.id,precise:false,expected_revision:revision},()=>current()&&navigator.onLine&&liveNetworkEpoch===epoch);
   if(!current())return false;
@@ -1293,6 +1301,7 @@ async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortCon
 }
 async function revokeOwnedLiveShare(id,user){
  const epoch=liveSessionEpoch;
+ closeOwnLivePreviews(id);
  const stopped=await boundedLiveRequest("/rest/v1/rpc/stop_live_location",{share:id},()=>!!user&&session?.user?.id===user&&liveSessionEpoch===epoch);
  if(typeof stopped!=="boolean"||liveSessionEpoch!==epoch||session?.user?.id!==user)throw Error("Stop not confirmed");
  removeStoppedLiveCard(id);
@@ -1573,11 +1582,14 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // The grant is immutable: a later response must not extend previously observed consent.
   let observedExpiry=Infinity,observedRevision=-1,observedMode=null;
-  const epoch=liveSessionEpoch;
+  const epoch=liveSessionEpoch,shareKey=share.toLowerCase();
+  const owned=()=>liveShare?.id?.toLowerCase()===shareKey?liveShare:null;
+  let mapAssetsReady=false;
   const expired=()=>uiText("Freigabe abgelaufen oder beendet.");
   const staleNotice=()=>uiText("Standort veraltet")+" · "+uiText("Warte auf GPS-Signal.");
   const visible=()=>open.isConnected && !document.hidden && navigator.onLine!==false &&
     !logoutInProgress && liveSessionEpoch===epoch &&
+    !owned()?.precisionChanging && !owned()?.stopRequested && !recoveredLiveStops.has(shareKey) &&
     session?.user?.id===viewer && lastRenderedConversation===viewer+":"+other &&
     document.getElementById("messageRecipient").value===other &&
     !document.getElementById("messagesPanel").classList.contains("hidden") &&
@@ -1588,9 +1600,11 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   function removeCoordinates() {
     retireLocationLink();
     if(freshnessTimer!==null){clearTimeout(freshnessTimer);freshnessTimer=null;}
-    open._liveMap?.remove();
+    const previous=open._liveMap;
     open._liveMap=open._liveMapDiv=open._liveMarker=null;
     body.replaceChildren();
+    // A tile library cleanup error must not prevent privacy cleanup.
+    try{previous?.remove();}catch{}
   }
   function closeLocation(message) {
     ++request;
@@ -1610,17 +1624,27 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     if(open.disabled)return;
     if(!visible()){closeLocation();return;}
     const current=++request;
-    // Native link actions can bypass JS handlers (e.g. copying a URL).
-    // Retire the href before awaiting authorization, not after its response.
-    retireLocationLink();
+    // While rechecking permission, retire both the URL and the map. A
+    // placeholder keeps the message height stable without retaining tiles.
+    if(open._liveMap){
+      removeCoordinates();
+      const pending=document.createElement("span");
+      pending.style.cssText="display:grid;place-items:center;min-height:220px;margin:8px 0";
+      pending.textContent=uiText("Freigabe wird geprüft…");
+      body.replaceChildren(pending);
+    }else{
+      retireLocationLink();
+      body.textContent=uiText("Freigabe wird geprüft…");
+    }
     // The session epoch and visible() reject account switches and closed chats.
     // A verified same-account token rotation alone is not a new viewer context.
     const active=()=>current===request && visible();
-    controller=new AbortController();
     hideLocation.hidden=false;
     open.dataset.liveOpened="yes";
     open.disabled=true;
-    try {
+    const showStale=()=>{removeCoordinates();body.textContent=staleNotice();};
+    async function readFix(){
+      controller=new AbortController();
       const rows=await boundedLiveRequest("/rest/v1/rpc/read_live_location_v2",{share},active,controller);
       if(!active())return;
       if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid location response");
@@ -1630,6 +1654,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(!Number.isFinite(reportedExpiry)||reportedExpiry>Date.now()+1440*60000+60000){closeLocation(expired());return;}
       const mode=loc.precision_mode,revision=loc.precision_revision;
       if(!["approximate","precise"].includes(mode)||!Number.isSafeInteger(revision)||revision<0||revision<observedRevision||(revision===observedRevision&&mode!==observedMode))throw Error("Invalid consent revision");
+      const local=owned();
+      if(local&&(revision<local.revision||(mode==="precise"&&local.precision!=="precise")))throw Error("Superseded sender consent");
       if(observedRevision>=0&&revision>observedRevision){
         // Never keep a previously precise marker or third-party map consent
         // after any newer server-side precision decision.
@@ -1657,17 +1683,26 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const {lat,lon}=mode==="approximate"?approximateLiveFix(rawLat,rawLon):{lat:rawLat,lon:rawLon};
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       const isFresh=()=>Number.isFinite(updated)&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
-      const showStale=()=>{removeCoordinates();body.textContent=staleNotice();};
       if(!isFresh()){showStale();return;}
-      // Third-party tiles require a separate explicit choice. Recheck the fix
-      // after waiting for assets; never reveal coordinates that expired meanwhile.
-      if(mapOptIn){
-        try{await loadLocationMapAssets();}
-        catch{if(active()){mapOptIn=false;removeCoordinates();}}
+      return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh};
+    }
+    try {
+      let fix=await readFix();
+      if(!fix||!active())return;
+      if(mapOptIn&&!mapAssetsReady){
+        // A grant can change while the third-party library is loading.
+        // Reauthorize before drawing tiles or offering a fallback link.
+        try{await loadLocationMapAssets();if(active())mapAssetsReady=true;}
+        catch{if(active())mapOptIn=false;}
         if(!active())return;
-        if(expiry<=Date.now()){closeLocation(expired());return;}
-        if(!isFresh()){showStale();return;}
+        if(fix.expiry<=Date.now()){closeLocation(expired());return;}
+        if(!fix.isFresh()){showStale();return;}
+        fix=await readFix();
+        if(!fix||!active())return;
       }
+      const {lat,lon,updated,expiry,precisionLabel,zoom,isFresh}=fix;
+      if(expiry<=Date.now()){closeLocation(expired());return;}
+      if(!isFresh()){showStale();return;}
       retireLocationLink();
       const link=document.createElement("a");
       activeLink=link;
@@ -1690,19 +1725,14 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const info=document.createElement("span");
       info.textContent=" · "+precisionLabel+" · "+uiText("Aktualisiert")+": "+new Date(updated).toLocaleTimeString();
       if(mapOptIn){
-        const mapDiv=open._liveMapDiv||(open._liveMapDiv=document.createElement("div"));
+        const mapDiv=open._liveMapDiv=document.createElement("div");
         mapDiv.style.cssText="height:220px;width:100%;margin:8px 0;border-radius:12px";
         body.replaceChildren(mapDiv,link,info);
-        if(!open._liveMap){
-          open._liveMap=L.map(mapDiv,{zoomControl:true}).setView([lat,lon],zoom);
-          L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
-            maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
-          }).addTo(open._liveMap);
-          open._liveMarker=L.marker([lat,lon]).addTo(open._liveMap);
-        }else{
-          open._liveMarker.setLatLng([lat,lon]);
-          open._liveMap.panTo([lat,lon]);
-        }
+        open._liveMap=L.map(mapDiv,{zoomControl:true}).setView([lat,lon],zoom);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
+          maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
+        }).addTo(open._liveMap);
+        open._liveMarker=L.marker([lat,lon]).addTo(open._liveMap);
         requestAnimationFrame(()=>{if(active())open._liveMap?.invalidateSize();});
       }else{
         const loadMap=document.createElement("button");
@@ -3702,6 +3732,7 @@ Object.assign(translations, {
   "Karte laden":["Načítať mapu", "Načíst mapu", "Load map", "Wczytaj mapę", "Térkép betöltése", "Charger la carte", "Cargar mapa", "Carregar mapa", "Carica mappa", "Haritayı yükle", "Завантажити карту", "Загрузить карту", "تحميل الخريطة", "मानचित्र लोड करें", "加载地图", "地図を読み込む", "지도 불러오기", "Muat peta"],
   "Beim Laden der Karte werden deine IP-Adresse und Kartenausschnitte an externe Kartendienste übermittelt. Koordinaten kannst du auch ohne Karte eingeben.":["Pri načítaní mapy sa externým mapovým službám odošle tvoja IP adresa a zobrazené oblasti mapy. Súradnice môžeš zadať aj bez mapy.", "Při načtení mapy se externím mapovým službám odešle tvá IP adresa a zobrazené oblasti mapy. Souřadnice můžeš zadat i bez mapy.", "Loading the map sends your IP address and requested map areas to external map services. You can also enter coordinates without the map.", "Wczytanie mapy przesyła Twój adres IP i wyświetlane obszary mapy do zewnętrznych usług mapowych. Możesz też wpisać współrzędne bez mapy.", "A térkép betöltésekor az IP-címed és a kért térképterületek külső térképszolgáltatókhoz kerülnek. A koordinátákat térkép nélkül is megadhatod.", "Le chargement de la carte transmet ton adresse IP et les zones demandées à des services cartographiques externes. Tu peux aussi saisir les coordonnées sans carte.", "Al cargar el mapa se envían tu dirección IP y las zonas solicitadas a servicios cartográficos externos. También puedes introducir coordenadas sin el mapa.", "Ao carregar o mapa, o teu endereço IP e as áreas pedidas são enviados a serviços externos de mapas. Também podes inserir coordenadas sem o mapa.", "Caricare la mappa invia il tuo indirizzo IP e le aree richieste a servizi cartografici esterni. Puoi anche inserire le coordinate senza la mappa.", "Harita yüklenirken IP adresin ve istenen harita alanları harici harita hizmetlerine gönderilir. Koordinatları harita olmadan da girebilirsin.", "Під час завантаження карти твоя IP-адреса та запитані ділянки карти передаються зовнішнім картографічним сервісам. Координати можна ввести і без карти.", "При загрузке карты твой IP-адрес и запрошенные области карты передаются внешним картографическим сервисам. Координаты можно ввести и без карты.", "عند تحميل الخريطة، يتم إرسال عنوان IP ومناطق الخريطة المطلوبة إلى خدمات خرائط خارجية. يمكنك إدخال الإحداثيات دون خريطة أيضًا.", "मानचित्र लोड करने पर आपका IP पता और अनुरोधित क्षेत्र बाहरी मानचित्र सेवाओं को भेजे जाते हैं। आप बिना मानचित्र के भी निर्देशांक दर्ज कर सकते हैं।", "加载地图会将你的 IP 地址和请求的地图区域发送给外部地图服务。也可以不加载地图直接输入坐标。", "地図を読み込むと、IPアドレスと要求した地図領域が外部地図サービスに送信されます。地図なしでも座標を入力できます。", "지도를 불러오면 IP 주소와 요청한 지도 영역이 외부 지도 서비스에 전송됩니다. 지도 없이 좌표를 입력할 수도 있습니다.", "Memuat peta mengirim alamat IP dan area peta yang diminta ke layanan peta eksternal. Kamu juga dapat memasukkan koordinat tanpa peta."],
   "Karte wird geladen…":["Načítavam mapu…", "Načítám mapu…", "Loading map…"],
+  "Freigabe wird geprüft…":["Overujem zdieľanie polohy…","Ověřuji sdílení polohy…","Checking location sharing…","Sprawdzanie udostępniania lokalizacji…","Helyzetmegosztás ellenőrzése…","Vérification du partage de position…","Comprobando la ubicación compartida…"],
   "Standort anzeigen":["Zobraziť polohu", "Zobrazit polohu", "Show location"],
   "Standort ausblenden":["Skryť polohu", "Skrýt polohu", "Hide location"],
   "Freigabe abgelaufen oder beendet.":["Zdieľanie vypršalo alebo bolo ukončené.", "Sdílení vypršelo nebo bylo ukončeno.", "Sharing expired or stopped."],

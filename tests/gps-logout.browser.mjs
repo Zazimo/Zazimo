@@ -31,12 +31,19 @@ function installMocks(){
   let result=[];
   if(path.endsWith("/start_live_location")){result=share_id;state.precision="approximate";state.revision=0;}
   if(path.endsWith("/set_live_location_precision")){
+   if(!payload.precise&&state.holdDowngrade)await new Promise(resolve=>{state.releaseDowngrade=resolve;});
    result=payload?.expected_revision===state.revision;
    if(result){state.precision=payload.precise?"precise":"approximate";state.revision++;}
   }
   if(path.endsWith("/update_live_location"))result=false;
   if(path.endsWith("/update_live_location_v2"))result=payload.expected_revision===state.revision;
   if(path.endsWith("/stop_live_location"))result=state.failStop?null:true;
+  if(path.endsWith("/read_live_location_v2")){
+   result=state.liveReadRows??[];
+   if(state.holdRead)result=await new Promise(resolve=>{
+    state.releaseRead=()=>{state.releaseRead=null;resolve(state.liveReadRows??[]);};
+   });
+  }
   if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
    state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]);};
   });
@@ -104,10 +111,40 @@ async function exerciseLogout(){
  const precise=state.calls.find(([p])=>p==="update_live_location_v2")?.[2];
  check(precise?.lat===48&&precise.lon===11&&precise.expected_revision===1,"Precise payload did not use confirmed consent epoch");
  check(!byId("liveLocationDowngrade").hidden&&!byId("liveLocationDowngrade").disabled,"Downgrade control unavailable");
+ // The sender can also open a copy of the invitation in their own chat.
+ const own=document.createElement("button"),hideOwn=document.createElement("button"),ownBody=document.createElement("span");
+ own.dataset.liveShare=liveShare.id.toUpperCase();
+ byId("messageThread").append(own,hideOwn,ownBody);
+ byId("messagesPanel").classList.remove("hidden");
+ lastRenderedConversation="alice:"+state.peer;
+ attachLiveLocationViewer(own,hideOwn,ownBody,own.dataset.liveShare,"alice",state.peer);
+ state.liveReadRows=[{latitude:48.12345,longitude:11.54321,precision_mode:"precise",precision_revision:1,
+  updated_at:new Date().toISOString(),expires_at:new Date(Date.now()+600000).toISOString()}];
+ await own.onclick();
+ const original=ownBody.querySelector("a[href]");
+ check(original&&original.href.includes("48.12345"),"Sender preview missing");
+ state.holdDowngrade=true;
  byId("liveLocationDowngrade").click();
+ check(!own.dataset.liveOpened&&!original.hasAttribute("href")&&!ownBody.querySelector("a"),"Downgrade retained own preview");
+ await wait(()=>!!state.releaseDowngrade);
+ const reads=()=>state.calls.filter(([name])=>name==="read_live_location_v2").length;
+ const count=reads();
+ await own.onclick();
+ check(reads()===count,"Own precise preview fetched while downgrade was pending");
+ state.releaseDowngrade();state.holdDowngrade=false;
  await wait(()=>liveShare?.precision==="approximate");
  check(liveShare.revision===2&&byId("liveLocationDowngrade").hidden&&state.watching,"Confirmed downgrade did not preserve approximate sharing");
- await endLiveShare();
+ await own.onclick();
+ check(!ownBody.querySelector("a"),"Old precise response reappeared after sender downgrade");
+ Object.assign(state.liveReadRows[0],{precision_mode:"approximate",precision_revision:2});
+ await own.onclick();
+ const coarse=ownBody.querySelector("a[href]");
+ check(coarse&&coarse.href.includes("#map=12/")&&!coarse.href.includes("48.12345"),"Missing fresh approximate preview");
+ const stopping=endLiveShare();
+ check(!coarse.hasAttribute("href")&&!own.dataset.liveOpened,"Stop retained a local preview");
+ await stopping;
+ own.remove();hideOwn.remove();ownBody.remove();delete state.liveReadRows;
+ byId("messagesPanel").classList.add("hidden");
  state.calls.length=0;
  await start();
  const listing=recoverLiveShares();
@@ -182,6 +219,79 @@ async function exerciseLogout(){
  check(session?.user?.id==="charlie","Old logout cleared the next account");
 }
 
+// Exercise the real DOM anchor, not only the simulated receiver element.
+// The request is held deliberately so the pending state is observable.
+async function exerciseReceiverLinks(){
+ const state=window.gpsTest,byId=id=>document.getElementById(id);
+ function check(value,message){if(!value)throw Error(message);}
+ async function wait(condition){
+  for(let i=0;i<200;i++){
+   if(condition())return;
+   await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  throw Error("Timeout waiting for held receiver response");
+ }
+ const viewer=session.user.id,other=state.peer,share="12345678-1234-1234-1234-123456789abc";
+ const selector=byId("messageRecipient");
+ selector.replaceChildren(new Option("Bob",other));
+ selector.value=other;
+ lastRenderedConversation=viewer+":"+other;
+ byId("messagesPanel").classList.remove("hidden");
+ const previousMap=window.L,previousLoader=loadLocationMapAssets;
+ const wrapper=document.createElement("div"),open=document.createElement("button"),hide=document.createElement("button"),body=document.createElement("div");
+ wrapper.append(open,hide,body);
+ document.body.append(wrapper);
+ attachLiveLocationViewer(open,hide,body,share,viewer,other);
+ const expires_at=new Date(Date.now()+900000).toISOString();
+ const row=(revision,mode)=>({latitude:48.12345,longitude:11.54321,accuracy_m:5,
+  updated_at:new Date().toISOString(),expires_at,precision_mode:mode,precision_revision:revision});
+ try{
+  state.holdRead=false;
+  state.liveReadRows=[row(0,"precise")];
+  await open.onclick();
+  const old=body.querySelector("a[href]");
+  check(old&&old.href.includes("48.12345"),"Initial authorized precise link missing");
+  // Use real DOM nodes and a local tile stub. No coordinates leave the fixture.
+  let removed=0;
+  window.L={
+   map(node){return {setView(){node.dataset.testMap="shown";return this;},remove(){removed++;},invalidateSize(){}};},
+   marker(){return {addTo(){return this;}};},tileLayer(){return {addTo(){}};}
+  };
+  loadLocationMapAssets=async()=>{};
+  await body.querySelector("button").onclick();
+  const map=body.querySelector("[data-test-map]"),mappedLink=body.querySelector("a[href]");
+  check(map&&mappedLink&&!old.hasAttribute("href"),"Authorized map missing");
+  state.holdRead=true;
+  const refresh=open.onclick();
+  check(!map.isConnected&&!open._liveMap&&!open._liveMarker&&!open._liveMapDiv&&removed===1,"Map retained during authorization");
+  check(!mappedLink.hasAttribute("href")&&!body.querySelector("a[href]"),"Map link retained during authorization");
+  await wait(()=>!!state.releaseRead);
+  check(open.disabled&&!old.hasAttribute("href")&&old.href==="","Pending read retained a native link URL");
+  const aux=new MouseEvent("auxclick",{button:1,cancelable:true,bubbles:true});
+  check(!mappedLink.dispatchEvent(aux)&&aux.defaultPrevented,"Retired link accepted auxiliary activation");
+  state.liveReadRows=[row(1,"approximate")];
+  state.releaseRead();
+  await refresh;
+  const fresh=body.querySelector("a[href]");
+  check(fresh&&fresh!==old&&!old.hasAttribute("href")&&!fresh.href.includes("48.12345"),"Downgrade failed to retire precise link");
+  check(!open._liveMap&&!body.querySelector("[data-test-map]")&&body.querySelector("button"),"Downgrade did not require a separate map choice");
+  const denied=open.onclick();
+  await wait(()=>!!state.releaseRead);
+  check(!fresh.hasAttribute("href")&&fresh.href==="","Second pending read retained map URL");
+  state.liveReadRows=[];
+  state.releaseRead();
+  await denied;
+  check(!body.querySelector("a[href]")&&!open.disabled&&!open.dataset.liveOpened,"Denied read retained location navigation");
+ }finally{
+  state.holdRead=false;
+  state.releaseRead?.();
+  open._closeLocation();
+  wrapper.remove();
+  window.L=previousMap;loadLocationMapAssets=previousLoader;
+  delete state.liveReadRows;
+ }
+}
+
 const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
 const browser=await chromium.launch({channel:"chrome"});
 try{
@@ -196,8 +306,9 @@ try{
   await page.addInitScript(installMocks);
   await page.goto(url);
   await page.evaluate(exerciseLogout);
+  await page.evaluate(exerciseReceiverLinks);
   assert.deepEqual(errors,[]);
-  console.log("GPS precision controls, logout, retry, page lifecycle and account switching passed",viewport.width);
+  console.log("GPS map and local preview retirement, precision controls, logout, retry, page lifecycle and account switching passed",viewport.width);
   await page.close();
  }
 }finally{await browser.close();}
