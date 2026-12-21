@@ -2,7 +2,7 @@
 // real here. A loopback Deno server handles raw HTTP uploads.
 import assert from "node:assert/strict";
 import {checkChatPhotos} from "./event-chat-photo-checks.mjs";
-import {createPhotoGateway} from "../../supabase/drafts/event-attachment-upload/photo-gateway.mjs";
+import {createPhotoGateway,createChatPhotoService} from "../../supabase/drafts/event-attachment-upload/photo-gateway.mjs";
 import {fixtures,mixedWebp,brokenWebp} from "../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs";
 
 Deno.test("disposable photo gateway authenticates, validates and rechecks access at Storage",async()=>{
@@ -13,6 +13,10 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  assert.ok([url,"http://localhost:54321"].includes(cfg.API_URL),"Loopback API required");
  assert.ok(typeof anon==="string"&&anon.length>20&&typeof service==="string"&&service.length>20&&anon!==service,"Local API keys required");
  assert.ok(typeof gate==="string"&&/^[a-f0-9]{64}$/.test(gate),"Fresh local gateway secret required");
+ const signingKey=cfg.CHAT_SIGNING_KEY;
+ const signed=signingKey!==undefined;
+ if(signed)assert.ok(/^[a-f0-9]{64}$/.test(signingKey)&&signingKey!==gate);
+ let checkedSignature=false;
  const call=(route,token,{key=anon,...init}={})=>fetch(url+route,{
   ...init,headers:{apikey:key,Authorization:"Bearer "+token,...init.headers},
   redirect:"error",signal:AbortSignal.timeout(15_000)
@@ -58,7 +62,30 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   assert.equal(target.origin,url);
   const headers=new Headers(init?.headers??input.headers);
   if(target.pathname==="/rest/v1/rpc/send_event_chat_photo"){
-   assert.ok(headers.get("x-zazimo-photo-gate")===gate,"Server proof on chat publication");
+   if(signed){
+    assert.ok(!headers.has("x-zazimo-photo-gate"),"No reusable bearer proof in signed mode");
+    const payload=JSON.parse(init.body);
+    assert.ok(!init.body.includes(signingKey)&&!init.body.includes(gate));
+    assert.ok(/^[0-9a-f]{64}$/.test(payload.p_mac)&&Number.isSafeInteger(payload.p_expires));
+    if(!checkedSignature){
+     // The first valid upload must bind every byte and the caller. All these
+     // attempts run through PostgREST and must leave the timeline empty.
+     for(const change of [
+      {p_body:"other caption"},{p_photo:fixtures.apng[1]},{p_request_id:crypto.randomUUID()},
+      {p_mime:"image/webp"},{p_expires:payload.p_expires-120},{p_mac:"0".repeat(64)},
+     ]){
+      const denied=await fetch(input,{...init,body:JSON.stringify({...payload,...change})});
+      await denied.body?.cancel();
+      assert.equal(denied.status,403,"Database rejected an altered publication");
+     }
+     const changedUser=new Headers(headers);
+     changedUser.set("authorization","Bearer "+owner.token);
+     const wrongActor=await fetch(input,{...init,headers:changedUser});
+     await wrongActor.body?.cancel();
+     assert.equal(wrongActor.status,403,"Proof cannot be used by another participant");
+     checkedSignature=true;
+    }
+   }else assert.ok(headers.get("x-zazimo-photo-gate")===gate,"Server proof on chat publication");
    const hook=beforeChatWrite;
    beforeChatWrite=null;
    if(hook)await hook.change();
@@ -92,7 +119,9 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   deniedStatus=response.status;
   return response;
  };
- const handle=createPhotoGateway({supabaseUrl:url,apiKey:anon,gate,fetchImpl});
+ const gallery=createPhotoGateway({supabaseUrl:url,apiKey:anon,gate,fetchImpl});
+ const chat=signed?createChatPhotoService({supabaseUrl:url,apiKey:anon,signingKey,fetchImpl}):gallery;
+ const handle=req=>new URL(req.url).pathname.startsWith("/event-chat-photos/")?chat(req):gallery(req);
  const server=Deno.serve({hostname:"127.0.0.1",port:54988,onListen(){}},handle);
  try {
  const upload=(user,name,[mime,b64],extra={})=>fetch("http://127.0.0.1:54988/event-photos/"+event+"/"+name,{
@@ -145,7 +174,11 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   if(sender===member)memberPath=path;
  }
  assert.equal(writes,originals.length);
- await checkChatPhotos({owner,member,event,call,gate,service,url,anon,atChatWrite});
+ await checkChatPhotos({owner,member,event,call,gate,service,url,anon,atChatWrite,signed});
+ if(signed){
+  assert.ok(checkedSignature);
+  console.log("Signed uploads: caller, request, photo, caption, MIME and expiry verified against PostgreSQL");
+ }
  // Exercise the real gallery upload control against the loopback server
  // before removing the participant. Only send disposable user sessions and the local anonymous key.
  const process=new Deno.Command("node",{

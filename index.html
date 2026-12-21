@@ -218,7 +218,13 @@ async function api(path,options={},canSend=null,onHeaders=null){
   await sessionRefreshPromise;
   if(!allowed())throw Error("Logout in progress");
  }
- if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=await response.json().catch(()=>null);if(!response.ok)throw Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);if(onHeaders)onHeaders(response.headers);return body;}
+ if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");
+ let response;
+ try{
+  response=path.startsWith("/event-chat-photos/")&&!eventPhotoGatewayEnabled
+   ?await postHostedChatPhoto(path,options,session?.access_token)
+   :await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});
+ }catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=await response.json().catch(()=>null);if(!response.ok)throw Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);if(onHeaders)onHeaders(response.headers);return body;}
 let profileRefreshFlight=null;async function refreshProfiles(){if(!navigator.onLine)return;const user=session?.user?.id;if(!user)return;const token=session?.access_token; if(profileRefreshFlight&&profileRefreshFlight.user===user&&profileRefreshFlight.token===token)return profileRefreshFlight.promise;const flight={user,token,promise:null};profileRefreshFlight=flight;flight.promise=(async()=>{try{const rows=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&limit=1000",{},()=>profileRefreshFlight===flight&&session?.user?.id===user);if(profileRefreshFlight!==flight||session?.user?.id!==user||session?.access_token!==token)return;publicProfiles=Array.isArray(rows)?rows.filter(p=>typeof p?.id==="string"&&p.id):[];}catch{if(profileRefreshFlight!==flight||session?.user?.id!==user||session?.access_token!==token||!navigator.onLine)return;
 // An interrupted refresh must leave the current account’s contacts intact.
 if(publicProfiles.length)return;
@@ -651,6 +657,29 @@ function eventPhotoZip(entries){
 // Build-time opt-in only. Enable together with the private upload route and
 // its matching Storage policy. Never switch endpoints after a failed POST.
 const eventPhotoGatewayEnabled=false;
+// Independent build-time opt-in for the hosted chat endpoint. Pin the exact
+// HTTPS origin serving this app, with no trailing slash. Never infer it from
+// the current host, a URL parameter, or local storage.
+const eventChatPhotoGatewayOrigin="";
+function hostedChatPhotosEnabled(){
+ return !!eventChatPhotoGatewayOrigin&&location.protocol==="https:"&&
+  location.origin===eventChatPhotoGatewayOrigin&&window.origin===eventChatPhotoGatewayOrigin;
+}
+function postHostedChatPhoto(path,options,token){
+ // Only the validated chat route may leave the ordinary Supabase transport.
+ // Build a fresh request after token refresh so no API key or cookies travel.
+ if(!hostedChatPhotosEnabled()||!token||options.method!=="POST"||
+    !/^\/event-chat-photos\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\/photo\.(?:jpg|png|webp)$/.test(path))
+  throw Error("Chat photo endpoint unavailable");
+ const fields=new Headers(options.headers);
+ return fetch(location.origin+path,{
+  method:"POST",body:options.body,signal:options.signal,mode:"same-origin",credentials:"omit",
+  redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
+  headers:{"Authorization":"Bearer "+token,"Content-Type":fields.get("Content-Type"),
+   "x-zazimo-caption":fields.get("x-zazimo-caption")||"",
+   "x-zazimo-request-id":fields.get("x-zazimo-request-id")}
+ });
+}
 async function prepareGalleryPhoto(file,signal,forChat=false){
  if(signal.aborted)throw Error("cancelled");
  const {compressGalleryPhoto}=await import("./supabase/drafts/event-attachment-upload/gallery-photo-client.mjs");
@@ -1585,7 +1614,7 @@ function openEventChat(a){const user=session?.user?.id;if(!user||!a.id)return;co
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
  d.append(h,pinned,list,form,status,reportStatus,attachments,gallery,mute,refresh,close);document.body.append(d);d.addEventListener("close",()=>d.remove());let displayedReadTime=null,savedReadMicros=null,writingRead=false;
- const photos=eventPhotoGatewayEnabled?mountEventChatPhotos(d,form,input,send,status,list,a.id,user,load):null;
+ const photos=(eventPhotoGatewayEnabled||(typeof hostedChatPhotosEnabled==="function"&&hostedChatPhotosEnabled()))?mountEventChatPhotos(d,form,input,send,status,list,a.id,user,load):null;
 function chatListAtBottom(){
  return list.clientHeight>0&&list.scrollHeight-list.scrollTop-list.clientHeight<=2;
 }

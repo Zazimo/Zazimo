@@ -1,5 +1,5 @@
-// Disposable Deno server candidate. Intentionally restricted to local Supabase.
-// No service-role key, client-provided path, signed upload URL or direct fallback.
+// The disposable gallery gateway is loopback-only. The separate chat service
+// signs a single verified message and never receives Storage permissions.
 import { MAX_PHOTO_BYTES } from "./photo-preflight.mjs";
 import { prepareGalleryUpload } from "./photo-validation.mjs";
 import { Buffer } from "node:buffer";
@@ -89,6 +89,47 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       !apiKey || typeof gate !== "string" || !/^[0-9a-f]{64}$/.test(gate) || gate === apiKey) {
     throw Error("local_photo_configuration_required");
   }
+  return createHandler({ supabaseUrl, apiKey, gate, fetchImpl });
+}
+
+const jwt = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+function isPublicKey(value) {
+  if (typeof value !== "string" || value.length > 8192) return false;
+  if (/^sb_publishable_[A-Za-z0-9_-]+$/.test(value)) return true;
+  // Configuration guard for legacy anon keys (including the local CLI).
+  // Never authorize the caller from locally parsed claims. Auth validates it.
+  if (!jwt.test(value)) return false;
+  try {
+    return JSON.parse(Buffer.from(value.split(".")[1], "base64url").toString("utf8"))?.role === "anon";
+  } catch { return false; }
+}
+
+const utf8 = new TextEncoder();
+async function digestText(text) {
+  return Buffer.from(await crypto.subtle.digest("SHA-256", utf8.encode(text))).toString("hex");
+}
+
+export function createChatPhotoService({ supabaseUrl, apiKey, signingKey, fetchImpl = fetch }) {
+  if (typeof supabaseUrl !== "string" || (supabaseUrl !== "http://127.0.0.1:54321" &&
+      !/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(supabaseUrl)) ||
+      !isPublicKey(apiKey) || typeof signingKey !== "string" || !/^[a-f0-9]{64}$/.test(signingKey)) {
+    throw Error("chat_photo_configuration_required");
+  }
+  const key = crypto.subtle.importKey("raw", Buffer.from(signingKey, "hex"),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  async function sign(actor, data) {
+    // Hash the UTF-8 base64 string exactly as the RPC receives it. Only
+    // canonical UUIDs, numbers, MIME and hex digests cross field boundaries.
+    const expires = Math.floor(Date.now() / 1000) + 60;
+    const text = ["zazimo-chat-v1", actor, data.p_event_id, data.p_request_id, expires,
+      await digestText(data.p_body), data.p_mime, await digestText(data.p_photo)].join("\n");
+    const mac = await crypto.subtle.sign("HMAC", await key, utf8.encode(text));
+    return { p_expires: expires, p_mac: Buffer.from(mac).toString("hex") };
+  }
+  return createHandler({ supabaseUrl, apiKey, sign, fetchImpl });
+}
+
+function createHandler({ supabaseUrl, apiKey, gate, sign, fetchImpl }) {
   // One handler per server. Keep slow readers and decoders out of a wait queue.
   let busy = false;
   return async function upload(request) {
@@ -109,7 +150,7 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       const url = new URL(request.url);
       const [, route, event, name, ...extra] = url.pathname.split("/");
       const chat = route === "event-chat-photos";
-      if ((!chat && route !== "event-photos") || !uuid.test(event) || !name || extra.length ||
+      if ((!chat && (sign || route !== "event-photos")) || !uuid.test(event) || !name || extra.length ||
           url.search || url.hash || !/^[A-Za-z0-9._-]{1,100}$/.test(name)) {
         reject(400, "invalid_photo_path");
       }
@@ -123,12 +164,13 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
       if (length > max) reject(413, "body_too_large");
       if (length === 0 || !request.body) reject(400, "missing_body");
       const authorization = request.headers.get("authorization");
-      if (!authorization || !/^Bearer [A-Za-z0-9._~-]{1,8192}$/i.test(authorization)) {
+      if (!authorization || !/^Bearer [A-Za-z0-9._~-]{1,8192}$/i.test(authorization) ||
+          (sign && !jwt.test(authorization.slice(7)))) {
         reject(401, "sign_in_required");
       }
 
       // Never pass through cookies, upsert flags, alternate credentials or
-      // incoming gate values. Only the final write receives the gate header.
+      // incoming proof values. Only the disposable gateway uses a gate header.
       const message = chat ? chatFields(request.headers) : null;
       const userHeaders = { apikey: apiKey, Authorization: authorization };
       async function lookup(path, auth = false) {
@@ -145,7 +187,7 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
         return providerJson(response, signal);
       }
       const user = await lookup("/auth/v1/user", true);
-      if (!uuid.test(user?.id) || user.role !== "authenticated" || user.is_anonymous === true) {
+      if (typeof user?.id !== "string" || !uuid.test(user.id) || user.role !== "authenticated" || user.is_anonymous === true) {
         reject(401, "sign_in_required");
       }
       const owner = await lookup("/rest/v1/events?select=id,organizer_id&id=eq." + event + "&limit=1");
@@ -173,15 +215,18 @@ export function createPhotoGateway({ supabaseUrl, apiKey, gate, fetchImpl = fetc
         // The chat RPC inserts the message and its private image together.
         // Never publish a gallery object on this path, even if the RPC fails.
         if (photo.body.size > max) reject(413, "body_too_large");
-        const body = JSON.stringify({
+        const data = {
           p_event_id: event, p_request_id: message.requestId, p_body: message.caption,
           p_mime: photo.metadata.mime, p_photo: Buffer.from(await photo.body.arrayBuffer()).toString("base64"),
-        });
+        };
+        const headers = { ...userHeaders, "Content-Type": "application/json" };
+        if (sign) Object.assign(data, await sign(user.id, data));
+        else headers["x-zazimo-photo-gate"] = gate;
+        const body = JSON.stringify(data);
         active();
         writing = true;
         const response = await fetchImpl(supabaseUrl + "/rest/v1/rpc/send_event_chat_photo", {
-          method: "POST", redirect: "error", signal, body,
-          headers: { ...userHeaders, "Content-Type": "application/json", "x-zazimo-photo-gate": gate },
+          method: "POST", redirect: "error", signal, body, headers,
         });
         if (response.status === 401 || response.status === 403) {
           cancel(response.body);

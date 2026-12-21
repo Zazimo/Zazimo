@@ -6,12 +6,17 @@ const { test, before, after } = require("node:test");
 const { chromium } = require("playwright");
 
 const origin = "https://event-chat.test";
-let browser, html, png;
+const backend = "https://synthetic-storage.invalid";
+const hostedSwitch = 'const eventChatPhotoGatewayOrigin="";';
+let browser, html, standard, png;
 before(async () => {
   const { fixtures } = await import("../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs");
   png = fixtures.png[1];
   const source = await readFile("index.html", "utf8");
   assert.equal(source.split("const eventPhotoGatewayEnabled=false;").length, 2);
+  assert.equal(source.split(hostedSwitch).length, 2);
+  standard = source.replace(/const API="[^"]+";/, 'const API="' + backend + '";')
+    .replace(/const KEY="[^"]+";/, 'const KEY="synthetic-key";');
   html = source.replace("const eventPhotoGatewayEnabled=false;", "const eventPhotoGatewayEnabled=true;")
     .replace(/const API="[^"]+";/, 'const API="' + origin + '";')
     .replace(/const KEY="[^"]+";/, 'const KEY="synthetic-key";');
@@ -19,7 +24,9 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function thread(t, width, delayPhoto = false, mixed = false) {
+async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
+  const local = pin === null;
+  const build = local ? html : standard.replace(hostedSwitch, 'const eventChatPhotoGatewayOrigin="' + pin + '";');
   const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: "block" });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -31,20 +38,20 @@ async function thread(t, width, delayPhoto = false, mixed = false) {
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
-    if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: html });
+    if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: build });
     if (/^\/supabase\/drafts\/event-attachment-upload\/(gallery-photo-client|photo-preflight|photo-privacy)\.mjs$/.test(url.pathname))
       return route.fulfill({ contentType: "text/javascript", path: url.pathname.slice(1) });
     return route.abort();
   });
   await page.goto(origin);
   await page.clock.install();
-  await page.evaluate(({ png, delayPhoto, mixed }) => {
+  await page.evaluate(({ png, delayPhoto, mixed, backend }) => {
     const user = crypto.randomUUID(), event = crypto.randomUUID(), author = crypto.randomUUID(), id = crypto.randomUUID();
     const row = { id, author_id: author, body: "Hike", created_at: new Date().toISOString(), event_chat_photos: { message_id: id } };
     currentLanguage = "sk";
     session = { user: { id: user }, access_token: "test-session" };
     participants = [{ event_id: event, user_id: user }];
-    const state = window.fixture = { rows: [row], attendance: participants, reads: 0, pins: 0, posts: 0, revoked: [] };
+    const state = window.fixture = { rows: [row], writes: [], event, attendance: participants, reads: 0, pins: 0, posts: 0, revoked: [] };
     const organizer = mixed ? crypto.randomUUID() : author;
     if (mixed) state.rows.push({ id: crypto.randomUUID(), author_id: organizer, body: "Meeting point",
       created_at: new Date(Date.now() - 60_000).toISOString() });
@@ -54,7 +61,15 @@ async function thread(t, width, delayPhoto = false, mixed = false) {
     // to race with an account switch or an expired refresh.
     window.fetch = async (input, options = {}) => {
       const url = new URL(input);
-      if (url.origin !== location.origin) throw Error("Unexpected origin");
+      if (options.method === "POST") {
+        const { credentials, redirect, mode } = options;
+        state.writes.push({ url: url.href, credentials, redirect, mode,
+          headers: Object.fromEntries(new Headers(options.headers)) });
+      }
+      if (![location.origin, backend].includes(url.origin)) throw Error("Unexpected origin");
+      if (url.pathname === "/auth/v1/token") return Response.json({
+        user: { id: user }, access_token: "rotated", refresh_token: "new-refresh", expires_in: 3600,
+      });
       if (url.pathname === "/rest/v1/event_participants") return Response.json(state.attendance);
       if (url.pathname === "/rest/v1/events" && url.searchParams.has("id"))
         return Response.json([{ id: event, organizer_id: organizer }]);
@@ -63,8 +78,10 @@ async function thread(t, width, delayPhoto = false, mixed = false) {
         return Response.json(state.coordinator ? [{ event_id: event, user_id: user }] : []);
       }
       if (url.pathname === "/rest/v1/user_blocks") return Response.json(state.blocked ? [{ blocked_id: author }] : []);
-      if (url.pathname === "/rest/v1/event_chat_messages")
+      if (url.pathname === "/rest/v1/event_chat_messages") {
+        state.query = url.searchParams.get("select");
         return Response.json(url.searchParams.has("id") ? [row] : state.rows);
+      }
       if (url.pathname === "/rest/v1/event_chat_pins") {
         state.pins++;
         if (state.stallPins) {
@@ -99,7 +116,7 @@ async function thread(t, width, delayPhoto = false, mixed = false) {
       return Response.json([]);
     };
     openEventChat({ id: event, name: "Synthetic chat", organizer_id: organizer });
-  }, { png, delayPhoto, mixed });
+  }, { png, delayPhoto, mixed, backend });
   const dialog = page.locator("dialog[data-event-chat]");
   const select = async () => {
     await dialog.locator("input[data-chat-file]").setInputFiles({
@@ -108,12 +125,81 @@ async function thread(t, width, delayPhoto = false, mixed = false) {
     await dialog.getByAltText("Náhľad fotky", { exact: true }).waitFor();
   };
   const visible = () => page.waitForFunction(() => document.querySelector("img[data-event-chat-photo]")?.naturalWidth === 3);
-  if (delayPhoto) await page.waitForFunction(() => !!fixture.resumePhoto);
+  if (!local && pin !== origin) await dialog.locator("article").waitFor();
+  else if (delayPhoto) await page.waitForFunction(() => !!fixture.resumePhoto);
   else await visible();
   return { page, dialog, select, visible };
 }
 
+for (const pin of ["", "https://other.invalid", "http://event-chat.test"]) {
+  test("chat upload disabled for " + (pin || "default build"), async t => {
+    const { page, dialog } = await thread(t, 390, false, false, pin);
+    assert.equal(await dialog.locator("input[data-chat-file]").count(), 0);
+    assert.equal(await page.evaluate(() => fixture.query.includes("event_chat_photos")), false);
+    assert.equal(await page.evaluate(async () => {
+      fixture.writes = [];
+      try { await api("/event-chat-photos/" + fixture.event + "/photo.webp", { method:"POST" }); }
+      catch { return fixture.writes.length === 0; }
+      return false;
+    }), true);
+  });
+}
+
+test("chat opt-in leaves the gallery on its original Storage route", async t => {
+  const { page, dialog } = await thread(t, 390, false, false, origin);
+  await dialog.getByRole("button", { name: "Fotogaléria", exact: true }).click();
+  const gallery = page.locator("dialog[data-event-files]");
+  await gallery.locator("input[type=file]").setInputFiles({
+    name: "Gallery.png", mimeType: "image/png", buffer: Buffer.from(png, "base64")
+  });
+  await gallery.getByRole("button", { name: "Nahrať súbor", exact: true }).click();
+  await gallery.getByText("Súbor je uložený.", { exact: true }).waitFor();
+  const transfers = await page.evaluate(() => fixture.writes.filter(r => r.headers["content-type"]?.startsWith("image/")));
+  assert.equal(transfers.length, 1);
+  assert.ok(transfers[0].url.startsWith(backend + "/storage/v1/object/event-attachments/"));
+  assert.equal(transfers[0].headers["content-type"], "image/png");
+  assert.equal(transfers[0].headers.apikey, "synthetic-key");
+});
+
 for (const width of [390, 1280]) {
+  test("pinned HTTPS chat uses refreshed credentials and never retries via Storage at " + width, async t => {
+    const { page, dialog, select } = await thread(t, width, false, false, origin);
+    await select();
+    await dialog.locator("textarea").fill("Výlet");
+    const id = await page.evaluate(() => {
+      fixture.writes = [];
+      fixture.rateLimited = true;
+      Object.assign(session, { expires_at: 1, refresh_token: "expired" });
+      return fixture.event;
+    });
+    const send = dialog.locator("button[type=submit]");
+    await send.click();
+    await page.waitForFunction(() => fixture.posts === 1 && !document.querySelector("dialog[data-event-chat] button[type=submit]").disabled);
+    const writes = await page.evaluate(() => fixture.writes);
+    const endpoint = origin + "/event-chat-photos/" + id + "/photo.webp";
+    assert.deepEqual(writes.map(r => r.url), [backend + "/auth/v1/token?grant_type=refresh_token", endpoint]);
+    const { headers, credentials, redirect, mode } = writes[1];
+    assert.deepEqual([credentials, redirect, mode], ["omit", "error", "same-origin"]);
+    assert.deepEqual(Object.keys(headers).sort(), ["authorization", "content-type", "x-zazimo-caption", "x-zazimo-request-id"]);
+    assert.equal(headers.authorization, "Bearer rotated");
+    assert.equal(headers["content-type"], "image/webp");
+    assert.equal(decodeURIComponent(headers["x-zazimo-caption"]), "Výlet");
+    assert.equal(await dialog.locator("textarea").inputValue(), "Výlet");
+    assert.ok(await dialog.locator("form img").isVisible());
+    await page.evaluate(() => { fixture.rateLimited = false; });
+    await send.click();
+    await dialog.locator("form img").waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => fixture.firstKey === fixture.lastKey && fixture.posts === 2), true);
+    assert.equal(await page.evaluate(() => eventPhotoGatewayEnabled), false);
+    assert.equal(await page.evaluate(async () => {
+      session.access_token = "";
+      fixture.writes = [];
+      try { await api("/event-chat-photos/" + fixture.event + "/photo.webp", { method:"POST" }); }
+      catch { return fixture.writes.length === 0; }
+      return false;
+    }), true, "Missing token cannot fall back to an anonymous key");
+  });
+
   test("rate limit keeps the photo and caption for an explicit retry at " + width, async t => {
     const { page, dialog, select } = await thread(t, width);
     await select();

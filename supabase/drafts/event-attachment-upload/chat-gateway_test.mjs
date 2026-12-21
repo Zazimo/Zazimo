@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { createPhotoGateway } from "./photo-gateway.mjs";
+import { createHash, createHmac } from "node:crypto";
+import { createChatPhotoService, createPhotoGateway } from "./photo-gateway.mjs";
 import { fixtures } from "./photo-test-fixtures.mjs";
 
 const event = "10000000-0000-0000-0000-000000000001";
@@ -184,4 +185,86 @@ Deno.test("chat never retries or switches to gallery on transport loss or a mism
     assert.equal(writes.length, 1);
     assert.equal(calls.some(path => path.startsWith("/storage/")), false);
   }
+});
+
+const signedConfig = {
+  supabaseUrl: "https://0123456789abcdefghij.supabase.co",
+  apiKey: "sb_publishable_chat_test_only",
+  signingKey: "0123456789abcdef".repeat(4),
+};
+const fixtureKey = role => "header." + Buffer.from(JSON.stringify({ role })).toString("base64url") + ".signature";
+
+Deno.test("chat service accepts only a Supabase origin, public key and 32-byte signing secret", () => {
+  for (const change of [
+    { supabaseUrl: "http://0123456789abcdefghij.supabase.co" },
+    { supabaseUrl: "https://short.supabase.co" },
+    { supabaseUrl: "http://localhost:54321" },
+    { supabaseUrl: signedConfig.supabaseUrl + "/" },
+    { supabaseUrl: signedConfig.supabaseUrl + "@example.invalid" },
+    { supabaseUrl: signedConfig.supabaseUrl + ".example.invalid" },
+    { apiKey: "sb_secret_private" }, { apiKey: fixtureKey("service_role") },
+    { apiKey: "" }, { apiKey: signedConfig.signingKey },
+    { signingKey: undefined }, { signingKey: "a".repeat(63) }, { signingKey: "A".repeat(64) },
+  ]) {
+    assert.throws(() => createChatPhotoService({ ...signedConfig, ...change }), /chat_photo_configuration_required/);
+  }
+  assert.throws(() => createPhotoGateway({ ...config, supabaseUrl: signedConfig.supabaseUrl }),
+    /local_photo_configuration_required/);
+});
+
+Deno.test("signed chat authenticates the caller and never permits gallery uploads", async () => {
+  const calls = [];
+  const handle = createChatPhotoService({
+    ...signedConfig, supabaseUrl: config.supabaseUrl, apiKey: fixtureKey("anon"),
+    fetchImpl: async (target) => {
+      calls.push(target);
+      return Response.json({ id: uid, role: "authenticated", is_anonymous: true });
+    },
+  });
+  assert.equal((await handle(request({ route: "event-photos" }))).status, 400);
+  assert.equal((await handle(request({ headers: { authorization: "Bearer not-a-jwt" } }))).status, 401);
+  assert.deepEqual(calls, []);
+  assert.equal((await handle(request())).status, 401);
+  assert.deepEqual(calls, [config.supabaseUrl + "/auth/v1/user"]);
+});
+
+Deno.test("signed chat binds the validated user, normalized caption and sanitized bytes to one expiring RPC", async () => {
+  const calls = [];
+  const handle = createChatPhotoService({ ...signedConfig, fetchImpl: async (target, options) => {
+    const url = new URL(target);
+    calls.push({ target, options });
+    if (url.pathname === "/auth/v1/user") return Response.json({ id: uid, role: "authenticated" });
+    if (url.pathname === "/rest/v1/events") return Response.json([{ id: event, organizer_id: uid }]);
+    if (url.pathname === rpc) return Response.json({ ...receipt, diagnostics: "provider only" });
+    throw Error("unexpected_request");
+  } });
+  const caption = "Zážitok 🏔️\r\n100 %";
+  const before = Math.floor(Date.now() / 1000);
+  const result = await handle(request({ headers: {
+    "x-zazimo-caption": encodeURIComponent("  " + caption + "  "), "x-zazimo-photo-gate": "client gate",
+    "x-zazimo-signature": "forged", cookie: "secret", apikey: "sb_secret_wrong",
+  } }));
+  const after = Math.floor(Date.now() / 1000);
+  assert.equal(result.status, 201);
+  assert.deepEqual(await result.json(), receipt);
+  assert.deepEqual(calls.map(c => new URL(c.target).pathname), ["/auth/v1/user", "/rest/v1/events", rpc]);
+  for (const { target, options } of calls) {
+    assert.equal(new URL(target).origin, signedConfig.supabaseUrl);
+    assert.equal(options.redirect, "error");
+    const headers = Object.fromEntries(new Headers(options.headers));
+    assert.deepEqual(headers, {
+      authorization: auth, apikey: signedConfig.apiKey,
+      ...(options.method === "POST" ? { "content-type": "application/json" } : {}),
+    });
+    assert.ok(!JSON.stringify({ target, headers, body: options.body }).includes(signedConfig.signingKey));
+  }
+  const { p_expires, p_mac, ...params } = JSON.parse(calls.at(-1).options.body);
+  assert.deepEqual(params, {
+    p_event_id: event, p_request_id: requestId, p_body: caption, p_mime: "image/png", p_photo: fixtures.png[1],
+  });
+  assert.ok(Number.isSafeInteger(p_expires) && p_expires >= before + 60 && p_expires <= after + 60);
+  const hash = s => createHash("sha256").update(s, "utf8").digest("hex");
+  const expected = ["zazimo-chat-v1", uid, event, requestId, p_expires, hash(caption),
+    "image/png", hash(fixtures.png[1])].join("\n");
+  assert.equal(p_mac, createHmac("sha256", Buffer.from(signedConfig.signingKey, "hex")).update(expected).digest("hex"));
 });

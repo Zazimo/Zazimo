@@ -45,5 +45,28 @@ local_psql=(psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR
 test "$(PGPASSWORD=postgres "${local_psql[@]}" -qAt -c "select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname='local_deliberately_permissive_test'")" = 1
 PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/photo-gate.sql
 PGPASSWORD=postgres "${local_psql[@]}" -f tests/integration/event-chat-photo-fixture.sql
-PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/chat-photo.sql
+case "${ZAZIMO_CHAT_TEST_MODE:-legacy}" in
+  signed)
+    PGPASSWORD=postgres "${local_psql[@]}" -f tests/integration/chat-photo-host-fixture.sql
+    PGPASSWORD=postgres "${local_psql[@]}" -f supabase/chat-photos/install.sql
+    # Fresh key only in the isolated database and the mode-0600 status file.
+    # No key in a shell argument, migration, workflow log or browser context.
+    PGPASSWORD=postgres "${local_psql[@]}" -qAt -c "insert into private.event_chat_photo_writer(signing_key)
+      values(extensions.gen_random_bytes(32)) returning encode(signing_key,'hex')" |
+      python3 -c 'import json,pathlib,re,sys
+p=pathlib.Path(sys.argv[1])
+cfg=json.loads(p.read_text())
+key=sys.stdin.read().strip()
+assert re.fullmatch("[0-9a-f]{64}",key) and key!=cfg["PHOTO_GATE"]
+cfg["CHAT_SIGNING_KEY"]=key
+p.write_text(json.dumps(cfg))' "$tmp/status.json"
+    ;;
+  legacy)
+    PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/chat-photo.sql
+    ;;
+  *) exit 2 ;;
+esac
 ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json",supabase/drafts/event-attachment-upload --allow-run=node --allow-net=127.0.0.1:54321,127.0.0.1:54988 tests/integration/event-attachment-gateway.local.mjs
+if [ "${ZAZIMO_CHAT_TEST_MODE:-legacy}" = signed ]; then
+  PGPASSWORD=postgres "${local_psql[@]}" -f tests/integration/chat-photo-pause.sql
+fi

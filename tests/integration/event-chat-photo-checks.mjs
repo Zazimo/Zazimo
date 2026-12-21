@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { fixtures, brokenWebp } from "../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs";
 
-export async function checkChatPhotos({owner, member, event, call, gate, service, url, anon, atChatWrite}) {
+export async function checkChatPhotos({owner, member, event, call, gate, service, url, anon, atChatWrite, signed}) {
   assert.equal(url, "http://127.0.0.1:54321");
   assert.ok(anon && anon !== service, "Use the local anonymous key for the anonymous read");
   const messages = "/rest/v1/event_chat_messages?event_id=eq." + event;
@@ -56,6 +56,7 @@ export async function checkChatPhotos({owner, member, event, call, gate, service
   const direct = await call("/rest/v1/rpc/send_event_chat_photo", member.token, post({
     p_event_id:event, p_request_id:crypto.randomUUID(), p_body:"No server proof",
     p_mime:fixtures.png[0], p_photo:fixtures.png[1],
+    ...(signed ? {p_mac:"0".repeat(64),p_expires:Math.floor(Date.now()/1000)+60} : {}),
   }));
   await direct.body?.cancel();
   assert.ok(direct.status >= 400 && direct.status < 500 && direct.status !== 404,
@@ -165,6 +166,11 @@ export async function checkChatPhotos({owner, member, event, call, gate, service
   }
   assert.deepEqual(await rows(list, owner), []);
   assert.deepEqual(await storedIds(), [], "Cascading message deletion removes stored bytes");
+  if(signed){
+    await denied();
+    assert.deepEqual(await rows(list, owner), [], "A delayed replay must not recreate a removed message");
+    assert.deepEqual(await storedIds(), [], "A delayed replay must not restore the bytes");
+  }
   // The combined minute limit counts direct and activity messages. Use only
   // synthetic timestamps from the disposable sender, never private content.
   const recent = "/rest/v1/local_event_chat_recent_direct";

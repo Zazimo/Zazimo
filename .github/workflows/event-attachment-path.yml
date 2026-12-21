@@ -4,6 +4,8 @@ on:
     paths:
       - 'supabase/drafts/event_attachment_canonical_insert.sql'
       - 'supabase/drafts/event-attachment-upload/**'
+      - 'supabase/chat-photos/**'
+      - 'tests/integration/chat-photo-*.sql'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
@@ -20,6 +22,8 @@ on:
     paths:
       - 'supabase/drafts/event_attachment_canonical_insert.sql'
       - 'supabase/drafts/event-attachment-upload/**'
+      - 'supabase/chat-photos/**'
+      - 'tests/integration/chat-photo-*.sql'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
@@ -70,6 +74,12 @@ jobs:
           test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = "$EXPECTED_PG_MAJOR"
           psql -X -v ON_ERROR_STOP=1 -f tests/db/event-attachment-canonical.test.sql
   local-storage:
+    strategy:
+      fail-fast: false
+      matrix:
+        chat: [legacy, signed]
+    env:
+      ZAZIMO_CHAT_TEST_MODE: ${{ matrix.chat }}
     # Match browser-smoke.yml for the pinned Playwright Chromium build.
     runs-on: ubuntu-24.04
     timeout-minutes: 18
