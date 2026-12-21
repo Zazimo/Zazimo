@@ -6,6 +6,7 @@ on:
       - 'supabase/drafts/event-attachment-upload/**'
       - 'supabase/chat-photos/**'
       - 'tests/integration/chat-photo-*.sql'
+      - 'tests/integration/chat-photo-https.*'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
@@ -24,6 +25,7 @@ on:
       - 'supabase/drafts/event-attachment-upload/**'
       - 'supabase/chat-photos/**'
       - 'tests/integration/chat-photo-*.sql'
+      - 'tests/integration/chat-photo-https.*'
       - 'tests/db/event-attachment-canonical.test.sql'
       - 'tests/integration/event-attachment.local.mjs'
       - 'tests/integration/event-attachment-gateway.local.mjs'
@@ -104,5 +106,5 @@ jobs:
         run: node tests/integration/event-photo-compression.browser.cjs
       - name: Verify chat photos across slow reads, account changes and recovery
         run: node --test tests/integration/event-chat-recovery.browser.cjs
-      - name: Verify gallery, Auth, Storage and membership enforcement
+      - name: Verify gallery, Auth, Storage and chat delivery including signed HTTPS
         run: bash tests/integration/run-event-attachment-local.sh

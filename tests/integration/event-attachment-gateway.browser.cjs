@@ -1,5 +1,6 @@
-// The parent supplies only local temporary user sessions and the anonymous API key on stdin. The code
-// under test uses the real local HTTP gateway. Gallery listing is synthetic.
+// The parent supplies disposable local credentials and, for signed chat, the
+// loopback TLS origin and its ephemeral certificate's public key pin on stdin.
+// Gallery listings are synthetic. Uploads use the real local gateway.
 const { chromium } = require("playwright");
 const { readFile } = require("node:fs/promises");
 const assert = require("node:assert/strict");
@@ -7,7 +8,12 @@ const assert = require("node:assert/strict");
 async function main() {
   let input = "";
   for await (const chunk of process.stdin) input += chunk;
-  const { event, member, owner, anon } = JSON.parse(input);
+  const { event, member, owner, anon, httpsOrigin, spki } = JSON.parse(input);
+  const signed = httpsOrigin !== undefined || spki !== undefined;
+  if (signed) {
+    assert.ok(httpsOrigin === "https://127.0.0.1:54989" &&
+      typeof spki === "string" && /^[A-Za-z0-9+/]{43}=$/.test(spki), "Invalid local TLS configuration");
+  }
   const { fixtures, brokenWebp } = await import("../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs");
   const origin = "http://127.0.0.1:54988";
   const original = await readFile("index.html", "utf8");
@@ -15,7 +21,7 @@ async function main() {
   const html = original.replace("const eventPhotoGatewayEnabled=false;", "const eventPhotoGatewayEnabled=true;")
     .replace(/const API="[^"]+";/, 'const API="' + origin + '";')
     .replace(/const KEY="[^"]+";/, 'const KEY="loopback-gallery-only";');
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(signed ? { args: ["--ignore-certificate-errors-spki-list=" + spki] } : {});
   try {
     for (const width of [390, 1280]) {
       const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: "block" });
@@ -75,28 +81,55 @@ async function main() {
     // Reopen the same activity in two separate browser contexts. Route
     // timeline/photo reads to real loopback PostgREST under each user's JWT.
     const chatPosts = [], errors = [];
+    const chatOrigin = signed ? httpsOrigin : origin;
+    const base = signed ? "/Zazimo/" : "/";
+    const upload = chatOrigin + "/event-chat-photos/" + event + "/photo.webp";
     let loseResponse = true;
     async function openThread(account, width) {
       const page = await browser.newPage({viewport:{width,height:844},serviceWorkers:"block"});
       page.setDefaultTimeout(10_000);
       page.on("pageerror", () => errors.push("chat page error"));
-      await page.route("**/*", async route => {
+      if (signed) {
+        await page.context().addCookies([{url:upload,name:"zazimo_tls_probe",value:"1",secure:true}]);
+        // Lose only the first committed response in each context. Keep the
+        // actual HTTPS request and response inside Chromium, including retries.
+        await page.addInitScript(target=>{
+          const nativeFetch=window.fetch.bind(window);
+          const receipts=window.chatReceipts=[];
+          window.fetch=async (...args)=>{
+            const response=await nativeFetch(...args);
+            if(response.url===target&&response.status===201){
+              receipts.push((await response.clone().json()).id);
+              if(receipts.length===1)throw new TypeError("Simulated response loss");
+            }
+            return response;
+          };
+        },upload);
+      }
+      async function handle(route){
         const req=route.request(), url=new URL(req.url());
-        if(url.origin!==origin)return route.abort();
-        if(url.pathname==="/")return route.fulfill({contentType:"text/html",body:html});
-        if(/^\/supabase\/drafts\/event-attachment-upload\/(gallery-photo-client|photo-preflight|photo-privacy)\.mjs$/.test(url.pathname))
-          return route.fulfill({contentType:"text/javascript",path:url.pathname.slice(1)});
+        if(url.origin!==chatOrigin)return route.abort();
+        if(req.method()==="GET"&&url.pathname===base)
+          return signed?route.continue():route.fulfill({contentType:"text/html",body:html});
+        if(req.method()==="GET"&&url.pathname.startsWith(base)&&
+           /^supabase\/drafts\/event-attachment-upload\/(gallery-photo-client|photo-preflight|photo-privacy)\.mjs$/.test(url.pathname.slice(base.length)))
+          return signed?route.continue():route.fulfill({contentType:"text/javascript",path:url.pathname.slice(1)});
         if(["/rest/v1/event_chat_messages","/rest/v1/event_chat_photos"].includes(url.pathname)){
-          if((await req.allHeaders()).authorization!=="Bearer "+account.token){errors.push("chat identity");return route.abort();}
+          const h=await req.allHeaders();
+          if(req.method()!=="GET"||h.authorization!=="Bearer "+account.token||(signed&&h.apikey!==anon)){
+            errors.push("chat identity");return route.abort();
+          }
+          if(signed)return route.continue();
           const response=await route.fetch({url:"http://127.0.0.1:54321"+url.pathname+url.search,headers:{apikey:anon,authorization:"Bearer "+account.token},maxRedirects:0});
           return route.fulfill({response});
         }
         if(url.pathname.startsWith("/rest/v1/"))return route.fulfill({json:[]});
-        if(url.pathname==="/event-chat-photos/"+event+"/photo.webp"&&req.method()==="POST"){
+        if(req.url()===upload&&req.method()==="POST"){
           const h=await req.allHeaders();
-          if(h.authorization!=="Bearer "+account.token||h["x-zazimo-photo-gate"]){errors.push("chat credentials");return route.abort();}
+          if(h.authorization!=="Bearer "+account.token||"x-zazimo-photo-gate" in h||
+             (signed&&(h.origin!==chatOrigin||"apikey" in h||"cookie" in h))){errors.push("chat credentials");return route.abort();}
           chatPosts.push(h["x-zazimo-request-id"]);
-          if(loseResponse){
+          if(!signed&&loseResponse){
             loseResponse=false;
             const committed=await route.fetch({maxRedirects:0});
             if(committed.status()!==201)errors.push("first send failed");
@@ -106,8 +139,17 @@ async function main() {
         }
         if(req.method()==="POST")errors.push("unexpected POST");
         return route.abort();
-      });
-      await page.goto(origin+"/");
+      }
+      await page.route("**/*",route=>handle(route).catch(()=>{
+        errors.push("chat request failed");
+        return route.abort().catch(()=>{});
+      }));
+      const doc=await page.goto(chatOrigin+base);
+      if(signed){
+        assert.ok(doc.ok()&&doc.url()===chatOrigin+base&&await doc.securityDetails());
+        assert.ok(await page.evaluate(()=>window.isSecureContext&&!eventPhotoGatewayEnabled&&
+          eventChatPhotoGatewayOrigin===location.origin&&API===location.origin));
+      }
       await page.evaluate(({event,account,organizer})=>{
         currentLanguage="sk";
         session={user:{id:account.id},access_token:account.token};
@@ -121,7 +163,7 @@ async function main() {
         await chat.getByAltText("Náhľad fotky",{exact:true}).waitFor();
       };
       const send=()=>chat.getByRole("button",{name:"Odoslať",exact:true}).click();
-      const visiblePhoto=()=>page.waitForFunction(()=>[...document.querySelectorAll("img[data-event-chat-photo]")].some(im=>im.complete&&im.naturalWidth===3));
+      const visiblePhoto=()=>page.waitForFunction(()=>[...document.querySelectorAll("img[data-event-chat-photo]")].some(im=>im.complete&&im.naturalWidth===3&&im.naturalHeight===2));
       return {page,chat,send,select,visiblePhoto};
     }
     const mobile=await openThread(member,390);
@@ -144,20 +186,46 @@ async function main() {
     await desktop.chat.getByText(caption,{exact:true}).waitFor();
     await desktop.select();
     await desktop.send();
+    if(signed){
+      await desktop.chat.getByText(/Odoslanie nie je potvrdené/).waitFor();
+      await desktop.send();
+      await desktop.chat.getByAltText("Náhľad fotky",{exact:true}).waitFor({state:"hidden"});
+      assert.ok(chatPosts[2]&&chatPosts[2]!==chatPosts[0]&&chatPosts[2]===chatPosts[3]);
+    }
     await desktop.page.waitForFunction(()=>document.querySelectorAll("img[data-event-chat-photo]").length===2);
-    assert.equal(chatPosts.length,3);
+    assert.equal(chatPosts.length,signed?4:3);
     await mobile.chat.getByRole("button",{name:"Aktualisieren",exact:true}).click();
     await mobile.page.waitForFunction(()=>document.querySelectorAll("img[data-event-chat-photo]").length===2);
     await mobile.chat.getByRole("log").evaluate(list=>{list.scrollTop=list.scrollHeight;});
     await mobile.page.waitForFunction(()=>document.querySelector("article:last-child img[data-event-chat-photo]")?.naturalWidth===3);
+    if(signed){
+      for(const {page,chat} of [mobile,desktop]){
+        // Off-screen tiles deliberately release their object URLs.
+        for(const pos of [0,1]){
+          await chat.locator("img[data-event-chat-photo]").nth(pos).scrollIntoViewIfNeeded();
+          await page.waitForFunction(index=>{
+            const im=document.querySelectorAll("img[data-event-chat-photo]")[index];
+            return im?.complete&&im.naturalWidth===3&&im.naturalHeight===2;
+          },pos);
+        }
+        assert.equal(await chat.locator("article").count(),2);
+        assert.ok(await page.evaluate(()=>{
+          const ids=[...document.querySelectorAll("img[data-event-chat-photo]")].map(im=>im.dataset.eventChatPhoto);
+          const receipts=window.chatReceipts;
+          return ids.length===2&&new Set(ids).size===2&&receipts.length===2&&
+            receipts[0]===receipts[1]&&ids.includes(receipts[0]);
+        }));
+      }
+    }
     await mobile.page.evaluate(()=>{window.previousImages=[...document.querySelectorAll("img[data-event-chat-photo]")];retireEventAttachmentDialogs();});
     assert.ok(await mobile.page.evaluate(()=>window.previousImages.every(im=>!im.hasAttribute("src"))));
     assert.deepEqual(errors,[]);
     await mobile.page.close();await desktop.page.close();
+    if(signed)console.log("TLS chat uploads passed for participant and organizer with retries.");
   } finally { await browser.close(); }
 }
 main().catch(error => {
   // Avoid printing Playwright request details or serialized account inputs.
-  console.error("Gallery browser check failed:", error.name, error.stack?.split("\n").filter(l => l.includes(".cjs:")).slice(-3));
+  console.error("Attachment browser check failed", error.stack?.match(/event-attachment-gateway\.browser\.cjs:\d+:\d+/)?.[0]||"");
   process.exitCode = 1;
 });

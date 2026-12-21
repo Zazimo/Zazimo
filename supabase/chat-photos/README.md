@@ -6,6 +6,39 @@ This release candidate is off by default. The independently hosted Deno service 
 
 The event attachment workflow runs the original loopback test and a signed service test on separate disposable stacks. To run the latter with the tools pinned in that workflow, use `ZAZIMO_CHAT_TEST_MODE=signed bash tests/integration/run-event-attachment-local.sh` from the repository root. No application credentials are needed. The test creates a short-lived database key, exercises Auth, PostgREST, RLS, image decoding, role withdrawal and retries, and pauses publication after two browser sessions exchange images. It compares both messages and their stored image bytes across that pause. The synthetic fixtures under tests must never be applied to an existing project.
 
+The signed run also requires Linux Docker with host networking, OpenSSL and curl. A temporary nginx listener at `https://127.0.0.1:54989/Zazimo/` serves a minimal chat build and routes uploads through the same include as staging. It mounts only that build, two configs and disposable TLS files. The browser trusts the test certificate's public key for this run. The test routes just the two read endpoints to local PostgREST and authenticates two synthetic users. Both browsers lose their first successful upload response and retry. The tests check matching receipts, the stored rows and both decoded images. The fixture and its test-only REST routes must never be published.
+
+## Same-origin HTTPS route
+
+The following is a template for an independently controlled staging host. Substitute the actual hostname, valid certificate paths and web root. The web root must contain only public browser assets, including the three browser photo modules. Keep SQL, service sources, repository metadata and secrets outside it. Use a dedicated hostname without untrusted scripts or other tenants. Supply the matching staging API and public key to the app. Keep the checked-in origin empty.
+
+```nginx
+# http context
+limit_req_zone $binary_remote_addr zone=zazimo_photo_ips:1m rate=2r/s;
+upstream zazimo_photo_service { server 127.0.0.1:8000; }
+server {
+    listen 443 ssl;
+    server_name chat-stage.example.invalid;
+    ssl_certificate /etc/zazimo/fullchain.pem;
+    ssl_certificate_key /etc/zazimo/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+    error_log /dev/null crit;
+    client_header_timeout 10s;
+    large_client_header_buffers 4 16k;
+    set $zazimo_authority "chat-stage.example.invalid";
+    include /etc/zazimo/nginx-chat.conf;
+    root /srv/zazimo/public;
+    location /Zazimo/ {
+        limit_except GET { deny all; }
+        try_files $uri $uri/ =404;
+    }
+    location / { return 404; }
+}
+```
+
+Provide a JavaScript MIME mapping for `.mjs` as well as `.js`. Set `eventChatPhotoGatewayOrigin` in the staged index to the exact HTTPS origin, excluding the application path. For a nondefault port include the port in both the origin and the authority. Validate the nginx configuration before reload. Avoid additional location rules that can override the upload location. Apply service resource limits and a total connection limit at ingress. The per-address burst control complements the database's per-account limit.
+
 ## Deployment sequence for an independent staging environment
 
 1. Confirm that the target has the current chat policies, helper functions, rate trigger and pgcrypto in the extensions schema. Review grants on public and private schemas. Keep private outside the PostgREST exposed schemas. Inspect the migration and run `install.sql` once with a migration owner in a transaction-aware SQL client. It makes no changes to existing chat grants or policies. Name conflicts or missing prerequisites abort installation. The empty writer table leaves publication disabled.

@@ -6,7 +6,9 @@ unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 initialized=0
+edge_id=""
 cleanup() {
+  if [ -n "$edge_id" ]; then docker rm -f "$edge_id" >/dev/null 2>&1 || true; fi
   if [ "$initialized" = 1 ]; then (cd "$tmp" && supabase stop --no-backup >/dev/null 2>&1) || true; fi
   rm -rf -- "$tmp"
 }
@@ -60,6 +62,54 @@ key=sys.stdin.read().strip()
 assert re.fullmatch("[0-9a-f]{64}",key) and key!=cfg["PHOTO_GATE"]
 cfg["CHAT_SIGNING_KEY"]=key
 p.write_text(json.dumps(cfg))' "$tmp/status.json"
+    # Mount only the test TLS materials, configuration and a small browser
+    # build. Never expose the checkout, CLI status, service key or DB proof.
+    edge="$tmp/edge"
+    web="$edge/public/Zazimo"
+    modules=supabase/drafts/event-attachment-upload
+    mkdir -p "$web/$modules"
+    cp "$modules"/{gallery-photo-client,photo-preflight,photo-privacy}.mjs "$web/$modules/"
+    cp supabase/chat-photos/nginx-chat.conf "$edge/"
+    cp tests/integration/chat-photo-https.conf "$edge/nginx.conf"
+    python3 - "$web/index.html" "$tmp/status.json" <<'PY'
+import base64, json, pathlib, re, sys
+page = pathlib.Path("index.html").read_text()
+origin = "https://127.0.0.1:54989"
+cfg = json.loads(pathlib.Path(sys.argv[2]).read_text())
+anon = cfg["ANON_KEY"]
+if (not re.fullmatch(r"[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+", anon)
+        or anon == cfg["SERVICE_ROLE_KEY"]
+        or json.loads(base64.urlsafe_b64decode(anon.split(".")[1]+"===")).get("role") != "anon"):
+    raise SystemExit("Expected a disposable CLI anonymous key")
+for field, value in [("API", origin), ("KEY", anon), ("eventChatPhotoGatewayOrigin", origin)]:
+    pattern = 'const ' + field + ('="";' if field == "eventChatPhotoGatewayOrigin" else '="[^"]+";')
+    page, count = re.subn(pattern, 'const ' + field + '="' + value + '";', page)
+    if count != 1:
+        raise SystemExit("Expected one static application setting: " + field)
+if ".supabase.co" in page or page.count("const eventPhotoGatewayEnabled=false;") != 1:
+    raise SystemExit("Expected isolated chat-only build")
+pathlib.Path(sys.argv[1]).write_text(page)
+PY
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
+      -addext 'subjectAltName=IP:127.0.0.1' -keyout "$edge/test.key" -out "$edge/test.crt" >/dev/null 2>&1
+    openssl x509 -in "$edge/test.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
+      openssl dgst -sha256 -binary | openssl base64 -A |
+      python3 -c 'import json,pathlib,sys
+p=pathlib.Path(sys.argv[1])
+cfg=json.loads(p.read_text())
+cfg["TLS_SPKI"]=sys.stdin.read().strip()
+p.write_text(json.dumps(cfg))' "$tmp/status.json"
+    edge_id="$(docker run --detach --network host --user "$(id -u):$(id -g)" \
+      --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+      --cap-drop ALL --security-opt no-new-privileges --memory 96m --pids-limit 16 \
+      --mount "type=bind,src=$edge,dst=/stage,readonly" --entrypoint nginx \
+      nginx:1.28-alpine -e stderr -c /stage/nginx.conf -g 'daemon off;')"
+    if ! curl --noproxy '*' --cacert "$edge/test.crt" --silent --fail --retry 5 --retry-connrefused \
+      --retry-delay 1 --max-time 4 https://127.0.0.1:54989/Zazimo/ >/dev/null; then
+      docker logs --tail 8 "$edge_id" >&2
+      exit 1
+    fi
+    node tests/integration/chat-photo-https.check.mjs "$edge/test.crt"
     ;;
   legacy)
     PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/chat-photo.sql

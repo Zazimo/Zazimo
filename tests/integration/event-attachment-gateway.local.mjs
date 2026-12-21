@@ -15,7 +15,10 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  assert.ok(typeof gate==="string"&&/^[a-f0-9]{64}$/.test(gate),"Fresh local gateway secret required");
  const signingKey=cfg.CHAT_SIGNING_KEY;
  const signed=signingKey!==undefined;
- if(signed)assert.ok(/^[a-f0-9]{64}$/.test(signingKey)&&signingKey!==gate);
+ if(signed){
+  assert.ok(/^[a-f0-9]{64}$/.test(signingKey)&&signingKey!==gate);
+  assert.ok(/^[A-Za-z0-9+/]{43}=$/.test(cfg.TLS_SPKI),"Missing disposable TLS certificate pin");
+ }
  let checkedSignature=false;
  const call=(route,token,{key=anon,...init}={})=>fetch(url+route,{
   ...init,headers:{apikey:key,Authorization:"Bearer "+token,...init.headers},
@@ -121,7 +124,17 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
  };
  const gallery=createPhotoGateway({supabaseUrl:url,apiKey:anon,gate,fetchImpl});
  const chat=signed?createChatPhotoService({supabaseUrl:url,apiKey:anon,signingKey,fetchImpl}):gallery;
- const handle=req=>new URL(req.url).pathname.startsWith("/event-chat-photos/")?chat(req):gallery(req);
+ let throughProxy=0;
+ const handle=req=>{
+  if(!new URL(req.url).pathname.startsWith("/event-chat-photos/"))return gallery(req);
+  if(signed&&req.headers.get("host")==="127.0.0.1"){
+   for(const name of ["apikey","cookie","origin","referer","x-zazimo-photo-gate"]){
+    if(req.headers.has(name))return new Response(null,{status:400});
+   }
+   throughProxy++;
+  }
+  return chat(req);
+ };
  const server=Deno.serve({hostname:"127.0.0.1",port:54988,onListen(){}},handle);
  try {
  const upload=(user,name,[mime,b64],extra={})=>fetch("http://127.0.0.1:54988/event-photos/"+event+"/"+name,{
@@ -186,9 +199,14 @@ Deno.test("disposable photo gateway authenticates, validates and rechecks access
   env:{ZAZIMO_LOCAL_ATTACHMENT_STATUS:""},stdin:"piped",stdout:"null",stderr:"inherit"
  }).spawn();
  const writer=process.stdin.getWriter();
- await writer.write(new TextEncoder().encode(JSON.stringify({event,member,owner,anon})));
+ const tls=signed?{httpsOrigin:"https://127.0.0.1:54989",spki:cfg.TLS_SPKI}:{};
+ await writer.write(new TextEncoder().encode(JSON.stringify({event,member,owner,anon,...tls})));
  await writer.close();
  assert.equal((await process.status).success,true,"Chromium mobile and desktop photo uploads");
+ if(signed){
+  assert.equal(throughProxy,4,"Only two original requests and their two retries through nginx");
+  console.log("HTTPS: two Chromium sessions exchanged photos via nginx and PostgREST. Both retried after lost confirmations.");
+ }
  const chatList=()=>"/rest/v1/event_chat_messages?event_id=eq."+event+"&select=id,author_id,body,event_chat_photos(message_id)";
  const chatRows=await (await call(chatList(),owner.token)).json();
  assert.equal(chatRows.length,2,"Two messages across both browser contexts");
