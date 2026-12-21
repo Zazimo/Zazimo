@@ -10,8 +10,8 @@ $$;
 create function storage.foldername(name text) returns text[] language sql immutable as $$
  select (string_to_array(name,'/'))[1:cardinality(string_to_array(name,'/'))-1]
 $$;
-create table storage.buckets(id text primary key, "public" boolean not null);
-insert into storage.buckets values ('event-attachments',false),('avatars',true);
+create table storage.buckets(id text primary key, "public" boolean not null,file_size_limit bigint,allowed_mime_types text[]);
+insert into storage.buckets values ('event-attachments',false,26214400,array['image/jpeg','image/png','image/webp','video/mp4','application/pdf','application/gpx+xml','application/octet-stream','text/xml','application/xml']),('avatars',true,null,null);
 create table storage.objects(bucket_id text not null, name text not null, primary key(bucket_id,name));
 create table public.events(id uuid primary key, organizer_id uuid not null);
 create table public.event_participants(event_id uuid not null,user_id uuid not null);
@@ -125,6 +125,10 @@ begin
     raise exception 'Permissive policy bypassed event membership';
   exception when insufficient_privilege then null;
   end;
+  -- Neither the owner nor any other member can delete an existing original
+  -- through a future permissive policy. Unrelated buckets remain unaffected.
+  delete from storage.objects where bucket_id='event-attachments';
+  if found then raise exception 'Permissive delete bypassed attachment immutability'; end if;
   -- Direct mutation or movement must not overwrite attachment originals.
   update storage.objects set name='renamed.jpg' where bucket_id='event-attachments';
   if found then raise exception 'Permissive update bypassed attachment immutability'; end if;
@@ -149,6 +153,35 @@ begin
   end if;
 end $drift_read$;
 reset role;
+-- A former attendee must lose both reads and new uploads immediately after
+-- membership is removed, even with a permissive policy present.
+delete from public.event_participants where event_id='10000000-0000-0000-0000-000000000001' and user_id='20000000-0000-0000-0000-000000000003';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000003',true);
+do $former_attendee$
+begin
+  if exists(select 1 from storage.objects where bucket_id='event-attachments') then
+    raise exception 'Former attendee can read after membership removal';
+  end if;
+  begin
+    insert into storage.objects values ('event-attachments','10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000003/former.jpg');
+    raise exception 'Former attendee can upload after membership removal';
+  exception when insufficient_privilege then null;
+  end;
+  delete from storage.objects where bucket_id='event-attachments';
+  if found then raise exception 'Former attendee can delete attachment'; end if;
+end $former_attendee$;
+select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000001',true);
+do $remaining_owner$
+begin
+  if (select count(*) from storage.objects where bucket_id='event-attachments')<>10 then
+    raise exception 'Organizer lost access after attendee removal';
+  end if;
+  insert into storage.objects values ('avatars','unrelated-delete-test.any');
+  delete from storage.objects where bucket_id='avatars' and name='unrelated-delete-test.any';
+  if not found then raise exception 'Unrelated bucket DELETE affected'; end if;
+end $remaining_owner$;
+reset role;
 set local role anon;
 select set_config('request.jwt.claim.sub','',true);
 do $anonymous$
@@ -171,4 +204,4 @@ begin
 end $anonymous$;
 reset role;
 rollback;
-select 'attachment insert/read/update RLS regression passed (disposable metadata only)' as result;
+select 'attachment insert/read/update/delete and membership revocation RLS regression passed (disposable metadata only)' as result;

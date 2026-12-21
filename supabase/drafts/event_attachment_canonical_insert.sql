@@ -2,6 +2,8 @@
 -- Preserve existing organizer/participant access and legacy read paths.
 -- Does not deploy a gateway, certify MIME, inspect objects, or rewrite old data.
 -- Requires isolated Storage API acceptance before any production application.
+-- The deployed bucket already has a 25 MiB limit and a MIME allowlist;
+-- fail closed if either reviewed control drifts. MIME is not byte validation.
 begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '15s';
@@ -13,8 +15,11 @@ begin
     where oid='storage.objects'::regclass and relrowsecurity
   ) or not exists (
     select 1 from storage.buckets where id='event-attachments' and "public" is false
+      and file_size_limit=26214400
+      and allowed_mime_types @> array['image/jpeg','image/png','image/webp','video/mp4','application/pdf','application/gpx+xml','application/octet-stream','text/xml','application/xml']::text[]
+      and allowed_mime_types <@ array['image/jpeg','image/png','image/webp','video/mp4','application/pdf','application/gpx+xml','application/octet-stream','text/xml','application/xml']::text[]
   ) then
-    raise exception 'Private event-attachments bucket and object RLS required';
+    raise exception 'Reviewed private attachment bucket, size/MIME limits and object RLS required';
   end if;
   if not exists (
     select 1 from pg_catalog.pg_policy
@@ -82,6 +87,13 @@ create policy event_attachment_no_overwrite
 on storage.objects as restrictive for update to authenticated
 using (bucket_id is distinct from 'event-attachments')
 with check (bucket_id is distinct from 'event-attachments');
+
+-- Existing deployed attachment policies have no authenticated DELETE path.
+-- Preserve that restriction against permissive policy drift; any future
+-- moderation/retirement workflow needs separate reviewed authorization.
+create policy event_attachment_no_client_delete
+on storage.objects as restrictive for delete to authenticated
+using (bucket_id is distinct from 'event-attachments');
 
 -- Anonymous Storage requests cannot access this private bucket. Separate
 -- from membership checks so anon needs no additional public table grants.
