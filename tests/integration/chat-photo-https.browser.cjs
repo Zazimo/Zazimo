@@ -2,7 +2,7 @@
 // responses are synthetic. No request is forwarded to a network service.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { mkdtemp, rm } = require("node:fs/promises");
+const { mkdtemp, readFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -33,7 +33,9 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
     t.after(() => page.close());
     page.setDefaultTimeout(7500);
     const event = randomUUID(), user = randomUUID(), path = "/event-chat-photos/" + event + "/photo.webp";
-    const errors = [], uploads = [];
+    const receipt = { id: randomUUID(), author_id: user, event_id: event };
+    const sentAt = new Date().toISOString();
+    const errors = [], uploads = [], photoReads = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", async route => {
       const req = route.request(), url = new URL(req.url());
@@ -43,11 +45,28 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
           ...(name.endsWith(".mjs") ? { contentType: "text/javascript" } : {}) });
       }
       if (req.method() === "GET" && url.origin === apiOrigin && url.pathname.startsWith("/rest/v1/")) {
-        return route.fulfill({ json: [], headers: { "Access-Control-Allow-Origin": site } });
+        const json = [];
+        if (uploads.length && url.pathname === "/rest/v1/event_chat_messages") {
+          json.push({ ...receipt, body: "📷", created_at: sentAt,
+            event_chat_photos: { message_id: receipt.id } });
+        }
+        if (url.pathname === "/rest/v1/event_chat_photos") {
+          photoReads.push(req);
+          if (uploads.length && url.searchParams.get("message_id") === "eq." + receipt.id) {
+            json.push({ message_id: receipt.id, mime: "image/webp", image_base64: uploads[0].postDataBuffer().toString("base64") });
+          }
+        }
+        return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": site } });
+      }
+      if (uploads.length && req.method() === "POST" && url.origin === apiOrigin) {
+        const headers = { "Access-Control-Allow-Origin": site };
+        if (url.pathname === "/rest/v1/event_chat_reads") return route.fulfill({ json: [{ read_at: sentAt }], headers });
+        if (["/rest/v1/notification_preferences", "/rest/v1/rpc/event_chat_unread"].includes(url.pathname))
+          return route.fulfill({ json: [], headers });
       }
       if (req.method() === "POST" && req.url() === origin + path) {
         uploads.push(req);
-        return route.fulfill({ status: 201, json: { id: randomUUID(), author_id: user, event_id: event } });
+        return route.fulfill({ status: 201, json: receipt });
       }
       errors.push("unexpected request " + req.method() + " " + url.pathname);
       return route.abort();
@@ -77,8 +96,21 @@ for (const [site, width] of [[origin, 390], [origin, 1280], [origin + ":8443", 3
       assert.equal(headers.apikey, undefined);
       assert.equal(headers["content-type"], "image/webp");
       assert.equal(uploads[0].postDataBuffer().toString("ascii", 8, 12), "WEBP");
+      const save = chat.locator("[data-chat-download]");
+      await save.waitFor();
+      assert.equal(photoReads.length, 1);
+      // Saving must use current credentials even if the preview was already decoded.
+      await page.evaluate(() => { session.access_token = "rotated-member"; });
+      const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
+      assert.equal(download.suggestedFilename(), "ZAZIMO-" + receipt.id + ".webp");
+      assert.deepEqual(await readFile(await download.path()), uploads[0].postDataBuffer());
+      assert.deepEqual(photoReads.map(req => [req.headers().apikey, req.headers().authorization]), [
+        [key, "Bearer offline-member"], [key, "Bearer rotated-member"],
+      ]);
     } else {
       assert.equal(await file.count(), 0);
+      assert.equal(await chat.locator("[data-chat-download]").count(), 0);
+      assert.equal(photoReads.length, 0);
       assert.equal(await page.evaluate(async path => {
         try { await api(path, { method: "POST" }); } catch { return true; }
         return false;

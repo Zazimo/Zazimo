@@ -50,8 +50,17 @@ The private chat still uses the existing JPEG RPC. The composer resizes high-det
 
 Activity chat uses the separate event attachment gateway. Its tests run against disposable infrastructure. Keep its deployment checks in [the gateway notes](../supabase/drafts/event-attachment-upload/README.md) separate from the private chat checks.
 
+### Saving a chat photo
+
+The integration build offers **Download photo** once the preview opens. The browser saves the copy held in chat, which may have been resized or compressed before sending. Private messages use JPEG. Activity messages use JPEG, PNG or WebP when the [activity chat service](../supabase/chat-photos/README.md) is enabled.
+
+Each click reads the same message again under the current session, bypasses the browser cache and compares the bytes with the preview. A denied, missing or different response clears the preview and requires a fresh read. A timeout allows retry. A saved copy stays on the device even if the message is deleted.
+
+Automated Chromium checks use simulated accounts and responses at 390 and 1280 pixels. They cover downloaded contents, access changes, retries and the staging build with separate upload and read origins. The production database had private photo support but no activity chat photo table at the 2026-12-21 schema check. The activity service remains disabled in the default build.
+
 ### Final pre-beta acceptance, deferred
 
 - [ ] Use two dedicated accounts on a phone and desktop. Exchange a detailed private photo with a caption in both directions. Check the preview after a failed attempt and retry.
 - [ ] During a slow read, send another message and have the recipient read it. Check that the original photo finishes once. Switch contacts, background the app and delete the message for both participants in separate runs. Verify that late responses cannot display the previous photo.
 - [ ] In an isolated environment with the activity gateway enabled, verify captions at the 500-character limit, retry after a lost response, removal and loss of access. Check that each accepted photo appears only once.
+- [ ] From each account, save a received and a sent photo in both chats on Android and desktop. Compare the file to the copy stored in the chat. Repeat while deleting the message or withdrawing access during a slow download. Verify that no new file is offered after denial and that a copy already saved remains on the device.

@@ -37,7 +37,8 @@ async function conversation(t, width, outgoing = false) {
     const jpeg = canvas.toDataURL('image/jpeg').split(',')[1];
     const photo = { message_id: id, author: message.sender_id, viewer: message.recipient_id, jpeg };
     const select = document.getElementById('messageRecipient');
-    const state = window.fixture = { reads: [], rows: [message], next: crypto.randomUUID() };
+    const state = window.fixture = { reads: [], rows: [message], next: crypto.randomUUID(), jpeg };
+    currentLanguage = 'sk';
     session = { user: { id: viewer }, access_token: 'test-viewer' };
     document.getElementById('messagesPanel').classList.remove('hidden');
     select.replaceChildren(new Option('Peer', peer), new Option('Other', state.next));
@@ -47,12 +48,15 @@ async function conversation(t, width, outgoing = false) {
       if (url.pathname === '/rest/v1/direct_messages')
         return Response.json(select.value === peer ? state.rows : []);
       if (url.pathname !== '/rest/v1/chat_photos') return Response.json([]);
-      state.reads.push({ method: options.method || 'GET', query: url.search, signal: options.signal });
+      state.reads.push({ method: options.method || 'GET', query: url.search, signal: options.signal, cache: options.cache });
       if (state.hold) {
         state.hold = false;
         await new Promise(resolve => state.release = resolve);
         state.resumed = true;
       }
+      if (state.denied) return Response.json([], { status: 403 });
+      if (state.missing) return Response.json([]);
+      if (state.changed) return Response.json([{ ...photo, jpeg: jpeg.slice(0, -8) + 'AAAA' + jpeg.slice(-4) }]);
       return Response.json([state.wrong ? { ...photo, [state.wrong]: state.next } : photo]);
     };
     await loadMessages();
@@ -71,11 +75,11 @@ async function conversation(t, width, outgoing = false) {
     await button.click();
     await visible();
   };
-  const hold = async () => {
+  const hold = async (control = button) => {
     await page.evaluate(() => { fixture.hold = true; });
-    await button.click();
+    await control.click();
     await page.waitForFunction(() => !!fixture.release);
-    assert.ok(await button.isDisabled());
+    assert.ok(await control.isDisabled());
   };
   const release = async () => {
     await page.evaluate(() => fixture.release());
@@ -86,10 +90,109 @@ async function conversation(t, width, outgoing = false) {
     else delete document.hidden;
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
-  return { page, id, image, button, open, hold, release, hide, visible };
+  const download = card.locator('[data-chat-download]');
+  return { page, id, image, button, download, open, hold, release, hide, visible };
 }
 
 for (const width of [390, 1280]) {
+  for (const outgoing of [false, true]) {
+    test('private photo download preserves JPEG bytes for ' + (outgoing ? 'sender' : 'recipient') + ' at ' + width, async t => {
+      const { page, id, open, download, hide } = await conversation(t, width, outgoing);
+      assert.ok(await download.isHidden());
+      await open();
+      const rect = await download.boundingBox();
+      assert.ok(rect.height >= 44 && rect.x >= 0 && rect.x + rect.width <= width);
+      const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+      assert.equal(file.suggestedFilename(), 'ZAZIMO-' + id + '.jpg');
+      assert.deepEqual(await readFile(await file.path()), Buffer.from(await page.evaluate(() => fixture.jpeg), 'base64'));
+      const reads = await page.evaluate(() => fixture.reads.map(r => [r.method, r.query, r.cache]));
+      assert.equal(reads.length, 2, 'Check access again when saving a preview');
+      assert.deepEqual(reads[1], ['GET', '?select=message_id,author,viewer,jpeg&message_id=eq.' + id + '&limit=1', 'no-store']);
+      await hide(true);
+      assert.ok(await download.isHidden());
+    });
+  }
+
+  test('private photo download refuses mismatched rows and allows retry at ' + width, async t => {
+    const { page, open, image, download } = await conversation(t, width);
+    const files = [];
+    page.on('download', file => files.push(file.suggestedFilename()));
+    await open();
+    for (const field of ['message_id', 'author', 'viewer']) {
+      const count = await page.evaluate(key => { fixture.wrong = key; return fixture.reads.length; }, field);
+      await download.click();
+      await page.waitForFunction(() => !document.querySelector('[data-chat-download]')?.disabled);
+      assert.equal(await page.evaluate(() => { fixture.wrong = null; return fixture.reads.length; }), count + 1);
+      assert.ok(await image.isHidden());
+      assert.equal(await image.getAttribute('src'), null);
+      assert.ok(await download.isHidden());
+      await open();
+    }
+    assert.equal(files.length, 0);
+    const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+    assert.equal(await file.failure(), null);
+    assert.equal(files.length, 1);
+  });
+
+  test('private photo clears a denied, missing or replaced preview at ' + width, async t => {
+    const { page, open, image, button, download } = await conversation(t, width);
+    const files = [];
+    page.on('download', file => files.push(file.suggestedFilename()));
+    assert.equal(await button.textContent(), 'Zobraziť fotku');
+    for (const reason of ['denied', 'missing', 'changed']) {
+      await open();
+      assert.equal(await download.textContent(), 'Stiahnuť fotku');
+      await page.evaluate(key => { fixture[key] = true; }, reason);
+      await download.click();
+      await image.waitFor({ state: 'hidden' });
+      assert.equal(await image.getAttribute('src'), null);
+      assert.ok(await download.isHidden());
+      await page.evaluate(key => { fixture[key] = false; }, reason);
+    }
+    assert.deepEqual(files, []);
+  });
+
+  test('a timed-out private download can be retried without saving a late copy at ' + width, async t => {
+    const { page, open, hold, release, download, id } = await conversation(t, width);
+    const files = [];
+    page.on('download', file => files.push(file.suggestedFilename()));
+    await open();
+    await hold(download);
+    await page.clock.fastForward(15_100);
+    assert.ok(await download.isEnabled());
+    assert.equal(await page.evaluate(() => fixture.reads[1].signal.aborted), true);
+    const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+    assert.equal(await file.failure(), null);
+    await release();
+    assert.deepEqual(files, ['ZAZIMO-' + id + '.jpg']);
+  });
+
+  test('private photo download is cancelled when switching contacts at ' + width, async t => {
+    const { page, open, download, hold, release } = await conversation(t, width);
+    const files = [];
+    page.on('download', file => files.push(file.suggestedFilename()));
+    await open();
+    await hold(download);
+    await page.locator('#messageRecipient').selectOption(await page.evaluate(() => fixture.next));
+    assert.equal(await page.evaluate(() => fixture.reads[1].signal?.aborted), true);
+    await release();
+    assert.ok(await download.isHidden());
+    assert.deepEqual(files, []);
+  });
+
+  test('deleting a message prevents an outstanding private download at ' + width, async t => {
+    const { page, open, download, hold, release, image } = await conversation(t, width);
+    const files = [];
+    page.on('download', file => files.push(file.suggestedFilename()));
+    await open();
+    await hold(download);
+    await page.evaluate(async () => { fixture.rows = []; await loadMessages(true); });
+    assert.equal(await image.count(), 0);
+    assert.equal(await page.evaluate(() => fixture.reads[1].signal.aborted), true);
+    await release();
+    assert.deepEqual(files, []);
+  });
+
   test('private photo loads on demand and disappears on hide at ' + width, async t => {
     const { page, id, open, hide, image } = await conversation(t, width, true);
     await open();

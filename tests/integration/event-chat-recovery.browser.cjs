@@ -92,11 +92,19 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
         if (mixed) return Response.json([{ message_id: id }]);
       }
       if (url.pathname === "/rest/v1/event_chat_photos") {
-        if (++state.reads === 1 && delayPhoto) {
+        state.lastRead = [url.origin, options.method || "GET", url.searchParams.get("message_id"), options.cache];
+        if ((++state.reads === 1 && delayPhoto) || state.stallPhoto) {
           state.photoSignal = options.signal;
           await new Promise(resolve => state.resumePhoto = resolve);
         }
-        return Response.json([{ message_id: id, mime: "image/png", image_base64: png }]);
+        if (state.denyPhoto) return Response.json([], { status: 403 });
+        if (state.missingPhoto) return Response.json([]);
+        if (state.changedPhoto) {
+          const bytes = atob(png);
+          const changed = bytes.slice(0, -1) + String.fromCharCode(bytes.charCodeAt(bytes.length - 1) ^ 1);
+          return Response.json([{ message_id: id, mime: "image/png", image_base64: btoa(changed) }]);
+        }
+        return Response.json([{ message_id: id, mime: "image/png", image_base64: png, ...state.photoOverride }]);
       }
       if (url.pathname === "/event-chat-photos/" + event + "/photo.webp" && options.method === "POST") {
         state.posts++;
@@ -161,7 +169,78 @@ test("chat opt-in leaves the gallery on its original Storage route", async t => 
   assert.equal(transfers[0].headers.apikey, "synthetic-key");
 });
 
+for (const failure of ["denied", "missing", "changed bytes", "wrong message", "wrong MIME", "invalid bytes", "attendance lost"]) {
+  test("chat download discards a cached preview and rejects a fresh response after " + failure, async t => {
+    const { page, dialog } = await thread(t, 390, false, false, origin);
+    const button = dialog.locator("[data-chat-download]");
+    const image = dialog.locator("img[data-event-chat-photo]");
+    const old = await image.getAttribute("src");
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await page.evaluate(failure => {
+      fixture.stallPhoto = true;
+      fixture.denyPhoto = failure === "denied";
+      fixture.missingPhoto = failure === "missing";
+      fixture.changedPhoto = failure === "changed bytes";
+      if (failure === "wrong message") fixture.photoOverride = { message_id: crypto.randomUUID() };
+      if (failure === "wrong MIME") fixture.photoOverride = { mime: "image/webp" };
+      if (failure === "invalid bytes") fixture.photoOverride = { image_base64: btoa("<html>error</html>") };
+      fixture.handoffs = 0;
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.hasAttribute("download")) fixture.handoffs++;
+        return click.call(this);
+      };
+    }, failure);
+    await button.click();
+    await page.waitForFunction(() => !!fixture.resumePhoto);
+    assert.ok(await button.isDisabled());
+    if (failure === "attendance lost") {
+      await page.evaluate(async () => { fixture.attendance = []; await refreshParticipants(); });
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => fixture.photoSignal.aborted), true);
+    }
+    await page.evaluate(() => fixture.resumePhoto());
+    await page.clock.fastForward(250);
+    assert.deepEqual(await page.evaluate(() => [fixture.reads, fixture.handoffs]), [2, 0]);
+    assert.equal(downloads, 0);
+    assert.equal(await page.evaluate(url => fixture.revoked.includes(url), old), true);
+    if (failure !== "attendance lost") {
+      assert.equal(await image.getAttribute("src"), null);
+      assert.ok(await button.isHidden());
+      await page.evaluate(() => { fixture.stallPhoto = false; });
+      await page.clock.fastForward(10_050);
+      await page.waitForFunction(() => fixture.pins >= 2);
+      assert.equal(await image.getAttribute("src"), null, "A poll cannot restore a denied preview from cache");
+      assert.ok(await button.isHidden());
+      assert.equal(await page.evaluate(() => fixture.reads), 2);
+      await page.evaluate(() => {
+        fixture.denyPhoto = fixture.missingPhoto = fixture.changedPhoto = false;
+        fixture.photoOverride = null;
+      });
+      await dialog.getByRole("button", { name: "Znova načítať náhľad", exact: true }).click();
+      await button.waitFor();
+      assert.equal(await page.evaluate(() => fixture.reads), 3, "Retry must not reuse the evicted photo");
+      assert.notEqual(await image.getAttribute("src"), old);
+      assert.equal(downloads, 0, "Retrying a preview must not save a file");
+    }
+  });
+}
+
 for (const width of [390, 1280]) {
+  test("chat download rechecks the message and saves the stored bytes at " + width, async t => {
+    const { page, dialog } = await thread(t, width, false, false, origin);
+    const id = await dialog.locator("img[data-event-chat-photo]").getAttribute("data-event-chat-photo");
+    const button = dialog.getByRole("button", { name: "Stiahnuť fotku", exact: true });
+    await button.waitFor();
+    const rect = await button.boundingBox();
+    assert.ok(rect.height >= 44 && rect.x >= 0 && rect.x + rect.width <= width);
+    const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
+    assert.deepEqual(await page.evaluate(() => [fixture.reads, ...fixture.lastRead]), [2, backend, "GET", "eq." + id, "no-store"]);
+    assert.equal(download.suggestedFilename(), "ZAZIMO-" + id + ".png");
+    assert.deepEqual(await readFile(await download.path()), Buffer.from(png, "base64"));
+  });
+
   test("pinned HTTPS chat uses refreshed credentials and never retries via Storage at " + width, async t => {
     const { page, dialog, select } = await thread(t, width, false, false, origin);
     await select();

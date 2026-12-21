@@ -224,7 +224,12 @@ async function api(path,options={},canSend=null,onHeaders=null){
   response=path.startsWith("/event-chat-photos/")&&!eventPhotoGatewayEnabled
    ?await postHostedChatPhoto(path,options,session?.access_token)
    :await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});
- }catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=await response.json().catch(()=>null);if(!response.ok)throw Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);if(onHeaders)onHeaders(response.headers);return body;}
+ }catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=await response.json().catch(()=>null);if(!response.ok){
+  const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
+  error.status=response.status;
+  throw error;
+ }
+ if(onHeaders)onHeaders(response.headers);return body;}
 let profileRefreshFlight=null;async function refreshProfiles(){if(!navigator.onLine)return;const user=session?.user?.id;if(!user)return;const token=session?.access_token; if(profileRefreshFlight&&profileRefreshFlight.user===user&&profileRefreshFlight.token===token)return profileRefreshFlight.promise;const flight={user,token,promise:null};profileRefreshFlight=flight;flight.promise=(async()=>{try{const rows=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&limit=1000",{},()=>profileRefreshFlight===flight&&session?.user?.id===user);if(profileRefreshFlight!==flight||session?.user?.id!==user||session?.access_token!==token)return;publicProfiles=Array.isArray(rows)?rows.filter(p=>typeof p?.id==="string"&&p.id):[];}catch{if(profileRefreshFlight!==flight||session?.user?.id!==user||session?.access_token!==token||!navigator.onLine)return;
 // An interrupted refresh must leave the current account’s contacts intact.
 if(publicProfiles.length)return;
@@ -1005,6 +1010,19 @@ function eventFileLabels(language=currentLanguage){
   retry:["Vorschau neu laden", "Znova načítať náhľad", "Reload preview", "Znovu načíst náhled", "Wczytaj podgląd ponownie", "Előnézet újratöltése"],
   original:["Original herunterladen", "Stiahnuť originál", "Download original", "Stáhnout originál", "Pobierz oryginał", "Eredeti letöltése"],
   photo:["Foto herunterladen", "Stiahnuť fotku", "Download photo", "Stáhnout fotku", "Pobierz zdjęcie", "Fotó letöltése"],
+  showPhoto:["Foto anzeigen","Zobraziť fotku","Show photo","Zobrazit fotku","Pokaż zdjęcie","Fotó megjelenítése"],
+  hidePhoto:["Foto ausblenden","Skryť fotku","Hide photo","Skrýt fotku","Ukryj zdjęcie","Fotó elrejtése"],
+  privatePhoto:["Privates Foto","Súkromná fotka","Private photo","Soukromá fotka","Prywatne zdjęcie","Privát fotó"],
+  deleteBoth:["Für beide löschen","Odstrániť pre oboch","Delete for both","Odstranit pro oba","Usuń dla obu osób","Törlés mindkét félnél"],
+  retryDelete:["Löschen erneut versuchen","Skúsiť odstrániť znova","Retry deletion","Zkusit odstranit znovu","Spróbuj usunąć ponownie","Törlés újra"],
+  confirmDelete:[
+   "Foto und Nachricht für beide endgültig löschen? Bereits gespeicherte Kopien bleiben erhalten.",
+   "Natrvalo odstrániť fotku aj správu pre oboch? Už stiahnuté kópie zostanú v zariadeniach.",
+   "Permanently delete the photo and message for both of you? Previously saved copies will remain on your devices.",
+   "Trvale odstranit fotku i zprávu pro oba? Stažené kopie zůstanou v zařízeních.",
+   "Trwale usunąć zdjęcie i wiadomość dla obu osób? Pobrane kopie pozostaną na urządzeniach.",
+   "Végleg törlöd a fotót és az üzenetet mindkettőtöknél? A már letöltött másolatok megmaradnak az eszközökön."
+  ],
   originalBusy:["Original wird vorbereitet …", "Pripravujem originál…", "Preparing original…", "Příprava originálu…", "Przygotowywanie oryginału…", "Eredeti fájl előkészítése…"],
   zipBusy:["ZIP wird vorbereitet …", "Pripravujem ZIP…", "Preparing ZIP…", "Příprava ZIP souboru…", "Przygotowywanie pliku ZIP…", "ZIP-fájl előkészítése…"],
   started:["Download gestartet.", "Sťahovanie sa začalo.", "Download started.", "Stahování začalo.", "Pobieranie rozpoczęte.", "A letöltés elindult."],
@@ -1403,6 +1421,61 @@ function syncEventChatAccess(checkAttendance=false){
   if(chat.open)chat._syncChatAccess?.(checkAttendance);
  }
 }
+// A preview is not permission to download. Re-read the exact message with
+// the current account and compare the result to the photo the user opened.
+class ChatPhotoUnavailable extends Error{}
+function chatPhotoDownload({id,current,read,onUnavailable,reserveSpace=false}){
+ const labels=eventFileLabels(),element=document.createElement("span");
+ const button=document.createElement("button"),note=document.createElement("span");
+ button.type="button";button.className="favorite";button.dataset.chatDownload="";
+ button.textContent=labels.photo;
+ button.style.cssText="max-width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere";
+ note.className="small";note.setAttribute("role","status");
+ element.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0";
+ element.append(button,note);
+ let scope=null;
+ function reset(){
+  scope?.abort();scope=null;
+  element.style.display=reserveSpace?"flex":"none";element.style.visibility="hidden";
+  button.disabled=false;note.textContent="";
+ }
+ function show(){
+  if(!validEventAttachmentFolder(id)||scope)return;
+  scope=new AbortController();
+  element.style.display="flex";element.style.visibility="visible";
+ }
+ button.onclick=async()=>{
+  const attempt=scope;
+  const active=()=>attempt&&attempt===scope&&button.isConnected&&current();
+  if(!active()||button.disabled)return;
+  button.disabled=true;note.textContent=labels.photoPreparing;
+  try{
+   const blob=await readEventAttachmentMetadata(read,attempt,active,15000);
+   const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[blob.type];
+   if(!ext||!blob.size)throw new ChatPhotoUnavailable();
+   if(handoffEventAttachmentDownload(blob,"ZAZIMO-"+id+"."+ext,attempt,active))
+    note.textContent=labels.started;
+  }catch(error){
+   if(!active())return;
+   // A missing or replaced photo retires its preview too. Network failures
+   // and timeouts allow an explicit retry, with the same fresh access check.
+   if(error instanceof ChatPhotoUnavailable||[401,403,404,410].includes(error?.status))onUnavailable();
+   else note.textContent=labels.failed;
+  }finally{if(attempt===scope)button.disabled=false;}
+ };
+ reset();
+ return {element,show,reset};
+}
+function chatPhotoBlob(encoded,mime){
+ const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[mime];
+ if(typeof ext!=="string"||typeof encoded!=="string"||encoded.length>2097152)throw new ChatPhotoUnavailable();
+ let decoded;
+ try{decoded=atob(encoded);}catch{throw new ChatPhotoUnavailable();}
+ const bytes=new Uint8Array(decoded.length);
+ for(let i=0;i<bytes.length;i++)bytes[i]=decoded.charCodeAt(i);
+ if(!matchesEventPhotoBytes(bytes,ext))throw new ChatPhotoUnavailable();
+ return new Blob([bytes],{type:mime});
+}
 function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload){
  const labels=eventFileLabels();
  const language=["de","sk","en","cs","pl","hu"].indexOf(currentLanguage);
@@ -1505,39 +1578,53 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
   const tiles=new Map(),cache=new Map();
   const alt=tr("Chatfoto","Fotka v čete","Chat photo","Fotka v chatu","Zdjęcie na czacie","Csevegésben küldött kép");
   function release(tile){
+   tile.download.reset();tile.blob=null;
    tile.op?.abort();tile.op=null;
    if(tile.url)URL.revokeObjectURL(tile.url);
    tile.url=null;tile.image.removeAttribute("src");
   }
+  function unavailable(tile){
+   cache.delete(tile.id);
+   release(tile);
+   tile.image.alt=labels.unavailable;
+   tile.retry.hidden=false;
+  }
+  async function readPhoto(id,signal,guard){
+   const rows=await api("/rest/v1/event_chat_photos?select=message_id,mime,image_base64&message_id=eq."+
+    encodeURIComponent(id)+"&limit=1",{signal,cache:"no-store",redirect:"error"},guard);
+   if(!guard()||!Array.isArray(rows)||rows.length!==1||rows[0]?.message_id!==id)throw new ChatPhotoUnavailable();
+   return chatPhotoBlob(rows[0].image_base64,rows[0].mime);
+  }
+  async function downloadPhoto(tile,signal,guard){
+   const preview=tile.blob;
+   const fresh=await readPhoto(tile.id,signal,guard);
+   if(!preview||preview.type!==fresh.type||preview.size!==fresh.size)throw new ChatPhotoUnavailable();
+   const [before,after]=await Promise.all([preview.arrayBuffer(),fresh.arrayBuffer()]);
+   const bytes=new Uint8Array(after);
+   if(!guard()||tile.blob!==preview||!new Uint8Array(before).every((byte,i)=>byte===bytes[i]))
+    throw new ChatPhotoUnavailable();
+   return fresh;
+  }
   async function display(tile){
-   if(tile.op||tile.url||!visible()||blockedIds.includes(tile.author))return;
+   if(tile.op||tile.url||!tile.retry.hidden||!visible()||blockedIds.includes(tile.author))return;
    const {image,id}=tile,op=tile.op=new AbortController();
    const current=()=>visible()&&image.isConnected&&tile.op===op&&!blockedIds.includes(tile.author);
    try{
     let blob=cache.get(id);
     if(!blob){
-     const result=await queue(()=>readEventAttachmentMetadata((s,guard)=>api(
-      "/rest/v1/event_chat_photos?select=message_id,mime,image_base64&message_id=eq."+encodeURIComponent(id)+"&limit=1",
-      {signal:s},guard),op,current));
+     blob=await queue(()=>readEventAttachmentMetadata((s,guard)=>readPhoto(id,s,guard),op,current));
      if(!current())return;
-     const data=result?.[0],ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[data?.mime];
-     if(!ext||data?.message_id!==id||typeof data.image_base64!=="string"||data.image_base64.length>2097152)throw Error();
-     const decoded=atob(data.image_base64);
-     const bytes=new Uint8Array(decoded.length);
-     for(let i=0;i<bytes.length;i++)bytes[i]=decoded.charCodeAt(i);
-     if(!matchesEventPhotoBytes(bytes,ext))throw Error();
-     blob=new Blob([bytes],{type:data.mime});
      cache.set(id,blob);
      if(cache.size>6)cache.delete(cache.keys().next().value);
     }
-    if(current()){image.alt=alt;tile.url=URL.createObjectURL(blob);image.src=tile.url;}
-   }catch{if(current())image.alt=labels.unavailable;}
+    if(current()){image.alt=alt;tile.blob=blob;tile.url=URL.createObjectURL(blob);image.src=tile.url;}
+   }catch{if(current())unavailable(tile);}
    finally{if(tile.op===op)tile.op=null;}
   }
   const observer=typeof IntersectionObserver==="function"?new IntersectionObserver(entries=>{
    for(const entry of entries){
-    const tile=tiles.get(entry.target.dataset.eventChatPhoto);
-    if(tile?.image!==entry.target)continue;
+    const tile=tiles.get(entry.target.dataset.chatTile);
+    if(tile?.frame!==entry.target)continue;
     if(entry.isIntersecting)void display(tile);else release(tile);
    }
   },{root:list}):null;
@@ -1547,7 +1634,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
   // Reconcile on receipt of the authorized rows, before waiting for pins.
   // An unchanged photo can take longer than the 10-second polling interval.
   function discard(tile){
-   observer?.unobserve(tile.image);release(tile);
+   observer?.unobserve(tile.frame);release(tile);
    tile.image.closest("article")?.remove();tile.image.remove();
    cache.delete(tile.id);tiles.delete(tile.id);
   }
@@ -1573,10 +1660,29 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
      const image=document.createElement("img");
      image.alt=alt;image.dataset.eventChatPhoto=row.id;
      image.style.cssText="width:100%;max-width:420px;height:clamp(140px,30vh,250px);object-fit:contain;border-radius:12px;display:block";
-     tile={image,id:row.id,author:row.author_id};
+     // Observe the whole photo, so scrolling down to its button does not
+     // retire the preview or cancel the user's download.
+     const frame=document.createElement("div");
+     frame.dataset.chatTile=row.id;
+     const retry=document.createElement("button");
+     retry.type="button";retry.className="favorite";retry.hidden=true;retry.textContent=labels.retry;
+     tile={image,frame,retry,id:row.id,author:row.author_id};
+     retry.onclick=()=>{
+      if(!visible()||!retry.isConnected||tiles.get(tile.id)!==tile)return;
+      retry.hidden=true;void display(tile);
+     };
+     const shown=()=>visible()&&tiles.get(tile.id)===tile&&!blockedIds.includes(tile.author)&&
+      !!tile.url&&image.src===tile.url&&image.complete&&image.naturalWidth>0;
+     tile.download=chatPhotoDownload({
+      id:tile.id,current:shown,read:(signal,guard)=>downloadPhoto(tile,signal,guard),
+      onUnavailable:()=>unavailable(tile),reserveSpace:true
+     });
+     image.onerror=()=>{if(tile.url&&image.src===tile.url&&image.complete&&!image.naturalWidth)unavailable(tile);};
+     image.onload=()=>{if(shown())tile.download.show();};
+     frame.append(image,retry,tile.download.element);
      tiles.set(row.id,tile);
     }
-    item.append(tile.image);
+    item.append(tile.frame);
     if(!observer)queueMicrotask(()=>display(tile));
    };
   }
@@ -1587,7 +1693,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload)
    observer?.takeRecords();
   }
   function resume(){
-   if(observer)for(const tile of tiles.values())observer.observe(tile.image);
+   if(observer)for(const tile of tiles.values())observer.observe(tile.frame);
   }
   return {controller,reconcile,pause,resume,dropBlocked};
  }
@@ -2920,14 +3026,35 @@ photoInput.onchange=async()=>{
 };
 function addPrivatePhoto(card,m,viewer,other,key){
  const btn=document.createElement("button"),img=document.createElement("img");
- btn.type="button";btn.className="favorite";btn.textContent="Foto anzeigen";img.hidden=true;img.dataset.privatePhoto="";img.alt="Privates Foto";img.style.cssText="max-width:100%;max-height:420px;object-fit:contain";
+ const labels=eventFileLabels();
+ btn.type="button";btn.className="favorite";btn.textContent=labels.showPhoto;img.hidden=true;img.dataset.privatePhoto="";img.alt=labels.privatePhoto;img.style.cssText="max-width:100%;max-height:420px;object-fit:contain";
  const current=()=>btn.isConnected&&!document.hidden&&!logoutInProgress&&session?.user?.id===viewer&&
   document.getElementById("messageRecipient").value===other&&!blockedIds.includes(other)&&
   !document.getElementById("messagesPanel").classList.contains("hidden");
+ async function readJpeg(signal,guard){
+  const rows=await api("/rest/v1/chat_photos?select=message_id,author,viewer,jpeg&message_id=eq."+
+   encodeURIComponent(m.id)+"&limit=1",{signal,cache:"no-store",redirect:"error"},guard);
+  const row=rows?.[0];
+  if(!guard()||!Array.isArray(rows)||rows.length!==1||row?.message_id!==m.id||row.author!==m.sender_id||
+     row.viewer!==m.recipient_id||typeof row.jpeg!=="string"||row.jpeg.length<16||
+     row.jpeg.length>700000||!row.jpeg.startsWith("/9j/"))throw new ChatPhotoUnavailable();
+  return row.jpeg;
+ }
+ const prefix="data:image/jpeg;base64,";
+ const download=chatPhotoDownload({
+  id:m.id,current:()=>current()&&!img.hidden&&img.naturalWidth>0,
+  read:async(signal,guard)=>{
+   const jpeg=await readJpeg(signal,guard);
+   if(img.getAttribute("src")!==prefix+jpeg)throw new ChatPhotoUnavailable();
+   return chatPhotoBlob(jpeg,"image/jpeg");
+  },
+  onUnavailable:()=>{hidePhoto();btn.textContent=labels.retry;}
+ });
  let pending=null;
  function hidePhoto(){
+  download.reset();
   pending?.abort();pending=null;btn.disabled=false;
-  img.removeAttribute("src");img.hidden=true;btn.textContent="Foto anzeigen";
+  img.removeAttribute("src");img.hidden=true;btn.textContent=labels.showPhoto;
  }
  img._privateMessageKey=key;
  img._keepPrivatePhoto=()=>current()&&(pending!==null||img.hasAttribute("src"));
@@ -2940,19 +3067,14 @@ function addPrivatePhoto(card,m,viewer,other,key){
   btn.disabled=true;
   try{
    await readEventAttachmentMetadata(async(signal,guard)=>{
-    const rows=await api("/rest/v1/chat_photos?select=message_id,author,viewer,jpeg&message_id=eq."+
-     encodeURIComponent(m.id)+"&limit=1",{signal},guard);
+    const jpeg=await readJpeg(signal,guard);
     if(!guard())return;
-    const row=rows?.[0];
-    if(!Array.isArray(rows)||rows.length!==1||row?.message_id!==m.id||row.author!==m.sender_id||
-       row.viewer!==m.recipient_id||typeof row.jpeg!=="string"||row.jpeg.length<16||
-       row.jpeg.length>700000||!row.jpeg.startsWith("/9j/"))throw Error("invalid_photo");
-    img.src="data:image/jpeg;base64,"+row.jpeg;
+    img.src=prefix+jpeg;
     await img.decode();
    },scope,active,15000);
-   if(active()){img.hidden=false;btn.textContent="Foto ausblenden";}
+   if(active()){img.hidden=false;btn.textContent=labels.hidePhoto;download.show();}
   }catch{
-   if(active()){img.removeAttribute("src");img.hidden=true;btn.textContent="Foto erneut laden";}
+   if(active()){img.removeAttribute("src");img.hidden=true;btn.textContent=labels.retry;}
   }finally{
    if(pending===scope){
     if(!current())hidePhoto();
@@ -2960,20 +3082,20 @@ function addPrivatePhoto(card,m,viewer,other,key){
    }
   }
  };
- card.append(btn,img);
+ card.append(btn,img,download.element);
  if(m.sender_id!==viewer||m.recipient_id!==other)return;
  const remove=document.createElement("button");
- remove.type="button";remove.className="favorite";remove.textContent="Für beide löschen";
+ remove.type="button";remove.className="favorite";remove.textContent=labels.deleteBoth;
  card.append(remove);
  remove.onclick=async()=>{
   const valid=()=>remove.isConnected&&session?.user?.id===viewer&&document.getElementById("messageRecipient").value===other&&!document.getElementById("messagesPanel").classList.contains("hidden");
-  if(remove.disabled||!valid()||!confirm("Foto und Nachricht für beide endgültig löschen? Bereits gespeicherte Kopien bleiben erhalten."))return;
+  if(remove.disabled||!valid()||!confirm(labels.confirmDelete))return;
   remove.disabled=true;
   try{
    const rows=await api("/rest/v1/direct_messages?id=eq."+encodeURIComponent(m.id)+"&sender_id=eq."+encodeURIComponent(viewer)+"&recipient_id=eq."+encodeURIComponent(other)+"&select=id",{method:"DELETE",headers:{Prefer:"return=representation"}},valid);
    if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==m.id)throw Error();
   }catch{
-   if(valid()){remove.disabled=false;remove.textContent="Löschen erneut versuchen";}
+   if(valid()){remove.disabled=false;remove.textContent=labels.retryDelete;}
    return;
   }
   hidePhoto();card.remove();
