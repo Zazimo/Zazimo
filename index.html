@@ -759,7 +759,9 @@ function handoffEventAttachmentDownload(blob,filename,scope,current){
 // Cheap client-side format check; a matching header is not proof of safe image
 // content. Storage authorization and server-side validation are separate.
 async function matchesEventPhotoHeader(file,ext){
- const bytes=new Uint8Array(await file.slice(0,12).arrayBuffer());
+ return matchesEventPhotoBytes(new Uint8Array(await file.slice(0,12).arrayBuffer()),ext);
+}
+function matchesEventPhotoBytes(bytes,ext){
  const matches=(offset,signature)=>signature.every((value,i)=>bytes[offset+i]===value);
  if(ext==="jpg"||ext==="jpeg")return matches(0,[255,216,255]);
  if(ext==="png")return matches(0,[137,80,78,71,13,10,26,10]);
@@ -891,6 +893,17 @@ async function readEventAttachmentDownload(sign,scope,current,path,limit,timeout
   signal.removeEventListener("abort",onAbort);
   cancel();
  }
+}
+// Original and ZIP photo transfers must not publish an error page or a
+// different file type under a photo filename, even if Storage returns 200.
+// Use the same byte-signature check as the upload picker; preserve the
+// exact original bytes for accepted files. This is not a full decoder,
+// malware scanner or authoritative server-side content validation.
+async function readEventPhotoDownload(sign,scope,current,path,limit,timeout){
+ const bytes=await readEventAttachmentDownload(sign,scope,current,path,limit,timeout);
+ const ext=path.split("/").pop().split(".").pop().toLowerCase();
+ if(!current()||scope.signal.aborted||!matchesEventPhotoBytes(bytes,ext))throw Error("Invalid photo response");
+ return bytes;
 }
 // A signed preview is a short-lived capability. Decoded pixels can otherwise
 // stay visible indefinitely after Storage rejects the expired token.
@@ -1153,7 +1166,7 @@ zipButton.onclick=async()=>{
  const lease=eventAttachmentLease(eventPhotoZipTimeout),valid=()=>current()&&lease.remaining()>0;
  setDownloadBusy(true);status.textContent=labels.zipBusy;
  try{
-  const archive=await prepareEventPhotoZip(chosen,(path,budget,valid,timeout)=>readEventAttachmentDownload((signal,guard)=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal},guard),scope,valid,path,budget,timeout),current,lease);
+  const archive=await prepareEventPhotoZip(chosen,(path,budget,valid,timeout)=>readEventPhotoDownload((signal,guard)=>api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60}),signal},guard),scope,valid,path,budget,timeout),current,lease);
   if(!current())return;
   if(!valid())throw Error("ZIP preparation interrupted");
   if(handoffEventAttachmentDownload(archive,"ZAZIMO-Fotos.zip",scope,valid))status.textContent=labels.started;
@@ -1225,7 +1238,7 @@ async function load(){
     const epoch=++downloadEpoch,current=()=>latest()&&downloadEpoch===epoch;
     setDownloadBusy(true);status.textContent=labels.originalBusy;
     try{
-     const bytes=await readEventAttachmentDownload((signal,guard)=>sign(60,signal,guard),scope,current,path,eventPhotoMaxBytes);
+     const bytes=await readEventPhotoDownload((signal,guard)=>sign(60,signal,guard),scope,current,path,eventPhotoMaxBytes);
      if(!current())return;
      if(handoffEventAttachmentDownload(new Blob([bytes],{type:"application/octet-stream"}),b.textContent,scope,current))status.textContent=labels.started;
     }catch(e){

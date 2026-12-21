@@ -20,7 +20,7 @@ async function check(browser, width) {
   page.setDefaultTimeout(7500);
   const errors = [];
   let refuseSigning = false, wrongSigning = false, refuseListing = false, uploadRequests = 0;
-  let paged = false, partialDownload = false;
+  let paged = false, partialDownload = false, wrongPhotoBytes = -1;
   const secondPages = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
@@ -63,6 +63,7 @@ async function check(browser, width) {
       const i=Number(signed[1]);
       assert.equal(p,'/storage/v1/object/sign/event-attachments/'+trip+'/'+holders[i]+'/'+encodeURIComponent(name(i)));
       if(partialDownload)return route.fulfill({status:206,contentType:'image/png',headers:{'content-range':'bytes 0-7/'+originals[i].length},body:originals[i].subarray(0,8)});
+      if(i===wrongPhotoBytes)return route.fulfill({contentType:'image/png',body:Buffer.from('<html>unexpected response</html>')});
       return route.fulfill({contentType:'image/png',body:originals[i]});
     }
     if (req.method() === 'POST' && p.startsWith('/storage/v1/object/event-attachments/')) {
@@ -199,6 +200,22 @@ async function check(browser, width) {
   assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(),3);
   assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),beforePartial);
   partialDownload=false;
+  assert.deepEqual(await readFile(await (await takeDownload(firstOriginal)).path()),originals[0]);
+  // A full HTTP 200 response with a convincing MIME header is not
+  // necessarily a photo. Reject it before creating any download URL.
+  // The ZIP must also fail atomically when a later selected entry is bad.
+  const beforeWrongBytes=await page.evaluate(()=>window.galleryBlobURLs.length);
+  wrongPhotoBytes=0;
+  await firstOriginal.click();
+  await status.getByText('Download fehlgeschlagen.',{exact:true}).waitFor();
+  assert.equal(await firstOriginal.isEnabled(),true);
+  wrongPhotoBytes=1;
+  await partialZipControl.click();
+  await status.getByText('ZIP-Download fehlgeschlagen. Bitte versuche es erneut.',{exact:true}).waitFor();
+  assert.equal(await partialZipControl.isEnabled(),true);
+  assert.equal(await gallery.locator('input[type="checkbox"]:checked').count(),3);
+  assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),beforeWrongBytes);
+  wrongPhotoBytes=-1;
   assert.deepEqual(await readFile(await (await takeDownload(firstOriginal)).path()),originals[0]);
   const fullResponseChecks=await page.evaluate(()=>[
     isCompleteEventAttachmentResponse(new Response(Uint8Array.of(1),{status:200})),
