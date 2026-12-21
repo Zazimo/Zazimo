@@ -217,6 +217,14 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   // Wait past the 120-second server freshness window, not the 15-minute grant.
   // This is executed only in the manual, exclusive hosted acceptance job.
   const lastFix=(await read(b,id))[0];
+  // Use the same freshness wait for a precise grant in the other direction.
+  // This detects exact-coordinate leakage without lengthening the hosted run.
+  const preciseStale=await start(b,a,15);
+  assert.equal(await precision(b,preciseStale,true,0),true);
+  assert.equal(await fixV2(b,preciseStale,-33.925,18.424,1),true);
+  const [lastPrecise]=await read(a,preciseStale);
+  assert.deepEqual([lastPrecise.precision_mode,lastPrecise.precision_revision,lastPrecise.latitude,lastPrecise.longitude,lastPrecise.accuracy_m],['precise',1,-33.925,18.424,3]);
+  await checkLegacy(a,preciseStale,lastPrecise);
   await wait(125000);
   for(const s of [a,b]){
    const stale=await read(s,id);
@@ -226,6 +234,24 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.equal(stale[0].expires_at,lastFix.expires_at);
    await checkLegacy(s,id,stale[0]);
   }
+  for(const s of [a,b]){
+   const stale=await read(s,preciseStale);
+   assert.equal(stale.length,1,'Stale precise grant remains active');
+   assert.deepEqual([stale[0].latitude,stale[0].longitude,stale[0].accuracy_m],[null,null,null],'Stale precise coordinates must be hidden');
+   assert.deepEqual([stale[0].precision_mode,stale[0].precision_revision,stale[0].updated_at,stale[0].expires_at],['precise',1,lastPrecise.updated_at,lastPrecise.expires_at]);
+   await checkLegacy(s,preciseStale,stale[0]);
+  }
+  assert.deepEqual(await read(c,preciseStale),[]);
+  assert.deepEqual(await readLegacy(c,preciseStale),[]);
+  assert.equal(await fixV2(b,preciseStale,12.345,67.89,0),false,'Stale revision cannot refresh a precise fix');
+  assert.equal(await fixV2(b,preciseStale,12.345,67.89,1),true);
+  const [freshPrecise]=await read(a,preciseStale);
+  assert.deepEqual([freshPrecise.precision_mode,freshPrecise.precision_revision,freshPrecise.latitude,freshPrecise.longitude,freshPrecise.expires_at],['precise',1,12.345,67.89,lastPrecise.expires_at]);
+  assert(Date.parse(freshPrecise.updated_at)>Date.parse(lastPrecise.updated_at),'Precise refresh has a newer server timestamp');
+  await checkLegacy(a,preciseStale,freshPrecise);
+  assert.equal(await stop(b,preciseStale),true);
+  assert.deepEqual(await read(a,preciseStale),[]);
+  assert.deepEqual(await readLegacy(a,preciseStale),[]);
   assert.equal(await fix(a,id,1,2),true);
   const refreshed=await read(b,id);
   assert.equal(refreshed.length,1);
@@ -449,6 +475,8 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
  // The count tracks how many simulated waits were reached before rejection.
  const faults={
   stale:['Stale coordinates must be hidden',1],
+  'precise-stale':['Stale precise coordinates must be hidden',1],
+  'legacy-precise-stale':['Legacy read must match the authorized v2 fix',1],
   duplicate:['Expected one exclusive active grant',0],
   expiry:['Expired grant must not be readable',2],
   'legacy-expiry':['Expired grant must not be readable on legacy API',2],
@@ -552,7 +580,8 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
      return json([{latitude:12.345,longitude:67.89,accuracy_m:3,updated_at:timestamp(),expires_at:row.expires_at}]);
     }
     const {latitude,longitude,accuracy_m,updated_at,expires_at}=row;
-    const mask=row.stale&&!leakStale;
+    const preciseLeak=row.precision_mode==='precise'&&(mode==='precise-stale'||(legacy&&mode==='legacy-precise-stale'));
+    const mask=row.stale&&!leakStale&&!preciseLeak;
     return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at,...(path.endsWith('_v2')?{precision_mode:row.precision_mode,precision_revision:row.precision_revision}:{})}]);
    }
    if(path==='/rest/v1/rpc/set_live_location_precision'){
