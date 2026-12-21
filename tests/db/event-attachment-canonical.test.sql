@@ -10,6 +10,17 @@ $$;
 create function storage.foldername(name text) returns text[] language sql immutable as $$
  select (string_to_array(name,'/'))[1:cardinality(string_to_array(name,'/'))-1]
 $$;
+-- Match the reviewed deployed helper contract, including prefix normalization
+-- and false on a missing operation. This models API context, not a hosted API.
+create function storage.operation() returns text language sql stable as $$
+ select current_setting('storage.operation', true)
+$$;
+create function storage.allow_only_operation(expected_operation text) returns boolean language sql stable as $$
+ with normalized as (
+ select case when storage.operation() like 'storage.%' then substr(storage.operation(),9) else storage.operation() end as actual,
+        case when expected_operation like 'storage.%' then substr(expected_operation,9) else expected_operation end as expected
+ ) select case when expected is null or expected='' then false else coalesce(actual=expected,false) end from normalized
+$$;
 create table storage.buckets(id text primary key, "public" boolean not null,file_size_limit bigint,allowed_mime_types text[]);
 insert into storage.buckets values ('event-attachments',false,26214400,array['image/jpeg','image/png','image/webp','video/mp4','application/pdf','application/gpx+xml','application/octet-stream','text/xml','application/xml']),('avatars',true,null,null);
 create table storage.objects(bucket_id text not null, name text not null, primary key(bucket_id,name));
@@ -76,6 +87,7 @@ update storage.buckets set allowed_mime_types=array_remove(allowed_mime_types,'t
 
 begin;
 set local role authenticated;
+select set_config('storage.operation','storage.object.upload',true);
 select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000001',true);
 do $organizer$
 declare
@@ -155,6 +167,38 @@ begin
     raise exception 'Permissive policy bypassed event membership';
   exception when insufficient_privilege then null;
   end;
+  -- Even an authorized organizer with a canonical path cannot mint a signed
+  -- upload capability, copy an object, or use a missing/unknown operation.
+  -- These paths would otherwise bypass the intended direct-upload contract.
+  -- The signed-upload consumption route itself may skip RLS in real Storage;
+  -- the critical guard here is rejection at signed-upload issuance.
+  -- Restore the direct route before subsequent authorized tests.
+  declare
+    op text;
+    path constant text:='10000000-0000-0000-0000-000000000001/20000000-0000-0000-0000-000000000001/operation-test.jpg';
+  begin
+    foreach op in array array['storage.object.sign_upload_url','object.sign_upload_url',
+      'storage.object.upload_signed','storage.object.copy','storage.object.upload_update',
+      'storage.tus.upload','unknown',''] loop
+      perform set_config('storage.operation',op,true);
+      begin
+        insert into storage.objects values ('event-attachments',path);
+        raise exception 'Unexpected attachment insert for operation %',op;
+      exception when insufficient_privilege then null;
+      end;
+    end loop;
+    -- The operation restriction is scoped to event-attachments only.
+    insert into storage.objects values ('avatars','unrelated-operation.any');
+    delete from storage.objects where bucket_id='avatars' and name='unrelated-operation.any';
+    perform set_config('storage.operation','object.upload',true);
+    insert into storage.objects values ('event-attachments',path);
+    -- Verify the alternate normalized direct operation; later count checks
+    -- include this additional row. All rows are rolled back.
+    if not exists(select 1 from storage.objects where bucket_id='event-attachments' and name=path) then
+      raise exception 'Normalized direct upload operation failed';
+    end if;
+    perform set_config('storage.operation','storage.object.upload',true);
+  end;
   -- Neither the owner nor any other member can delete an existing original
   -- through a future permissive policy. Unrelated buckets remain unaffected.
   delete from storage.objects where bucket_id='event-attachments';
@@ -171,7 +215,7 @@ begin
   end;
   update storage.objects set name='other-avatar.any' where bucket_id='avatars';
   if not found then raise exception 'Other bucket UPDATE affected'; end if;
-  if (select count(*) from storage.objects where bucket_id='event-attachments')<>10 then
+  if (select count(*) from storage.objects where bucket_id='event-attachments')<>11 then
     raise exception 'Authorized member lost legacy reads under drift';
   end if;
 end $drift$;
@@ -204,7 +248,7 @@ end $former_attendee$;
 select set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000001',true);
 do $remaining_owner$
 begin
-  if (select count(*) from storage.objects where bucket_id='event-attachments')<>10 then
+  if (select count(*) from storage.objects where bucket_id='event-attachments')<>11 then
     raise exception 'Organizer lost access after attendee removal';
   end if;
   insert into storage.objects values ('avatars','unrelated-delete-test.any');
@@ -234,4 +278,4 @@ begin
 end $anonymous$;
 reset role;
 rollback;
-select 'attachment insert/read/update/delete and membership revocation RLS regression passed (disposable metadata only)' as result;
+select 'attachment direct-operation, insert/read/update/delete and membership revocation RLS regression passed (disposable metadata only)' as result;

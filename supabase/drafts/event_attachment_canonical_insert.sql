@@ -21,6 +21,18 @@ begin
   ) then
     raise exception 'Reviewed private attachment bucket, size/MIME limits and object RLS required';
   end if;
+  -- The app uses the direct authenticated Storage POST only. Signed-upload
+  -- URLs are authorized at issuance, not on later consumption, so membership
+  -- could otherwise change between issuance and upload. Require the reviewed
+  -- Storage operation helper; do not silently fall back to path-only checks.
+  if pg_catalog.to_regprocedure('storage.allow_only_operation(text)') is null
+    or pg_catalog.to_regprocedure('storage.operation()') is null then
+    raise exception 'Storage operation authorization helpers required';
+  end if;
+  if not pg_catalog.has_function_privilege('authenticated','storage.allow_only_operation(text)','EXECUTE')
+    or not pg_catalog.has_function_privilege('authenticated','storage.operation()','EXECUTE') then
+    raise exception 'Authenticated Storage operation helper access required';
+  end if;
   if not exists (
     select 1 from pg_catalog.pg_policy
     where polrelid='storage.objects'::regclass
@@ -42,12 +54,17 @@ end $preflight$;
 -- Other buckets are deliberately unaffected.
 -- Only canonical event/user UUID folders and one filename segment are accepted.
 -- Match the existing app's photo and non-photo extension allowlist.
+-- Only direct upload, not signed-upload issuance, copy, or other protocols.
+-- Previously issued signed upload URLs are not invalidated by this policy.
+-- Verify the actual hosted Storage route and drain old upload capabilities
+-- before promotion. This still does not validate the uploaded bytes.
 create policy event_attachment_canonical_insert
 on storage.objects as restrictive for insert to authenticated
 with check (
   bucket_id is distinct from 'event-attachments'
   or (
     (select auth.uid()) is not null
+    and (select storage.allow_only_operation('storage.object.upload'))
     and pg_catalog.split_part(name,'/',2)=(select auth.uid())::text
     and name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[A-Za-z0-9._-]{1,255}$'
     and pg_catalog.lower(name) ~ '[.](jpg|jpeg|png|webp|mp4|pdf|gpx|xml)$'
