@@ -1656,7 +1656,7 @@ function friendControls(p){
    const canSend=()=>current()&&navigator.onLine;
    const mutation={};friendshipMutation=mutation;
    b.disabled=true;
-   let writeError=null;
+   let writeError=null,writeAttempted=false;
    try{
     // If the last snapshot failed or belongs to an earlier mutation, read
     // before allowing another explicit action. Do not replay a write.
@@ -1672,6 +1672,10 @@ function friendControls(p){
     // Reject a snapshot begun before this write; a lost reply may still commit.
     ++friendshipLoadGeneration;friendshipSnapshotVerified=false;
     try{
+    // Once we enter the request path, a lost response cannot establish
+    // whether the server committed. Even a token-refresh failure is treated
+    // conservatively; the next explicit action must read before writing.
+    writeAttempted=true;
     if(action==="send")await friendshipRequest("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
     else if(action==="accept")await friendshipRequest("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq.pending",{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
     // A stale pending-request control must never delete a newly accepted friendship.
@@ -1701,9 +1705,9 @@ function friendControls(p){
    }catch(e){if(current()){
     // The quota is charged to the requester on acceptance, not to the
     // accepting recipient. Do not retry or remove the pending request.
-    status.textContent=!navigator.onLine?memberNotice("offlineWrite"):
-      action==="accept"&&e?.message==="Free: daily new contact limit reached"
-      ?uiText("Die anfragende Person hat ihr tägliches Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen."):e.message;
+    status.textContent=action==="accept"&&e?.message==="Free: daily new contact limit reached"
+      ?uiText("Die anfragende Person hat ihr tägliches Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.")
+      :!navigator.onLine?memberNotice(writeAttempted?"friendUnknown":"offlineWrite"):e.message;
    }}
    finally{if(friendshipMutation===mutation)friendshipMutation=null;b.disabled=false;}
   };

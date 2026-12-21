@@ -451,6 +451,57 @@ test('Lost friendship acceptance response reconciles by reading and never replay
   await tick(500);assert.equal(writes,1);
 });
 
+test('Disconnect after friendship write starts reports unknown, not unsent, and reconnect does not replay', async t => {
+  const delayed=Promise.withResolvers();
+  let status='pending',writes=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){writes++;return delayed.promise;}
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status}]);
+  });
+  const {run,tick,byId}=app;
+  const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();assert.equal(writes,1);
+  network(app,false);
+  // The write committed, but the client never received its response.
+  status='accepted';delayed.reject(new TypeError('Failed to fetch'));
+  await pending;await tick();
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  assert.doesNotMatch(byId('friendStatus').textContent,/nicht gesendet/);
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  assert.equal(run('friendshipMutation'),null);
+  network(app,true);await tick(400);
+  await run('loadFriendships()');
+  assert.equal(run('friendships[0].status'),'accepted');
+  assert.equal(writes,1);
+});
+
+test('Definitive acceptance quota rejection remains explicit after disconnect; offline click sends nothing', async t => {
+  const delayed=Promise.withResolvers();
+  let writes=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'){writes++;return delayed.promise;}
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
+  });
+  const {run,tick,byId}=app;
+  network(app,false);
+  await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  assert.equal(writes,0);
+  assert.match(byId('friendStatus').textContent,/nicht gesendet/);
+  network(app,true);await tick(400);await run('loadFriendships()');
+  const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();assert.equal(writes,1);
+  network(app,false);
+  delayed.resolve(Response.json({code:'P0001',message:'Free: daily new contact limit reached'},{status:400}));
+  await pending;await tick();
+  assert.match(byId('friendStatus').textContent,/anfragende Person.*Kontaktlimit.*Anfrage bleibt offen/);
+  assert.equal(run('friendships[0].status'),'pending');
+  assert.equal(writes,1);
+  network(app,true);await tick(400);
+  assert.equal(writes,1);
+});
+
 test('An old account completion cannot unlock a new account friendship mutation', async t => {
   const first=Promise.withResolvers(),second=Promise.withResolvers();
   let writes=0;
