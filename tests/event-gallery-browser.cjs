@@ -427,6 +427,12 @@ async function check(browser, width) {
     return {names,exact:Array.from(exact),oversize,declared,abandoned,cancelled};
   });
   assert.deepEqual(safety.names.slice(0,9),['_evil.png','_.._outside.png','_CON.jpg','_nul.png','_AUX.png','photo.PNG','Photo (2).png','a_b.png','photo']);
+   // Directional marks and line separators must not disguise the downloaded
+   // name. Preserve ordinary right-to-left letters and compound extensions.
+   const hiddenNames=await page.evaluate(()=>[
+     'a\u061cb.png','a\u200eb.png','a\u200fb.png','a\u2028b.png','a\u2029b.png','صورة.png','NUL.tar.gz','COM¹.photo.png'
+   ].map(safeEventPhotoName));
+   assert.deepEqual(hiddenNames,['a_b.png','a_b.png','a_b.png','a_b.png','a_b.png','صورة.png','_NUL.tar.gz','_COM¹.photo.png']);
   assert.ok(safety.names[9].endsWith('.png') && safety.names[9].length <= 244 && Buffer.byteLength(safety.names[9],'utf8') <= 220);
   assert.deepEqual(safety.exact,[1,2,3]);
   assert.ok(safety.oversize && safety.declared && safety.abandoned && safety.cancelled);
