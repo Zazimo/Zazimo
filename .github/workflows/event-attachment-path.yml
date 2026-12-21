@@ -119,11 +119,14 @@ jobs:
         run: node --test tests/integration/chat-photo-https.build.cjs
       - name: Install Chromium for the local gallery test
         run: |
-          npm install --no-save --ignore-scripts playwright@1.51.1
+          npm install --no-save --ignore-scripts playwright@1.51.1 @electric-sql/pglite@0.3.14
           npx playwright install --with-deps chromium
       - name: Exercise the generated chat build on and off the configured origin
         if: matrix.chat == 'signed'
         run: node --test tests/integration/chat-photo-https.browser.cjs
+      - name: Verify recipient downloads against local PostgreSQL policies
+        if: matrix.chat == 'signed'
+        run: node --test tests/integration/chat-photo-https.access.cjs
       - name: Check camera image compression, orientation and transparency
         run: node tests/integration/event-photo-compression.browser.cjs
       - name: Verify chat photos across slow reads, account changes and recovery

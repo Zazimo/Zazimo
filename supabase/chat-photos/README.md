@@ -8,6 +8,10 @@ The event attachment workflow runs the original loopback test and a signed servi
 
 The signed run also requires Linux Docker with host networking, OpenSSL and curl. A temporary nginx listener at `https://127.0.0.1:54989/Zazimo/` serves a minimal chat build and routes uploads through the same include as staging. It mounts only that build, two configs and disposable TLS files. The browser trusts the test certificate's public key for this run. The test routes just the two read endpoints to local PostgREST and authenticates two synthetic users. Both browsers lose their first successful upload response and retry. The tests check matching receipts, the stored rows and both decoded images. The fixture and its test-only REST routes must never be published.
 
+### Recipient access test without Docker
+
+Install Playwright 1.51.1 and @electric-sql/pglite 0.3.14 with the matching Chromium build. Run `node --test tests/integration/chat-photo-https.access.cjs` from the repository root. Two browser contexts share an in-memory PostgreSQL database. The test uses the disposable message policies and the photo table, grants and read policies from `install.sql`. It checks the received WebP bytes, denial after withdrawal, a fresh read as coordinator and cascading deletion. Authentication, HTTP responses and the photo writer use fixtures. The signed Docker test above covers the actual upload service and PostgREST.
+
 ## Prepare a staging web root
 
 Use Node 22 or later from the repository root. Supply the following public settings to the build process only. Keep the signing secret and database credentials out of its environment.

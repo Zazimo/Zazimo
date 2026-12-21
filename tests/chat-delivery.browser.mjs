@@ -10,6 +10,8 @@ const profiles=['Alice','Bob','Carol'].map((display_name,i)=>({
 }));
 const [alice,bob,carol]=profiles;
 let profileDelay;
+let confirmPhotoDeletion=false;
+const photos=new Map(),photoReads=[];
 const rows=new Map(),posts=[],lookups=[],receipts=[],errors=[],browsers=[];
 const cors={
  'access-control-allow-origin':new URL(url).origin,
@@ -39,11 +41,38 @@ async function handle(route,user){
   }
   return reply(profiles.filter(p=>!q.has('id')||q.get('id')==='eq.'+p.id));
  }
+ if(pathname==='/rest/v1/rpc/send_chat_photo'){
+  assert.equal(method,'POST');
+  assert.equal(req.headers().authorization,'Bearer test-'+user.id);
+  const {mid,target,caption,picture}=req.postDataJSON();
+  assert.ok(mid&&!rows.has(mid)&&picture.startsWith('/9j/')&&picture.length<=700000);
+  assert.equal(target,user===alice?bob.id:alice.id);
+  photos.set(mid,{message_id:mid,author:user.id,viewer:target,jpeg:picture});
+  rows.set(mid,{id:mid,sender_id:user.id,recipient_id:target,body:caption,created_at:new Date().toISOString(),read_at:null});
+  return reply(null);
+ }
+ if(pathname==='/rest/v1/chat_photos'){
+  assert.equal(method,'GET');
+  assert.equal(req.headers().authorization,'Bearer test-'+user.id);
+  const id=q.get('message_id').slice(3),photo=photos.get(id);
+  const visible=!!photo&&[photo.author,photo.viewer].includes(user.id);
+  photoReads.push({id,user:user.id,visible});
+  return reply(visible?[photo]:[]);
+ }
  if(pathname!=='/rest/v1/direct_messages'){
   if(pathname.startsWith('/rest/v1/'))return reply([]);
   return route.abort();
  }
  assert.equal(req.headers().authorization,'Bearer test-'+user.id);
+ if(method==='DELETE'){
+  const id=q.get('id').slice(3),message=rows.get(id);
+  assert.equal(q.get('sender_id'),'eq.'+user.id);
+  assert.equal(message.sender_id,user.id);
+  assert.equal(q.get('recipient_id'),'eq.'+message.recipient_id);
+  assert.ok(photos.delete(id));
+  rows.delete(id);
+  return reply([{id}]);
+ }
  if(method==='POST'){
   const msg=req.postDataJSON();
   assert.equal(msg.sender_id,user.id);
@@ -99,7 +128,14 @@ async function client(user,options){
  const page=await ctx.newPage();
  page.setDefaultTimeout(7500);
  page.on('pageerror',err=>errors.push(err.message));
- page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
+ page.on('dialog',d=>{
+  if(confirmPhotoDeletion&&user===bob&&d.type()==='confirm'&&d.message().startsWith('Natrvalo odstrániť fotku')){
+   confirmPhotoDeletion=false;
+   return void d.accept();
+  }
+  errors.push(d.message());
+  void d.dismiss();
+ });
  await page.goto(url);
  await page.locator('#authOpen').click();
  await page.locator('#email').fill(user.display_name.toLowerCase()+'@example.invalid');
@@ -200,6 +236,57 @@ try{
  assert.equal(posts.length,3);
  assert.deepEqual(errors,[]);
  console.log('Delayed profile response preserved manual selection and both private drafts');
+
+ // Hold the recipient's polling tick to exercise a preview that is still
+ // visible immediately after the sender has deleted its parent message.
+ await desktop.evaluate(()=>clearInterval(messageRefreshTimer));
+ const caption='Pozdrav z hôr 🏔️';
+ const png=await mobile.evaluate(()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=160;canvas.height=90;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#1981ff';ctx.fillRect(0,0,160,90);
+  return canvas.toDataURL('image/png').split(',')[1];
+ });
+ await mobile.locator('#chatPhotoInput').setInputFiles({
+  name:'trip.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')
+ });
+ await mobile.locator('#chatPhotoPreview').waitFor();
+ await send(mobile,caption);
+ assert.equal(photos.size,1);
+ const [photoId,photo]=photos.entries().next().value;
+ assert.equal(rows.get(photoId).body,'📷 Foto '+caption);
+ await desktop.evaluate(()=>loadMessages());
+ for(const page of [mobile,desktop])await showMessage(page,photoId,caption);
+ await waitForReceipt(photoId);
+ const card=page=>page.locator('#messageThread [data-chat-id="'+photoId+'"]');
+ const preview=card(desktop).locator('img[data-private-photo]');
+ const save=card(desktop).getByRole('button',{name:'Stiahnuť fotku',exact:true});
+ const downloads=[];
+ desktop.on('download',file=>downloads.push(file.suggestedFilename()));
+ assert.equal(photoReads.length,0);
+ await card(desktop).getByRole('button',{name:'Zobraziť fotku',exact:true}).click();
+ await preview.waitFor();
+ assert.deepEqual(await preview.evaluate(img=>[img.naturalWidth,img.naturalHeight]),[160,90]);
+ const [file]=await Promise.all([desktop.waitForEvent('download'),save.click()]);
+ assert.equal(file.suggestedFilename(),'ZAZIMO-'+photoId+'.jpg');
+ assert.deepEqual(readFileSync(await file.path()),Buffer.from(photo.jpeg,'base64'));
+ assert.equal(photoReads.length,2);
+ confirmPhotoDeletion=true;
+ await card(mobile).getByRole('button',{name:'Odstrániť pre oboch',exact:true}).click();
+ await card(mobile).waitFor({state:'detached'});
+ assert.ok(!confirmPhotoDeletion&&!photos.has(photoId)&&!rows.has(photoId));
+ assert.ok(await preview.isVisible());
+ await save.click();
+ await preview.waitFor({state:'hidden'});
+ assert.equal(await preview.getAttribute('src'),null);
+ assert.ok(await save.isHidden());
+ assert.deepEqual(photoReads,[true,true,false].map(visible=>({id:photoId,user:alice.id,visible})));
+ await desktop.evaluate(()=>loadMessages());
+ await card(desktop).waitFor({state:'detached'});
+ assert.deepEqual(downloads,[file.suggestedFilename()]);
+ assert.deepEqual(errors,[]);
+ console.log('Recipient saved the sent JPEG once. Deletion retired the stale preview and prevented another download.');
 }catch(error){
  console.error('Observed counts', {posts:posts.length,rows:rows.size,lookups:lookups.length,receipts:receipts.length,errors});
  throw error;
