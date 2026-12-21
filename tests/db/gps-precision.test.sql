@@ -118,6 +118,20 @@ begin
 end $legacy_timestamp$;
 -- Remove the extra disposable fixture before the existing single-row assertions.
 delete from public.live_location_shares where id='00000000-0000-4000-8000-000000000011';
+-- Revision zero is the default state before the sender opts in. Verify the
+-- table invariant independently of the public RPC and its role checks.
+do $no_implicit_precision$
+declare failed_constraint text;
+begin
+ begin
+  update public.live_location_shares set precision_mode='precise'
+   where id='00000000-0000-4000-8000-000000000010' and precision_revision=0;
+  raise exception 'Precise mode must require a positive consent revision';
+ exception when check_violation then
+  get stacked diagnostics failed_constraint=constraint_name;
+  if failed_constraint is distinct from 'live_location_precision_consent_check' then raise; end if;
+ end;
+end $no_implicit_precision$;
 -- Check the migration's output before any fixture grant can mask a defect.
 do $precision_acl_fixture$
 declare signature text; routine oid;

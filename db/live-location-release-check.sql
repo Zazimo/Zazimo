@@ -316,13 +316,14 @@ with release_phase as (
  and not exists(
   select 1 from (values
    ('live_location_precision_mode_check','(precision_mode = ANY (ARRAY[''approximate''::text, ''precise''::text]))'),
-   ('live_location_precision_revision_check','(precision_revision >= 0)')
+   ('live_location_precision_revision_check','(precision_revision >= 0)'),
+   ('live_location_precision_consent_check','((precision_mode <> ''precise''::text) OR (precision_revision > 0))')
   ) expected(name,expression)
   where not exists(select 1 from pg_constraint c
    where c.conrelid=to_regclass('public.live_location_shares') and c.conname=expected.name
     and c.contype='c' and c.convalidated
     and pg_get_expr(c.conbin,c.conrelid)=expected.expression)
- ),'Explicit precision phase, non-null approximate/zero defaults and validated mode/revision checks'
+ ),'Explicit precision phase, non-null approximate/zero defaults and validated mode, revision and consent checks'
  where (select name from release_phase)<>'base'
  union all select 'precision_rpc_boundary',coalesce((
   select not p.prosecdef and p.provolatile='i' and not p.proisstrict and p.proparallel='u'

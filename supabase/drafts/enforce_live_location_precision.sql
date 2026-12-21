@@ -295,7 +295,9 @@ alter table public.live_location_shares
   add column precision_mode text not null default 'approximate',
   add column precision_revision bigint not null default 0,
   add constraint live_location_precision_mode_check check (precision_mode in ('approximate','precise')),
-  add constraint live_location_precision_revision_check check (precision_revision>=0);
+  add constraint live_location_precision_revision_check check (precision_revision>=0),
+  -- Even an internal write cannot assign precise mode to a brand-new grant.
+  add constraint live_location_precision_consent_check check (precision_mode <> 'precise' or precision_revision > 0);
 
 -- Avoid exposing pre-existing precise coordinates or residual fix timestamps
 -- under the new default, including stopped grants with cleared coordinates.
