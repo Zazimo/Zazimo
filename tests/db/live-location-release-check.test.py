@@ -42,6 +42,23 @@ insert into cron.job_run_details
 """
 cases = [
     ("baseline", "", set()),
+    ("legacy_rpc_anon_set_role", """
+create role gps_fixture_rpc nologin;
+grant execute on function public.read_live_location(uuid) to gps_fixture_rpc;
+grant gps_fixture_rpc to anon with inherit false, set true;
+""", {"gps_rpc_acl"}),
+    ("legacy_rpc_delegation", "grant execute on function public.stop_live_location(uuid) to authenticated with grant option;", {"gps_rpc_acl"}),
+    ("legacy_rpc_overload_set_role", """
+create function public.stop_live_location(text) returns boolean language sql as 'select true';
+revoke all on function public.stop_live_location(text) from public;
+create role gps_fixture_rpc nologin;
+grant execute on function public.stop_live_location(text) to gps_fixture_rpc;
+grant gps_fixture_rpc to authenticated with inherit false, set true;
+""", {"gps_rpc_acl"}),
+    ("legacy_wrapper_owner_drift", """
+create role gps_fixture_rpc nologin;
+alter function public.stop_live_location(uuid) owner to gps_fixture_rpc;
+""", {"gps_rpc_acl"}),
     ("missing_sender_account_cascade", "alter table public.live_location_shares drop constraint live_location_shares_sender_id_fkey;", {"table_contract"}),
     ("recipient_account_no_action", """
 alter table public.live_location_shares drop constraint live_location_shares_recipient_id_fkey,
@@ -304,12 +321,13 @@ if precision:
     setup += "\nset local zazimo.gps_release_phase='precision';\n"
     cases = [
         ("precision_baseline", "", set()),
+        *[case for case in cases if case[0].startswith("legacy_rpc_") or case[0]=="legacy_wrapper_owner_drift"],
         ("precision_legacy_gate_cannot_pass", "set local zazimo.gps_release_phase='base';", {"gps_rpc_acl", "reviewed_rpc_revision"}),
         ("precision_wrong_phase", "set local zazimo.gps_release_phase='typo';", {"gps_rpc_acl", "reviewed_rpc_revision", "precision_schema"}),
         ("precision_wrong_default", "alter table public.live_location_shares alter column precision_mode set default 'precise';", {"precision_schema"}),
         ("precision_missing_constraint", "alter table public.live_location_shares drop constraint live_location_precision_mode_check;", {"precision_schema"}),
         ("precision_unvalidated_revision", "alter table public.live_location_shares drop constraint live_location_precision_revision_check; alter table public.live_location_shares add constraint live_location_precision_revision_check check (precision_revision>=0) not valid;", {"precision_schema"}),
-        ("precision_anon_role_path", "create role gps_fixture_precision nologin; grant execute on function public.read_live_location_v2(uuid) to gps_fixture_precision; grant gps_fixture_precision to anon with inherit false, set true;", {"precision_rpc_boundary"}),
+        ("precision_anon_role_path", "create role gps_fixture_precision nologin; grant execute on function public.read_live_location_v2(uuid) to gps_fixture_precision; grant gps_fixture_precision to anon with inherit false, set true;", {"precision_rpc_boundary","gps_rpc_acl"}),
         ("precision_quantizer_role_path", "create role gps_fixture_precision nologin; grant execute on function private.approximate_location_1km(double precision,double precision) to gps_fixture_precision; grant gps_fixture_precision to authenticated with inherit false, set true;", {"precision_rpc_boundary"}),
         ("precision_writer_role_path", "create role gps_fixture_precision nologin; grant execute on function private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint) to gps_fixture_precision; grant gps_fixture_precision to authenticated with inherit false, set true;", {"precision_rpc_boundary"}),
         ("precision_writer_direct_grant", "grant execute on function private.write_live_location_fix(uuid,double precision,double precision,double precision,bigint) to authenticated;", {"precision_rpc_boundary"}),
@@ -318,7 +336,7 @@ if precision:
 create or replace function private.write_live_location_fix(share uuid,lat double precision,lon double precision,accuracy double precision,expected_revision bigint)
 returns boolean language plpgsql security invoker set search_path='' as $fixture$begin return true; end$fixture$;
 """, {"reviewed_rpc_revision"}),
-        ("precision_delegation", "grant execute on function public.set_live_location_precision(uuid,boolean,bigint) to authenticated with grant option;", {"precision_rpc_boundary"}),
+        ("precision_delegation", "grant execute on function public.set_live_location_precision(uuid,boolean,bigint) to authenticated with grant option;", {"precision_rpc_boundary","gps_rpc_acl"}),
         ("precision_immutable_read", "alter function public.read_live_location_v2(uuid) immutable;", {"gps_rpc_acl"}),
         ("precision_exact_fix_disguised", "update public.live_location_shares set latitude=48.137154,longitude=11.576124,accuracy_m=1000,updated_at=started_at where id='00000000-0000-4000-8000-000000000013';", {"precision_stored_fixes"}),
         ("precision_valid_grid", "update public.live_location_shares s set latitude=q.latitude,longitude=q.longitude,accuracy_m=1000,updated_at=started_at from private.approximate_location_1km(48.137154,11.576124) q where s.id='00000000-0000-4000-8000-000000000013';", set()),

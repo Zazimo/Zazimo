@@ -70,14 +70,21 @@ with release_phase as (
   -- Reject app-callable, unreviewed overloads with the same RPC name.
   and not exists(select 1 from pg_proc other
    where other.pronamespace=p.pronamespace and other.proname=p.proname and other.oid<>p.oid
-    and (has_function_privilege('authenticated',other.oid,'EXECUTE')
-      or has_function_privilege('anon',other.oid,'EXECUTE')))
+    and exists(select 1 from pg_roles app cross join pg_roles reachable
+      where app.rolname in ('anon','authenticated')
+       and pg_has_role(app.oid,reachable.oid,'MEMBER')
+       and has_function_privilege(reachable.oid,other.oid,'EXECUTE')))
   and p.proretset=(e.signature in ('private.my_active_live_locations()','private.read_live_location(uuid)','public.my_active_live_locations()','public.read_live_location(uuid)','private.read_live_location_v2(uuid)','public.read_live_location_v2(uuid)'))
-  and (not e.security_definer or p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares')))
+  and p.proowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares'))
   and has_schema_privilege('authenticated',p.pronamespace,'USAGE')
   and p.proconfig=array['search_path=""']
   and has_function_privilege('authenticated',p.oid,'EXECUTE')
-  and not has_function_privilege('anon',p.oid,'EXECUTE'),false) as ok
+  -- Check SET ROLE paths and delegation, not only inherited ACLs.
+  and not exists(select 1 from pg_roles app cross join pg_roles reachable
+    where app.rolname in ('anon','authenticated')
+     and pg_has_role(app.oid,reachable.oid,'MEMBER')
+     and ((app.rolname='anon' and has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+       or has_function_privilege(reachable.oid,p.oid,'EXECUTE WITH GRANT OPTION'))),false) as ok
  from expected_rpc e left join pg_proc p on p.oid=to_regprocedure(e.signature)
 ), reviewed_rpc(signature,body_md5) as (
  -- Exact reviewed migration and deployed fixture bodies: drift check, not a cryptographic signature.
@@ -216,7 +223,7 @@ with release_phase as (
   where schemaname='public' and tablename='live_location_shares'
  ),'GPS table excluded from logical replication publications, including all-table publications'
  union all select 'gps_rpc_acl',coalesce(bool_and(ok),false),
-  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present with reviewed HTTP contract, planner attributes, role ACL, schema USAGE, definer owner and exact search_path')
+  coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All expected RPCs present with reviewed HTTP contract, planner attributes, role ACL (including SET ROLE and delegation), schema USAGE, reviewed owner and exact search_path')
   from rpc
  union all select 'reviewed_rpc_revision',coalesce(bool_and(ok),false),
   coalesce(string_agg(signature,', ' order by signature) filter (where not ok),'All reviewed GPS RPC bodies for selected phase installed')
