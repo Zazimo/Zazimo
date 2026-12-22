@@ -144,3 +144,37 @@ test('imported cleanup cannot bypass staging validation or mutate dry-run consen
  assert.equal((await cleanup(dry,{request})).dryRun,true);
  assert.equal(calls,1);
 });
+
+test('cleanup settles when the transport or response stream ignores the deadline',async()=>{
+ for(const phase of ['fetch','body']){
+  for(const stopAt of [1,2,3]){
+   let calls=0,canceled=false,release;
+   const pendingResponse=new Response(new ReadableStream({
+    pull(){return new Promise(()=>{});},
+    cancel(){canceled=true;return new Promise(()=>{});}
+   },{highWaterMark:0}));
+   const payloads=[[{object_path:path}],true,[]];
+   const request=async()=>{
+    const n=++calls;
+    if(n!==stopAt)return Response.json(payloads[n-1]);
+    if(phase==='body')return pendingResponse;
+    return new Promise(resolve=>{release=()=>resolve(pendingResponse);});
+   };
+   // Keep the event loop alive: AbortSignal.timeout itself is unref'ed in Node.
+   let watchdog;
+   const outcome=cleanup(applyConfig(),{request,budgetMs:30}).then(result=>({result}),error=>({error}));
+   try{
+    const settled=await Promise.race([outcome,new Promise((_,reject)=>{watchdog=setTimeout(()=>reject(Error('cleanup deadline did not settle')),2000);})]);
+    assert.equal(calls,stopAt);
+    if(stopAt===1)assert.ok(settled.error instanceof Error);
+    else{
+     assert.equal(settled.result.errors,1);
+     assert.equal(settled.result.claimed,stopAt===3?1:0);
+     assert.equal(settled.result.deleteRequestsSucceeded,0);
+    }
+    if(phase==='fetch'){assert.equal(typeof release,'function');release();await new Promise(resolve=>setImmediate(resolve));}
+    assert.equal(canceled,true);
+   }finally{clearTimeout(watchdog);}
+  }
+ }
+});

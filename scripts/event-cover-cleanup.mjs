@@ -1,5 +1,6 @@
 // Manual staging-only cleanup. Not a deployed job. Dry-run is the default.
 import {pathToFileURL} from 'node:url';
+import {waitForCoverOperation} from '../supabase/drafts/_shared/event-cover-staging.mjs';
 const PATH=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/;
 // Only validated, immutable configuration objects can reach the privileged worker.
 // This also protects future imported callers from bypassing the CLI staging gate.
@@ -39,7 +40,9 @@ export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,n
   const callDeadline=Math.min(deadline,now()+CLEANUP_CALL_TIMEOUT_MS);
   const signal=AbortSignal.any([budget,AbortSignal.timeout(CLEANUP_CALL_TIMEOUT_MS)]);
   const ensureActive=()=>{if(expired()||signal.aborted||now()>=callDeadline)throw Error('Cleanup endpoint deadline exceeded');};
-  const response=await request(config.url+path,{method,headers:{apikey:config.key,Authorization:'Bearer '+config.key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal});
+  // A transport may fail to settle even when its deadline signal aborts.
+  const discard=response=>{void response.body?.cancel().catch(()=>{});};
+  const response=await waitForCoverOperation(signal,()=>request(config.url+path,{method,headers:{apikey:config.key,Authorization:'Bearer '+config.key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal}),discard);
   // Cancel unused streams without waiting for the remote cleanup to finish.
   try{ensureActive();if(!response.ok)throw Error('Cleanup endpoint HTTP '+response.status);}
   catch(e){void response.body?.cancel().catch(()=>{});throw e;}
@@ -51,7 +54,7 @@ export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,n
    if(declared!==null&&Number(declared)>bytes.length)throw Error('Cleanup response too large');
    while(true){
     ensureActive();
-    const {done,value}=await reader.read();
+    const {done,value}=await waitForCoverOperation(signal,()=>reader.read());
     ensureActive();
     if(done){complete=true;break;}
     if(!(value instanceof Uint8Array)||value.byteLength>bytes.length-used)throw Error('Cleanup response too large');
