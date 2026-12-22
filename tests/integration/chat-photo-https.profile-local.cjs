@@ -108,7 +108,16 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   assert.ok(selected.ok && selected.data===1);
   await checkLibrary(member, photos, current);
   await checkLibrary(viewer, []);
-  assert.ok((await sign(viewer, current)).ok);
+  // A direct read requires a session. Neither account can mint a link for visitors.
+  for (const token of [viewer, member]) {
+    assertDenied(await sign(token, current));
+    const batch = await request(token, "/storage/v1/object/sign/avatars",
+      { paths: [current, previous], expiresIn: 60 });
+    if (batch.ok) {
+      assert.ok(Array.isArray(batch.data) && batch.data.length === 2);
+      assert.ok(batch.data.every(row => row.error && !row.signedURL && !row.signedUrl));
+    } else assertDenied(batch);
+  }
   await checkDownload(viewer, current, png);
   await checkDownload(viewer, previous, null);
   await checkDownload(cfg.ANON_KEY, current, null);
@@ -118,7 +127,8 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   await anonymousPhoto.body?.cancel();
   assert.ok([400,401,403,404].includes((await sign(cfg.ANON_KEY,current)).status));
   assert.ok([400, 403, 404].includes((await sign(viewer, previous)).status));
-  assert.ok((await sign(member, previous)).ok);
+  assertDenied(await sign(member, previous));
+  await checkDownload(member, previous, outcomes[0].ok ? png : jpeg);
 
   const protectedFile = await remove(current);
   assert.ok([400, 403, 404].includes(protectedFile.status) ||
@@ -183,7 +193,7 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
     row.avatar_path === null && row.interests.length === 0);
   await checkFilters(values.p_hidden_fields);
   assert.ok([400,403,404].includes((await sign(viewer,current)).status));
-  assert.ok((await sign(member,current)).ok);
+  assertDenied(await sign(member,current));
   await checkDownload(viewer, current, null);
   await checkDownload(member, current, png);
   await checkLibrary(member,[...photos, extra],current);
@@ -207,20 +217,19 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
     for (const [token, target, photo] of [[viewer, owner, current], [member, other, independent]]) {
       await checkMatch(token, target.id, visible);
       await checkDownload(token, photo, visible ? png : null);
-      const signed = await sign(token, photo);
-      if (visible) assert.ok(signed.ok && (signed.data?.signedURL || signed.data?.signedUrl));
-      else assertDenied(signed);
+      assertDenied(await sign(token, photo));
     }
   }
   await checkPairAccess(true);
   await withBlock(async () => {
     await checkPairAccess(false);
     await checkMatch(viewer, owner.id, false, { city: filters.city });
-    assert.ok((await sign(member, current)).ok && (await sign(viewer, independent)).ok);
+    await checkDownload(member, current, png);
+    await checkDownload(viewer, independent, png);
   });
   await checkPairAccess(true);
   console.log("PostgREST profile filters, two-way block enforcement and restored access verified.");
-  console.log("Public profile, hidden fields, private owner read, stale update and new photo signatures verified.");
+  console.log("Public profile, hidden fields, private owner read, stale update and denial of single and batch photo signing verified.");
   console.log("Local Storage verified one reserved last slot, 50 photos, protected paths and safe slot reuse.");
 }
 module.exports = { exerciseProfilePhotos };

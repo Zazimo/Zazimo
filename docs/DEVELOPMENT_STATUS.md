@@ -110,7 +110,7 @@ A later [Storage test](https://github.com/Zazimo/Zazimo/actions/runs/51083521077
 
 The [final two-account check](https://github.com/Zazimo/Zazimo/actions/runs/51085275764/job/157740710314) used [the updated policy](https://github.com/Zazimo/Zazimo/commit/e2a3bdf0296708363d08503f73cbe5b1a14fcdc2). Two simultaneous uploads of different files into the last profile slot returned HTTP 200 and 400. The stored bytes matched the successful request. The test confirmed a 50-photo library, denial of a 51st file and a new path after removal. It checked anonymous reads, signing, protected files, stale edits and fresh requests before and after hiding a photo. All 13 profile browser tests and 8 touch and caption tests passed. The two accounts, storage and test images were disposable.
 
-The dedicated EU chat project received the activity branch of `conversation-limit.sql`. Read-only postflight checks confirmed both quota triggers and a paused writer. The hosted transaction-only scenario was declined on this run. The project still had no accounts, messages, photos or signing key. Direct messages, profile migrations and the new UI are on the development branch only. The live site already signs avatar reads. The live avatars bucket was marked public on inspection. Confirm private access in Storage before profile rollout. No direct writes to Storage metadata through SQL.
+The dedicated EU chat project received the activity branch of `conversation-limit.sql`. Read-only postflight checks confirmed both quota triggers and a paused writer. The hosted transaction-only scenario was declined on this run. The project still had no accounts, messages, photos or signing key. Direct messages, profile migrations and the new UI are on the development branch only. The avatars bucket was public at this stage. See the later private storage update below.
 
 ### Profile changes in open chats and on shared devices
 
@@ -119,6 +119,10 @@ The dedicated EU chat project received the activity branch of `conversation-limi
 Switching accounts clears the visitor list, sharing preference and transfer history. Late replies cannot restore the first account's visits or undo a newer opt-out, including a return to the same account. The [browser checks](https://github.com/Zazimo/Zazimo/actions/runs/51089156341/job/157754295969) also covered an unchanged private thread and an activity announcement after a name change.
 
 All 17 profile browser cases passed. In the [disposable two-account run](https://github.com/Zazimo/Zazimo/actions/runs/51089156341), a filter returning IDs alone could match each field only while visible. One directed block prevented both people from finding the other in the profiles table or signing the other's current photo. Each retained access to their own file. Both could read and sign again after the block was removed. These checks cover PostgREST table filters. The advanced search RPC still needs a full-system check before release. The live bucket setting is unchanged.
+
+### Private avatar storage (2026-12-22)
+
+The production avatars bucket was switched to private in the Storage dashboard. A database read confirmed the setting, zero objects, the 2 MiB limit, JPEG/PNG/WebP restrictions and authenticated access to visible profile photos. Blocked accounts remain excluded. The [web reader](https://github.com/Zazimo/Zazimo/commit/173e9d8e5bed01d5fa00c97b5e510872efeec48f) and [integration reader](https://github.com/Zazimo/Zazimo/commit/3d5261f3bd8083fa30343712ae2f21bdc0fdc67c) use the signed-in member's session for downloads. They revoke local image URLs after decoding and clear pending requests and images on account change. Run `node --test tests/avatar-reads.cjs` for the reader checks. The extra database policy in `avatar-session-reads.sql` is separate from the profile editor and the album limit. Check its installation via `pg_policies` before applying it.
 
 ### Remaining release checks
 

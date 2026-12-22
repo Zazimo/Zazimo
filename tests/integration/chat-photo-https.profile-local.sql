@@ -36,3 +36,4 @@ create policy avatar_profile_update on public.profiles for update to authenticat
 commit;
 \ir ../../supabase/chat-photos/profile-photo-limit.sql
 \ir ../../supabase/chat-photos/profile-visibility.sql
+\ir ../../supabase/chat-photos/avatar-session-reads.sql
