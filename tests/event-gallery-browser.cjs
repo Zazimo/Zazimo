@@ -914,7 +914,7 @@ async function check(browser, width) {
   await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
   // Private signed URLs and outstanding actions must not survive navigation
   // or restoration of a cached page. A new gallery open is explicit.
-  for(const lifecycle of ['pagehide','pageshow']){
+  for(const lifecycle of ['pagehide','pageshow','offline']){
     await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
     await gallery.locator('img[src]').first().waitFor({state:'attached'});
     // Create a visible signed link, then hold a second signing response.
@@ -922,9 +922,15 @@ async function check(browser, width) {
     await openPhoto.click();
     await gallery.getByRole('link',{name:'Datei öffnen'}).waitFor();
     await page.evaluate(()=>{window.gallerySignGate={stage:'after'};window.retiredGallery=document.querySelector('dialog[data-event-files]');});
-    await openPhoto.click();
+    const handoffs=await page.evaluate(()=>window.galleryBlobURLs.length);
+    // During a connection gap also hold an original download while a
+    // previous explicit link is still visible. No private bytes may be handed off.
+    if(lifecycle==='offline')await firstOriginal.click();else await openPhoto.click();
     await page.waitForFunction(()=>window.gallerySignGate.entered);
-    await page.evaluate(type=>window.dispatchEvent(new PageTransitionEvent(type,{persisted:true})),lifecycle);
+    if(lifecycle==='offline'){
+      await page.context().setOffline(true);
+      await page.waitForFunction(()=>!navigator.onLine&&!document.querySelector('dialog[data-event-files]'));
+    }else await page.evaluate(type=>window.dispatchEvent(new PageTransitionEvent(type,{persisted:true})),lifecycle);
     assert.equal(await gallery.count(),0);
     assert.equal(await page.evaluate(()=>window.retiredGallery.querySelectorAll('img[src],a[href]').length),0);
     assert.equal(await page.evaluate(()=>window.galleryRequests.every(c=>!c.guard()&&c.signal.aborted)),true);
@@ -933,6 +939,22 @@ async function check(browser, width) {
     assert.equal(await page.evaluate(()=>window.retiredGallery.querySelectorAll('img[src],a[href]').length),0);
     await page.evaluate(()=>{window.gallerySignGate=null;window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));});
     assert.equal(await gallery.count(),0);
+    assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),handoffs);
+    if(lifecycle==='offline'){
+      const requests=await page.evaluate(()=>window.galleryRequests.length);
+      await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
+      await status.getByText('Offline. Verbinde dich erneut und aktualisiere die Ansicht.',{exact:true}).waitFor();
+      await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+      assert.equal(await gallery.locator('img[src],a[href],.event-photo-tile').count(),0);
+      assert.equal(await page.evaluate(()=>window.galleryRequests.length),requests);
+      await page.context().setOffline(false);
+      await page.waitForFunction(()=>navigator.onLine);
+      assert.equal(await page.evaluate(()=>window.galleryRequests.length),requests,'Reconnect must not replay gallery reads');
+      await gallery.getByRole('button',{name:'Aktualisieren',exact:true}).click();
+      await firstOriginal.waitFor();
+      assert.deepEqual(await readFile(await (await takeDownload(firstOriginal)).path()),originals[0]);
+      await gallery.getByRole('button',{name:'Schließen',exact:true}).click();
+    }
   }
   await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
   const restored=await takeDownload(firstOriginal);

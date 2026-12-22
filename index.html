@@ -948,6 +948,7 @@ function eventFileLabels(language=currentLanguage){
   close:["Schließen", "Zavrieť", "Close", "Zavřít", "Zamknij", "Bezárás"],
   refresh:["Aktualisieren", "Obnoviť", "Refresh", "Obnovit", "Odśwież", "Frissítés"],
   more:["Mehr laden", "Načítať ďalšie", "Load more", "Načíst další", "Wczytaj więcej", "Továbbiak betöltése"],
+  offline:["Offline. Verbinde dich erneut und aktualisiere die Ansicht.", "Si offline. Pripoj sa znova a obnov zobrazenie.", "Offline. Reconnect and refresh this view.", "Jsi offline. Připoj se znovu a obnov zobrazení.", "Brak połączenia. Połącz się ponownie i odśwież widok.", "Offline. Csatlakozz újra, majd frissítsd a nézetet."],
   listError:["Anhänge konnten nicht geladen werden.", "Prílohy sa nepodarilo načítať.", "Could not load attachments.", "Přílohy se nepodařilo načíst.", "Nie udało się wczytać załączników.", "Nem sikerült betölteni a mellékleteket."],
   zip:["Auswahl als ZIP herunterladen", "Stiahnuť výber ako ZIP", "Download selection as ZIP", "Stáhnout výběr jako ZIP", "Pobierz zaznaczone jako ZIP", "Kijelöltek letöltése ZIP-fájlként"],
   deselect:["Auswahl aufheben", "Zrušiť výber", "Deselect all", "Zrušit výběr", "Odznacz wszystko", "Kijelölés törlése"],
@@ -1119,11 +1120,15 @@ function retireGallery(){
 d.addEventListener("close",retireGallery,{once:true});
 d.addEventListener("zazimo-retire-private-gallery",retireGallery,{once:true,signal:transfers.signal});
 window.addEventListener("pagehide",retireGallery,{signal:transfers.signal});
+// A connection gap can hide a membership change. Discard local capabilities
+// and outstanding operations; reconnect never replays a private read or write.
+window.addEventListener("offline",retireGallery,{signal:transfers.signal});
 window.addEventListener("pageshow",event=>{if(event.persisted)retireGallery();},{signal:transfers.signal});
 // Background tabs can throttle timers. Recheck the deadline on return.
 document.addEventListener("visibilitychange",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
 window.addEventListener("focus",()=>checkEventAttachmentCapabilities(list),{signal:transfers.signal});
-const active=()=>d.open&&d.isConnected&&!transfers.signal.aborted&&!logoutInProgress&&session?.user?.id===user;const chosen=new Map();const allPhotos=new Map();let downloadBusy=false,downloadEpoch=0;
+const sessionCurrent=()=>d.open&&d.isConnected&&!transfers.signal.aborted&&!logoutInProgress&&session?.user?.id===user;
+const active=()=>sessionCurrent()&&navigator.onLine;const chosen=new Map();const allPhotos=new Map();let downloadBusy=false,downloadEpoch=0;
 const zipButton=document.createElement("button"),selectAll=document.createElement("button");
 const selection=document.createElement("p"),pageInfo=document.createElement("p"),more=document.createElement("button");
 const listError=labels.listError;
@@ -1172,7 +1177,9 @@ zipButton.onclick=async()=>{
 };
 const prefix=a.id+"/";const bucket="/storage/v1/object/";const enc=p=>p.split("/").map(encodeURIComponent).join("/");let loadId=0;
 async function load(){
- if(!active())return;
+ if(!sessionCurrent())return;
+ if(!navigator.onLine){status.textContent=labels.offline;return;}
+ if(status.textContent===labels.offline)status.textContent="";
  // An explicit refresh is a new authorization context, even if listing fails.
  readScope.abort();clearGalleryView();readScope=new AbortController();
  if(status.textContent===labels.zipBusy||status.textContent===labels.originalBusy)status.textContent="";
@@ -1282,7 +1289,9 @@ let selectionEpoch=0;
 file.addEventListener("change",()=>{selectionEpoch++;});
 upload.onclick=async()=>{
  const f=file.files[0],epoch=selectionEpoch;
- if(!active()||!f||upload.disabled)return;
+ if(!sessionCurrent())return;
+ if(!navigator.onLine){status.textContent=labels.offline;return;}
+ if(!f||upload.disabled)return;
  const selected=()=>active()&&selectionEpoch===epoch&&file.files[0]===f;
  const changed=()=>{if(active())status.textContent=labels.changed;};
  const ext=f.name.includes(".")?f.name.split(".").pop().toLowerCase():"";
