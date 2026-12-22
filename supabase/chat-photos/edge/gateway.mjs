@@ -117,11 +117,12 @@ export function createGateway({ url, anon, publishable = "", service, fetchImpl 
   // Never treat unverified client claims as an identity or an entitlement.
   if (!(/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url) ||
         /^http:\/\/supabase_kong_[a-zA-Z0-9._-]+:8000$/.test(url) ||
-        ["http://127.0.0.1:54321","http://kong:8000"].includes(url)) ||
-      !(keyRole(anon) === "anon" || /^sb_publishable_[\w-]+$/.test(anon)) ||
-      (publishable !== "" && !/^sb_publishable_[\w-]+$/.test(publishable)) ||
-      keyRole(service) !== "service_role" || anon === service ||
-      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw Error("invalid configuration");
+        ["http://127.0.0.1:54321","http://kong:8000"].includes(url))) throw Error("invalid project URL");
+  if (!(keyRole(anon) === "anon" || /^sb_publishable_[\w-]+$/.test(anon))) throw Error("invalid public configuration");
+  if (publishable !== "" && !/^sb_publishable_[\w-]+$/.test(publishable)) throw Error("invalid publishable configuration");
+  const legacy = keyRole(service) === "service_role";
+  if ((!legacy && !/^sb_secret_[\w-]+$/.test(service)) || anon === service) throw Error("invalid service configuration");
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw Error("invalid timeout");
 
   let busy = false;
   return async function upload(request) {
@@ -168,7 +169,10 @@ export function createGateway({ url, anon, publishable = "", service, fetchImpl 
         active();
         const signer = endpoint === "/rest/v1/rpc/authorize_event_chat_jpeg";
         const login = endpoint === "/auth/v1/user";
-        const headers = { apikey: signer ? service : anon, Authorization: signer ? "Bearer " + service : auth };
+        // A modern secret key belongs only in apikey. Never pass it as a
+        // bearer token or pair it with the caller's Authorization header.
+        const headers = { apikey: signer ? service : anon };
+        if (!signer || legacy) headers.Authorization = signer ? "Bearer " + service : auth;
         if (data) headers["Content-Type"] = "application/json";
         const response = await fetchImpl(url + endpoint, {
           method: data ? "POST" : "GET", headers, redirect: "error", signal,

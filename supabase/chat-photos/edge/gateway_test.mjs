@@ -82,6 +82,30 @@ Deno.test("only the configured project keys can accompany a member session",asyn
   assert.equal(calls[0].headers.apikey,anon);
 });
 
+Deno.test("modern project keys keep the secret only on the server signing request",async()=>{
+  const secret="sb_secret_local_project";
+  const calls=[];
+  const upload=createGateway({url,anon:publishable,publishable,service:secret,fetchImpl:async(target,options)=>{
+    const endpoint=new URL(target).pathname;
+    calls.push(endpoint);
+    if(endpoint===signer){
+      assert.equal(options.headers.apikey,secret);
+      assert.ok(!("Authorization" in options.headers));
+    }else{
+      assert.equal(options.headers.apikey,publishable);
+      assert.equal(options.headers.Authorization,bearer);
+    }
+    return Response.json({
+      [login]:{id:actor,role:"authenticated"},[quota]:{used:0,max_photos:5},
+      [signer]:{mac,expires:Math.floor(Date.now()/1000)+60},[sender]:receipt,
+    }[endpoint]);
+  }});
+  const result=await upload(request(photo,{apikey:publishable}));
+  assert.deepEqual(calls,[login,quota,signer,sender]);
+  assert.equal(result.status,201);
+  assert.deepEqual(await result.json(),receipt);
+});
+
 Deno.test("authenticated retry at five strips EXIF, signs only the verified payload and returns just the receipt",async()=>{
   const {calls,upload}=fixture();
   const res=await upload(request());
