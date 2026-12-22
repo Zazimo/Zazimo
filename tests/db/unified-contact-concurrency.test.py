@@ -976,3 +976,43 @@ for target in (f"'{uid(1920)}'", "null"):
     assert psql("select count(*) from pg_constraint where conrelid='public.friendships'::regclass and conname='friendships_check'").stdout.strip()=="1"
     assert psql("select attnotnull from pg_attribute where attrelid='public.friendships'::regclass and attname='recipient_id'").stdout.strip()=="t"
 print("PASS: invalid pending pair denied independently of table pair constraints; rollback restores schema")
+
+# A direct-message attempt must reject self/null recipients at the first
+# guard, even if an existing message ID would skip the actual INSERT.
+# Only this isolated fixture temporarily relaxes its NOT NULL constraint.
+psql(transaction(1930,"set local role authenticated;"+dm(1930,1931)))
+existing_mid=psql(f"select id from public.direct_messages where sender_id='{uid(1930)}'").stdout.strip()
+assert existing_mid
+for target in (f"'{uid(1930)}'", "null"):
+    denied=psql(
+        "begin; alter table public.direct_messages alter column recipient_id drop not null;"
+        + actor(1930) + "set local role authenticated;"
+        + f"insert into public.direct_messages(id,sender_id,recipient_id,body) values('{existing_mid}','{uid(1930)}',{target},'fixture') on conflict do nothing;"
+        + "commit;",check=False)
+    assert denied.returncode!=0 and "Invalid contact pair" in denied.stderr, denied.stderr
+    assert count(1930)==1
+    assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(1930)}'").stdout.strip()=="1"
+    assert psql("select attnotnull from pg_attribute where attrelid='public.direct_messages'::regclass and attname='recipient_id'").stdout.strip()=="t"
+print("PASS: invalid attempted DM pairs rejected even on conflict-skipped inserts")
+
+# One recipient may accept several invitations in a single PATCH/UPDATE.
+# If any requester is capped, the entire statement must roll back, leaving
+# both pending invitations and neither recipient nor uncapped requester charged.
+psql(transaction(1940,"set local role authenticated;"+pending(1940,1960)))
+psql(transaction(1950,"set local role authenticated;"+
+                 "".join(dm(1950,n) for n in range(1951,1956))+pending(1950,1960)))
+assert count(1940)==0 and count(1950)==5 and count(1960)==0
+batch_accept=(f"update public.friendships set status='accepted' where recipient_id='{uid(1960)}' "
+              f"and requester_id in ('{uid(1940)}','{uid(1950)}') and status='pending';")
+denied=psql(transaction(1960,"set local role authenticated;"+batch_accept),check=False)
+assert denied.returncode!=0 and "Free: daily new contact limit reached" in denied.stderr, denied.stderr
+assert count(1940)==0 and count(1950)==5 and count(1960)==0
+assert psql(f"select count(*) from public.friendships where recipient_id='{uid(1960)}' and status='pending'").stdout.strip()=="2"
+# Age one existing fixture ledger entry; do not change the global clock.
+psql(f"update private.new_contact_log set created_at=clock_timestamp()-interval '25 hours' where user_id='{uid(1950)}' and recipient_id='{uid(1951)}'")
+psql(transaction(1960,"set local role authenticated;"+batch_accept))
+assert count(1940)==1 and count(1950)==6 and count(1960)==0
+assert spam_count(1940)==spam_count(1950)==1
+assert psql(f"select count(*) from public.friendships where recipient_id='{uid(1960)}' and status='accepted'").stdout.strip()=="2"
+assert psql(f"select count(*) from private.new_contact_log where user_id='{uid(1950)}' and created_at>clock_timestamp()-interval '24 hours'").stdout.strip()=="5"
+print("PASS: batched acceptance is atomic; explicit retry after window expiry charges only requesters")

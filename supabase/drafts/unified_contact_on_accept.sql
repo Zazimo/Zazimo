@@ -340,6 +340,12 @@ begin
   if uid is null or new.sender_id is distinct from uid then
     raise exception 'Invalid sender';
   end if;
+  -- Reject invalid attempted pairs before taking the pair lock, even if an
+  -- INSERT conflict would skip the AFTER statement validation entirely.
+  -- Retain the final-row validation after other BEFORE triggers.
+  if new.recipient_id is null or new.recipient_id=uid then
+    raise exception 'Invalid contact pair' using errcode='42501';
+  end if;
   if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted')
     then raise exception 'Contact quota requires read committed isolation'; end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
