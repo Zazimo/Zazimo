@@ -26,7 +26,7 @@ async function checkDirectory(browser, viewport) {
       const { pathname, searchParams } = new URL(url, location.href);
       const response = data => Response.json(data);
       if (pathname.endsWith('/profiles')) return response(searchParams.has('id') ? [] : people);
-      if (pathname.endsWith('/user_blocks')) return response([{ blocked_id: uid(4) }]);
+      if (pathname.endsWith('/user_blocks')) return response(searchParams.has('blocked_id') ? [] : [{ blocked_id: uid(4) }]);
       if (pathname.endsWith('/is_platform_admin')) return response(false);
       if (pathname.endsWith('/premium_entitlements')) {
         if (demo.delayPremium) await new Promise(resolve => { demo.releasePremium = resolve; });

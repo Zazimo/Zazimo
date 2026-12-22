@@ -115,7 +115,7 @@ async function createApp(t, fetchOverride) {
     if (override !== undefined) return override;
     const rows = fixtures.rows;
     if (pathname.endsWith('/profiles')) return Response.json(searchParams.has('id') ? [] : rows);
-    if (pathname.endsWith('/user_blocks')) return Response.json([{ blocked_id: uid(5) }]);
+    if (pathname.endsWith('/user_blocks')) return blockPage(url,[{ blocked_id: uid(5) }]);
     if (pathname.endsWith('/recommend_members')) return Response.json([{ user_id: uid(6), display_name: 'Bravo' }]);
     if (pathname.endsWith('/nearby_members')) return Response.json(rows.map(p => ({ member_id: p.id, distance_band: '5–10 km' })));
     if (pathname.endsWith('/search_members_advanced')) return Response.json([...rows, profile(1, 'Self')]);
@@ -163,6 +163,13 @@ async function createApp(t, fetchOverride) {
 function friendshipPage(url, rows) {
   const cursor=new URL(url).searchParams.get('id');
   return Response.json(cursor?.startsWith('gt.')?rows.filter(row=>row.id>cursor.slice(3)):rows);
+}
+
+// Fixed block fixtures emulate the server keyset predicate; fault tests below
+// deliberately return raw, malformed or short pages.
+function blockPage(url, rows) {
+  const cursor=new URL(url).searchParams.get('blocked_id');
+  return Response.json(cursor?.startsWith('gt.')?rows.filter(row=>row.blocked_id>cursor.slice(3)):rows);
 }
 
 async function openDirectory(t, fetchOverride) {
@@ -1129,7 +1136,7 @@ test('Blocking a peer during an uncertain friendship write invalidates an interv
   const reply=Promise.withResolvers();
   let writes=0, reads=0, rows=[], blocked=false;
   const {run,tick}=await openDirectory(t,(url,opts)=>{
-    if(url.includes('/user_blocks'))return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    if(url.includes('/user_blocks'))return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
     if(!url.includes('/friendships'))return;
     if(opts.method==='POST'){
       writes++;
@@ -1257,7 +1264,7 @@ test('Deferred friendship intent cannot survive an observed block and unblock du
   const refresh=Promise.withResolvers();
   let writes=0,rows=[],blocked=false;
   const app=await openDirectory(t,(url,opts)=>{
-    if(url.includes('/user_blocks'))return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    if(url.includes('/user_blocks'))return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
     if(!url.includes('/friendships'))return;
     if(opts.method==='POST'){
       writes++;
@@ -1290,7 +1297,7 @@ test('A friendship read started before an observed block change cannot publish a
   const reply=Promise.withResolvers();
   let delayed=false,blocked=false;
   const app=await openDirectory(t,(url,opts)=>{
-    if(url.includes('/user_blocks'))return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    if(url.includes('/user_blocks'))return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
     if(!url.includes('/friendships'))return;
     if(delayed)return reply.promise;
     return friendshipPage(url,[]);
@@ -1316,7 +1323,7 @@ test('A block request awaiting token refresh cannot be sent across a connection 
   const app=await openDirectory(t,(url,opts)=>{
     if(!url.includes('/user_blocks'))return;
     if(opts.method==='POST'){writes++;blocked=true;return new Response(null,{status:201});}
-    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
   });
   const {run,byId,tick,fixtures}=app;
   byId('peopleClose').click();
@@ -1343,7 +1350,7 @@ test('Deferred unblock cannot survive an observed unblock and reblock during tok
   const app=await openDirectory(t,(url,opts)=>{
     if(!url.includes('/user_blocks'))return;
     if(opts.method==='DELETE'){writes++;blocked=false;return new Response(null,{status:204});}
-    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
   });
   const {run,byId,tick,fixtures}=app;
   byId('peopleClose').click();
@@ -1371,7 +1378,7 @@ test('A block list read begun before disconnect cannot remove a known block afte
   const app=await openDirectory(t,url=>{
     if(!url.includes('/user_blocks'))return;
     if(hold){hold=false;return delayed.promise;}
-    return Response.json([{blocked_id:uid(6)}]);
+    return blockPage(url,[{blocked_id:uid(6)}]);
   });
   const {run,byId,tick}=app;
   byId('peopleClose').click();
@@ -1394,7 +1401,7 @@ test('Delayed successful unblock cannot remove a newer observed block if reconci
     if(!url.includes('/user_blocks'))return;
     if(opts.method==='DELETE'){writes++;blocked=false;return reply.promise;}
     if(failRead)return Response.json({}, {status:503});
-    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
   });
   const {run,byId,tick}=app;
   byId('peopleClose').click();
@@ -1417,7 +1424,7 @@ test('Lost block response reconciles by reading, not retrying the write', async 
   const app=await openDirectory(t,(url,opts)=>{
     if(!url.includes('/user_blocks'))return;
     if(opts.method==='POST'){writes++;blocked=true;throw Error('response lost');}
-    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
   });
   const {run,byId,tick}=app;
   byId('messageRecipient').value=uid(6);
@@ -1445,4 +1452,68 @@ test('Reconciliation deadline releases the block control without discarding the 
   assert.equal(byId('blockContact').disabled,false);
   assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
   assert.equal(writes,1);
+});
+
+
+test('Block list traverses server-capped pages and hides a peer beyond the first page', async t => {
+  const rows=[{blocked_id:uid(5)},{blocked_id:uid(6)}], cursors=[];
+  const {run,names}=await openDirectory(t,url=>{
+    if(!url.includes('/user_blocks'))return;
+    const params=new URL(url).searchParams,cursor=params.get('blocked_id');
+    assert.equal(params.get('blocker_id'),'eq.'+uid(1));
+    assert.equal(params.get('order'),'blocked_id.asc');
+    cursors.push(cursor);
+    return Response.json(rows.filter(row=>!cursor||row.blocked_id>cursor.slice(3)).slice(0,1));
+  });
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.ok(!names().includes('Bravo'));
+  assert.ok(cursors.includes('gt.'+uid(6)));
+});
+
+test('Failed later block page preserves the whole last known block list', async t => {
+  let failed=false;
+  const {run,byId}=await openDirectory(t,url=>{
+    if(!url.includes('/user_blocks'))return;
+    const cursor=new URL(url).searchParams.get('blocked_id');
+    if(failed)return cursor?Response.json({}, {status:503}):Response.json([{blocked_id:uid(5)}]);
+    return blockPage(url,[{blocked_id:uid(5)},{blocked_id:uid(6)}]);
+  });
+  byId('peopleClose').click();
+  failed=true;await run('loadBlocks()');
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(run('blockedIds.length'),2);
+});
+
+test('Repeated block cursor rejects malformed traversal without publishing partial state', async t => {
+  let malformed=false;
+  const {run,byId}=await openDirectory(t,url=>{
+    if(!url.includes('/user_blocks'))return;
+    if(malformed)return Response.json([{blocked_id:uid(5)}]);
+    return blockPage(url,[{blocked_id:uid(6)}]);
+  });
+  byId('peopleClose').click();
+  malformed=true;await run('loadBlocks()');
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(5))'),false);
+});
+
+test('Block pagination shares one deadline and does not publish an incomplete list', async t => {
+  const first=Promise.withResolvers(),second=Promise.withResolvers();
+  let delayed=false,secondSignal;
+  const {run,byId,tick}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(!delayed)return blockPage(url,[{blocked_id:uid(6)}]);
+    if(new URL(url).searchParams.has('blocked_id')){secondSignal=opts.signal;return second.promise;}
+    return first.promise;
+  });
+  byId('peopleClose').click();
+  delayed=true;
+  const pending=run('loadBlocks()');
+  await tick(10000);first.resolve(Response.json([{blocked_id:uid(5)}]));await tick();
+  assert.ok(secondSignal);
+  await tick(5000);await pending;
+  assert.equal(secondSignal.aborted,true);
+  second.resolve(Response.json([]));await tick();
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(5))'),false);
 });
