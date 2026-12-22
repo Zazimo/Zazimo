@@ -146,3 +146,25 @@ jobs:
         run: node --test tests/integration/event-chat-recovery.browser.cjs
       - name: Verify gallery, Auth, Storage and chat delivery including signed HTTPS
         run: bash tests/integration/run-event-attachment-local.sh
+  photo-pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium for the two-account test
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Exchange photos over HTTPS using two real logins and the isolated staging schema
+        run: bash tests/integration/chat-photo-https.pair.sh

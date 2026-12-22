@@ -1,0 +1,71 @@
+// This runner accepts no host, account or project overrides. Its entire CLI
+// stack is discarded, including local Auth, sessions and the one-time key.
+const { readFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const { randomUUID, randomBytes } = require("node:crypto");
+const { chromium } = require("playwright");
+const { exercisePair } = require("./chat-photo-https.pair.cjs");
+const assert = require("node:assert/strict");
+
+const url = "http://127.0.0.1:54321";
+const site = "https://127.0.0.1:54989";
+function sql(query) {
+  return execFileSync("psql", ["-X", "-w", "-qAt", "-h", "127.0.0.1", "-p", "54322", "-U", "postgres",
+    "-d", "postgres", "-v", "ON_ERROR_STOP=1"], {
+    input: query, encoding: "utf8", env: { PATH: process.env.PATH, PGPASSWORD: "postgres" },
+    stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
+}
+
+async function run() {
+  const cfg = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  const spki = readFileSync(process.argv[3], "utf8").trim();
+  assert.ok(/^[A-Za-z0-9+/]{43}=$/.test(spki));
+  assert.ok([url, "http://localhost:54321"].includes(cfg.API_URL) &&
+    cfg.SERVICE_ROLE_KEY && cfg.ANON_KEY && cfg.SERVICE_ROLE_KEY !== cfg.ANON_KEY);
+  assert.equal(sql("select scope from private.chat_staging_marker where not exists(select from auth.users) and not exists(select from public.events)"), "activity-chat-v1");
+
+  async function account() {
+    const email = "test-" + randomUUID() + "@example.com", password = randomBytes(24).toString("base64url") + "1!zM";
+    const response = await fetch(url + "/auth/v1/admin/users", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
+      headers: { apikey: cfg.SERVICE_ROLE_KEY, authorization: "Bearer " + cfg.SERVICE_ROLE_KEY, "content-type": "application/json" },
+      body: JSON.stringify({ email, password, email_confirm: true }),
+    });
+    if (!response.ok) throw Error("Local Auth did not create an account");
+    const { id } = await response.json();
+    assert.ok(typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id));
+    return { id, email, password };
+  }
+  const organizer = await account(), participant = await account(), event = randomUUID();
+  assert.notEqual(organizer.id, participant.id);
+  sql(`begin;
+    insert into public.profiles(id,display_name) values ('${organizer.id}','Alex'), ('${participant.id}','Sam');
+    insert into public.events(id,organizer_id,title,location,starts_at)
+    values ('${event}','${organizer.id}','Spoločná túra','Mníchov',now()+interval '1 day');
+    insert into public.event_participants(event_id,user_id) values ('${event}','${participant.id}');
+    commit;`);
+  const browser = await chromium.launch({ args: ["--ignore-certificate-errors-spki-list=" + spki] });
+  try {
+    let removed = false;
+    async function withdraw() {
+      assert.ok(!removed);
+      assert.equal(sql(`delete from public.event_participants where event_id='${event}' and user_id='${participant.id}' returning 1`), "1");
+      removed = true;
+    }
+    await exercisePair({ browser, site, event, organizer, participant, withdraw });
+    assert.ok(removed);
+    assert.equal(sql(`select count(*)=2 and count(distinct f.author_id)=2 and
+      count(distinct f.image_base64)=2 from public.event_chat_photos f
+      join public.event_chat_messages m on f.message_id=m.id where m.event_id='${event}'`), "t");
+    console.log("Two authenticated UI sessions exchanged distinct photos over HTTPS. Both rows and authors verified.");
+  } finally { await browser.close(); }
+}
+
+run().catch(error => {
+  // Avoid Playwright call logs, response contents and account details.
+  console.error("Local chat pair failed (" + (error?.name === "TimeoutError" ? "timeout" : "check") + ").");
+  const source = error?.stack?.match(/chat-photo-https\.pair(?:-local)?\.cjs:\d+:\d+/g);
+  if (source) console.error(source.slice(0, 3).join(", "));
+  process.exitCode = 1;
+});

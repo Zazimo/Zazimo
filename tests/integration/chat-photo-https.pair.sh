@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Start a fresh local copy of the exact limited staging schema. Keys never
+# enter argv, the browser build (except the public API key), or job artifacts.
+set -euo pipefail
+umask 077
+unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+tmp="$(mktemp -d)"
+edge="$tmp/edge"
+edge_id="" server="" initialized=0
+cleanup() {
+  if [[ -n "$server" ]]; then kill "$server" >/dev/null 2>&1 || true; wait "$server" || true; fi
+  if [[ -n "$edge_id" ]]; then docker rm -f "$edge_id" >/dev/null 2>&1 || true; fi
+  if [[ "$initialized" == 1 ]]; then (cd "$tmp" && supabase stop --no-backup >/dev/null 2>&1) || true; fi
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+cd "$tmp"
+supabase init
+initialized=1
+if ! supabase start -x studio,postgres-meta,edge-runtime,realtime,logflare,vector,supavisor >"$tmp/start.log" 2>&1; then
+  echo 'Could not start the disposable Supabase service' >&2
+  exit 1
+fi
+supabase status -o json >"$tmp/status.json"
+cd "$repo"
+python3 - "$tmp/status.json" <<'PY'
+import json,pathlib,sys
+cfg=json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert cfg["API_URL"] in ("http://127.0.0.1:54321","http://localhost:54321")
+assert cfg["DB_URL"].split("@")[-1] in ("127.0.0.1:54322/postgres","localhost:54322/postgres")
+assert cfg["ANON_KEY"] and cfg["ANON_KEY"] != cfg["SERVICE_ROLE_KEY"]
+PY
+local_sql() {
+  PGPASSWORD=postgres psql -X -w -qAt -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"
+}
+local_sql --single-transaction -f supabase/chat-photos/staging-base.sql
+local_sql -f supabase/chat-photos/install.sql
+local_sql --single-transaction -f supabase/chat-photos/staging-chat.sql
+local_sql -f tests/integration/chat-photo-https.staging.sql
+local_sql -c "insert into private.event_chat_photo_writer(signing_key) values(extensions.gen_random_bytes(32)) returning encode(signing_key,'hex')" |
+  python3 -c 'import json,pathlib,re,sys
+key=sys.stdin.read().strip()
+assert re.fullmatch("[0-9a-f]{64}",key)
+cfg=json.loads(pathlib.Path(sys.argv[1]).read_text())
+print(json.dumps(dict(anon=cfg["ANON_KEY"],key=key)))' "$tmp/status.json" >"$tmp/service.json"
+grep -Eq '^t(\|t)+$' <<<"$(local_sql -F '|' -f supabase/chat-photos/postflight.sql)"
+mkdir "$edge"
+cp supabase/chat-photos/nginx-chat.conf "$edge/"
+cp tests/integration/chat-photo-https.pair.conf "$edge/nginx.conf"
+node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  import { buildLoopback } from "./supabase/chat-photos/build-staging.mjs";
+  await buildLoopback(process.argv[1], JSON.parse(readFileSync(process.argv[2],"utf8")).ANON_KEY);
+' "$edge/public" "$tmp/status.json"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' \
+  -keyout "$edge/test.key" -out "$edge/test.crt" >/dev/null 2>&1
+openssl x509 -in "$edge/test.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
+  openssl dgst -sha256 -binary | openssl base64 -A > "$tmp/spki"
+deno cache --no-lock tests/integration/chat-photo-https.pair-server.mjs \
+  supabase/drafts/event-attachment-upload/photo-{validation-worker,jpeg-validation}.mjs
+deno run --cached-only --no-lock --no-prompt --allow-read=supabase/drafts/event-attachment-upload \
+  --allow-net=127.0.0.1:54321,127.0.0.1:54988 tests/integration/chat-photo-https.pair-server.mjs <"$tmp/service.json" &
+server=$!
+edge_id="$(docker run --detach --network host --user "$(id -u):$(id -g)" \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+  --cap-drop ALL --security-opt no-new-privileges --memory 96m --pids-limit 16 \
+  --mount "type=bind,src=$edge,dst=/stage,readonly" --entrypoint nginx \
+  nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 -e stderr -c /stage/nginx.conf -g 'daemon off;')"
+curl --noproxy '*' --cacert "$edge/test.crt" --silent --fail --retry 5 --retry-connrefused \
+  --retry-delay 1 --max-time 4 https://127.0.0.1:54989/Zazimo/ >/dev/null
+kill -0 "$server"
+node tests/integration/chat-photo-https.pair-local.cjs "$tmp/status.json" "$tmp/spki"
+local_sql -f supabase/chat-photos/pause.sql
+grep -Eq '^f(\|t)+$' <<<"$(local_sql -F '|' -f supabase/chat-photos/postflight.sql)"

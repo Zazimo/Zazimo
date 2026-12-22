@@ -1,4 +1,4 @@
--- Empty, marked staging project only, after install.sql and before provisioning.
+-- Empty, marked staging project only, after install.sql and staging-chat.sql, before provisioning.
 -- Simulated Auth claims and an in-database signer. No real login, HTTP or server.
 begin;
 set local lock_timeout = '2s';
@@ -11,6 +11,9 @@ declare
   outsider uuid := gen_random_uuid();
   unenrolled uuid := gen_random_uuid();
   activity uuid := gen_random_uuid();
+  other_activity uuid := gen_random_uuid();
+  text_id uuid;
+  photo_id uuid;
   request_id uuid := gen_random_uuid();
   image constant text := 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR4nGMUqfjAwMDAwMDAxAADABoYAYBDiWchAAAAAElFTkSuQmCC';
   caption constant text := 'Staging photo';
@@ -36,7 +39,8 @@ begin
     insert into auth.users(id) values (organizer),(participant),(outsider),(unenrolled);
     insert into public.profiles(id) values (organizer),(participant),(outsider);
     insert into public.events(id,organizer_id,title,starts_at)
-      values (activity,organizer,'Chat smoke test',now()+interval '1 day');
+      values (activity,organizer,'Chat smoke test',now()+interval '1 day'),
+             (other_activity,organizer,'Different activity',now()+interval '1 day');
     insert into public.event_participants(event_id,user_id) values (activity,participant);
     expires := floor(extract(epoch from clock_timestamp()))::bigint+60;
     -- One disposable key, never returned to the caller or to the simulated user.
@@ -49,7 +53,7 @@ begin
     set local role authenticated;
     perform set_config('request.jwt.claim.sub',participant::text,true);
     if auth.uid() is distinct from participant then raise exception 'Simulated identity failed'; end if;
-    insert into public.event_chat_messages(event_id,author_id,body) values (activity,participant,'Hello');
+    insert into public.event_chat_messages(event_id,author_id,body) values (activity,participant,'Hello') returning id into text_id;
     perform set_config('request.jwt.claim.sub',organizer::text,true);
     if not exists (select 1 from public.event_chat_messages where event_id=activity
       and author_id=participant and body='Hello') then raise exception 'Missing text'; end if;
@@ -58,12 +62,30 @@ begin
       public.send_event_chat_photo(activity,request_id,caption,'image/png',image,expires,proof) then
       raise exception 'Retry did not return the same receipt';
     end if;
+    photo_id := (receipt->>'id')::uuid;
+    begin
+      insert into public.event_chat_pins(event_id,message_id) values (other_activity,photo_id);
+      raise exception 'Cross-event pin accepted for organizer of both activities';
+    exception when insufficient_privilege or foreign_key_violation then null;
+    end;
+    insert into public.event_chat_pins(event_id,message_id) values (activity,photo_id);
     perform set_config('request.jwt.claim.sub',unenrolled::text,true);
     if exists(select from public.profiles) or exists(select from public.events)
-      or exists(select from public.event_chat_photos) then raise exception 'Uninvited signup admitted'; end if;
+      or exists(select from public.event_chat_photos) or exists(select from public.event_chat_pins)
+      then raise exception 'Uninvited signup admitted'; end if;
     perform set_config('request.jwt.claim.sub',outsider::text,true);
     if exists (select from public.event_chat_photos) or exists(select from public.event_chat_messages)
-      then raise exception 'Outsider saw chat'; end if;
+      or exists(select from public.event_chat_pins) then raise exception 'Outsider saw chat'; end if;
+    begin
+      insert into public.event_announcement_reads(user_id,message_id) values (outsider,photo_id);
+      raise exception 'Outsider acknowledged a hidden pin';
+    exception when insufficient_privilege then null;
+    end;
+    begin
+      insert into public.event_chat_mutes(user_id,event_id) values (outsider,activity);
+      raise exception 'Outsider muted a hidden chat';
+    exception when insufficient_privilege then null;
+    end;
     begin
       insert into public.event_chat_messages(event_id,author_id,body) values (activity,outsider,'Outsider');
       raise exception 'Outsider could post';
@@ -74,16 +96,56 @@ begin
       not exists (select 1 from public.event_chat_photos where message_id=(receipt->>'id')::uuid
         and image_base64=image and author_id=organizer) then raise exception 'Missing recipient image'; end if;
 
+    if not exists(select from public.event_chat_pins where event_id=activity and message_id=photo_id)
+      then raise exception 'Participant missing visible pin'; end if;
+    begin
+      insert into public.event_chat_pins(event_id,message_id) values (activity,text_id)
+        on conflict(event_id) do update set event_id=excluded.event_id,message_id=excluded.message_id;
+      raise exception 'Participant replaced a pin';
+    exception when insufficient_privilege then null;
+    end;
+    delete from public.event_chat_pins where event_id=activity;
+    if found then raise exception 'Participant removed a pin'; end if;
+    begin
+      insert into public.event_announcement_reads(user_id,message_id) values (organizer,photo_id);
+      raise exception 'Participant acknowledged on behalf of someone else';
+    exception when insufficient_privilege then null;
+    end;
+    begin
+      insert into public.event_announcement_reads(user_id,message_id) values (participant,text_id);
+      raise exception 'Participant acknowledged an unpinned message';
+    exception when insufficient_privilege then null;
+    end;
+    insert into public.event_announcement_reads(user_id,message_id) values (participant,photo_id);
+    insert into public.event_announcement_reads(user_id,message_id) values (participant,photo_id)
+      on conflict (user_id,message_id) do nothing;
+    insert into public.event_chat_mutes(user_id,event_id,muted) values(participant,activity,true);
+    insert into public.event_chat_mutes(user_id,event_id,muted) values(participant,activity,false)
+      on conflict (user_id,event_id) do update set user_id=excluded.user_id,
+        event_id=excluded.event_id, muted=excluded.muted;
+    if (select count(*) from public.event_announcement_reads)<>1 or
+      not exists(select from public.event_chat_mutes where not muted)
+      then raise exception 'Own acknowledgement or mute missing'; end if;
+    perform set_config('request.jwt.claim.sub',organizer::text,true);
+    if exists(select from public.event_announcement_reads) or exists(select from public.event_chat_mutes)
+      then raise exception 'Organizer saw another account preference'; end if;
+    perform set_config('request.jwt.claim.sub',participant::text,true);
+
     execute format('set local role %I',admin_role);
     insert into private.chat_blocks(blocker_id,blocked_id) values (organizer,participant);
     set local role authenticated;
     if exists(select from public.event_chat_photos) or exists(select from public.event_chat_messages)
-      then raise exception 'Blocked member saw chat'; end if;
+      or exists(select from public.event_chat_pins) or exists(select from public.event_announcement_reads)
+      or exists(select from public.event_chat_mutes) then raise exception 'Blocked member saw chat'; end if;
     execute format('set local role %I',admin_role);
     delete from private.chat_blocks where blocker_id=organizer and blocked_id=participant;
+    insert into public.event_coordinators(event_id,user_id) values(activity,participant);
     insert into private.chat_suspensions(user_id,expires_at) values(participant,now()+interval '1 hour');
     set local role authenticated;
-    if not exists(select from public.event_chat_photos) then raise exception 'Unblock failed'; end if;
+    if not exists(select from public.event_chat_photos) or not exists(select from public.event_chat_pins)
+      then raise exception 'Unblock failed'; end if;
+    delete from public.event_chat_pins where event_id=activity;
+    if found then raise exception 'Suspended coordinator unpinned a message'; end if;
     begin
       insert into public.event_chat_messages(event_id,author_id,body) values (activity,participant,'Suspended');
       raise exception 'Suspended member could post';
@@ -91,15 +153,26 @@ begin
     end;
     execute format('set local role %I',admin_role);
     delete from private.chat_suspensions where user_id=participant;
-    insert into public.event_coordinators(event_id,user_id) values(activity,participant);
     delete from public.event_participants where event_id=activity and user_id=participant;
     set local role authenticated;
     if not exists(select from public.event_chat_photos) then raise exception 'Coordinator lost access'; end if;
+    insert into public.event_chat_pins(event_id,message_id) values (activity,text_id)
+      on conflict(event_id) do update set event_id=excluded.event_id,message_id=excluded.message_id;
+    if not exists(select from public.event_chat_pins where message_id=text_id)
+      or exists(select from public.event_announcement_reads)
+      then raise exception 'Pin replacement did not update announcement visibility'; end if;
+    delete from public.event_chat_pins where event_id=activity;
+    if not found then raise exception 'Coordinator could not unpin'; end if;
+    insert into public.event_chat_pins(event_id,message_id) values (activity,photo_id);
     execute format('set local role %I',admin_role);
     delete from public.event_coordinators where event_id=activity and user_id=participant;
     set local role authenticated;
     if exists (select 1 from public.event_chat_photos) or exists (select 1 from public.event_chat_messages)
+      or exists(select from public.event_chat_pins) or exists(select from public.event_announcement_reads)
+      or exists(select from public.event_chat_mutes)
       then raise exception 'Former member retained read access'; end if;
+    delete from public.event_chat_pins where event_id=activity;
+    if found then raise exception 'Former coordinator removed a pin'; end if;
     perform set_config('request.jwt.claim.sub',organizer::text,true);
     delete from public.event_chat_messages where id=(receipt->>'id')::uuid;
     if not found then raise exception 'Organizer could not retract image'; end if;
@@ -121,6 +194,7 @@ begin
     end;
     execute format('set local role %I',admin_role);
     if (select count(*) from public.event_chat_messages)<>1 or exists (select 1 from public.event_chat_photos)
+      or exists(select from public.event_chat_pins) or exists(select from public.event_announcement_reads)
       or (select count(*) from private.event_chat_photo_retractions)<>1 then
       raise exception 'Unexpected records after retraction or pause';
     end if;
@@ -133,6 +207,8 @@ begin
     or exists (select 1 from private.event_chat_photo_writer)
     or exists (select 1 from private.event_chat_photo_retractions)
     or exists (select 1 from public.event_chat_messages) or exists (select 1 from public.event_chat_photos)
+    or exists(select from public.event_chat_pins) or exists(select from public.event_announcement_reads)
+    or exists(select from public.event_chat_mutes)
     then raise exception 'Fixture cleanup failed'; end if;
 end $smoke$;
 select 'passed' as simulated_chat_roles_and_rollback;

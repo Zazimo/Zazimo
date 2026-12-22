@@ -55,7 +55,7 @@ export async function buildStaging(output, env = process.env) {
   await writeTree(output, assets);
 }
 
-// The disposable nginx fixture proxies only the two local chat read endpoints.
+// Loopback fixtures explicitly allow only the local endpoints required by the test.
 export async function buildLoopback(output, anon) {
   checkPublicKey(anon);
   await writeTree(output, await webAssets(loopback, loopback, anon));
