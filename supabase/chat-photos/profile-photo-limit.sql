@@ -6,6 +6,13 @@ set local lock_timeout = '3s';
 set local statement_timeout = '20s';
 do $check$
 begin
+  -- Public object downloads bypass RLS. A blank local fixture creates the
+  -- private bucket through Storage after installing these policies.
+  if to_regclass('storage.buckets') is not null then
+    if exists(select from storage.buckets where id='avatars' and public is not false) then
+      raise exception 'Make the avatars bucket private through Storage before installation';
+    end if;
+  end if;
   if not exists (select from pg_catalog.pg_class
       where oid='storage.objects'::regclass and relrowsecurity)
     or pg_catalog.row_security_active('storage.objects'::regclass) then
@@ -73,6 +80,8 @@ create policy profile_photo_keep_current on storage.objects as restrictive
 
 -- Add access to one's own history only. A pointer on a different profile
 -- must never make another account's older file visible.
+create policy profile_photo_no_guests on storage.objects as restrictive
+  for select to anon using (bucket_id is distinct from 'avatars');
 create policy profile_photo_history_owner on storage.objects for select to authenticated
   using (bucket_id='avatars' and starts_with(name,(select auth.uid())::text || '/'));
 create policy profile_photo_history_private on storage.objects as restrictive

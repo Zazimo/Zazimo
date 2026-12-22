@@ -26,7 +26,7 @@ function account(total) {
   const id = randomUUID(), now = Date.now() - 60000;
   const paths = Array.from({ length: total }, (_, i) => id + "/avatar-" + (now - i) + ".jpg");
   // The newest upload need not be the current photo.
-  return { id, paths, current: paths[Math.floor(total / 2)], token: "offline-" + id };
+  return { id, paths, revision:0, current: paths[Math.floor(total / 2)], token: "offline-" + id };
 }
 
 async function setup(t, mode = "ok") {
@@ -96,7 +96,7 @@ async function setup(t, mode = "ok") {
       return reply({ Key: "avatars/" + name });
     }
     if (path === "/rest/v1/rpc/my_profile_details" && method === "GET")
-      return reply({ id: actor.id, avatar_path: actor.current, display_name: "Test", city: null, bio: null, interests: [], hidden_fields: [], revision: 0 });
+      return reply({ id: actor.id, avatar_path: actor.current, display_name: "Test", city: null, bio: null, interests: [], hidden_fields: [], revision: actor.revision });
     if (path === "/rest/v1/rpc/choose_profile_photo" && method === "POST") {
       const body = req.postDataJSON();
       state.updates.push(body);
@@ -104,8 +104,9 @@ async function setup(t, mode = "ok") {
         state.errors.push("Unexpected profile update");
         return reply({ message: "Denied" }, 403);
       }
+      if(body.p_revision!==actor.revision)return reply({code:"P0001",message:"profile_changed"},400);
       actor.current = body.p_path;
-      return reply([]);
+      return reply(++actor.revision);
     }
     // Unrelated signed-in page refreshes receive empty lists, never live data.
     if (path.startsWith("/rest/v1/") && ["GET", "POST"].includes(method)) return reply([]);
@@ -158,7 +159,7 @@ test("50 photos block upload until a confirmed old-photo deletion, then allow on
   await page.waitForFunction(() => document.getElementById("avatarFile").files.length === 0);
   await expectCount(50);
   assert.equal(state.uploads.length, 1);
-  assert.deepEqual(state.updates, [{ p_path: state.uploads[0] }]);
+  assert.deepEqual(state.updates, [{ p_path: state.uploads[0], p_revision:0 }]);
   assert.ok(owner.paths.includes(old) && owner.current !== old && owner.paths.length === 50);
   assert.equal(state.deletes.length, 1);
 });
@@ -222,4 +223,22 @@ test("a previous account's delayed album cannot replace the new account's curren
   assert.equal(await panel.locator('img[src*="' + owner.id + '"]').count(), 0);
   await page.locator('#myAvatar[src*="' + other.id + '"]').waitFor();
   assert.deepEqual([state.deletes, state.uploads, state.updates], [[], [], []]);
+});
+
+test("an older tab cannot choose a photo after another editor changed visibility", async t => {
+  const { owner,state,page,panel,expand,expectCount }=await setup(t);
+  await expand();
+  await expectCount(50);
+  const old=owner.current;
+  owner.revision++;
+  await page.locator("#profilePhotoList button[data-avatar-select]").first().tap();
+  await page.locator("#profileReload:visible").waitFor();
+  assert.equal(owner.current,old);
+  assert.equal(state.updates.length,1);
+  assert.equal(state.updates[0].p_revision,0);
+  assert.equal(await panel.evaluate(el=>el.open),false);
+  assert.ok(await page.locator("#profileSaveButton").isDisabled());
+  await page.locator("#profileReload").tap();
+  await page.locator("#profileSaveButton:enabled").waitFor();
+  assert.equal(state.updates.length,1);
 });

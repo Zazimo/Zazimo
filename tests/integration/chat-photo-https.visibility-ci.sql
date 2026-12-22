@@ -38,6 +38,9 @@ language sql stable security definer set search_path = '' as $$
 $$;
 alter table public.profiles enable row level security;
 grant select,insert,update on public.profiles to authenticated;
+-- Simulate an existing public read grant and permissive policy.
+grant select on public.profiles to anon;
+create policy legacy_public_profiles on public.profiles for select to public using (true);
 create policy member_profiles on public.profiles for select to authenticated
   using ((select auth.uid()) is not null);
 create policy profile_blocks on public.profiles as restrictive for select to authenticated
@@ -92,7 +95,7 @@ begin
     then raise exception 'Unsafe or missing new profile display name'; end if;
   foreach routine in array array['public.my_profile_details()',
       'public.save_profile_details(text,text,text,text[],text[],bigint)',
-      'public.choose_profile_photo(text)','public.my_profile_photos()'] loop
+      'public.choose_profile_photo(text,bigint)','public.my_profile_photos()'] loop
     if has_function_privilege('anon',routine,'execute')
       or not has_function_privilege('authenticated',routine,'execute')
       then raise exception 'Incorrect grants on %',routine; end if;
@@ -102,6 +105,12 @@ begin
     then raise exception 'Direct access to hidden fields'; end if;
 end $permissions$;
 
+set local role anon;
+do $guest$
+begin
+  if exists(select from public.profiles) then raise exception 'Guest can read member profiles'; end if;
+end $guest$;
+reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub',:'viewer',true);
 -- Existing clients can still upsert their own profile before opting in.
@@ -112,6 +121,9 @@ begin
   if not exists(select from public.profiles where id=auth.uid() and city='Graz')
     or public.my_profile_details()->>'revision' is distinct from '1'
     then raise exception 'Ordinary legacy upsert failed to advance revision'; end if;
+  update public.profiles set avatar_path=auth.uid()::text||'/avatar-1.jpg' where id=auth.uid();
+  if public.my_profile_details()->>'revision' is distinct from '2'
+    then raise exception 'Legacy avatar update did not advance revision exactly once'; end if;
   update public.profiles set city='Wrong user' where id='11111111-1111-4111-8111-111111111111';
   if found then raise exception 'Legacy client could change another member'; end if;
 end $legacy$;
@@ -160,14 +172,30 @@ begin
   foreach bad_path in array array[folder||'missing.jpg',folder||'archive.jpg',
       folder||'deleted.png',folder||'event.jpg','22222222-2222-4222-8222-222222222222/avatar-1.jpg'] loop
     begin
-      perform public.choose_profile_photo(bad_path);
+      perform public.choose_profile_photo(bad_path,1);
       raise exception 'Selected an unavailable or foreign avatar';
     exception when insufficient_privilege then null;
     end;
   end loop;
   if public.my_profile_details() is distinct from details then raise exception 'Rejected edit changed data'; end if;
-  perform public.choose_profile_photo(folder||'avatar-2.png');
-  if public.my_profile_details() is distinct from (details || jsonb_build_object('avatar_path',folder||'avatar-2.png'))
+  if public.choose_profile_photo(folder||'avatar-2.png',1) is distinct from 2 then
+    raise exception 'Hidden photo selection returned incorrect revision';
+  end if;
+  -- An earlier tab may still have the old photo selected or a form that
+  -- would reveal the new photo. Neither request may overwrite the choice.
+  begin
+    perform public.choose_profile_photo(folder||'avatar-1.jpg',1);
+    raise exception 'Accepted a stale photo selection';
+  exception when sqlstate 'P0001' then
+    if sqlerrm<>'profile_changed' then raise; end if;
+  end;
+  begin
+    perform public.save_profile_details('Stale','City','Bio',array['Art'],'{}',1);
+    raise exception 'Accepted a stale form after a photo selection';
+  exception when sqlstate 'P0001' then
+    if sqlerrm<>'profile_changed' then raise; end if;
+  end;
+  if public.my_profile_details() is distinct from (details || jsonb_build_object('avatar_path',folder||'avatar-2.png','revision',2))
     or (select count(*) from public.my_profile_photos())<>2
     or (select count(*) from public.my_profile_photos() where is_current)<>1
     or not exists(select from public.my_profile_photos() where path=folder||'avatar-2.png' and is_current)
@@ -193,8 +221,8 @@ select set_config('request.jwt.claim.sub',:'owner',true);
 do $reveal$
 declare details jsonb;
 begin
-  details := public.save_profile_details('Klara','Brno','Private bio',array['Hiking'],array['city','interests'],1);
-  if (details @> '{"revision":2,"city":"Brno","interests":["Hiking"],"hidden_fields":["city","interests"]}') is not true
+  details := public.save_profile_details('Klara','Brno','Private bio',array['Hiking'],array['city','interests'],2);
+  if (details @> '{"revision":3,"city":"Brno","interests":["Hiking"],"hidden_fields":["city","interests"]}') is not true
     or jsonb_array_length(details->'hidden_fields')<>2 or public.my_profile_details() is distinct from details
     then raise exception 'Partial visibility edit lost private fields'; end if;
 end $reveal$;
@@ -213,16 +241,22 @@ select set_config('request.jwt.claim.sub',:'owner',true);
 do $show$
 declare folder text := auth.uid()::text||'/';
 begin
-  perform public.choose_profile_photo(folder||'avatar-1.jpg');
+  if public.choose_profile_photo(folder||'avatar-1.jpg',3) is distinct from 4 then
+    raise exception 'Public photo selection returned incorrect revision';
+  end if;
   if not exists(select from public.profiles where id=auth.uid() and avatar_path=folder||'avatar-1.jpg')
-    or public.my_profile_details()->>'revision' is distinct from '2'
-    then raise exception 'Public photo selection changed revision or failed'; end if;
+    or public.my_profile_details()->>'revision' is distinct from '4'
+    then raise exception 'Public photo selection did not advance exactly once'; end if;
+  if public.choose_profile_photo(folder||'avatar-1.jpg',4) is distinct from 5 then
+    raise exception 'Reselecting current photo returned incorrect revision';
+  end if;
   delete from storage.objects where name=folder||'avatar-1.jpg';
   if found then raise exception 'Deleted a public current avatar'; end if;
   delete from storage.objects where name=folder||'avatar-2.png';
   if not found then raise exception 'Previous hidden avatar stayed protected'; end if;
-  perform public.save_profile_details('Klara','Brno','Private bio',array['Hiking'],'{}',2);
+  perform public.save_profile_details('Klara','Brno','Private bio',array['Hiking'],'{}',5);
   if not exists(select from public.profiles where id=auth.uid() and city='Brno' and interests=array['Hiking'])
+    or public.my_profile_details()->>'revision' is distinct from '6'
     or public.my_profile_details()->'hidden_fields' is distinct from '[]'::jsonb
     then raise exception 'Restoring public fields failed'; end if;
 end $show$;

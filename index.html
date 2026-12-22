@@ -3590,7 +3590,7 @@ function resetProfilePhotos(){
  albumOperation?.controller.abort();albumOperation=null;albumState=null;
  albumObserver?.disconnect();albumObserver=null;albumPanel.open=false;
  albumList.replaceChildren();albumCount.textContent=albumNote.textContent="";
- albumRefresh.hidden=true;albumUpload.disabled=false;avatarSignedCache.clear();
+ albumRefresh.hidden=true;albumUpload.disabled=true;avatarSignedCache.clear();
 }
 function renderProfilePhotos(){
  const copy=albumText(),labels=eventFileLabels();
@@ -3638,7 +3638,7 @@ function renderProfilePhotos(){
  }
 }
 async function manageProfilePhotos(action="list",path=null){
- const owner=session?.user?.id,epoch=avatarAccountEpoch,copy=albumText();
+ const owner=session?.user?.id,epoch=avatarAccountEpoch,copy=albumText(),editor=profileEditor;
  if(!owner||albumOperation||logoutInProgress||profileEditor?.saving)return;
  if(action!=="list"&&(!activeEditor(profileEditor)||!profileEditor.ready))return;
  if((action==="upload"||action==="choose")&&photoSettingDirty()){
@@ -3696,8 +3696,12 @@ async function manageProfilePhotos(action="list",path=null){
    if(!Array.isArray(erased)||erased.length!==1||erased[0]?.name!==path)throw Error();
    avatarSignedCache.delete(path);
   }else{
-   await request("/rest/v1/rpc/choose_profile_photo",{method:"POST",body:JSON.stringify({p_path:path})});
-   if(!valid())return;
+   if(!activeEditor(editor)||!editor.ready)return;
+   const revision=await request("/rest/v1/rpc/choose_profile_photo",{method:"POST",
+    body:JSON.stringify({p_path:path,p_revision:editor.revision})});
+   if(!valid()||!activeEditor(editor))return;
+   if(!Number.isSafeInteger(revision)||revision!==editor.revision+1)throw Error("profile_changed");
+   editor.revision=revision;
    if(file&&input.files[0]===file)input.value="";
    const photo=document.getElementById("myAvatar");void setAvatarSource(photo,path);photo.hidden=false;
    status.textContent=profileText("Profilfoto gespeichert.");void refreshProfiles();
@@ -3706,7 +3710,10 @@ async function manageProfilePhotos(action="list",path=null){
   if(rows)albumState={rows};
  }catch(error){
   if(!valid())return;
-  if(phase==="read"){albumState={error:true};status.textContent=copy.error;}
+  if(error?.message==="profile_changed"&&activeEditor(editor)){
+   editor.ready=false;profileRetry.hidden=false;status.textContent=visibilityCopy().changed;
+   albumState=null;albumPanel.open=false;
+  }else if(phase==="read"){albumState={error:true};status.textContent=copy.error;}
   else{
    const limited=error?.message==="profile_photo_limit";
    status.textContent=limited?copy.full:action==="remove"?copy.removeError:profileText("Upload fehlgeschlagen.");
@@ -3756,6 +3763,8 @@ function translateProfileVisibility(){
 }
 function resetProfileEditor(){
  profileEditor?.controller?.abort();profileEditor=null;
+ document.getElementById("interestPicker").open=false;
+ document.getElementById("interestCatalog").replaceChildren();
  visibilityPanel.disabled=profileSave.disabled=true;
  profileRetry.hidden=true;
  for(const box of visibilityBoxes)box.checked=false;
@@ -5012,6 +5021,8 @@ let interestCatalogCache = null;
 document.getElementById("interestPicker").addEventListener("toggle", async () => {
   const picker = document.getElementById("interestPicker");
   if (!picker.open) return;
+  const epoch=avatarAccountEpoch,editor=profileEditor;
+  const currentPicker=()=>picker.open&&epoch===avatarAccountEpoch&&editor===profileEditor;
   const root = document.getElementById("interestCatalog");
   const field = document.getElementById("interests");
   try {
@@ -5020,7 +5031,7 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
       if (!res.ok) throw Error("Catalog");
       interestCatalogCache = await res.json();
     }
-    if (!picker.open) return;
+    if (!currentPicker()) return;
     root.replaceChildren();
     const selected = new Set(field.value.split(",").map(x => x.trim()).filter(Boolean));
     const labels={"hiking":"Wandern & Berge","sport":"Sport & Fitness","cycling":"Radfahren","winter":"Wintersport","water":"Wassersport","nature":"Natur & Camping","travel":"Reisen","social":"Kaffee & Treffen","food":"Gastronomie","music":"Musik & Konzerte","nightlife":"Nachtleben","culture":"Kultur & Theater","film":"Kino & Filme","games":"Spiele & Gaming","darts":"Darts & Billard","photo":"Fotografie","creative":"Kunst & Kreativität","animals":"Tiere","wellness":"Wellness","education":"Bildung","languages":"Sprachen","volunteer":"Ehrenamt","tech":"Technologie","other":"Sonstiges"};
@@ -5044,6 +5055,7 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
         cb.style.width = "auto";
         cb.checked = selected.has(sub.de);
         cb.onchange = () => {
+          if(!currentPicker()||!cb.isConnected)return;
           const current = new Set(field.value.split(",").map(x => x.trim()).filter(Boolean));
           if (cb.checked) current.add(sub.de);
           else current.delete(sub.de);
@@ -5061,6 +5073,7 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
     search.setAttribute("aria-label", search.placeholder);
     root.prepend(search);
     search.addEventListener("input", () => {
+      if(!currentPicker()||!search.isConnected)return;
       const query = normalizeMemberText(search.value);
       for (const group of root.querySelectorAll("details")) {
         const categoryMatch = normalizeMemberText(group.querySelector("summary").textContent).includes(query);
@@ -5075,6 +5088,7 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
       }
     });
   } catch {
+    if(!currentPicker())return;
     root.textContent = currentLanguage === "sk" ? "Katalóg nie je dostupný. Záujmy môžeš zadať ručne."
       : "Katalog nicht verfügbar. Interessen können weiterhin manuell eingegeben werden.";
   }

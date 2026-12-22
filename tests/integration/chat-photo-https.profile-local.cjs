@@ -46,11 +46,16 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   const names = Array.from({ length: 51 }, () => owner.id + "/avatar-" + randomUUID() + ".png");
   const photos = names.slice(0, 50), current = photos[0], previous = photos[1], extra = names[50];
   for (const path of photos) assert.ok((await upload(member, path)).ok);
-  const selected = await request(member, "/rest/v1/rpc/choose_profile_photo", { p_path:current });
-  assert.ok(selected.ok);
+  const selected = await request(member, "/rest/v1/rpc/choose_profile_photo", { p_path:current, p_revision:0 });
+  assert.ok(selected.ok && selected.data===1);
   await checkLibrary(member, photos, current);
   await checkLibrary(viewer, []);
   assert.ok((await sign(viewer, current)).ok);
+  const anonymousPhoto = await fetch(api + "/storage/v1/object/public/avatars/" + current,
+    {redirect:"error", signal:AbortSignal.timeout(10000)});
+  assert.ok([400,401,403,404].includes(anonymousPhoto.status));
+  await anonymousPhoto.body?.cancel();
+  assert.ok([400,401,403,404].includes((await sign(cfg.ANON_KEY,current)).status));
   assert.ok([400, 403, 404].includes((await sign(viewer, previous)).status));
   assert.ok((await sign(member, previous)).ok);
 
@@ -74,11 +79,13 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   // Check the public REST projection and fresh signing requests with another session.
   const profile = "/rest/v1/profiles?id=eq."+owner.id+"&select=id,display_name,city,bio,interests,avatar_path";
   const values = { p_display_name:"Hidden owner", p_city:"LocalCity", p_bio:"Private caption",
-    p_interests:["Private interest"], p_hidden_fields:["city","display_name","bio","interests","avatar_path"], p_revision:0 };
+    p_interests:["Private interest"], p_hidden_fields:["city","display_name","bio","interests","avatar_path"], p_revision:1 };
   const saved = await request(member, "/rest/v1/rpc/save_profile_details", values);
-  assert.ok(saved.ok && saved.data?.revision === 1 && saved.data?.avatar_path === current);
+  assert.ok(saved.ok && saved.data?.revision === 2 && saved.data?.avatar_path === current);
   const own = await request(member,"/rest/v1/rpc/my_profile_details",undefined,"GET");
   assert.ok(own.ok && own.data.city === values.p_city && own.data.display_name === values.p_display_name);
+  const guest = await request(cfg.ANON_KEY,profile,undefined,"GET");
+  assert.ok([401,403].includes(guest.status)||(guest.ok && Array.isArray(guest.data) && guest.data.length===0));
   const visible = await request(viewer,profile,undefined,"GET");
   assert.ok(visible.ok && visible.data?.length === 1 && visible.data[0].id === owner.id);
   const row = visible.data[0];
@@ -89,8 +96,10 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   await checkLibrary(member,[...photos, extra],current);
   const stale = await request(member,"/rest/v1/rpc/save_profile_details",{...values,p_hidden_fields:[]});
   assert.ok(!stale.ok && stale.data?.message==="profile_changed");
-  const reveal = await request(member,"/rest/v1/rpc/save_profile_details",{...values,p_revision:1,p_hidden_fields:["city"]});
-  assert.ok(reveal.ok && reveal.data?.revision===2);
+  const stalePhoto=await request(member,"/rest/v1/rpc/choose_profile_photo",{p_path:extra,p_revision:1});
+  assert.ok(!stalePhoto.ok && stalePhoto.data?.message==="profile_changed");
+  const reveal = await request(member,"/rest/v1/rpc/save_profile_details",{...values,p_revision:2,p_hidden_fields:["city"]});
+  assert.ok(reveal.ok && reveal.data?.revision===3);
   const partial = await request(viewer,profile,undefined,"GET");
   assert.ok(partial.ok && partial.data[0].city===null && partial.data[0].display_name===values.p_display_name);
   assert.ok((await sign(viewer,current)).ok);

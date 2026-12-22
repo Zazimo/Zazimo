@@ -145,6 +145,55 @@ test("all five fields can be hidden independently and stay editable by their own
   await persist(original, fields.filter(name => name !== "city"));
 });
 
+test("private interest selections and search stay with their owner, and logout retires open profiles", async t => {
+  const { a, b, state, page, login, check, field, persist } = await setup(t);
+  const picker = page.locator("#interestPicker"), catalog = picker.locator("#interestCatalog");
+  const search = catalog.locator('input[type="search"]');
+  const choice = catalog.getByRole("checkbox", { name: "Ferraty", exact: true });
+  const original = structuredClone(a);
+  await login(a);
+  await check(original);
+  await field("interests").uncheck();
+  await picker.locator(":scope > summary").tap();
+  await search.fill("Ferraty");
+  await choice.check();
+  original.interests.push("Klettersteig"); // Stored key for the Slovak catalog label.
+  await persist(original, ["interests"]);
+  assert.equal(await search.inputValue(), "Ferraty");
+  assert.ok(await choice.isChecked());
+  const stale = await choice.elementHandle();
+
+  await login(b);
+  await check(b);
+  assert.equal(await picker.evaluate(el => el.open), false);
+  assert.equal(await catalog.evaluate(el => el.childNodes.length), 0);
+  await picker.locator(":scope > summary").tap();
+  assert.equal(await search.inputValue(), "");
+  // Dispatch a queued change from the detached first owner's checkbox while
+  // the new owner's picker is open, so a plain "picker.open" guard is insufficient.
+  await stale.evaluate(el => {
+    el.checked = true;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await stale.dispose();
+  await check(b);
+  await search.fill("Ferraty");
+  assert.equal(await choice.isChecked(), false);
+  assert.deepEqual(state.writes.map(w => w.owner), [a.id]);
+
+  const projection = { id: a.id, display_name: a.display_name, interests: [], avatar_path: null };
+  const open = () => page.evaluate(p => openMemberProfile(p, true), projection);
+  const dialog = page.locator("dialog[data-member-profile-dialog]");
+  await open();
+  assert.equal(await dialog.locator("h2").innerText(), a.display_name);
+  await login(null);
+  assert.equal(await dialog.count(), 0);
+  await open(); // A stale member action must not open even a cached projection for a guest.
+  assert.equal(await dialog.count(), 0);
+  assert.ok(await page.locator("#profilePanel").isHidden());
+  assert.equal(await catalog.evaluate(el => el.childNodes.length), 0);
+});
+
 test("failed owner read blocks even an explicit form submission without a legacy write", async t => {
   const { a, state, page, form, login } = await setup(t);
   state.unavailable = true;

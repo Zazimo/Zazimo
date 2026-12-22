@@ -5,6 +5,11 @@ set local lock_timeout = '3s';
 set local statement_timeout = '20s';
 do $check$
 begin
+  if to_regclass('storage.buckets') is not null then
+    if exists(select from storage.buckets where id='avatars' and public is not false) then
+      raise exception 'Private avatar storage required for hidden profile photos';
+    end if;
+  end if;
   if (select count(*) from pg_catalog.pg_class where relrowsecurity and
       oid in ('public.profiles'::regclass,'storage.objects'::regclass))<>2
     or not has_schema_privilege('authenticated','private','USAGE')
@@ -13,6 +18,11 @@ begin
     raise exception 'Profile and private avatar policies required';
   end if;
 end $check$;
+
+-- A permissive policy or SELECT grant left by an earlier release must not
+-- expose the member directory to signed-out requests.
+create policy profile_directory_deny_anon on public.profiles as restrictive
+  for select to anon using (false);
 
 -- Only hidden originals are retained here. Revealing a field clears its copy.
 create table private.profile_details (
@@ -58,12 +68,7 @@ language plpgsql volatile security definer set search_path = '' set row_security
 declare
   hidden text[];
   alias_name text := 'ZAZIMO '||right(new.id::text,8);
-  text_edited boolean := false;
 begin
-  if tg_op='UPDATE' then
-    text_edited:=(new.display_name,new.city,new.bio,new.interests) is distinct from
-      (old.display_name,old.city,old.bio,old.interests);
-  end if;
   if nullif(btrim(new.display_name),'') is null then new.display_name:=alias_name; end if;
   if tg_op='UPDATE' then
     select hidden_fields into hidden from private.profile_details where user_id=old.id;
@@ -75,9 +80,10 @@ begin
       or ('avatar_path'=any(hidden) and new.avatar_path is not null) then
       raise exception 'Protected profile field' using errcode='42501';
     end if;
-    -- A legacy edit also invalidates any open editor. Photo selection alone
-    -- never consumes a text/visibility revision.
-    if text_edited then
+    -- A direct edit, including an old client's avatar upsert, also invalidates
+    -- any open form or photo picker based on the previous revision.
+    if (new.display_name,new.city,new.bio,new.interests,new.avatar_path) is distinct from
+       (old.display_name,old.city,old.bio,old.interests,old.avatar_path) then
       insert into private.profile_details as d(user_id,revision) values(old.id,1)
         on conflict(user_id) do update set revision=d.revision+1;
     end if;
@@ -204,15 +210,23 @@ begin
   return private.my_profile_details();
 end $save$;
 
-create function private.choose_profile_photo(p_path text) returns void
+create function private.choose_profile_photo(p_path text,p_revision bigint) returns bigint
 language plpgsql volatile security definer set search_path = '' set row_security = off as $choose$
 declare actor uuid;
 begin
   actor:=private.lock_my_profile();
+  if p_revision is distinct from (private.my_profile_details()->>'revision')::bigint then
+    raise exception 'profile_changed' using errcode='P0001';
+  end if;
   perform private.require_profile_photo(actor,p_path);
+  insert into private.profile_details(user_id) values(actor) on conflict(user_id) do nothing;
   update private.profile_details set avatar_path=p_path
     where user_id=actor and 'avatar_path'=any(hidden_fields);
   if not found then update public.profiles set avatar_path=p_path where id=actor; end if;
+  -- The trigger advanced a changed visible pointer. Cover hidden photos and
+  -- reselecting the current photo without counting a visible change twice.
+  update private.profile_details set revision=p_revision+1 where user_id=actor and revision=p_revision;
+  return p_revision+1;
 end $choose$;
 
 create function private.can_remove_profile_photo(p_path text) returns boolean
@@ -232,15 +246,15 @@ create function public.save_profile_details(p_display_name text,p_city text,p_bi
 language sql volatile security invoker set search_path = '' as $$
   select private.save_profile_details($1,$2,$3,$4,$5,$6)
 $$;
-create function public.choose_profile_photo(p_path text) returns void
-language sql volatile security invoker set search_path = '' as $$ select private.choose_profile_photo($1) $$;
-revoke all on function private.my_profile_details(),private.choose_profile_photo(text),
+create function public.choose_profile_photo(p_path text,p_revision bigint) returns bigint
+language sql volatile security invoker set search_path = '' as $$ select private.choose_profile_photo($1,$2) $$;
+revoke all on function private.my_profile_details(),private.choose_profile_photo(text,bigint),
   private.save_profile_details(text,text,text,text[],text[],bigint),private.can_remove_profile_photo(text),
-  public.my_profile_details(),public.choose_profile_photo(text),public.save_profile_details(text,text,text,text[],text[],bigint)
+  public.my_profile_details(),public.choose_profile_photo(text,bigint),public.save_profile_details(text,text,text,text[],text[],bigint)
   from public,anon,authenticated,service_role;
-grant execute on function private.my_profile_details(),private.choose_profile_photo(text),
+grant execute on function private.my_profile_details(),private.choose_profile_photo(text,bigint),
   private.save_profile_details(text,text,text,text[],text[],bigint),private.can_remove_profile_photo(text),
-  public.my_profile_details(),public.choose_profile_photo(text),public.save_profile_details(text,text,text,text[],text[],bigint)
+  public.my_profile_details(),public.choose_profile_photo(text,bigint),public.save_profile_details(text,text,text,text[],text[],bigint)
   to authenticated;
 
 -- The original restrictive SELECT policy still uses only public.profiles
