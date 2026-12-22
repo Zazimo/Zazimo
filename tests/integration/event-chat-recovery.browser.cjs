@@ -126,7 +126,7 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null, l
           state.pinSignal = options.signal;
           await new Promise(resolve => state.resumePins = resolve);
         }
-        if (mixed) return Response.json([{ message_id: id }]);
+        if (mixed && state.rows.includes(row)) return Response.json([{ message_id: id }]);
       }
       if (url.pathname === "/rest/v1/event_chat_photos") {
         state.lastRead = [url.origin, options.method || "GET", url.searchParams.get("message_id"), options.cache];
@@ -134,7 +134,7 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null, l
           state.photoSignal = options.signal;
           await new Promise(resolve => state.resumePhoto = resolve);
         }
-        if (state.denyPhoto) return Response.json([], { status: 403 });
+        if (state.photoError) return Response.json({ message: "Photo read failed" }, { status: state.photoError });
         if (state.missingPhoto) return Response.json([]);
         if (state.changedPhoto) {
           const bytes = atob(png);
@@ -237,7 +237,7 @@ for (const failure of ["denied", "missing", "changed bytes", "wrong message", "w
     page.on("download", () => downloads++);
     await page.evaluate(failure => {
       fixture.stallPhoto = true;
-      fixture.denyPhoto = failure === "denied";
+      fixture.photoError = failure === "denied" ? 403 : null;
       fixture.missingPhoto = failure === "missing";
       fixture.changedPhoto = failure === "changed bytes";
       if (failure === "wrong message") fixture.photoOverride = { message_id: crypto.randomUUID() };
@@ -273,7 +273,8 @@ for (const failure of ["denied", "missing", "changed bytes", "wrong message", "w
       assert.ok(await button.isHidden());
       assert.equal(await page.evaluate(() => fixture.reads), 2);
       await page.evaluate(() => {
-        fixture.denyPhoto = fixture.missingPhoto = fixture.changedPhoto = false;
+        fixture.photoError = null;
+        fixture.missingPhoto = fixture.changedPhoto = false;
         fixture.photoOverride = null;
       });
       await dialog.getByRole("button", { name: "Znova načítať náhľad", exact: true }).click();
@@ -460,13 +461,93 @@ for (const failure of [
   });
 }
 
-async function assertPublishedChatCleared(dialog) {
+async function assertPublishedChatCleared(dialog, retryFrame = false) {
   assert.equal(await dialog.locator("article").count(), 0);
-  assert.equal(await dialog.locator("img[data-event-chat-photo]").count(), 0);
+  assert.equal(await dialog.locator("img[data-event-chat-photo]").count(), retryFrame ? 1 : 0);
   assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 0);
   assert.equal(await dialog.getByText("Meeting point", { exact: true }).count(), 0);
   assert.ok(await dialog.locator(':scope > div.card').first().isHidden());
+  if (retryFrame) {
+    const tile = dialog.locator("[data-chat-tile]");
+    assert.equal(await tile.count(), 1);
+    assert.equal(await tile.locator("img").getAttribute("src"), null);
+    assert.ok(await tile.getByRole("button", { name: "Znova načítať náhľad", exact: true }).isVisible());
+    assert.ok(await tile.locator("[data-chat-download]").isHidden());
+  }
 }
+
+for (const action of ["preview", "save"]) {
+  for (const response of [401, 403, "empty result", 503]) {
+    test("mobile photo " + action + " handles " + response + " during a pending pin read", async t => {
+      const { page, dialog, select } = await thread(t, 390, action === "preview", true, origin);
+      const image = dialog.locator("img[data-event-chat-photo]"), save = dialog.locator("[data-chat-download]");
+      const old = await image.getAttribute("src");
+      assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+      await select();
+      const preview = dialog.locator("form img"), caption = dialog.locator("textarea");
+      const draft = await preview.getAttribute("src");
+      await caption.fill("Nový výlet");
+      let downloads = 0;
+      page.on("download", () => downloads++);
+      await page.evaluate(response => {
+        fixture.stallPins = true;
+        fixture.missingPhoto = response === "empty result";
+        if (!fixture.missingPhoto) fixture.photoError = response;
+      }, response);
+      await page.clock.fastForward(10_050);
+      await page.waitForFunction(() => !!fixture.resumePins);
+      if (action === "save") await save.click();
+      else await page.evaluate(() => fixture.resumePhoto());
+
+      if (response === 503 && action === "save") {
+        await dialog.getByText("Sťahovanie zlyhalo.", { exact: true }).waitFor();
+        assert.equal(await image.getAttribute("src"), old);
+        assert.ok(await save.isEnabled());
+      } else {
+        await dialog.getByRole("button", { name: "Znova načítať náhľad", exact: true }).waitFor();
+      }
+      if (response === 503) {
+        assert.equal(await page.evaluate(() => fixture.pinSignal.aborted), false);
+        assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+        assert.ok(await dialog.getByText("Meeting point", { exact: true }).isVisible());
+      } else {
+        assert.equal(await page.evaluate(() => fixture.pinSignal.aborted), true);
+        if (old) assert.ok(await page.evaluate(url => fixture.revoked.includes(url), old));
+        await assertPublishedChatCleared(dialog, true);
+      }
+      // The simulated server ignores cancellation and still returns the old pin.
+      await page.evaluate(() => fixture.resumePins());
+      await page.clock.fastForward(250);
+      if (response !== 503) await assertPublishedChatCleared(dialog, true);
+      assert.equal(await preview.getAttribute("src"), draft);
+      assert.ok(await preview.isVisible());
+      assert.equal(await caption.inputValue(), "Nový výlet");
+      assert.ok(await caption.isEditable());
+      assert.equal(downloads, 0);
+      assert.deepEqual(await page.evaluate(url => [
+        fixture.revoked.includes(url), fixture.posts, fixture.textPosts, fixture.reads,
+      ], draft), [false, 0, 0, action === "save" ? 2 : 1]);
+    });
+  }
+}
+
+test("withdrawn photo clears its pin before the pin read finishes and leaves other text visible", async t => {
+  const { page, dialog } = await thread(t, 390, false, true, origin);
+  assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 2);
+  const old = await dialog.locator("img[data-event-chat-photo]").getAttribute("src");
+  await page.evaluate(() => { fixture.rows.shift(); fixture.stallPins = true; });
+  await page.clock.fastForward(10_050);
+  await page.waitForFunction(() => !!fixture.resumePins);
+  assert.equal(await page.evaluate(url => fixture.revoked.includes(url), old), true);
+  assert.equal(await dialog.locator("[data-chat-tile]").count(), 0);
+  assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 0);
+  assert.ok(await dialog.getByRole("region").isHidden());
+  assert.ok(await dialog.getByText("Meeting point", { exact: true }).isVisible());
+  await page.evaluate(() => fixture.resumePins());
+  await page.clock.fastForward(250);
+  assert.equal(await dialog.getByText("Hike", { exact: true }).count(), 0);
+  assert.ok(await dialog.getByText("Meeting point", { exact: true }).isVisible());
+});
 
 test("photo POST denial cancels stale poll and download, clears history and pins, and preserves the draft", async t => {
   const { page, dialog, select, visible } = await thread(t, 390, false, true, origin);

@@ -121,6 +121,29 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 #manualLocationDialog .leaflet-control-attribution a{color:#065788}
 #manualLocationDialog .leaflet-control-zoom a{color:#12333d}
 @media(max-width:540px){.activity-place #placeOnMap{width:100%}}
+/* Keep the activity composer and actions usable on narrow touch screens. */
+@media (max-width:650px){
+ dialog[data-event-chat][open]{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:max-content;
+  gap:8px;padding:14px;padding-bottom:max(18px,env(safe-area-inset-bottom));
+  overflow-wrap:anywhere;scroll-padding-block:12px;overscroll-behavior:contain;
+ }
+ dialog[data-event-chat]>:not(button),dialog[data-event-chat]>.chat-mute{grid-column:1/-1;min-width:0}
+ dialog[data-event-chat]>:is(p,div)[role=status]:empty{display:none}
+ dialog[data-event-chat]>.card,dialog[data-event-chat] article.card{padding:12px;margin:6px 0}
+ dialog[data-event-chat] .chat-identity>:not(img){min-width:0}
+ dialog[data-event-chat] button{
+  min-width:48px;min-height:48px;max-width:100%;padding:10px 12px;
+  white-space:normal;overflow-wrap:anywhere;scroll-margin-block:8px;
+ }
+ dialog[data-event-chat] [data-chat-download]{min-height:48px!important}
+ dialog[data-event-chat] .card>button{width:100%;margin:8px 0 0}
+ dialog[data-event-chat] form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ dialog[data-event-chat] form>textarea{flex:1 0 100%;min-height:72px;margin:0;scroll-margin-block:12px}
+ dialog[data-event-chat] form>button{flex:1 1 7rem}
+ dialog[data-event-chat] form>img{max-width:100%;min-width:0;margin-inline:auto}
+ dialog[data-event-chat] form>[hidden]{display:none}
+}
 </style><style id="zazimo-homepage-2026">.hero{position:relative;overflow:hidden;text-align:left;background:radial-gradient(circle at 85% 12%,#32bdad66,transparent 38%),linear-gradient(125deg,#064c4b 0%,#087e76 58%,#13a595 100%);padding:clamp(48px,7vw,100px) 22px}.hero-inner{max-width:1100px;margin:auto;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(260px,.85fr);align-items:center;gap:36px}.hero h1{font-size:clamp(42px,6vw,76px);line-height:1.04;letter-spacing:-.055em;margin:18px 0 20px;font-weight:850}.hero h1 span{color:#bff9df}.hero p{margin:0 0 24px;max-width:550px;font-size:clamp(17px,2vw,20px);line-height:1.6}.hero .eyebrow{letter-spacing:.09em;font-size:12px;color:#d6fff0}.hero-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.hero-actions .hero-primary,.hero-actions .hero-secondary{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:50px;padding:13px 21px;border-radius:15px;font-weight:750;text-decoration:none;font-size:15px}.hero-actions .hero-primary{background:#fff;color:#075d59;box-shadow:0 10px 26px #003b3633}.hero-actions .hero-secondary{background:#ffffff19;color:#fff;border:1px solid #ffffff88}.hero-actions a:hover,.hero-actions button:hover{filter:brightness(.96);transform:translateY(-2px)}.hero .hero-note{margin:25px 0 0;font-size:13px;color:#d9fff2}.hero-art{width:min(100%,390px);aspect-ratio:1;justify-self:center;position:relative;display:grid;place-items:center}.hero-art:before{content:"";position:absolute;inset:8%;border:1px solid #ffffff55;border-radius:50%;box-shadow:0 0 0 25px #ffffff0b,0 0 0 55px #ffffff08}.hero-art-center{width:64%;aspect-ratio:1;border-radius:34%;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;background:#e2ffe9;color:#08645d;font-size:clamp(25px,3.2vw,39px);font-weight:850;line-height:1.1;letter-spacing:-.04em;transform:rotate(-8deg);box-shadow:0 20px 60px #002f3050}.hero-art-center span{color:#f0a73d}.hero-orbit{position:absolute;z-index:1;background:#fff;border-radius:22px;width:70px;height:70px;display:grid;place-items:center;font-size:34px;box-shadow:0 12px 30px #002d3040}.hero-orbit-one{top:6%;left:8%;transform:rotate(-12deg)}.hero-orbit-two{right:0;top:22%;transform:rotate(12deg)}.hero-orbit-three{bottom:4%;left:16%;transform:rotate(9deg)}#main-content{scroll-margin-top:80px}#activitySearch{scroll-margin-top:110px}.feature-strip .feature{border-radius:20px}.feature-strip .feature strong{font-size:17px;margin-bottom:6px}@media(max-width:760px){.hero-inner{grid-template-columns:1fr}.hero-art{width:230px;margin:0 auto}.hero{padding:44px 20px}.hero h1{font-size:clamp(40px,10vw,58px)}.hero-orbit{width:48px;height:48px;font-size:25px;border-radius:15px}.hero-art-center{font-size:25px}.hero-actions>*{flex:1 1 190px}.hero .hero-note{font-size:12px}}@media(prefers-reduced-motion:reduce){.hero-actions a:hover,.hero-actions button:hover{transform:none}}</style><style id="zazimo-homepage-shortcuts">.hero-shortcuts{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-top:24px}.hero-shortcuts>span{font-size:13px;color:#d8fff1;margin-right:5px}.hero-shortcuts a{display:inline-flex;align-items:center;min-height:40px;padding:9px 14px;border:1px solid #ffffff70;border-radius:999px;background:#ffffff1a;color:#fff;text-decoration:none;font-size:14px;font-weight:650;transition:background .2s,transform .2s}.hero-shortcuts a:hover{background:#ffffff35;transform:translateY(-2px)}.hero-shortcuts a:focus-visible{outline:3px solid white;outline-offset:3px}.hero .hero-primary:focus-visible,.hero .hero-secondary:focus-visible{outline:3px solid white;outline-offset:3px}.activity-grid .card{border-radius:22px;box-shadow:0 8px 26px #143b3910}.activity-grid .card h3{letter-spacing:-.02em;line-height:1.3}.activity-grid .card button{border-radius:12px}@media(max-width:650px){.hero-shortcuts{margin-top:18px;gap:7px}.hero-shortcuts>span{width:100%}.hero-shortcuts a{font-size:13px;min-height:42px}.hero-art{width:200px}.hero .hero-note{line-height:1.7}}@media(prefers-reduced-motion:reduce){.hero-shortcuts a{transition:none}.hero-shortcuts a:hover{transform:none}}</style><script defer src="./homepage-shortcuts.js"></script><style id="zazimo-upcoming-spotlight">.upcoming-spotlight{margin:16px 0 28px;padding:24px;border:1px solid var(--line,#dce5e9);border-radius:24px;background:var(--surface,#fff)}.upcoming-spotlight[hidden]{display:none}.upcoming-spotlight h2{margin:5px 0;font-size:clamp(23px,3vw,31px);letter-spacing:-.035em}.upcoming-spotlight .small{margin:4px 0 16px}.spotlight-eyebrow{color:var(--accent,#087f73);font-size:12px;letter-spacing:.1em;font-weight:800}.spotlight-link{color:var(--accent,#087f73);font-weight:700;text-decoration:none}.spotlight-link:hover{text-decoration:underline}.spotlight-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.spotlight-card{display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:20px;border-radius:18px;background:var(--surface,#fff);border:1px solid var(--line,#dce5e9);box-shadow:0 6px 22px #143b3910;min-width:0}.spotlight-card h3{margin:3px 0;font-size:19px;line-height:1.3;overflow-wrap:anywhere}.spotlight-card p{margin:0;overflow-wrap:anywhere}.spotlight-card button{margin-top:auto;border-radius:12px}.spotlight-card .pill{max-width:100%}@media(max-width:760px){.spotlight-grid{grid-template-columns:1fr}.upcoming-spotlight{padding:17px}.spotlight-card{padding:17px}}</style><style id="zazimo-activity-photo-picker">.activity-photo-picker{border:1px solid var(--line,#dce5e9);border-radius:18px;padding:18px;margin:14px 0;background:var(--surface,#fff)}.activity-photo-picker label{display:block;font-weight:750}.activity-photo-picker input{max-width:100%}.activity-photo-picker img{display:block;width:100%;max-height:270px;object-fit:cover;border-radius:14px;margin-top:12px}.activity-photo-picker img[hidden]{display:none}.activity-photo-picker .small{margin:7px 0}</style><script defer src="./activity-photo-preview.js"></script></head>
 <body>
 <a class="skip-link" href="#main-content">Zum Hauptinhalt springen</a>
@@ -1473,6 +1496,7 @@ function syncEventChatAccess(checkAttendance=false){
 // A preview is not permission to download. Re-read the exact message with
 // the current account and compare the result to the photo the user opened.
 class ChatPhotoUnavailable extends Error{}
+class ActivityPhotoAccessLost extends ChatPhotoUnavailable{}
 function chatPhotoDownload({id,current,read,onUnavailable,reserveSpace=false}){
  const labels=eventFileLabels(),element=document.createElement("span");
  const button=document.createElement("button"),note=document.createElement("span");
@@ -1508,7 +1532,7 @@ function chatPhotoDownload({id,current,read,onUnavailable,reserveSpace=false}){
    if(!active())return;
    // A missing or replaced photo retires its preview too. Network failures
    // and timeouts allow an explicit retry, with the same fresh access check.
-   if(error instanceof ChatPhotoUnavailable||[401,403,404,410].includes(error?.status))onUnavailable();
+   if(error instanceof ChatPhotoUnavailable||[401,403,404,410].includes(error?.status))onUnavailable(error);
    else note.textContent=labels.failed;
   }finally{if(attempt===scope)button.disabled=false;}
  };
@@ -1552,6 +1576,9 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  notice.dataset.chatPhotoUnavailable="";notice.setAttribute("role","status");
  notice.className="small";notice.hidden=true;form.after(notice);
  let draft=null,view=null,pollScope=null,textOnly=false,textReady=false;
+ // A poll may reauthorize text independently of a photo. Only a deliberate
+ // retry can fetch image bytes again after the photo read lost access.
+ const manualRetry=new Set();
  function updateControls(){
   const posting=!!draft?.upload;
   pick.disabled=picker.disabled=!canUpload||posting||textOnly;
@@ -1680,15 +1707,30 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
    if(tile.url)URL.revokeObjectURL(tile.url);
    tile.url=null;tile.image.removeAttribute("src");
   }
-  function unavailable(tile){
+  function unavailable(tile,error){
    cache.delete(tile.id);
    release(tile);
    tile.image.alt=labels.unavailable;
    tile.retry.hidden=false;
+   if(!(error instanceof ActivityPhotoAccessLost)&&![401,403].includes(error?.status))return;
+   // A hidden row can mean the entire role was withdrawn. Invalidate an
+   // older timeline first, even if its pin request ignores cancellation.
+   manualRetry.add(tile.id);
+   clearChatHistory();
+   // Keep only an empty retry control. Re-read membership through the
+   // authorized timeline before requesting bytes. Never reuse the old view.
+   tile.image.style.display="none";
+   tile.download.element.style.display="none";
+   tile.retry.onclick=()=>{
+    if(!active()||document.hidden||!tile.retry.isConnected)return;
+    manualRetry.delete(tile.id);void reload();
+   };
+   list.replaceChildren(tile.frame);
   }
   async function readPhoto(id,signal,guard){
    const rows=await api("/rest/v1/event_chat_photos?select=message_id,mime,image_base64&message_id=eq."+
     encodeURIComponent(id)+"&limit=1",{signal,cache:"no-store",redirect:"error"},guard);
+   if(guard()&&Array.isArray(rows)&&!rows.length)throw new ActivityPhotoAccessLost();
    if(!guard()||!Array.isArray(rows)||rows.length!==1||rows[0]?.message_id!==id)throw new ChatPhotoUnavailable();
    return chatPhotoBlob(rows[0].image_base64,rows[0].mime);
   }
@@ -1715,7 +1757,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
      if(cache.size>6)cache.delete(cache.keys().next().value);
     }
     if(current()){image.alt=alt;tile.blob=blob;tile.url=URL.createObjectURL(blob);image.src=tile.url;}
-   }catch{if(current())unavailable(tile);}
+   }catch(error){if(current())unavailable(tile,error);}
    finally{if(tile.op===op)tile.op=null;}
   }
   const observer=typeof IntersectionObserver==="function"?new IntersectionObserver(entries=>{
@@ -1745,6 +1787,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
     if(validEventAttachmentFolder(row.id)&&ref?.message_id===row.id&&row.author_id&&!blockedIds.includes(row.author_id))
      links.set(row.id,row.author_id);
    }
+   for(const id of manualRetry)if(!links.has(id))manualRetry.delete(id);
    for(const [id,tile] of tiles){
     if(links.get(id)===tile.author)continue;
     discard(tile);
@@ -1762,17 +1805,17 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
      const frame=document.createElement("div");
      frame.dataset.chatTile=row.id;
      const retry=document.createElement("button");
-     retry.type="button";retry.className="favorite";retry.hidden=true;retry.textContent=labels.retry;
+     retry.type="button";retry.className="favorite";retry.hidden=!manualRetry.has(row.id);retry.textContent=labels.retry;
      tile={image,frame,retry,id:row.id,author:row.author_id};
      retry.onclick=()=>{
       if(!visible()||!retry.isConnected||tiles.get(tile.id)!==tile)return;
-      retry.hidden=true;void display(tile);
+      manualRetry.delete(tile.id);retry.hidden=true;void display(tile);
      };
      const shown=()=>visible()&&tiles.get(tile.id)===tile&&!blockedIds.includes(tile.author)&&
       !!tile.url&&image.src===tile.url&&image.complete&&image.naturalWidth>0;
      tile.download=chatPhotoDownload({
       id:tile.id,current:shown,read:(signal,guard)=>downloadPhoto(tile,signal,guard),
-      onUnavailable:()=>unavailable(tile),reserveSpace:true
+      onUnavailable:error=>unavailable(tile,error),reserveSpace:true
      });
      image.onerror=()=>{if(tile.url&&image.src===tile.url&&image.complete&&!image.naturalWidth)unavailable(tile);};
      image.onload=()=>{if(shown())tile.download.show();};
@@ -1792,7 +1835,15 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
   function resume(){
    if(observer)for(const tile of tiles.values())observer.observe(tile.frame);
   }
-  return {controller,reconcile,pause,resume,dropBlocked};
+  function forget(id){
+   const tile=tiles.get(id);
+   if(tile)discard(tile);
+  }
+  return {controller,reconcile,pause,resume,dropBlocked,forget};
+ }
+ function forget(id){
+  pollScope?.abort();
+  manualRetry.delete(id);view?.forget(id);
  }
  function begin(rows){
   view??=createView();
@@ -1808,13 +1859,13 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
  document.addEventListener("visibilitychange",()=>{
   if(document.hidden)retire();else if(active())void reload();
  },{signal:lifetime.signal});
- return {hasDraft:()=>!!draft,submit,begin,retire,interruptUpload,setTextOnly,poll,close,dropBlocked:()=>view?.dropBlocked(),pause:()=>view?.pause(),resume};
+ return {hasDraft:()=>!!draft,submit,begin,retire,forget,interruptUpload,setTextOnly,poll,close,dropBlocked:()=>view?.dropBlocked(),pause:()=>view?.pause(),resume};
 }
 const pendingChatReports=new Map();
 const recentChatReports=new Set();
 function openEventChat(a){const user=session?.user?.id;if(!user||!a.id)return;
  const fileLabels=eventFileLabels();
- const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent=(currentLanguage==="sk"?"Čet":currentLanguage==="pl"?"Czat":currentLanguage==="hu"?"Csevegés":"Chat")+" · "+a.name;d.setAttribute("aria-label",h.textContent);const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder=fileLabels.chatWrite;input.setAttribute("aria-label",fileLabels.chatWrite);const send=document.createElement("button");send.textContent=fileLabels.chatSend;send.type="submit";const refresh=document.createElement("button");refresh.textContent=fileLabels.refresh;refresh.type="button";const close=document.createElement("button");close.textContent=fileLabels.close;close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const mute=document.createElement("button");mute.type="button";mute.disabled=true;mute.textContent=fileLabels.chatWaiting;let muted=false;function paintMute(){mute.textContent=muted?fileLabels.chatUnmute:fileLabels.chatMute;}api("/rest/v1/event_chat_mutes?event_id=eq."+encodeURIComponent(a.id)+"&select=muted").then(rows=>{if(!d.open||session?.user?.id!==user)return;muted=!!rows[0]?.muted;paintMute();mute.disabled=false;}).catch(()=>{mute.textContent=fileLabels.chatUnavailable;});mute.onclick=async()=>{if(!d.open||session?.user?.id!==user)return;mute.disabled=true;try{await api("/rest/v1/event_chat_mutes",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:user,event_id:a.id,muted:!muted})});muted=!muted;paintMute();refreshNotifications();}catch{status.textContent=fileLabels.chatSaveError;}finally{mute.disabled=false;}};const reportStatus=document.createElement("div");reportStatus.setAttribute("role","status");
+ const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent=(currentLanguage==="sk"?"Čet":currentLanguage==="pl"?"Czat":currentLanguage==="hu"?"Csevegés":"Chat")+" · "+a.name;d.setAttribute("aria-label",h.textContent);const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder=fileLabels.chatWrite;input.setAttribute("aria-label",fileLabels.chatWrite);const send=document.createElement("button");send.textContent=fileLabels.chatSend;send.type="submit";const refresh=document.createElement("button");refresh.textContent=fileLabels.refresh;refresh.type="button";const close=document.createElement("button");close.textContent=fileLabels.close;close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const mute=document.createElement("button");mute.type="button";mute.className="chat-mute";mute.disabled=true;mute.textContent=fileLabels.chatWaiting;let muted=false;function paintMute(){mute.textContent=muted?fileLabels.chatUnmute:fileLabels.chatMute;}api("/rest/v1/event_chat_mutes?event_id=eq."+encodeURIComponent(a.id)+"&select=muted").then(rows=>{if(!d.open||session?.user?.id!==user)return;muted=!!rows[0]?.muted;paintMute();mute.disabled=false;}).catch(()=>{mute.textContent=fileLabels.chatUnavailable;});mute.onclick=async()=>{if(!d.open||session?.user?.id!==user)return;mute.disabled=true;try{await api("/rest/v1/event_chat_mutes",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:user,event_id:a.id,muted:!muted})});muted=!muted;paintMute();refreshNotifications();}catch{status.textContent=fileLabels.chatSaveError;}finally{mute.disabled=false;}};const reportStatus=document.createElement("div");reportStatus.setAttribute("role","status");
  for(const pending of [...recentChatReports,...pendingChatReports.values()]){
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
@@ -1871,13 +1922,16 @@ document.addEventListener("visibilitychange",markVisibleChatRead);
 d.addEventListener("close",()=>document.removeEventListener("visibilitychange",markVisibleChatRead),{once:true});
 const loadErrorMessage=fileLabels.chatLoadError;
 let roleCheck=null,historyRevision=0,busy=false,loadQueued=false;
+function clearChatPin(){
+ pinned.hidden=true;pinned.replaceChildren();pinned._chatAuthor=null;pinned._chatMessageId=null;
+}
 function clearChatHistory(){
  // Discard pre-denial polls, even a result resolved just before cancellation.
  // A later successful read may restore history without resending the draft.
  historyRevision++;loadQueued=false;
  photos?.retire();photos?.interruptUpload();
  displayedReadTime=null;list.replaceChildren();
- pinned.hidden=true;pinned.replaceChildren();pinned._chatAuthor=null;
+ clearChatPin();
 }
 const chatActive=()=>d.open&&!roleCheck&&session?.user?.id===user&&(!photos||!document.hidden);
 if(photos){
@@ -1890,7 +1944,7 @@ if(photos){
   photos.dropBlocked();
   for(const item of [...list.children])if(blockedIds.includes(item._chatAuthor))item.remove();
   if(blockedIds.includes(pinned._chatAuthor)){
-   pinned.hidden=true;pinned.replaceChildren();
+   clearChatPin();
   }
   if(!checkAttendance||a.organizer_id===user)return;
   if(participants.some(p=>p.event_id===a.id&&p.user_id===user)){
@@ -1940,9 +1994,12 @@ async function readTimeline(get,current){
  if(!Array.isArray(rows))throw Error("Invalid chat response");
  if(withPhotos){retryPhotosAt=0;photos.setTextOnly(false);}
  const renderPhoto=withPhotos?photos.begin(rows):null;
+ // Do not display a removed message a second time in the pin while waiting
+ // on secondary reads. An older pin outside the page gets a separate check.
+ if(pinned._chatMessageId&&!rows.some(row=>row.id===pinned._chatMessageId))clearChatPin();
  if(photos&&!rows.length){
   // Clear a withdrawn conversation even if secondary requests later fail.
-  displayedReadTime=null;list.replaceChildren();pinned.replaceChildren();pinned.hidden=true;
+  displayedReadTime=null;list.replaceChildren();clearChatPin();
  }
  const [pins,coordinators]=await Promise.all([
   get("/rest/v1/event_chat_pins?event_id=eq."+event+"&select=message_id"),
@@ -1950,6 +2007,7 @@ async function readTimeline(get,current){
  ]);
  if(!current())return;
  const pinId=pins[0]?.message_id;
+ if(pinId!==pinned._chatMessageId)clearChatPin();
  const pinRows=pinId?await get("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(pinId)+
   "&event_id=eq."+event+"&select=body,author_id,created_at"):[];
  return {rows,renderPhoto,pinId,pinRows,coordinatorIds:new Set(coordinators.map(c=>c.user_id))};
@@ -1967,9 +2025,15 @@ async function load(){
  const allowed=row=>!photos||!blockedIds.includes(row.author_id);
  const rows=result.rows.filter(allowed),pinRows=result.pinRows.filter(allowed);
  pinned._chatAuthor=pinRows[0]?.author_id;
+ pinned._chatMessageId=pinRows.length?pinId:null;
   pinned.replaceChildren();pinned.hidden=!pinRows.length;if(pinRows.length){const pinHeading=document.createElement("strong");pinHeading.textContent=fileLabels.chatAnnouncement;const pinBody=document.createElement("p");pinBody.textContent=pinRows[0].body;pinBody.style.whiteSpace="pre-wrap";pinned.setAttribute("role","region");pinned.setAttribute("aria-label",pinHeading.textContent);const pinMeta=document.createElement("div");pinMeta.className="chat-identity";const pinAuthor=pinRows[0].author_id;const pinLabel=document.createElement("span");pinLabel.className="small";pinLabel.textContent=(publicProfiles.find(p=>p.id===pinAuthor)?.display_name||fileLabels.chatMember)+" · "+new Date(pinRows[0].created_at).toLocaleString();pinMeta.append(presenceAvatar(pinAuthor,pinAuthor===a.organizer_id?"organizer":coordinatorIds.has(pinAuthor)?"coordinator":""),pinLabel);pinned.append(pinHeading,pinMeta,pinBody);const ack=document.createElement("button");ack.type="button";ack.textContent=fileLabels.chatAck;ack.disabled=true;pinned.append(ack);api("/rest/v1/event_announcement_reads?message_id=eq."+encodeURIComponent(pinId)+"&user_id=eq."+encodeURIComponent(user)+"&select=message_id").then(reads=>{if(!d.open||session?.user?.id!==user||!ack.isConnected)return;if(reads.length){ack.textContent=fileLabels.chatRead;}else ack.disabled=false;}).catch(()=>{if(ack.isConnected)ack.textContent=fileLabels.chatUnknown;});ack.onclick=async()=>{if(!d.open||session?.user?.id!==user||ack.disabled)return;ack.disabled=true;try{await api("/rest/v1/event_announcement_reads",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify({user_id:user,message_id:pinId})});if(session?.user?.id===user){ack.textContent=fileLabels.chatRead;refreshNotifications();}}catch(e){if(session?.user?.id===user){ack.disabled=false;status.textContent=e.message;}}};if(a.organizer_id===user||coordinatorIds.has(user)){const unpin=document.createElement("button");unpin.textContent=fileLabels.chatUnpin;unpin.onclick=async()=>{if(!d.open||session?.user?.id!==user||unpin.disabled)return;unpin.disabled=true;try{const coordinatorsNow=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id").catch(()=>[]);if(!d.open||session?.user?.id!==user)return;if(a.organizer_id!==user&&!coordinatorsNow.some(c=>c.user_id===user)){status.textContent=fileLabels.chatForbidden;return;}await api("/rest/v1/event_chat_pins?event_id=eq."+encodeURIComponent(a.id),{method:"DELETE"});if(d.open&&session?.user?.id===user)await load();}catch{if(d.open&&session?.user?.id===user)status.textContent=fileLabels.chatUnpinError;}finally{unpin.disabled=false;}};pinned.append(unpin);}}const followLatest=!list.childNodes.length||chatListAtBottom(),previousScroll=list.scrollTop;
 photos?.pause();
-list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item._chatAuthor=m.author_id;item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||fileLabels.chatMember;const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);renderPhoto?.(item,m,body);if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.textContent=fileLabels.chatPin;pin.disabled=m.id===pinId;if(pin.disabled)pin.textContent=fileLabels.chatPinned;pin.onclick=async()=>{if(!d.open||session?.user?.id!==user||pin.disabled)return;if(pinId&&pinId!==m.id&&!confirm(fileLabels.chatReplace))return;pin.disabled=true;try{await api("/rest/v1/event_chat_pins",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({event_id:a.id,message_id:m.id})});await load();}catch{status.textContent=fileLabels.chatPinError;}finally{pin.disabled=false;}};item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent=fileLabels.chatRemove;del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm(fileLabels.chatConfirmRemove))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}});await load();}catch{status.textContent=fileLabels.chatRemoveError;}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent=fileLabels.chatReport;report.onclick=()=>{const key=JSON.stringify([user,m.id]);
+list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item._chatAuthor=m.author_id;item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||fileLabels.chatMember;const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);renderPhoto?.(item,m,body);if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.textContent=fileLabels.chatPin;pin.disabled=m.id===pinId;if(pin.disabled)pin.textContent=fileLabels.chatPinned;pin.onclick=async()=>{if(!d.open||session?.user?.id!==user||pin.disabled)return;if(pinId&&pinId!==m.id&&!confirm(fileLabels.chatReplace))return;pin.disabled=true;try{await api("/rest/v1/event_chat_pins",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({event_id:a.id,message_id:m.id})});await load();}catch{status.textContent=fileLabels.chatPinError;}finally{pin.disabled=false;}};item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent=fileLabels.chatRemove;del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm(fileLabels.chatConfirmRemove))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}});
+ if(!d.open||session?.user?.id!==user)return;
+ // A slow poll started before the deletion must not render it again.
+ historyRevision++;photos?.forget(m.id);item.remove();
+ if(pinned._chatMessageId===m.id)clearChatPin();
+ await load();}catch{status.textContent=fileLabels.chatRemoveError;}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent=fileLabels.chatReport;report.onclick=()=>{const key=JSON.stringify([user,m.id]);
  if(!d.open||session?.user?.id!==user)return;
  if(pendingChatReports.has(key)){
   const pending=pendingChatReports.get(key).result;

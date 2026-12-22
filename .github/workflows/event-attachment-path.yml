@@ -168,5 +168,7 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts playwright@1.51.1
           npx playwright install --with-deps chromium
+      - name: Check touch targets, narrow layouts and multiline photo captions
+        run: node --test tests/integration/chat-photo-https.touch.cjs
       - name: Exchange photos over HTTPS using two real logins and the isolated staging schema
         run: bash tests/integration/chat-photo-https.pair.sh
