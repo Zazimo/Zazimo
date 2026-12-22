@@ -522,7 +522,9 @@ test('An old account completion cannot unlock a new account friendship mutation'
   await run('setSession(fixtures.session(2))');
   const b=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
   await tick();
+  assert.equal(writes,2,'the second account must have started its own write');
   first.resolve(new Response(null,{status:201}));await a;
+  assert.ok(run('friendshipMutation'),'the first account cannot unlock the second');
   await run('friendControls(fixtures.profile(4,"Valid")).children[0].onclick()');
   assert.equal(writes,2);
   second.resolve(new Response(null,{status:201}));await b;
@@ -1574,4 +1576,24 @@ test('Friendship intent requires a complete initial block snapshot, and never wr
   await run('loadBlocks()');
   await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
   assert.equal(writes,1);
+});
+
+
+test('Initial discovery of an unrelated block permits the intended friendship write', async t => {
+  let available=false,writes=0,rows=[];
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks'))return available?blockPage(url,[{blocked_id:uid(5)}]):Response.json({}, {status:503});
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes++;rows=[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status:'pending'}];return new Response(null,{status:201});}
+    return friendshipPage(url,rows);
+  });
+  const {run,byId}=app;
+  byId('peopleClose').click();
+  assert.equal(run('blocksSnapshotKnown'),false);
+  available=true;
+  await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  assert.equal(writes,1);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(5))'),true);
+  assert.equal(run('friendships[0].status'),'pending');
 });

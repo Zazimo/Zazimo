@@ -1739,7 +1739,7 @@ function friendControls(p){
    const status=document.getElementById("friendStatus");
    if(!navigator.onLine){status.textContent=memberNotice("offlineWrite");return;}
    const connectionGeneration=friendshipConnectionGeneration;
-   const blockGeneration=friendshipBlockGeneration;
+   let blockGeneration=friendshipBlockGeneration;
    const sameContext=()=>connectionGeneration===friendshipConnectionGeneration&&blockGeneration===friendshipBlockGeneration;
    const canSend=()=>current()&&navigator.onLine&&blocksSnapshotKnown&&sameContext();
    const mutation={};friendshipMutation=mutation;
@@ -1750,10 +1750,14 @@ function friendControls(p){
     // An observed block change invalidates this intent; the user can retry.
     if(!blocksSnapshotKnown){
      const verified=await loadBlocks();
-     if(!verified||!canSend()){
+     if(!verified||!current()||!navigator.onLine||connectionGeneration!==friendshipConnectionGeneration){
       if(sameAccount())status.textContent=memberNotice("friendUnknown");
       return;
      }
+     // This exact successful initial read may reveal unrelated blocks.
+     // It cannot override a newer read or mutation (loadBlocks guards its
+     // generation). Keep the original account, connection and peer guard.
+     blockGeneration=friendshipBlockGeneration;
     }
     // If the last snapshot failed or belongs to an earlier mutation, read
     // before allowing another explicit action. Do not replay a write.
