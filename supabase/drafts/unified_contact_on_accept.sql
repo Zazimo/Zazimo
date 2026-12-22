@@ -414,6 +414,13 @@ returns trigger language plpgsql security definer set search_path=''
 as $pending_friend$
 declare actor uuid:=auth.uid(); decision_at timestamptz;
 begin
+  -- Enforce the same non-null, distinct pair invariant as the DM path.
+  -- Keep this independent of table CHECK/NOT NULL constraints: the reviewed
+  -- block helper only checks blocks and can return TRUE for invalid pairs.
+  if new.requester_id is null or new.recipient_id is null
+    or new.requester_id=new.recipient_id then
+    raise exception 'Invalid contact pair' using errcode='42501';
+  end if;
   if new.status is distinct from 'pending' then
     raise exception 'Friendship must start pending' using errcode='42501';
   end if;

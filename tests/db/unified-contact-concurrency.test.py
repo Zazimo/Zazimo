@@ -921,3 +921,58 @@ success(concurrent(transaction(1850,"set local role authenticated;"+pending_igno
 assert spam_count(1850)==1 and count(1850)==0
 assert psql(f"select count(*) from public.friendships where requester_id='{uid(1850)}'").stdout.strip()=="1"
 print("PASS: concurrent duplicate pending requests charge exactly once")
+
+# The independent request-rate budget is not a reservation: cancelling or
+# declining a pending request must not refund spam capacity or spend an
+# established-contact slot. Exercise the actual authenticated DELETE policy.
+def remove_friend(a,b,status):
+    return (f"delete from public.friendships where requester_id='{uid(a)}' "
+            f"and recipient_id='{uid(b)}' and status='{status}';")
+
+psql(transaction(1770,"set local role authenticated;"+remove_friend(1770,1771,"pending")))
+assert spam_count(1770)==30 and count(1770)==0
+refused=psql(transaction(1770,"set local role authenticated;"+pending(1770,1771)),check=False)
+assert refused.returncode!=0 and "Friend request daily limit reached" in refused.stderr, refused.stderr
+assert psql(f"select count(*) from public.friendships where requester_id='{uid(1770)}'").stdout.strip()=="29"
+assert spam_count(1770)==30 and count(1770)==0
+print("PASS: pending cancellation cannot refund request-rate capacity")
+
+psql(transaction(1900,"set local role authenticated;"+pending(1900,1901)))
+# A third party cannot remove someone else's pending invitation.
+psql(transaction(1902,"set local role authenticated;"+remove_friend(1900,1901,"pending")))
+assert psql(f"select status from public.friendships where requester_id='{uid(1900)}' and recipient_id='{uid(1901)}'").stdout.strip()=="pending"
+psql(transaction(1901,"set local role authenticated;"+remove_friend(1900,1901,"pending")))
+assert count(1900)==count(1901)==0 and spam_count(1900)==1
+psql(transaction(1900,"set local role authenticated;"+pending(1900,1901)))
+psql(transaction(1901,"set local role authenticated;"+accept(1900,1901)))
+assert count(1900)==1 and count(1901)==0 and spam_count(1900)==2
+psql(transaction(1900,"set local role authenticated;"+ "".join(dm(1900,n) for n in range(1910,1914))))
+assert count(1900)==5
+# Removing an established relationship must not erase the requester's
+# ledger or refund the daily contact cap. Re-establishing the same directed
+# pair stays idempotent even while five distinct contacts occupy the window.
+psql(transaction(1901,"set local role authenticated;"+remove_friend(1900,1901,"accepted")))
+assert count(1900)==5 and count(1901)==0
+psql(transaction(1900,"set local role authenticated;"+pending(1900,1901)+pending(1900,1914)))
+psql(transaction(1901,"set local role authenticated;"+accept(1900,1901)))
+refused=psql(transaction(1914,"set local role authenticated;"+accept(1900,1914)),check=False)
+assert refused.returncode!=0 and "Free: daily new contact limit reached" in refused.stderr, refused.stderr
+assert count(1900)==5 and count(1901)==0 and count(1914)==0 and spam_count(1900)==4
+assert psql(f"select status from public.friendships where requester_id='{uid(1900)}' and recipient_id='{uid(1914)}'").stdout.strip()=="pending"
+print("PASS: decline, remove and reaccept preserve independent spam and established-contact accounting")
+
+# In the disposable fixture only, remove the normal table pair constraints
+# within the same transaction. The new server guard must reject invalid
+# pairs before relying on the permissive block helper or spending quota.
+for target in (f"'{uid(1920)}'", "null"):
+    invalid=psql(
+        "begin; alter table public.friendships drop constraint friendships_check;"
+        "alter table public.friendships alter column recipient_id drop not null;"
+        + actor(1920) + "set local role authenticated;"
+        + f"insert into public.friendships(requester_id,recipient_id) values('{uid(1920)}',{target});"
+        + "commit;",check=False)
+    assert invalid.returncode!=0 and "Invalid contact pair" in invalid.stderr, invalid.stderr
+    assert count(1920)==0 and spam_count(1920)==0
+    assert psql("select count(*) from pg_constraint where conrelid='public.friendships'::regclass and conname='friendships_check'").stdout.strip()=="1"
+    assert psql("select attnotnull from pg_attribute where attrelid='public.friendships'::regclass and attname='recipient_id'").stdout.strip()=="t"
+print("PASS: invalid pending pair denied independently of table pair constraints; rollback restores schema")
