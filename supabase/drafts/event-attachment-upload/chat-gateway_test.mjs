@@ -152,9 +152,12 @@ Deno.test("chat rejects malformed role responses and only checks coordinators af
     assert.equal(member.writes.length + coordinator.writes.length, 0);
   }
 });
-Deno.test("only an explicit chat database rate rejection confirms the message was not saved", async () => {
+Deno.test("only an explicit chat database rejection confirms a rate or photo limit", async () => {
   const rate = { code: "P0001", message: "Message rate limit reached. Try again shortly.", details: "private" };
   for (const [status, payload, expected] of [
+    [400, { ...rate, message: "chat_photo_limit" }, 409],
+    [400, { ...rate, message: "chat_photo_limit", code: "P0002" }, 502],
+    [409, { ...rate, message: "chat_photo_limit" }, 502],
     [400, rate, 429],
     [400, { ...rate, code: "P0002" }, 502],
     [400, { ...rate, message: rate.message + " " }, 502],
@@ -164,7 +167,8 @@ Deno.test("only an explicit chat database rate rejection confirms the message wa
     const { handle, calls, writes } = mock({ send: () => Response.json(payload, { status }) });
     const result = await handle(request());
     assert.equal(result.status, expected);
-    assert.deepEqual(await result.json(), { error: expected === 429 ? "chat_rate_limit" : "upload_unknown" });
+    assert.deepEqual(await result.json(), { error: expected === 429 ? "chat_rate_limit" :
+      expected === 409 ? "chat_photo_limit" : "upload_unknown" });
     assert.equal(result.headers.get("cache-control"), "no-store");
     assert.equal(writes.length, 1);
     assert.equal(calls.at(-1), rpc);

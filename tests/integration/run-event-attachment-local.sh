@@ -72,6 +72,7 @@ case "${ZAZIMO_CHAT_TEST_MODE:-legacy}" in
     PGPASSWORD=postgres "${local_psql[@]}" -c "notify pgrst, 'reload schema'"
     check_chat_projection before
     PGPASSWORD=postgres "${local_psql[@]}" -f supabase/chat-photos/install.sql
+    PGPASSWORD=postgres "${local_psql[@]}" -f supabase/chat-photos/conversation-limit.sql
     check_chat_projection after
     postflight() {
       local state
@@ -151,6 +152,7 @@ p.write_text(json.dumps(cfg))' "$tmp/status.json"
     ;;
   legacy)
     PGPASSWORD=postgres "${local_psql[@]}" -v photo_gate_digest="$digest" -f supabase/drafts/event-attachment-upload/chat-photo.sql
+    PGPASSWORD=postgres "${local_psql[@]}" -f supabase/chat-photos/conversation-limit.sql
     ;;
   *) exit 2 ;;
 esac

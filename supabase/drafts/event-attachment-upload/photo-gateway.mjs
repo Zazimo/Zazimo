@@ -261,6 +261,9 @@ function createHandler({ supabaseUrl, apiKey, gate, sign, fetchImpl }) {
         const result = await providerJson(response, signal);
         active();
         if (response.status === 400 && result?.code === "42501") reject(403, "membership_required");
+        if (response.status === 400 && result?.code === "P0001" && result.message === "chat_photo_limit") {
+          return reply(409, { error: "chat_photo_limit" });
+        }
         // Only this database exception establishes that the transaction rolled
         // back. A proxy's HTTP 429 can still leave delivery unconfirmed.
         if (response.status === 400 && result?.code === "P0001" &&

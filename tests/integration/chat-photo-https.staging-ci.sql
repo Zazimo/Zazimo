@@ -20,6 +20,7 @@ begin;
 \ir ../../supabase/chat-photos/staging-base.sql
 commit;
 \ir ../../supabase/chat-photos/install.sql
+\ir ../../supabase/chat-photos/conversation-limit.sql
 begin;
 \ir ../../supabase/chat-photos/staging-chat.sql
 commit;

@@ -171,6 +171,28 @@ export async function checkChatPhotos({owner, member, event, call, gate, service
     assert.deepEqual(await rows(list, owner), [], "A delayed replay must not recreate a removed message");
     assert.deepEqual(await storedIds(), [], "A delayed replay must not restore the bytes");
   }
+  // Fill the sender's retained slots in one conversation. Exact retries
+  // and a different sender are independent of this limit.
+  const keys = Array.from({length: 21}, () => crypto.randomUUID());
+  const sent = [];
+  for (let i=0; i<20; i++) sent.push(await receipt(member,keys[i],"Image " + i));
+  assert.equal(await receipt(member,keys[19],"Image 19"), sent[19]);
+  const full = await upload(member,keys[20],"Image 20");
+  assert.equal(full.status,409);
+  assert.deepEqual(await full.json(),{error:"chat_photo_limit"});
+  assert.equal((await rows(list,owner)).length,20,"No orphan caption at 21");
+  assert.equal((await storedIds()).length,20);
+  const other = await receipt(owner,crypto.randomUUID(),"Other author");
+  const retract = async (account,id) =>
+    expect(await call(messages+"&id=eq."+id,account.token,{method:"DELETE"}),"Retract test photo");
+  await retract(member,sent.shift());
+  sent.push(await receipt(member,keys[20],"Image 20"));
+  assert.equal((await storedIds()).length,21);
+  await retract(owner,other);
+  for(const id of sent)await retract(member,id);
+  assert.deepEqual(await rows(list,owner),[]);
+  assert.deepEqual(await storedIds(),[]);
+  console.log("Retained photo limit verified for two authors, retry at 20, rejection at 21 and reuse after removal");
   // The combined minute limit counts direct and activity messages. Use only
   // synthetic timestamps from the disposable sender, never private content.
   const recent = "/rest/v1/local_event_chat_recent_direct";
