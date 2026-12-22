@@ -1597,3 +1597,51 @@ test('Initial discovery of an unrelated block permits the intended friendship wr
   assert.equal(run('blockedIds.includes(fixtures.uid(5))'),true);
   assert.equal(run('friendships[0].status'),'pending');
 });
+
+
+test('A closed directory requires fresh block authority after reconnect before friendship mutation', async t => {
+  let blocked=false,writes=0,reads=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks')){reads++;return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);}
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes++;return new Response(null,{status:201});}
+    return friendshipPage(url,[]);
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  assert.equal(run('blocksSnapshotKnown'),true);
+  const old=run('friendControls(fixtures.profile(6,"Bravo")).children[0]');
+  network(app,false);
+  blocked=true;
+  network(app,true);await tick();
+  const before=reads;
+  await old.onclick();
+  assert.ok(reads>before);
+  assert.equal(writes,0);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+});
+
+test('Failed block refresh retains cached display but requires a fresh read before unblock', async t => {
+  let available=true,blocked=true,writes=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='DELETE'){writes++;blocked=false;return new Response(null,{status:204});}
+    return available?blockPage(url,blocked?[{blocked_id:uid(6)}]:[]):Response.json({}, {status:503});
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  byId('messageRecipient').value=uid(6);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  available=false;
+  assert.equal(await run('loadBlocks()'),false);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(run('blocksSnapshotKnown'),false);
+  byId('blockContact').click();await tick();
+  assert.equal(writes,0);
+  available=true;blocked=false;
+  byId('blockContact').click();await tick();
+  assert.equal(writes,0,'fresh discovery must not reverse the displayed intent');
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+});

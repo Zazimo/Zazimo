@@ -952,7 +952,16 @@ async function loadBlocks(){
    renderNearbyPage();
    if(!recToggle.disabled&&recToggle.checked)void refreshMemberRecommendations();
   }
- }catch{if(current())updateBlockButton();return false;}
+ }catch{
+  if(current()){
+   // Retain the last complete list for display, not mutation authority.
+   // A failed refresh can conceal a newer remote block or unblock.
+   if(blocksSnapshotKnown)invalidateFriendshipsForBlockChange();
+   blocksSnapshotKnown=false;
+   updateBlockButton();
+  }
+  return false;
+ }
  updateBlockButton();
  return true;
 }
@@ -2175,6 +2184,9 @@ window.addEventListener("offline",()=>{
  // A pre-gap block-list response is equally stale, even when the member
  // directory is closed and no automatic reconnect read is scheduled.
  ++blocksLoadGeneration;
+ // Keep the cached blocks visible, but require a new complete read before
+ // any relationship or block mutation after reconnect.
+ blocksSnapshotKnown=false;
  friendshipSnapshotVerified=false;
  profileRefreshFlight=null;
  ++peoplePremiumGeneration;
