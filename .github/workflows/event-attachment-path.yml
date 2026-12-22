@@ -91,6 +91,8 @@ jobs:
         run: |
           test "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = "$EXPECTED_PG_MAJOR"
           psql -X -v ON_ERROR_STOP=1 -f tests/db/event-attachment-canonical.test.sql
+          createdb zazimo_chat_staging_test
+          psql -X -v ON_ERROR_STOP=1 -d zazimo_chat_staging_test -f tests/integration/chat-photo-https.staging-ci.sql
   local-storage:
     strategy:
       fail-fast: false

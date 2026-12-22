@@ -79,3 +79,9 @@ Automated tests simulate a slow session refresh, a pending download, delayed mes
 The production preflight returned all 27 flags true before installation. This was a read-only check. The live photo table, service and browser configuration were left unchanged.
 
 Follow the [staging instructions](../supabase/chat-photos/README.md#package-a-complete-staging-host) using a separate project, signing key and HTTPS host. The new `check-staging-host.mjs` command checks the exact public build, the Auth settings endpoint and unauthenticated upload rejection. Its automated tests run offline. Hosted acceptance remains open and includes the two-account Android and desktop tests above. Keep the production writer disabled until verified.
+
+### Dedicated Supabase staging database
+
+The separate EU test project now contains the limited activity chat schema and the paused photo migration. The 27 preflight flags passed before installation. Both postflight schema checks passed and no signing key is installed. On 22 December 2026 the transaction-only test passed with simulated database identities for the organizer, participant, nonparticipant and an uninvited account. It covered message and image visibility, retry, blocking, suspension, coordinator access, removal, retraction and paused uploads. A separate read confirmed zero users, profiles, events, messages, images, retractions and signing keys after rollback.
+
+Do not reapply the two migrations to this project. The next hosted step is to connect a dedicated HTTPS host, set up its own signing material and run the test-site checks with synthetic accounts. The [earlier host checks](https://github.com/Zazimo/Zazimo/actions/runs/51069988876) used disposable HTTPS listeners. Public deployment and physical device acceptance are still open.

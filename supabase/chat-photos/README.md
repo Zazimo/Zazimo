@@ -109,6 +109,15 @@ The parent directory must exist. Choose a new output directory outside the check
 
 The web build and service each require a matching non-production project origin and reference. The build rejects the original browser key, secret key formats and mismatched legacy JWT claims. An opaque publishable key does not identify its project locally. Verify that key and control of the separate hostname before use. These checks do not verify credentials with the provider. Run the signed disposable test above for two-way HTTPS delivery or `node --test tests/integration/chat-photo-https.browser.cjs` with Playwright for simulated cross-origin reads.
 
+## Prepare an empty test project for activity chat
+
+Only for a new, empty Supabase project dedicated to this feature. Never apply `staging-base.sql` to an existing app or a production database. It creates a limited test schema with a private marker, activity membership, text chat, read receipts and administrator-managed blocks and suspensions. Profiles double as the list of invited testers. Signups without profiles cannot see events, enroll themselves or post. There is no group management, private messaging or full application onboarding here. The staging rate limit counts activity messages only.
+
+1. Check project identity, empty public schema, zero Auth users and pgcrypto in extensions. Apply `staging-base.sql` as one atomic migration. Run `preflight.sql` and review every flag.
+2. Apply `install.sql` once. Run `postflight.sql` with the writer paused. Do not copy data, credentials or signing material from the live project.
+3. Before provisioning a signing key or creating accounts, run `tests/integration/chat-photo-https.staging.sql` as the migration owner. It requires an empty, marked project. It temporarily simulates organizer, participant, outsider and uninvited accounts, checks text and photo delivery, retry, blocking, suspension, coordination, removal and pause, and rolls back all sample records. Recheck that the tables are empty. Never run the separate `staging-ci.sql` bootstrap on Supabase.
+4. For a hosted trial, provision dedicated test Auth accounts and corresponding profiles through the administrator. Create only synthetic events and role assignments. Use the independent host and key provisioning steps below. The automated database check does not exercise login or a real device.
+
 ## Package a complete staging host
 
 For the Docker path, use the five public staging settings above in a clean build process. Set the project reference, API URL and browser key from the same **separate** Supabase project. Use a different hostname, certificate, signing key and Compose project from production. The command below builds the web root, proxy and uploader together. No server, DNS or database is modified.
