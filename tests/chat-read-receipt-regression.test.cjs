@@ -10,7 +10,11 @@ const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const start = html.indexOf('function activityChatPhotos(');
 const end = html.indexOf('function showEventMembers(', start);
 assert.ok(start >= 0 && end > start);
-const openChat = html.slice(start, end);
+const labelsStart = html.indexOf('function eventFileLabels(');
+const labelsEnd = html.indexOf('\n}', labelsStart);
+assert.ok(labelsStart >= 0 && labelsEnd > labelsStart && labelsEnd < start);
+const fileLabels = html.slice(labelsStart, labelsEnd + 2);
+const openChat = fileLabels + '\n' + html.slice(start, end);
 const stamp = n => '2026-12-15T12:15:00.12300' + n + '+00:00';
 const message = n => ({id: n, author_id: 'friend', body: 'Message ' + n, created_at: stamp(n)});
 
@@ -68,6 +72,23 @@ function chat({write, messages, hidden = false} = {}) {
   state.bodies = () => state.list.childNodes.map(item => item.childNodes[2].textContent);
   return state;
 }
+
+test('chat includes both file actions and complete gallery labels for all six locales', async () => {
+  const c = chat();
+  await settle();
+  const buttons = c.dialog.childNodes.map(n => n.textContent);
+  assert.ok(buttons.includes('📎 Prílohy'));
+  assert.ok(buttons.includes('Fotogaléria'));
+  const labels = runInNewContext(fileLabels + '\neventFileLabels');
+  for (const language of ['de','sk','cs','en','pl','hu']) {
+    const values = labels(language);
+    assert.ok(Object.values(values).every(value => typeof value === 'string' && value.trim()));
+    assert.match(values.zipLimit, /25 MiB.*100 MiB/);
+    assert.match(values.invalid, /25 MiB/);
+    assert.notEqual(values.selectAll, values.deselect);
+  }
+  assert.deepEqual(labels('unknown'), labels('en'));
+});
 
 test('receipt failure leaves the chat readable and a later refresh retries once', async () => {
   const c = chat({write({body}, state) {

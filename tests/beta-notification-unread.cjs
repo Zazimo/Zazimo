@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,"..","beta","index.html"),"utf8
 const vm=require("node:vm");
 const script=new vm.Script(source.match(/<script>([\s\S]*?)<\/script>/)[1]);
 
-function inbox({rpc,signOut,beforeUser,insertEvent,updateEvent,participation,clock,disabled=false,failCount=false,rows=[],events=[],storage=new Map(),beforeList=async()=>{},
+function inbox({rpc,signOut,beforeUser,insertEvent,updateEvent,participation,clock,locks,disabled=false,failCount=false,rows=[],events=[],storage=new Map(),beforeList=async()=>{},
  beforeWrite=async()=>{},failVerification=false,restored=false}={}){
  class Node{
   constructor(){this.hidden=false;this.checked=false;this.children=[];this.textContent="";this.attributes=new Map();}
@@ -97,7 +97,7 @@ function inbox({rpc,signOut,beforeUser,insertEvent,updateEvent,participation,clo
  }};
  const handlers={};
  const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
- const context=vm.createContext({document,AbortController,setTimeout,clearTimeout,...clock,localStorage,
+ const context=vm.createContext({document,AbortController,setTimeout,clearTimeout,...clock,localStorage,navigator:{locks},
   window:{supabase:{createClient:()=>db},addEventListener:(name,fn)=>{handlers[name]=fn;}}});
  const ready=script.runInContext(context);
  const login=async(name="alice")=>{
@@ -634,4 +634,62 @@ test("a stale heart cannot undo a save in another tab or overwrite unreadable st
  favoriteButton(h).onclick();
  assert.equal(favoriteButton(h).getAttribute("aria-pressed"),"false");
  assert.match(h.el("favoriteStatus").textContent,/nepodarilo uložiť/);
+});
+
+test("two tabs queue favorites under the same account key and merge the latest list",async()=>{
+ const names=[],storage=new Map(),hold=gate();
+ let tail=hold.pause();
+ const locks={request(name,save){
+  names.push(name);
+  tail=tail.then(save);
+  return tail;
+ }};
+ const open=()=>inbox({events:favoriteEvents(),storage,locks,restored:true});
+ const a=open(),b=open();
+ await Promise.all([a.ready,b.ready]);
+ const pending=[favoriteButton(a).onclick(),favoriteButton(b,1).onclick()];
+ assert.deepEqual(names,[aliceFavorites,aliceFavorites]);
+ assert.equal(storage.size,0);
+ // A main-app tab updates the same list while both beta tabs are waiting.
+ storage.set(aliceFavorites,'["local:demo","event:first"]');
+ a.storageChanged(aliceFavorites);
+ await b.el("reload").onclick();
+ hold.release();
+ await Promise.all(pending);
+ assert.equal(storage.get(aliceFavorites),'["local:demo","event:first","event:second"]');
+ assert.equal(favoriteButton(b,1).getAttribute("aria-pressed"),"true");
+});
+
+for(const next of ["alice","bob"]){
+ test("a queued favorite cannot write after signing back in as "+next,async()=>{
+  const hold=gate(),storage=new Map();
+  let requested;
+  const locks={async request(name,save){requested=name;await hold.pause();return save();}};
+  const h=inbox({events:favoriteEvents(),storage,locks,restored:true});
+  await h.ready;
+  const pending=favoriteButton(h).onclick();
+  assert.equal(requested,aliceFavorites);
+  h.switchTo(null);await h.login(next);
+  hold.release();await pending;
+  assert.equal(storage.size,0);
+  assert.equal(favoriteButton(h).getAttribute("aria-pressed"),"false");
+  assert.equal(h.el("favoriteStatus").textContent,"");
+ });
+}
+
+test("a rejected lock never writes unlocked or reports an old error to another session",async()=>{
+ const hold=gate(),storage=new Map();
+ let requested;
+ const locks={async request(name){requested=name;await hold.pause();throw Error("lock denied");}};
+ const h=inbox({events:favoriteEvents(),storage,locks,restored:true});
+ await h.ready;
+ const pending=favoriteButton(h).onclick();
+ assert.equal(requested,aliceFavorites);
+ h.switchTo("bob");await h.login("bob");
+ hold.release();await pending;
+ assert.equal(h.el("favoriteStatus").textContent,"");
+ await favoriteButton(h).onclick();
+ assert.match(h.el("favoriteStatus").textContent,/nepodarilo uložiť/);
+ assert.equal(storage.size,0);
+ assert.equal(favoriteButton(h).getAttribute("aria-pressed"),"false");
 });

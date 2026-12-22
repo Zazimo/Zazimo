@@ -81,3 +81,320 @@ test('loads exactly 1000 simulated records with an empty terminal page', async (
   assert.equal(rows.length,1000);
   assert.equal(new Set(Array.from(rows, x => x.id)).size,1000);
 });
+
+// The two-level Storage listing uses raw offsets independently of REST pagination.
+const validators = html.slice(html.indexOf('function validEventAttachmentName('),html.indexOf('// Bind each signed capability'));
+const pagerStart = html.indexOf('function createEventAttachmentPager(');
+const pagerEnd = html.indexOf('// Retire capabilities synchronously', pagerStart);
+assert.ok(pagerStart >= 0 && pagerEnd > pagerStart, 'pager source delimiters missing');
+const createPager = vm.runInNewContext(validators + html.slice(pagerStart, pagerEnd) + '\ncreateEventAttachmentPager;', {}, { timeout: 1000 });
+const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const trip = id(999);
+const pathOf = (n, name) => [trip, id(n), name].join('/');
+const range = (n, make) => Array.from({length: n}, (_, i) => make(i));
+const file = (name, n = 1) => ({ id: id(n + 1000), name });
+const image = n => file('photo-' + String(n).padStart(4, '0') + '.png', n);
+const pdf = n => file('doc-' + String(n).padStart(4, '0') + '.pdf', n);
+const folder = n => ({ name: id(n), id: null });
+const compareNames = (a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1;
+
+function fixture(contents, photosOnly = true, intercept) {
+  const calls = [];
+  let pending = 0, peak = 0;
+  const rows = new Map([[trip, contents.map((_, i) => folder(i))]]);
+  contents.forEach((files, i) => rows.set(trip + '/' + id(i), [...files].sort(compareNames)));
+  const next = createPager(trip, photosOnly, async (prefix, offset, limit) => {
+    assert.equal(limit, 100, 'Storage limit');
+    assert.ok(Number.isInteger(offset) && offset >= 0 && offset % limit === 0, 'raw Storage offset');
+    assert.ok(rows.has(prefix), 'unexpected Storage prefix ' + prefix);
+    calls.push({ prefix, offset });
+    peak = Math.max(peak, ++pending);
+    try {
+      assert.ok(pending <= 4, 'over four concurrent Storage listings');
+      await new Promise(resolve => setImmediate(resolve));
+      const batch = rows.get(prefix).slice(offset, offset + limit);
+      return intercept ? intercept({prefix, offset, batch}) : batch;
+    } finally { pending--; }
+  });
+  return { next, calls, peak: () => peak };
+}
+
+async function drain(next, max = 500) {
+  const seen = new Set(), pages = [];
+  for (let click = 0; click < max; click++) {
+    const { items, more } = await next();
+    assert.equal(typeof more, 'boolean');
+    assert.ok(Array.isArray(items) && items.length <= 24, 'one click exceeds tile budget');
+    pages.push(items.length);
+    for (const { path, name } of items) {
+      assert.equal(typeof name, 'string');
+      assert.ok(name.length && typeof path === 'string' && path.endsWith('/' + name));
+      assert.ok(!seen.has(path), 'path emitted twice: ' + path);
+      seen.add(path);
+    }
+    if (!more) return { seen, pages };
+  }
+  assert.fail('pagination did not terminate in ' + max + ' clicks');
+}
+
+test('reaches later uploaders past 100, preserving equal names in distinct folders', async () => {
+  const {next, calls, peak} = fixture(range(105, () => [image(1)]));
+  const result = await drain(next);
+  assert.deepEqual(result.seen, new Set(range(105, n => pathOf(n, image(1).name))));
+  assert.deepEqual(calls.filter(c => c.prefix === trip).map(c => c.offset), [0, 100]);
+  assert.ok(peak() <= 4);
+  assert.ok(result.pages.length >= 5);
+});
+
+test('photo at raw entry 101 after a full page of PDFs, including mixed-case format', async () => {
+  const contents = [[...range(100, pdf), file('z-last.JpEg')]];
+  const {next, calls} = fixture(contents);
+  assert.deepEqual((await drain(next)).seen, new Set([pathOf(0, 'z-last.JpEg')]));
+  assert.deepEqual(calls.filter(c => c.prefix !== trip).map(c => c.offset), [0, 100]);
+  const all = await drain(fixture(contents, false).next);
+  assert.deepEqual(all.seen, new Set(contents[0].map(x => pathOf(0, x.name))));
+});
+
+test('duplicate path on adjacent pages does not hide the next distinct photo', async () => {
+  const source = range(101, image);
+  const {next} = fixture([source, [image(99)]], true, ({prefix, offset, batch}) =>
+    prefix === trip + '/' + id(0) && offset === 100 ? [source[99], ...batch] : batch);
+  const expected = new Set([...source.map(row => pathOf(0, row.name)), pathOf(1, image(99).name)]);
+  assert.deepEqual((await drain(next)).seen, expected);
+});
+
+test('empty root, empty or filtered folders, exact limits and multi-page remainders', async () => {
+  for (const lengths of [[], [0], [1], [23], [24], [25], [48], [99], [100], [101], [200], [201], [24, 0, 17, 103, 1, 21]]) {
+    const contents = lengths.map(n => range(n, image));
+    const {next} = fixture(contents);
+    const expected = new Set(contents.flatMap((rows, n) => rows.map(x => pathOf(n, x.name))));
+    assert.deepEqual((await drain(next)).seen, expected, JSON.stringify(lengths));
+  }
+  assert.equal((await drain(fixture([range(200, pdf), [], range(17, pdf)]).next)).seen.size, 0);
+});
+
+test('malformed entries are skipped, never made into photo paths', async () => {
+  const bad = [null, {}, {name: 'missing-id.jpg'}, {id: id(2)}, {id: id(1), name: null}, file('../escape.jpg')];
+  for (const level of ['root','files']) {
+    const {next} = fixture([[image(0)]], true, ({prefix, batch}) =>
+      (prefix === trip) === (level === 'root') ? [...bad, ...batch] : batch);
+    const result = await drain(next, 20);
+    assert.deepEqual(result.seen, new Set([pathOf(0, image(0).name)]));
+  }
+});
+
+test('failed or malformed listings cannot look like successful end-of-gallery', async () => {
+  for (const level of ['root', 'files', 'second']) {
+    for (const mode of ['unavailable', 'malformed']) {
+      const {next} = fixture([[...range(100, pdf), image(1)]], true, ({prefix, offset, batch}) => {
+        if (level === 'root' ? prefix === trip : level === 'files' ? prefix !== trip : offset === 100) {
+          if (mode === 'unavailable') throw Error('Storage unavailable');
+          return { error: 'invalid listing' };
+        }
+        return batch;
+      });
+      await assert.rejects(() => drain(next, 20), err => err.code !== 'ERR_ASSERTION' && Boolean(err.message));
+    }
+  }
+});
+
+test('gallery retry after one failed sibling preserves full pages and offsets', async () => {
+  for (const offsetToFail of [0, 100]) {
+    const contents = [range(201, image), range(201, image), [image(7)]];
+    let failed = false;
+    const {next, peak} = fixture(contents, true, ({prefix, offset, batch}) => {
+      if (!failed && prefix === trip + '/' + id(1) && offset === offsetToFail) {
+        failed = true;
+        throw Error('Temporary Storage failure');
+      }
+      return batch;
+    });
+    const seen = new Set();
+    let errors = 0, finished = false;
+    for (let click = 0; click < 60; click++) {
+      let page;
+      try { page = await next(); }
+      catch (error) {
+        assert.match(error.message, /Temporary Storage failure/);
+        errors++;
+        continue;
+      }
+      assert.ok(page.items.length <= 24);
+      for (const item of page.items) {
+        assert.ok(!seen.has(item.path), 'duplicate after retry');
+        seen.add(item.path);
+      }
+      if (!page.more) { finished = true; break; }
+    }
+    assert.ok(finished);
+    assert.equal(errors, 1);
+    assert.deepEqual(seen, new Set(contents.flatMap((rows, n) => rows.map(x => pathOf(n, x.name)))));
+    assert.ok(peak() <= 4);
+  }
+});
+
+test('gallery failed batch waits for delayed sibling before reporting failure', async () => {
+  let release, started = false, reported = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  const next = createPager(trip, true, async (prefix) => {
+    if (prefix === trip) return [folder(0), folder(1)];
+    if (prefix.endsWith(id(0))) throw Error('Temporary failure');
+    started = true;
+    await gate;
+    return range(100, image);
+  });
+  const pending = next().catch(error => { reported = true; return error; });
+  await new Promise(resolve => setImmediate(resolve));
+  try {
+    assert.ok(started);
+    assert.equal(reported, false);
+  } finally { release(); }
+  assert.match((await pending).message, /Temporary failure/);
+});
+
+test('gallery stops when Storage repeats a full page ignoring the offset', async () => {
+  for (const root of [true, false]) {
+    const {next} = fixture(range(root ? 100 : 1, () => [image(0)]), true, ({prefix, batch}) =>
+      (prefix === trip) === root ? range(100, root ? folder : pdf) : batch);
+    await assert.rejects(() => drain(next, 40), /Repeated attachment page/);
+  }
+});
+
+const zipStart = html.indexOf('async function eventPhotoZip(');
+const zipEnd = html.indexOf('// Bound actual streamed bytes', zipStart);
+assert.ok(zipStart >= 0 && zipEnd > zipStart);
+const zip = vm.runInNewContext(html.slice(zipStart, zipEnd) + '\n({ eventPhotoZip, eventPhotoZipEntryBudget, eventPhotoZipEntryOverhead, eventPhotoZipMaxBytes, eventPhotoMaxBytes, eventPhotoZipMaxEntries, uniqueEventPhotoName })', { TextEncoder, Blob, setTimeout });
+
+test('ZIP budget includes UTF-8 headers, central directory and end record', async () => {
+  const name = 'žluťoučký 🐕.jpg', bytes = Uint8Array.of(1,2,3);
+  const overhead = 76 + 2 * new TextEncoder().encode(name).length;
+  assert.equal(zip.eventPhotoZipEntryOverhead(name), overhead);
+  assert.equal(zip.eventPhotoZipEntryBudget(22,name), zip.eventPhotoMaxBytes);
+  assert.equal(zip.eventPhotoZipEntryBudget(zip.eventPhotoZipMaxBytes-overhead-3,name),3);
+  assert.throws(() => zip.eventPhotoZipEntryBudget(zip.eventPhotoZipMaxBytes-overhead,name), /ZIP size limit/);
+  const archive = await zip.eventPhotoZip([{name,bytes}]);
+  assert.equal(archive.size,22+overhead+bytes.length);
+  const view = new DataView(await archive.arrayBuffer());
+  assert.equal(view.getUint32(0,true),0x04034b50);
+  assert.equal(view.getUint32(archive.size-22,true),0x06054b50);
+  assert.equal(view.getUint16(archive.size-12,true),1);
+});
+test('ZIP entry count and actual total size fail closed before assembly', async () => {
+  const one = {name:'a.jpg',bytes:Uint8Array.of(1)};
+  await assert.rejects(() => zip.eventPhotoZip([]), /ZIP entry limit/);
+  await assert.rejects(() => zip.eventPhotoZip(Array(zip.eventPhotoZipMaxEntries+1).fill(one)), /ZIP entry limit/);
+  await assert.rejects(() => zip.eventPhotoZip([{name:'empty.jpg',bytes:new Uint8Array(0)}]), /ZIP size limit/);
+  const bytes = new Uint8Array(zip.eventPhotoMaxBytes);
+  await assert.rejects(() => zip.eventPhotoZip(Array.from({length:4},(_,i)=>({name:i+'.jpg',bytes}))), /ZIP size limit/);
+  await assert.rejects(() => zip.eventPhotoZip([{name:'large.jpg',bytes:{length:zip.eventPhotoMaxBytes+1}}]), /ZIP size limit/);
+});
+test('ZIP counts disambiguated names and caps classic ZIP entry count', async () => {
+  const used = new Set(), entries = Array.from({length:zip.eventPhotoZipMaxEntries},()=>({
+    name:zip.uniqueEventPhotoName('foto.jpg',used),bytes:Uint8Array.of(7)
+  }));
+  assert.equal(used.size,entries.length);
+  const archive=await zip.eventPhotoZip(entries);
+  const expected=22+entries.reduce((n,e)=>n+zip.eventPhotoZipEntryOverhead(e.name)+1,0);
+  assert.equal(archive.size,expected);
+  const view=new DataView(await archive.arrayBuffer());
+  assert.equal(view.getUint16(archive.size-12,true),entries.length);
+});
+
+ test('ZIP CRC is correct and a scope retired during CRC cannot produce an archive', async () => {
+  const name='known.jpg',bytes=new TextEncoder().encode('123456789');
+  const archive=await zip.eventPhotoZip([{name,bytes}]);
+  const view=new DataView(await archive.arrayBuffer());
+  assert.equal(view.getUint32(14,true),0xcbf43926);
+  assert.equal(view.getUint32(30+name.length+bytes.length+16,true),0xcbf43926);
+  let current=true,yields=0;
+  await assert.rejects(()=>zip.eventPhotoZip([{name,bytes:new Uint8Array(3*1024*1024)}],()=>{
+    if(!current)throw Error('ZIP preparation interrupted');
+  },async()=>{yields++;current=false;}),/ZIP preparation interrupted/);
+  assert.equal(yields,1);
+  let boundaries=0;
+  const many=await zip.eventPhotoZip([{name:'a.jpg',bytes:new Uint8Array(700000)},{name:'b.jpg',bytes:new Uint8Array(500000)}],()=>{},async()=>{boundaries++;});
+  assert.equal(boundaries,1);
+  assert.equal(many.size,22+zip.eventPhotoZipEntryOverhead('a.jpg')+zip.eventPhotoZipEntryOverhead('b.jpg')+1200000);
+});
+
+
+// Private downloads must release unread response streams even if an injected
+// transport ignores abort. Exercise the actual production functions, not a copy.
+function privateDownloadHarness(fetch) {
+  const part=(first,last)=>{
+    const start=html.indexOf(first),end=html.indexOf(last,start);
+    assert.ok(start>=0&&end>start,'download source delimiters');
+    return html.slice(start,end);
+  };
+  return vm.runInNewContext(
+    part('function discardEventAttachmentResponse(','// Object URLs contain private bytes')+
+    part('function eventAttachmentLease(','// Storage list rows are untrusted metadata')+
+    part('function validEventAttachmentName(','// A signed preview is a short-lived capability')+
+    '\n({readEventAttachmentDownload,readEventAttachmentBytes})',
+    {fetch,API:'https://example.test',URL,URLSearchParams,AbortController,Uint8Array,
+      performance,setTimeout,clearTimeout}
+  );
+}
+const attachmentPath='event/uploader/photo.png';
+const signAttachment=async()=>({signedURL:'/object/sign/event-attachments/'+attachmentPath+'?token=ok'});
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('rejected original response cancels unread body without waiting for cancellation',async()=>{
+  for(const options of [{status:403},{status:206},{status:200,headers:{'Content-Range':'bytes 0-0/2'}}]){
+    let cancelled=0;
+    const response=new Response(new ReadableStream({
+      cancel(){cancelled++;return new Promise(()=>{});}
+    }),options);
+    const scope=new AbortController();
+    const h=privateDownloadHarness(async()=>response);
+    await assert.rejects(h.readEventAttachmentDownload(signAttachment,scope,()=>true,attachmentPath,10,1000),/Download/);
+    assert.equal(cancelled,1);
+    assert.equal(response.body.locked,false);
+  }
+});
+
+test('late response after scope retirement cancels unread private stream',async()=>{
+  let deliver,cancelled=0;
+  const scope=new AbortController(),h=privateDownloadHarness(()=>new Promise(resolve=>deliver=resolve));
+  const pending=h.readEventAttachmentDownload(signAttachment,scope,()=>true,attachmentPath,10,1000);
+  await tick();
+  assert.equal(typeof deliver,'function');
+  scope.abort();
+  await assert.rejects(pending,/interrupted/);
+  const response=new Response(new ReadableStream({cancel(){cancelled++;}}));
+  deliver(response);
+  await tick();
+  assert.equal(cancelled,1);
+  assert.equal(response.body.locked,false);
+});
+
+test('scope abort cancels a stalled locked body and releases its reader',async()=>{
+  let pulled=0,cancelled=0;
+  const response=new Response(new ReadableStream({
+    pull(){pulled++;return new Promise(()=>{});},
+    cancel(){cancelled++;return new Promise(()=>{});}
+  }));
+  const scope=new AbortController(),h=privateDownloadHarness(async()=>response);
+  const pending=h.readEventAttachmentDownload(signAttachment,scope,()=>true,attachmentPath,10,1000);
+  await tick();
+  assert.ok(pulled>0);
+  assert.equal(response.body.locked,true);
+  scope.abort();
+  await assert.rejects(pending,/interrupted/);
+  await tick();
+  assert.equal(cancelled,1);
+  assert.equal(response.body.locked,false);
+});
+
+test('invalid byte-reader preconditions cancel the body; a complete original is unchanged',async()=>{
+  const h=privateDownloadHarness(async()=>{throw Error('unused');});
+  for(const [limit,current] of [[-1,()=>true],[10,()=>false]]){
+    let cancelled=0;
+    const response=new Response(new ReadableStream({cancel(){cancelled++;}}));
+    await assert.rejects(h.readEventAttachmentBytes(response,limit,current),/Download/);
+    assert.equal(cancelled,1);
+  }
+  const original=Uint8Array.of(0,255,1,128);
+  const good=privateDownloadHarness(async()=>new Response(original));
+  assert.deepEqual(await good.readEventAttachmentDownload(signAttachment,new AbortController(),()=>true,attachmentPath,10,1000),original);
+});

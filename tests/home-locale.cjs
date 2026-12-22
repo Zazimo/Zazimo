@@ -18,7 +18,7 @@ module.exports = async function checkHomeLocale(browser, width) {
   const feedRequests = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin === 'https://zazimo.test' && ['/', '/activity-share.js', '/data/interest-catalog.json'].includes(url.pathname)) {
+    if (url.origin === 'https://zazimo.test' && ['/', '/homepage-shortcuts.js', '/activity-share.js', '/data/interest-catalog.json'].includes(url.pathname)) {
       return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
     }
     if (url.pathname === '/rest/v1/rpc/recommend_members') {
@@ -60,8 +60,50 @@ module.exports = async function checkHomeLocale(browser, width) {
   await page.goto('https://zazimo.test/');
   await cards.locator('h3').filter({ hasText: /^Gemeinsame Wanderung$/ }).waitFor();
   assert.equal(await language.inputValue(), 'de');
+  assert.match(await page.innerText('#hero-title'), /Mehr erleben\.\s+Zusammen\./);
   await language.selectOption('sk');
   await assertSlovakGuest();
+  assert.match(await page.innerText('#hero-title'), /Zaži viac\.\s+Spolu\./);
+  assert.equal(await page.innerText('.hero-secondary'), '+ Zorganizovať stretnutie');
+  assert.equal(await page.getAttribute('.hero-shortcuts', 'aria-label'), 'Rýchly výber');
+  assert.match(await page.innerText('.hero-note'), /V prírode/);
+  const hikeLink=page.locator('[data-hero-search="Wandern"]');
+  await hikeLink.click();
+  assert.equal(await page.inputValue('#activitySearch'), 'Turistika');
+  assert.deepEqual(await titles(), ['Spoločná túra']);
+  await language.selectOption('cs');
+  assert.match(await page.innerText('#hero-title'), /Zažij víc\.\s+Společně\./);
+  assert.deepEqual(await titles(), ['Společná túra']);
+  assert.match(await page.innerText('#activityCount'), /^1 nalezená aktivita/);
+  await language.selectOption('en');
+  assert.match(await page.innerText('#hero-title'), /Do more\.\s+Together\./);
+  assert.equal(await page.innerText('.hero-secondary'), '+ Organize a meetup');
+  assert.equal(await page.inputValue('#activitySearch'), 'Hiking');
+  assert.deepEqual(await titles(), ['Group hike']);
+  assert.match(await page.innerText('#activityCount'), /^1 activity found/);
+  await page.fill('#activitySearch', 'Darts night');
+  assert.deepEqual(await titles(), ['Darts night']);
+  await page.fill('#activitySearch', 'no-matching-fixture');
+  assert.match(await page.innerText('#activityCount'), /^0 activities found/);
+  assert.equal(await page.innerText('#activities .empty'), 'No activities found. Try changing the filters.');
+  await page.click('#resetActivityFilters');
+  for (const locale of await language.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value))) {
+    await language.selectOption(locale);
+    const hero=page.locator('.hero');
+    assert.equal(await page.getAttribute('html','dir'),locale==='ar'?'rtl':'ltr');
+    assert.ok(await hero.evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'Hero overflow at '+width+' in '+locale);
+    if (locale!=='de') {
+      assert.doesNotMatch(await hero.innerText(),/Mehr erleben|Gemeinsam statt allein|Treffen organisieren|Draußen unterwegs|Was hast du vor|Neue Leute kennenlernen/);
+      assert.doesNotMatch(await page.innerText('#activityCount'),/Aktivitäten gefunden/);
+    }
+    await hikeLink.click();
+    assert.equal((await titles()).length,1,'Hiking shortcut in '+locale);
+    await page.click('#resetActivityFilters');
+  }
+  await page.fill('#activitySearch', 'My manual search');
+  await language.selectOption('sk');
+  assert.equal(await page.inputValue('#activitySearch'), 'My manual search');
+  await page.fill('#activitySearch', '');
   await page.click('#themeToggle');
   assert.match(await page.innerText('#themeToggle'), /Tmavý režim/);
   await page.fill('#activityDateFrom', '2099-12-01');
