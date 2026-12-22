@@ -112,6 +112,14 @@ The [final two-account check](https://github.com/Zazimo/Zazimo/actions/runs/5108
 
 The dedicated EU chat project received the activity branch of `conversation-limit.sql`. Read-only postflight checks confirmed both quota triggers and a paused writer. The hosted transaction-only scenario was declined on this run. The project still had no accounts, messages, photos or signing key. Direct messages, profile migrations and the new UI are on the development branch only. The live site already signs avatar reads. The live avatars bucket was marked public on inspection. Confirm private access in Storage before profile rollout. No direct writes to Storage metadata through SQL.
 
+### Profile changes in open chats and on shared devices
+
+[Commit 6b23b50](https://github.com/Zazimo/Zazimo/commit/6b23b5010a8f59fcfffdfd3eb4dd7d02b4b2d8c7) checks the visible names and photos of chat authors when opening a conversation, on a manual refresh and about once a minute during successful polling. Messages, the pinned announcement and the private recipient label use the latest result. A failed lookup falls back to a generic label. Updating an author does not discard an open photo or draft. Previously delivered information cannot be recalled. Existing signed links can remain usable for up to five minutes.
+
+Switching accounts clears the visitor list, sharing preference and transfer history. Late replies cannot restore the first account's visits or undo a newer opt-out, including a return to the same account. The [browser checks](https://github.com/Zazimo/Zazimo/actions/runs/51089156341/job/157754295969) also covered an unchanged private thread and an activity announcement after a name change.
+
+All 17 profile browser cases passed. In the [disposable two-account run](https://github.com/Zazimo/Zazimo/actions/runs/51089156341), a filter returning IDs alone could match each field only while visible. One directed block prevented both people from finding the other in the profiles table or signing the other's current photo. Each retained access to their own file. Both could read and sign again after the block was removed. These checks cover PostgREST table filters. The advanced search RPC still needs a full-system check before release. The live bucket setting is unchanged.
+
 ### Remaining release checks
 
 - [ ] Follow the [deployment order](../supabase/chat-photos/README.md#photo-limits-and-profile-visibility) on an isolated full profile system. Confirm that an unsigned avatar URL and a signed-out request cannot obtain the photo. Check the current bucket setting again before deployment.
