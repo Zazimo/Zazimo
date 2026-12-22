@@ -258,8 +258,26 @@ def run_conditional_withdrawal_cases():
     path = friendship(a,b) + "&status=eq.pending"
     require(request(path,jwt=token(outsider),method="DELETE",prefer="return=representation") == (200,[]),
             "unrelated user cannot withdraw pending request")
-    require(accept(a,b)[0] == 200 and count(a) == 1 and count(b) == 0,
-            "acceptance charges only requester")
+    status, rows = request(path, jwt=token(b))
+    require(status == 200 and len(rows) == 1, "read pending invitation ID")
+    row_id = rows[0]["id"]
+    # Match the browser's exact row ID, directed pair and observed status.
+    exact = (f"/friendships?id=eq.{row_id}&requester_id=eq.{uid(a)}"
+             f"&recipient_id=eq.{uid(b)}&status=eq.pending")
+    wrong = (f"/friendships?id=eq.{row_id}&requester_id=eq.{uid(b)}"
+             f"&recipient_id=eq.{uid(a)}&status=eq.pending")
+    require(request(wrong, {"status":"accepted"}, token(b), "PATCH",
+                    "return=representation") == (200, []),
+            "reversed pair conditional acceptance is a no-op")
+    require(request(wrong, jwt=token(a), method="DELETE",
+                    prefer="return=representation") == (200, []),
+            "reversed pair conditional withdrawal is a no-op")
+    require(count(a) == 0 and count(b) == 0, "wrong pair consumes no quota")
+    status, rows = request(exact, {"status":"accepted"}, token(b),
+                           "PATCH", "return=representation")
+    require(status == 200 and len(rows) == 1 and rows[0]["status"] == "accepted"
+            and count(a) == 1 and count(b) == 0,
+            "exact observed pair acceptance charges only requester")
     require(request(path,jwt=token(a),method="DELETE",prefer="return=representation") == (200,[]),
             "stale pending withdrawal cannot delete accepted friendship")
     require(request(path,jwt=token(b),method="DELETE",prefer="return=representation") == (200,[]),

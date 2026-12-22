@@ -326,10 +326,12 @@ test('Requester contact cap preserves pending acceptance and offers explicit ret
 
 test('Zero-row friendship acceptance is reconciled without replaying the write', async t => {
   let status='pending',writes=0,reads=0;
+  const observed=[];
   const {byId,tick}=await openDirectory(t,(url,opts)=>{
     if(!url.includes('/friendships'))return;
     if(opts.method==='PATCH'){
       writes++;
+      observed.push(Object.fromEntries(new URL(url).searchParams));
       assert.ok(url.includes('status=eq.pending'));
       return Response.json([]);
     }
@@ -344,6 +346,8 @@ test('Zero-row friendship acceptance is reconciled without replaying the write',
   const before=reads;
   accept().click();await tick();
   assert.ok(reads>before);
+  assert.deepEqual(observed,[{id:'eq.'+uid(88),requester_id:'eq.'+uid(6),
+    recipient_id:'eq.'+uid(1),status:'eq.pending'}]);
   assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
   assert.deepEqual(nearbyNames(byId),['Bravo']);
   assert.ok(accept()&&!accept().disabled);
@@ -378,6 +382,34 @@ test('Stale withdrawal cannot delete a friendship accepted in another tab', asyn
   assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
   assert.ok(buttons().some(b=>b.textContent==='Freund entfernen'));
   await tick(400);assert.equal(writes,1);
+});
+
+test('Retained invitation controls cannot act on a reversed directed pair with the same row ID and status', async t => {
+  let reversed=false, removed=false;
+  const writes=[];
+  const {run,tick,byId}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='PATCH'||opts.method==='DELETE'){
+      writes.push([opts.method,Object.fromEntries(new URL(url).searchParams)]);
+      if(opts.method==='DELETE')removed=true;
+      return new Response(null,{status:204});
+    }
+    return friendshipPage(url,removed?[]:[{id:uid(88),
+      requester_id:uid(reversed?1:6),recipient_id:uid(reversed?6:1),status:'pending'}]);
+  });
+  const retained=run('friendControls(fixtures.profile(6,"Bravo"))').children;
+  reversed=true;
+  assert.equal(await run('loadFriendships()'),true);
+  await retained[0].onclick();
+  await retained[1].onclick();
+  assert.deepEqual(writes,[]);
+  assert.match(byId('friendStatus').textContent,/Freundschaftsstatus nicht bestätigt/);
+  const fresh=run('friendControls(fixtures.profile(6,"Bravo"))').children[0];
+  assert.equal(fresh.textContent,'Anfrage zurückziehen');
+  await fresh.onclick();await tick();
+  assert.deepEqual(writes,[['DELETE',{id:'eq.'+uid(88),requester_id:'eq.'+uid(1),
+    recipient_id:'eq.'+uid(6),status:'eq.pending'}]]);
+  assert.equal(removed,true);
 });
 
 test('Unconfirmed outgoing request is not automatically replayed', async t => {

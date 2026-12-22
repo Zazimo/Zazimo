@@ -1782,7 +1782,10 @@ function friendControls(p){
     }
     const latest=relation(p);
     // A retained card must not mutate a relationship whose state has changed.
-    if(latest?.id!==f?.id||latest?.status!==f?.status){status.textContent=memberNotice("friendUnknown");return;}
+    if(latest?.id!==f?.id||latest?.status!==f?.status||
+       latest?.requester_id!==f?.requester_id||latest?.recipient_id!==f?.recipient_id){
+     status.textContent=memberNotice("friendUnknown");return;
+    }
     if(!canSend())throw Error(memberNotice(navigator.onLine?"friendUnknown":"offlineWrite"));
     // Reject a snapshot begun before this write; a lost reply may still commit.
     ++friendshipLoadGeneration;friendshipSnapshotVerified=false;
@@ -1792,9 +1795,17 @@ function friendControls(p){
     // conservatively; the next explicit action must read before writing.
     writeAttempted=true;
     if(action==="send")await friendshipRequest("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
-    else if(action==="accept")await friendshipRequest("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq.pending",{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
-    // A stale pending-request control must never delete a newly accepted friendship.
-    else await friendshipRequest("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+"&status=eq."+encodeURIComponent(f.status),{method:"DELETE"},canSend);
+    else{
+     // Bind the mutation to the exact observed directed pair, row and status.
+     // A stale control cannot act on a different/re-created invitation even
+     // if an older server or privileged repair has reused its row ID.
+     const path="/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+
+       "&requester_id=eq."+encodeURIComponent(f.requester_id)+
+       "&recipient_id=eq."+encodeURIComponent(f.recipient_id)+
+       "&status=eq."+encodeURIComponent(f.status);
+     if(action==="accept")await friendshipRequest(path,{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
+     else await friendshipRequest(path,{method:"DELETE"},canSend);
+    }
     }catch(error){writeError=error;}
     if(!sameAccount())return;
     // Even if this peer was blocked during the write, invalidate reads that
