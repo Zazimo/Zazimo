@@ -8,7 +8,9 @@ const { chromium } = require("playwright");
 const site = "https://profile.example.invalid";
 const ref = "abcdefghijklmnopqrst", api = "https://" + ref + ".supabase.co";
 const rpc = "/rest/v1/rpc/my_profile_photos";
-const bucket = "/storage/v1/object/avatars", sign = "/storage/v1/object/sign/avatars/";
+const bucket = "/storage/v1/object/avatars", download = "/storage/v1/object/authenticated/avatars/";
+// One pixel for the second account. A blob URL cannot tell us whose image was decoded.
+const smallAvatar = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 let assets, jpeg, browser;
 before(async () => {
   const { stagingWeb } = await import("../../supabase/chat-photos/build-staging.mjs");
@@ -52,8 +54,6 @@ async function setup(t, mode = "ok") {
       "access-control-allow-headers": "apikey, authorization, content-type, prefer, x-upsert" };
     const reply = (json, status = 200) => route.fulfill({ json, status, headers });
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
-    if (path.startsWith(sign) && method === "GET" && url.search === "?token=offline")
-      return route.fulfill({ contentType: "image/jpeg", body: jpeg });
     const actor = [owner, other].find(a => req.headers().authorization === "Bearer " + a.token);
     if (method === "DELETE") {
       const body = req.postDataJSON();
@@ -82,13 +82,15 @@ async function setup(t, mode = "ok") {
       if (state.mode === "foreign") rows[0].path = other.current;
       return reply(rows);
     }
-    if (path.startsWith(sign) && method === "POST") {
-      const name = path.slice(sign.length);
+    if (path.startsWith(download) && method === "GET" && !url.search) {
+      const name = path.slice(download.length);
       if (!actor.paths.includes(name)) {
-        if (!name.startsWith(actor.id + "/")) state.errors.push("Cross-account photo signature");
+        if (!name.startsWith(actor.id + "/")) state.errors.push("Cross-account album download");
         return reply({ message: "Denied" }, 403);
       }
-      return reply({ signedURL: path + "?token=offline" });
+      return actor === other
+        ? route.fulfill({ headers, contentType: "image/png", body: smallAvatar })
+        : route.fulfill({ headers, contentType: "image/jpeg", body: jpeg });
     }
     if (path.startsWith(bucket + "/") && method === "POST") {
       const name = path.slice(bucket.length + 1);
@@ -225,8 +227,11 @@ test("a previous account's delayed album cannot replace the new account's curren
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
   await expectCount(1);
-  assert.equal(await panel.locator('img[src*="' + owner.id + '"]').count(), 0);
-  await page.locator('#myAvatar[src*="' + other.id + '"]').waitFor();
+  assert.equal(await panel.locator('img[data-avatar-path^="' + owner.id + '/"]').count(), 0);
+  await page.waitForFunction(() => {
+    const img = document.getElementById("myAvatar");
+    return img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1;
+  });
   assert.deepEqual([state.deletes, state.uploads, state.updates], [[], [], []]);
 });
 

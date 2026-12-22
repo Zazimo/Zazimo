@@ -50,6 +50,19 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
     { "content-type": bytes === png ? "image/png" : "image/jpeg", "x-upsert": "false" });
   const sign = (token, path) => request(token, "/storage/v1/object/sign/avatars/" + path, { expiresIn: 60 });
   const remove = path => request(member, bucket, { prefixes: [path] }, "DELETE");
+  async function checkDownload(token, path, expected) {
+    const response = await fetch(api + "/storage/v1/object/authenticated/avatars/" + path, {
+      headers: { apikey: cfg.ANON_KEY, authorization: "Bearer " + token },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
+    });
+    if (expected) {
+      assert.equal(response.status, 200);
+      assert.ok(Buffer.from(await response.arrayBuffer()).equals(expected), "Wrong avatar bytes");
+    } else {
+      await response.body?.cancel();
+      assert.ok([400, 401, 403, 404].includes(response.status), "Private photo was accessible");
+    }
+  }
   async function checkLibrary(token, paths, current) {
     const result = await request(token, "/rest/v1/rpc/my_profile_photos", {});
     assert.ok(result.ok && Array.isArray(result.data) && result.data.length === paths.length);
@@ -86,10 +99,8 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   photos.push(first);
   await checkLibrary(member, photos);
   await assertFull();
-  const savedObject=await fetch(api+"/storage/v1/object/authenticated/avatars/"+first,
-    {headers:{apikey:cfg.ANON_KEY,authorization:"Bearer "+member},redirect:"error",signal:AbortSignal.timeout(10000)});
-  assert.ok(savedObject.ok && Buffer.from(await savedObject.arrayBuffer()).equals(outcomes[0].ok ? png : jpeg),
-    "A conflicting upload must not replace the successful photo");
+  // A conflicting upload must not replace the successful photo.
+  await checkDownload(member, first, outcomes[0].ok ? png : jpeg);
   const overLimit = await upload(member, unreserved);
   assertDenied(overLimit);
   const current = photos[0], previous = photos.at(-1);
@@ -98,6 +109,9 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   await checkLibrary(member, photos, current);
   await checkLibrary(viewer, []);
   assert.ok((await sign(viewer, current)).ok);
+  await checkDownload(viewer, current, png);
+  await checkDownload(viewer, previous, null);
+  await checkDownload(cfg.ANON_KEY, current, null);
   const anonymousPhoto = await fetch(api + "/storage/v1/object/public/avatars/" + current,
     {redirect:"error", signal:AbortSignal.timeout(10000)});
   assert.ok([400,401,403,404].includes(anonymousPhoto.status));
@@ -170,6 +184,8 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   await checkFilters(values.p_hidden_fields);
   assert.ok([400,403,404].includes((await sign(viewer,current)).status));
   assert.ok((await sign(member,current)).ok);
+  await checkDownload(viewer, current, null);
+  await checkDownload(member, current, png);
   await checkLibrary(member,[...photos, extra],current);
   const stale = await request(member,"/rest/v1/rpc/save_profile_details",{...values,p_hidden_fields:[]});
   assert.ok(!stale.ok && stale.data?.message==="profile_changed");
@@ -190,6 +206,7 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   async function checkPairAccess(visible) {
     for (const [token, target, photo] of [[viewer, owner, current], [member, other, independent]]) {
       await checkMatch(token, target.id, visible);
+      await checkDownload(token, photo, visible ? png : null);
       const signed = await sign(token, photo);
       if (visible) assert.ok(signed.ok && (signed.data?.signedURL || signed.data?.signedUrl));
       else assertDenied(signed);

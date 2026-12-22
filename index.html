@@ -268,7 +268,8 @@ async function api(path,options={},canSend=null,onHeaders=null){
   response=path.startsWith("/event-chat-photos/")&&!eventPhotoGatewayEnabled
    ?await postHostedChatPhoto(path,options,session?.access_token)
    :await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});
- }catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=await response.json().catch(()=>null);if(!response.ok){
+ }catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")
+  ?await response.blob():await response.json().catch(()=>null);if(!response.ok){
   const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
   error.status=response.status;
   if(typeof body?.code==="string"&&/^PGRST[0-9]{3}$/.test(body.code))error.postgrestCode=body.code;
@@ -451,32 +452,58 @@ async function refreshRemote(afterLogin=false){
   if(current())document.getElementById("activityCount").textContent=activityFeedHint(false);
  }
 }
-const avatarSignedCache=new Map();
-async function avatarUrl(path){
- if(!session?.access_token||!path)return "";
- const owner=session.user?.id,epoch=avatarAccountEpoch;
- const cached=avatarSignedCache.get(path);
- if(cached&&cached.owner===owner&&cached.until>Date.now())return cached.url;
- const encoded=path.split("/").map(encodeURIComponent).join("/");
- const data=await api("/storage/v1/object/sign/avatars/"+encoded,{method:"POST",body:JSON.stringify({expiresIn:300})});
- if(session?.user?.id!==owner||avatarAccountEpoch!==epoch)return "";
- const signed=data.signedURL||data.signedUrl||"";
- if(!signed)throw Error("Profilfoto konnte nicht geladen werden.");
- const url=signed.startsWith("http")?signed:API+(signed.startsWith("/storage/v1/")?signed:"/storage/v1/"+signed.replace(/^[/]+/, ""));
- avatarSignedCache.set(path,{owner,url,until:Date.now()+240000});
- return url;
+const avatarCache=new Map(),avatarRequests=new WeakMap(),avatarObjectUrls=new Set();
+let avatarController=new AbortController();
+function resetAvatarReads(){
+ avatarController.abort();avatarController=new AbortController();
+ avatarCache.clear();
+ for(const url of avatarObjectUrls)URL.revokeObjectURL(url);
+ avatarObjectUrls.clear();
+ for(const img of document.querySelectorAll("img[data-avatar-blob]"))img.removeAttribute("src");
 }
-const avatarRequests=new WeakMap();
+function readAvatar(path,active){
+ const cached=avatarCache.get(path);
+ if(cached&&cached.until>Date.now())return cached.promise;
+ const parts=path.split("/");
+ if(parts.some(part=>!part||part==="."||part===".."))throw Error("Invalid avatar path");
+ const encoded=parts.map(encodeURIComponent).join("/");
+ const options={cache:"no-store",redirect:"error",signal:avatarController.signal};
+ // Share identical reads, retaining at most 16 files (2 MiB each) for reuse.
+ const entry={until:Date.now()+30000};
+ entry.promise=api("/storage/v1/object/authenticated/avatars/"+encoded,options,active).then(blob=>{
+  if(!blob.size||blob.size>2097152||!/^image\/(jpeg|png|webp)$/i.test(blob.type))throw Error("Invalid avatar");
+  return blob;
+ }).catch(error=>{
+  if(avatarCache.get(path)===entry)avatarCache.delete(path);
+  throw error;
+ });
+ avatarCache.delete(path);
+ if(avatarCache.size>=16)avatarCache.delete(avatarCache.keys().next().value);
+ avatarCache.set(path,entry);
+ return entry.promise;
+}
 async function setAvatarSource(img,path){
- if(!img||!path||!session?.access_token)return;
- const user=session.user?.id,epoch=avatarAccountEpoch,request={};
+ if(!img)return;
+ const user=session?.user?.id,epoch=avatarAccountEpoch,request={};
  avatarRequests.set(img,request);
- const current=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&avatarRequests.get(img)===request&&img.isConnected;
  img.removeAttribute("src");
- try{const url=await avatarUrl(path);if(url&&current())img.src=url;}catch{if(current())img.alt="Profilfoto nicht verfügbar";}
+ const active=()=>!!user&&session?.user?.id===user&&!!session.access_token&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ const current=()=>active()&&avatarRequests.get(img)===request&&img.isConnected;
+ if(!path||!active())return;
+ try{
+  const blob=await readAvatar(path,active);
+  if(!current())return;
+  const url=URL.createObjectURL(blob);
+  avatarObjectUrls.add(url);
+  try{
+   img.dataset.avatarBlob="";
+   img.loading="eager";img.src=url;
+   await img.decode();
+  }finally{if(avatarObjectUrls.delete(url))URL.revokeObjectURL(url);}
+ }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetTransfers();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}resetProfileVisits(s?.user?.id);syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;await loadProfileEditor(user.id,epoch);}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetTransfers();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}resetProfileVisits(s?.user?.id);syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -3664,7 +3691,7 @@ function resetProfilePhotos(){
  albumOperation?.controller.abort();albumOperation=null;albumState=null;
  albumObserver?.disconnect();albumObserver=null;albumPanel.open=false;
  albumList.replaceChildren();albumCount.textContent=albumNote.textContent="";
- albumRefresh.hidden=true;albumUpload.disabled=true;avatarSignedCache.clear();
+ albumRefresh.hidden=true;albumUpload.disabled=true;
 }
 function renderProfilePhotos(){
  const copy=albumText(),labels=eventFileLabels();
@@ -3770,7 +3797,7 @@ async function manageProfilePhotos(action="list",path=null){
    const erased=await request("/storage/v1/object/avatars",{method:"DELETE",body:JSON.stringify({prefixes:[path]})});
    if(!valid())return;
    if(!Array.isArray(erased)||erased.length!==1||erased[0]?.name!==path)throw Error();
-   avatarSignedCache.delete(path);
+   avatarCache.delete(path);
   }else{
    if(!activeEditor(editor)||!editor.ready)return;
    const revision=await request("/rest/v1/rpc/choose_profile_photo",{method:"POST",
@@ -3910,7 +3937,7 @@ async function saveProfileEditor(interests){
    !row.hidden_fields.every(name=>payload.p_hidden_fields.includes(name)))throw Error();
   editor.revision=row.revision;editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
   status.textContent=profileText("Profil gespeichert.");
-  avatarSignedCache.clear();profileRefreshFlight=null;void refreshProfiles();
+  avatarCache.clear();profileRefreshFlight=null;void refreshProfiles();
  }catch(error){
   if(!activeEditor(editor))return;
   if(error.message==="profile_changed"){

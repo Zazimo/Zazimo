@@ -1,5 +1,5 @@
 // Exercise the complete profile form with two synthetic owners. Every browser
-// request is fulfilled in memory or aborted, including signed avatar reads.
+// request is fulfilled in memory or aborted, including authenticated avatar reads.
 const { before, after, test } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
@@ -8,7 +8,7 @@ const { chromium } = require("playwright");
 const site = "https://profile-visibility.example.invalid";
 const ref = "abcdefghijklmnopqrst", api = "https://" + ref + ".supabase.co";
 const read = "/rest/v1/rpc/my_profile_details", save = "/rest/v1/rpc/save_profile_details";
-const sign = "/storage/v1/object/sign/avatars/";
+const download = "/storage/v1/object/authenticated/avatars/";
 const fields = ["display_name", "city", "bio", "interests", "avatar_path"];
 let browser, assets, jpeg;
 before(async () => {
@@ -35,7 +35,7 @@ const tick = page => page.evaluate(() => new Promise(resolve =>
 
 async function setup(t) {
   const a = account("Alex"), b = account("Sam", ["city", "avatar_path"]);
-  const state = { reads: [], writes: [], errors: [] };
+  const state = { reads: [], writes: [], downloads: [], errors: [] };
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "sk-SK", serviceWorkers: "block",
   });
@@ -60,8 +60,6 @@ async function setup(t) {
       state.errors.push("Unexpected legacy profile write");
       return reply({ message: "Denied" }, 403);
     }
-    if (path.startsWith(sign) && method === "GET" && url.search === "?token=offline")
-      return route.fulfill({ contentType: "image/jpeg", body: jpeg });
     const row = [a, b].find(actor => req.headers().authorization === "Bearer " + sessionFor(actor).access_token);
     if (!row) return route.abort();
     if (path === "/rest/v1/profiles" && method === "GET" && url.searchParams.get("id") === "eq." + b.id) {
@@ -83,7 +81,14 @@ async function setup(t) {
         interests: body.p_interests, hidden_fields: body.p_hidden_fields, revision: row.revision + 1 });
       return reply(row);
     }
-    if (path === sign + row.avatar_path && method === "POST") return reply({ signedURL: path + "?token=offline" });
+    if (method === "GET" && path.startsWith(download) && !url.search) {
+      const name = path.slice(download.length);
+      const own = name === row.avatar_path;
+      if (!own && !(row === a && name === b.avatar_path && state.peerPhotoVisible))
+        return reply({ message: "Denied" }, 403);
+      state.downloads.push({ viewer: row.id, name });
+      return route.fulfill({ headers, contentType: "image/jpeg", body: jpeg });
+    }
     // Public profile reads deliberately provide none of the owner's private fields.
     if (path.startsWith("/rest/v1/") && ["GET", "POST"].includes(method)) return reply([]);
     return route.abort();
@@ -103,7 +108,11 @@ async function setup(t) {
     assert.equal(await form.locator("#city").inputValue(), row.city);
     assert.equal(await form.locator("#bio").inputValue(), row.bio);
     assert.deepEqual((await form.locator("#interests").inputValue()).split(",").map(s => s.trim()), row.interests);
-    await form.locator('#myAvatar[src*="' + row.avatar_path + '"]').waitFor();
+    await page.waitForFunction(() => {
+      const img = document.getElementById("myAvatar");
+      return img.src.startsWith("blob:") && img.complete && img.naturalWidth === 3;
+    });
+    assert.ok(state.downloads.some(d => d.viewer === row.id && d.name === row.avatar_path));
   }
   async function persist(row, hidden, expectedStatus = 200) {
     const count = state.writes.length;
@@ -321,8 +330,9 @@ test("late visitors stay with their owner and switching back cannot restore an o
 });
 
 test("an unchanged private thread refreshes hidden names and pictures without clearing the draft", async t => {
-  const { a, b, page, login } = await setup(t);
+  const { a, b, page, login, state } = await setup(t);
   await login(a);
+  state.peerPhotoVisible = true;
   await page.evaluate(async ({viewer,peer,path})=>{
     const original=api, stamp=new Date().toISOString();
     const before={id:peer,display_name:"FormerName",avatar_path:path};
@@ -339,7 +349,6 @@ test("an unchanged private thread refreshes hidden names and pictures without cl
         if(window.holdAuthor)await new Promise(resolve=>{window.releaseAuthor=resolve;});
         return response?[response]:[];
       }
-      if(url.startsWith("/storage/v1/object/sign/avatars/"))return {signedURL:url+"?token=offline"};
       return original(url,options,...args);
     };
     document.getElementById("messagesPanel").classList.remove("hidden");
@@ -347,7 +356,9 @@ test("an unchanged private thread refreshes hidden names and pictures without cl
     await loadMessages();
   },{viewer:a.id,peer:b.id,path:b.avatar_path});
   const identity=page.locator("#messageThread .chat-identity"),draft=page.locator("#messageBody");
-  await identity.locator("img[src]").waitFor();
+  await identity.locator('img[src^="blob:"]').waitFor();
+  assert.ok(state.downloads.some(d => d.viewer === a.id && d.name === b.avatar_path));
+  state.peerPhotoVisible = false;
   assert.match(await identity.textContent(),/FormerName/);
   const card=await page.locator("#messageThread [data-chat-id]").elementHandle();
   await draft.fill("Keep this draft");

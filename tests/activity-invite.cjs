@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,"..","index.html"),"utf8");
 
 function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  const begin=source.indexOf('const eventListColumns=');
- const end=source.indexOf('const avatarSignedCache=',begin);
+ const end=source.indexOf('const avatarCache=',begin);
  assert.ok(begin>=0&&end>begin);
  const line=prefix=>source.split("\n").find(x=>x.startsWith(prefix));
  const fields={};
@@ -26,7 +26,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,memberWarningsRequest:0,receivedLikesRequest:0,
   historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop,setItem:noop},sessionKey:"dummy",
   AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
-  loadProfileEditor:noop,resetProfilePhotos:noop,resetTransfers:noop,resetProfileVisits:noop,resetMemberDirectory:noop,resetNotificationView:noop,resetLiveSession:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
+  loadProfileEditor:noop,resetProfilePhotos:noop,resetTransfers:noop,resetProfileVisits:noop,resetAvatarReads:noop,resetMemberDirectory:noop,resetNotificationView:noop,resetLiveSession:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
   syncUserState:noop,syncMessageCount:noop,
   stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
