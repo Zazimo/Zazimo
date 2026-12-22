@@ -97,8 +97,7 @@ begin
   begin
     insert into storage.objects(bucket_id,name) values('avatars',folder||'subfolder/legacy.png');
     raise exception 'Allowed a 51st photo';
-  exception when sqlstate 'P0001' then
-    if sqlerrm<>'profile_photo_limit' then raise; end if;
+  exception when insufficient_privilege then null;
   end;
   update storage.objects set metadata='{"updated":true}' where bucket_id='avatars' and name=active;
   if found then raise exception 'Updated an existing avatar directly'; end if;

@@ -12,12 +12,13 @@ async function exerciseProfilePhotos(cfg, owner, other) {
     /^[0-9a-f-]{36}$/.test(account.id) && account.email.endsWith("@example.com")));
   const { fixtures } = await import("../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs");
   const png = Buffer.from(fixtures.png[1], "base64");
+  const jpeg = Buffer.from(fixtures.jpeg[1], "base64");
   async function request(token, path, body, method = "POST", headers = {}) {
     const response = await fetch(api + path, {
       method, redirect: "error", signal: AbortSignal.timeout(10000),
       headers: { apikey: cfg.ANON_KEY, authorization: "Bearer " + token,
         "content-type": "application/json", ...headers },
-      body: body === png ? png : JSON.stringify(body),
+      body: Buffer.isBuffer(body) ? body : JSON.stringify(body),
     });
     const data = await response.json().catch(() => null);
     return { ok: response.ok, status: response.status, data };
@@ -45,8 +46,8 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   function assertDenied(result) {
     assert.ok([400, 403, 404].includes(result.status), "Storage must reject an unreserved or protected path");
   }
-  const upload = (token, path) => request(token, bucket + "/" + path, png, "POST",
-    { "content-type": "image/png", "x-upsert": "false" });
+  const upload = (token, path, bytes = png) => request(token, bucket + "/" + path, bytes, "POST",
+    { "content-type": bytes === png ? "image/png" : "image/jpeg", "x-upsert": "false" });
   const sign = (token, path) => request(token, "/storage/v1/object/sign/avatars/" + path, { expiresIn: 60 });
   const remove = path => request(member, bucket, { prefixes: [path] }, "DELETE");
   async function checkLibrary(token, paths, current) {
@@ -78,15 +79,19 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   assert.equal(first, second, "Concurrent reservations issued two names for the last slot");
   assert.ok(!photos.includes(first));
   assertDenied(await upload(member, unreserved));
-  const outcomes = await Promise.all([upload(member, first), upload(member, second)]);
+  const outcomes = await Promise.all([upload(member, first), upload(member, second, jpeg)]);
+  console.log("Parallel last slot HTTP statuses", ...outcomes.map(r=>r.status));
   assert.equal(outcomes.filter(r => r.ok).length, 1, "Only one POST may consume the 50th slot");
-  assert.ok([400, 403, 409].includes(outcomes.find(r => !r.ok).status));
+  assert.ok([400, 403, 409, 422].includes(outcomes.find(r => !r.ok).status));
   photos.push(first);
   await checkLibrary(member, photos);
   await assertFull();
+  const savedObject=await fetch(api+"/storage/v1/object/authenticated/avatars/"+first,
+    {headers:{apikey:cfg.ANON_KEY,authorization:"Bearer "+member},redirect:"error",signal:AbortSignal.timeout(10000)});
+  assert.ok(savedObject.ok && Buffer.from(await savedObject.arrayBuffer()).equals(outcomes[0].ok ? png : jpeg),
+    "A conflicting upload must not replace the successful photo");
   const overLimit = await upload(member, unreserved);
-  assert.ok([400, 403, 422].includes(overLimit.status) || (overLimit.status === 500 &&
-    /profile_photo_limit|P0001|DatabaseError/.test(JSON.stringify(overLimit.data))));
+  assertDenied(overLimit);
   const current = photos[0], previous = photos.at(-1);
   const selected = await request(member, "/rest/v1/rpc/choose_profile_photo", { p_path:current, p_revision:0 });
   assert.ok(selected.ok && selected.data===1);

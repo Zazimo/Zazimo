@@ -96,9 +96,17 @@ declare actor uuid:=auth.uid();
 begin
   if actor is null or not coalesce(starts_with(target_name,actor::text||'/'),false) then return false; end if;
   perform private.lock_profile_photos(actor);
+  -- Keep expected Storage denials as RLS denials. Raising the reservation
+  -- RPC's P0001 from this policy can surface as an internal HTTP error.
+  if not exists(select from private.pending_profile_photos
+      where user_id=actor and object_name=target_name)
+    or exists(select from storage.objects where bucket_id='avatars' and name=target_name)
+    then return false; end if;
   perform private.require_photo_space(actor);
-  return exists(select from private.pending_profile_photos
-    where user_id=actor and object_name=target_name);
+  return true;
+exception when sqlstate 'P0001' then
+  if sqlerrm='profile_photo_limit' then return false; end if;
+  raise;
 end $quota$;
 create function private.profile_photo_pending(target_name text) returns boolean
 language sql stable security definer set search_path = '' set row_security = off as $pending$
