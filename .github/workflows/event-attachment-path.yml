@@ -98,6 +98,8 @@ jobs:
           createdb zazimo_profile_test
           psql -X -v ON_ERROR_STOP=1 -d zazimo_profile_test -f tests/integration/chat-photo-https.profile-ci.sql
           python3 tests/integration/chat-photo-https.quota-race.py
+          createdb zazimo_visibility_test
+          psql -X -v ON_ERROR_STOP=1 -d zazimo_visibility_test -f tests/integration/chat-photo-https.visibility-ci.sql
   local-storage:
     strategy:
       fail-fast: false
@@ -176,6 +178,6 @@ jobs:
       - name: Check touch targets, narrow layouts and multiline photo captions
         run: node --test tests/integration/chat-photo-https.touch.cjs
       - name: Verify the profile photo library and photo limits in the browser
-        run: node --test tests/integration/chat-photo-https.profile.cjs
+        run: node --test tests/integration/chat-photo-https.profile.cjs tests/integration/chat-photo-https.visibility.cjs
       - name: Exchange photos over HTTPS using two real logins and the isolated staging schema
         run: bash tests/integration/chat-photo-https.pair.sh

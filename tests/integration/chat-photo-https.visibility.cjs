@@ -1,0 +1,199 @@
+// Exercise the complete profile form with two synthetic owners. Every browser
+// request is fulfilled in memory or aborted, including signed avatar reads.
+const { before, after, test } = require("node:test");
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { chromium } = require("playwright");
+
+const site = "https://profile-visibility.example.invalid";
+const ref = "abcdefghijklmnopqrst", api = "https://" + ref + ".supabase.co";
+const read = "/rest/v1/rpc/my_profile_details", save = "/rest/v1/rpc/save_profile_details";
+const sign = "/storage/v1/object/sign/avatars/";
+const fields = ["display_name", "city", "bio", "interests", "avatar_path"];
+let browser, assets, jpeg;
+before(async () => {
+  const { stagingWeb } = await import("../../supabase/chat-photos/build-staging.mjs");
+  const { fixtures } = await import("../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs");
+  jpeg = Buffer.from(fixtures.jpeg[1], "base64");
+  ({ assets } = await stagingWeb({
+    ZAZIMO_ALLOW_STAGING_TESTS: "true", ZAZIMO_STAGING_PROJECT_REF: ref, ZAZIMO_STAGING_URL: api,
+    ZAZIMO_STAGING_ANON_KEY: "sb_publishable_fake_stage_only", ZAZIMO_CHAT_STAGING_ORIGIN: site,
+  }));
+  browser = await chromium.launch();
+});
+after(async () => browser?.close());
+
+function account(name, hidden = []) {
+  const id = randomUUID();
+  return { id, display_name: name, city: name + " City", bio: "Výlet " + name,
+    interests: ["Hiking", name], avatar_path: id + "/avatar-" + Date.now() + ".jpg",
+    created_at: new Date().toISOString(), hidden_fields: hidden, revision: 0 };
+}
+const sessionFor = row => ({ user: { id: row.id }, access_token: "offline-" + row.id });
+const tick = page => page.evaluate(() => new Promise(resolve =>
+  requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+async function setup(t) {
+  const a = account("Alex"), b = account("Sam", ["city", "avatar_path"]);
+  const state = { reads: [], writes: [], errors: [] };
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "sk-SK", serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(7500);
+  page.on("pageerror", e => state.errors.push(e.message));
+  t.after(async () => { await page.close(); assert.deepEqual(state.errors, []); });
+  await page.context().route("**/*", route => {
+    const req = route.request(), method = req.method(), url = new URL(req.url()), path = url.pathname;
+    if (url.origin === site && method === "GET") {
+      const file = path === "/Zazimo/" ? "Zazimo/index.html" : path.slice(1);
+      if (!assets.has(file)) return route.abort();
+      const contentType = file.endsWith(".html") ? "text/html" :
+        /\.m?js$/.test(file) ? "text/javascript" : file.endsWith(".svg") ? "image/svg+xml" : "application/json";
+      return route.fulfill({ contentType, body: assets.get(file) });
+    }
+    if (url.origin !== api) return route.abort();
+    const headers = { "access-control-allow-origin": site, "access-control-allow-methods": "GET, POST",
+      "access-control-allow-headers": "apikey, authorization, content-type, prefer" };
+    const reply = (json, status = 200) => route.fulfill({ json, status, headers });
+    if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (path === "/rest/v1/profiles" && method !== "GET") {
+      state.errors.push("Unexpected legacy profile write");
+      return reply({ message: "Denied" }, 403);
+    }
+    if (path.startsWith(sign) && method === "GET" && url.search === "?token=offline")
+      return route.fulfill({ contentType: "image/jpeg", body: jpeg });
+    const row = [a, b].find(actor => req.headers().authorization === "Bearer " + sessionFor(actor).access_token);
+    if (!row) return route.abort();
+    if (path === read) {
+      if (method !== "GET") state.errors.push("Expected a GET for profile details");
+      state.reads.push(row.id);
+      if (state.unavailable) return reply({ message: "Unavailable" }, 503);
+      return reply(row);
+    }
+    if (path === save) {
+      if (method !== "POST") state.errors.push("Expected a POST to save profile details");
+      const body = req.postDataJSON();
+      state.writes.push({ owner: row.id, body });
+      if (body.p_revision !== row.revision) return reply({ code: "P0001", message: "profile_changed" }, 400);
+      Object.assign(row, { display_name: body.p_display_name, city: body.p_city, bio: body.p_bio,
+        interests: body.p_interests, hidden_fields: body.p_hidden_fields, revision: row.revision + 1 });
+      return reply(row);
+    }
+    if (path === sign + row.avatar_path && method === "POST") return reply({ signedURL: path + "?token=offline" });
+    // Public profile reads deliberately provide none of the owner's private fields.
+    if (path.startsWith("/rest/v1/") && ["GET", "POST"].includes(method)) return reply([]);
+    return route.abort();
+  });
+  await page.goto(site + "/Zazimo/");
+  await page.locator("#languageSelect").selectOption("sk");
+  const form = page.locator("#profileForm"), submit = form.locator('button[type="submit"]');
+  const controls = form.locator('#profileVisibility input[type="checkbox"]');
+  const field = name => controls.and(page.locator('[value="' + name + '"]'));
+  const login = row => page.evaluate(s => setSession(s), row ? sessionFor(row) : null);
+
+  async function check(row) {
+    await form.locator('button[type="submit"]:enabled').waitFor();
+    assert.equal(await controls.count(), fields.length);
+    for (const name of fields) assert.equal(await field(name).isChecked(), !row.hidden_fields.includes(name), name);
+    assert.equal(await form.locator("#displayName").inputValue(), row.display_name);
+    assert.equal(await form.locator("#city").inputValue(), row.city);
+    assert.equal(await form.locator("#bio").inputValue(), row.bio);
+    assert.deepEqual((await form.locator("#interests").inputValue()).split(",").map(s => s.trim()), row.interests);
+    await form.locator('#myAvatar[src*="' + row.avatar_path + '"]').waitFor();
+  }
+  async function persist(row, hidden, expectedStatus = 200) {
+    const count = state.writes.length;
+    const response = page.waitForResponse(r => r.url() === api + save && r.request().method() === "POST");
+    await submit.tap();
+    const result = await response;
+    assert.equal(result.status(), expectedStatus);
+    await result.finished();
+    await tick(page);
+    assert.equal(state.writes.length, count + 1);
+    const { owner, body } = state.writes[count];
+    assert.equal(owner, row.id);
+    assert.deepEqual({ ...body, p_hidden_fields: [...body.p_hidden_fields].sort() }, {
+      p_display_name: row.display_name, p_city: row.city, p_bio: row.bio, p_interests: row.interests,
+      p_hidden_fields: [...hidden].sort(), p_revision: row.revision,
+    });
+    if (expectedStatus === 200) {
+      row.hidden_fields = [...hidden];
+      row.revision++;
+      await check(row);
+    }
+  }
+  return { a, b, state, page, form, submit, field, login, check, persist };
+}
+
+test("all five fields can be hidden independently and stay editable by their owner", async t => {
+  const { a, login, check, field, persist } = await setup(t);
+  const original = structuredClone(a);
+  await login(a);
+  await check(original);
+  for (const name of fields) {
+    await field(name).uncheck();
+    await persist(original, [...original.hidden_fields, name]);
+  }
+  await login(null);
+  await login(a);
+  await check(original);
+  await field("city").check();
+  await persist(original, fields.filter(name => name !== "city"));
+});
+
+test("failed owner read blocks even an explicit form submission without a legacy write", async t => {
+  const { a, state, page, form, login } = await setup(t);
+  state.unavailable = true;
+  await login(a);
+  assert.ok(state.reads.includes(a.id));
+  await form.evaluate(node => node.requestSubmit());
+  await tick(page);
+  assert.deepEqual(state.writes, []);
+});
+
+test("a stale edit does not retry or overwrite a newer privacy choice", async t => {
+  const { a, state, login, check, field, persist } = await setup(t);
+  const original = structuredClone(a);
+  await login(a);
+  await check(original);
+  await field("city").uncheck();
+  a.hidden_fields = ["bio"];
+  a.revision++;
+  await persist(original, ["city"], 400);
+  assert.deepEqual(a.hidden_fields, ["bio"]);
+  assert.equal(state.writes.length, 1);
+});
+
+for (const operation of ["load", "save"]) {
+  test("late " + operation + " response cannot change another owner's fields or save revision", async t => {
+    const { a, b, state, page, field, submit, check, login, persist } = await setup(t);
+    const expected = structuredClone(b);
+    if (operation === "save") { await login(a); await check(a); await field("bio").uncheck(); }
+    // Hold a complete response in memory so even cancellation cannot prevent
+    // this old account's callback from running after the new login.
+    await page.evaluate(target => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (response.url !== target) return response;
+        window.fetch = original;
+        const snapshot = await response.json();
+        await new Promise(resolve => { window.releaseProfile = resolve; });
+        return Response.json(snapshot);
+      };
+    }, api + (operation === "save" ? save : read));
+    if (operation === "save") await submit.tap();
+    else await page.evaluate(s => { window.firstLogin = setSession(s); }, sessionFor(a));
+    await page.waitForFunction(() => typeof window.releaseProfile === "function");
+    await login(b);
+    await check(expected);
+    const status = await page.locator("#profileStatus").innerText();
+    await page.evaluate(async () => { window.releaseProfile(); await window.firstLogin; });
+    await tick(page);
+    await check(expected);
+    assert.equal(await page.locator("#profileStatus").innerText(), status);
+    assert.deepEqual(state.writes.map(w => w.owner), operation === "save" ? [a.id] : []);
+    await field("interests").uncheck();
+    await persist(expected, ["city", "avatar_path", "interests"]);
+  });
+}

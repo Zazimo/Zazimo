@@ -35,3 +35,4 @@ create policy avatar_profile_update on public.profiles for update to authenticat
   with check (id=(select auth.uid()) and starts_with(avatar_path,id::text || '/'));
 commit;
 \ir ../../supabase/chat-photos/profile-photo-limit.sql
+\ir ../../supabase/chat-photos/profile-visibility.sql

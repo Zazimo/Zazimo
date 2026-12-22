@@ -95,15 +95,16 @@ async function setup(t, mode = "ok") {
       actor.paths.unshift(name);
       return reply({ Key: "avatars/" + name });
     }
-    if (path === "/rest/v1/profiles") {
-      if (method === "GET") return reply([{ id: actor.id, avatar_path: actor.current, display_name: "Test" }]);
+    if (path === "/rest/v1/rpc/my_profile_details" && method === "GET")
+      return reply({ id: actor.id, avatar_path: actor.current, display_name: "Test", city: null, bio: null, interests: [], hidden_fields: [], revision: 0 });
+    if (path === "/rest/v1/rpc/choose_profile_photo" && method === "POST") {
       const body = req.postDataJSON();
       state.updates.push(body);
-      if (body.id !== actor.id || !actor.paths.includes(body.avatar_path)) {
+      if (!actor.paths.includes(body.p_path)) {
         state.errors.push("Unexpected profile update");
         return reply({ message: "Denied" }, 403);
       }
-      actor.current = body.avatar_path;
+      actor.current = body.p_path;
       return reply([]);
     }
     // Unrelated signed-in page refreshes receive empty lists, never live data.
@@ -157,7 +158,7 @@ test("50 photos block upload until a confirmed old-photo deletion, then allow on
   await page.waitForFunction(() => document.getElementById("avatarFile").files.length === 0);
   await expectCount(50);
   assert.equal(state.uploads.length, 1);
-  assert.deepEqual(state.updates, [{ id: owner.id, avatar_path: state.uploads[0] }]);
+  assert.deepEqual(state.updates, [{ p_path: state.uploads[0] }]);
   assert.ok(owner.paths.includes(old) && owner.current !== old && owner.paths.length === 50);
   assert.equal(state.deletes.length, 1);
 });

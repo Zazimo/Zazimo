@@ -121,6 +121,12 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 #manualLocationDialog .leaflet-control-attribution a{color:#065788}
 #manualLocationDialog .leaflet-control-zoom a{color:#12333d}
 @media(max-width:540px){.activity-place #placeOnMap{width:100%}}
+#profileVisibility{min-width:0;margin:18px 0;padding:14px;border:1px solid var(--line);border-radius:14px}
+#profileVisibility legend{font-weight:750;padding-inline:5px}
+#profileVisibility p{margin:0 0 8px;line-height:1.55}
+#profileVisibility>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:4px 14px}
+#profileVisibility label{display:flex;align-items:center;gap:10px;min-height:48px;cursor:pointer;margin:0;font-size:1rem}
+#profileVisibility input{width:21px;height:21px;margin:0;flex-shrink:0;accent-color:var(--accent)}
 #profilePhotoLibrary{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:14px}
 #profilePhotoLibrary summary{padding:10px 0;cursor:pointer;font-weight:700}
 #profilePhotoCount{font-variant-numeric:tabular-nums;margin-inline-start:8px}
@@ -164,7 +170,11 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 <section id="messagesPanel" class="card hidden"><h2>Private Nachrichten</h2><p id="messageSummary" class="small"></p><label for="messageRecipient">Empfänger</label><select id="messageRecipient"></select><div><button id="blockContact" type="button" class="favorite">Kontakt blockieren</button><span id="blockStatus" class="small"></span></div><div id="messageLoadStatus" class="small" role="status"></div><div id="messageThread" class="chat-thread" aria-live="polite"></div><form id="messageForm"><label class="small">📷 Foto hinzufügen <input type="file" id="chatPhotoInput" accept="image/jpeg,image/png,image/webp"></label><img id="chatPhotoPreview" hidden alt="Fotovorschau" style="max-width:100%;max-height:200px"><button type="button" class="favorite" id="chatPhotoRemove" hidden>Foto entfernen</button><textarea id="messageBody" aria-label="Private Nachricht" maxlength="2000" required placeholder="Deine Nachricht"></textarea><button id="messageLocation" type="button" class="favorite">📍 Aktuellen Standort hinzufügen</button><div class="card"><label for="liveLocationDuration">Live-Standort teilen</label><select id="liveLocationDuration"><option value="15">15 Minuten · Free</option><option value="60">1 Stunde · Premium</option><option value="240">4 Stunden · Premium</option><option value="480">8 Stunden · Premium</option><option value="720">12 Stunden · Premium</option><option value="1440">24 Stunden · Premium</option></select><label class="small"><input type="checkbox" id="liveLocationPrecise" autocomplete="off"> <span id="liveLocationPrecisionLabel">Exakten Standort teilen (optional; standardmäßig ungefähr 1 km)</span></label><button id="liveLocationStart" type="button">Live-Standort starten</button><button id="liveLocationStop" type="button" class="favorite" disabled>Live-Standort stoppen</button><button id="liveLocationDowngrade" type="button" class="favorite" disabled hidden>Nur ungefähren Standort teilen</button><p id="liveLocationStatus" class="small" role="status"></p><button id="liveLocationRecover" type="button" class="favorite">Aktive Freigaben prüfen</button><div id="liveLocationRecovery" aria-live="polite"></div></div><p id="contactQuota" class="small" role="status"></p><button type="submit" aria-describedby="contactQuota">Nachricht senden</button></form><p id="messageStatus" class="small" role="status"></p></section><section id="profilePanel" class="card hidden"><h2>Mein Profil</h2><button type="button" id="myActivityHistory">Meine Aktivitäten · Verlauf</button><details id="receivedLikes"><summary>Erhaltene Foto-Likes</summary><div id="receivedLikesList"></div></details><details id="quotaDetails"><summary>Tägliche Möglichkeiten · Free / Premium</summary><p id="quotaSummary" role="status"></p><button id="quotaRefresh" type="button">Aktualisieren</button></details><details id="memberWarnings"><summary>Offizielle Hinweise</summary><div id="memberWarningsList"></div></details><button id="adminOpen" type="button" hidden>Administration</button><button id="sanctionsOpen" type="button">Kommunikationsbeschränkungen</button><details id="presencePrivacy"><summary>Online-Status · Privatsphäre</summary><label><input id="presenceVisible" type="checkbox" checked disabled style="width:auto"> Online-Status anzeigen</label><button type="button" id="presenceSave" disabled>Speichern</button><p id="presenceStatus" role="status"></p></details><details id="relationshipPrivacy"><summary>Beziehung & Anti-Dating</summary><label for="relationshipMode">Was suchst du?</label><select id="relationshipMode" disabled><option value="friends">Freundschaft und Aktivitäten</option><option value="relationship">Offen für eine Beziehung</option><option value="anti">Anti-Dating</option></select><button id="relationshipSave" type="button" disabled>Speichern</button><p id="relationshipStatus" role="status"></p></details><details id="historyPrivacy"><summary>Privatsphäre · Aktivitäten</summary><label><input id="historyVisible" type="checkbox" checked disabled style="width:auto"> Aktivitätsverlauf für Mitglieder sichtbar</label><button id="historySave" type="button" disabled>Speichern</button><p id="historyStatus" role="status"></p></details><label><input id="showPremiumBadge" type="checkbox" style="width:auto" checked> Premium-Abzeichen anzeigen (optional)</label><button id="saveBadgePreference" type="button" class="favorite">Abzeichen-Einstellung speichern</button><p id="badgePreferenceStatus" role="status" class="small"></p><button id="organizerStatsOpen" type="button" class="favorite">★ Veranstalter-Statistik</button><div id="organizerStats" role="status"></div><label><input id="shareVisits" type="checkbox" style="width:auto"> Meine Profilbesuche freiwillig teilen</label><button id="visitSettingsSave" type="button">Datenschutz speichern</button><button id="visitorsOpen" type="button">★ Profilbesucher</button><div id="visitorsList" role="status"></div><form id="profileForm"><img id="myAvatar" alt="Profilbild" class="avatar" hidden><label for="avatarFile">Profilfoto (JPG, PNG oder WebP, max. 2 MB)</label><input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp"><button id="uploadAvatar" type="button">Foto hochladen</button><details id="profilePhotoLibrary">
 <summary><span id="profilePhotoTitle">Meine Profilfotos</span> <span id="profilePhotoCount" aria-live="polite"></span></summary>
 <p id="profilePhotoNote" class="small" role="status"></p><button id="profilePhotoRefresh" type="button" class="favorite" hidden></button>
-<div id="profilePhotoList"></div></details><input id="displayName" placeholder="Anzeigename" maxlength="80"><input id="city" placeholder="Wohnort" maxlength="80"><textarea id="bio" placeholder="Über mich (maximal 500 Zeichen)" maxlength="500"></textarea><label for="interests">Meine Interessen</label><input id="interests" placeholder="Wandern, Darts, Kultur (durch Kommas getrennt)" maxlength="3000"><details id="interestPicker"><summary>Interessen aus Kategorien auswählen</summary><div id="interestCatalog"></div></details><button type="submit">Profil speichern</button></form><p id="profileStatus" role="status"></p></section>
+<div id="profilePhotoList"></div></details><input id="displayName" placeholder="Anzeigename" maxlength="80"><input id="city" placeholder="Wohnort" maxlength="80"><textarea id="bio" placeholder="Über mich (maximal 500 Zeichen)" maxlength="500"></textarea><label for="interests">Meine Interessen</label><input id="interests" placeholder="Wandern, Darts, Kultur (durch Kommas getrennt)" maxlength="3000"><details id="interestPicker"><summary>Interessen aus Kategorien auswählen</summary><div id="interestCatalog"></div></details><fieldset id="profileVisibility" aria-describedby="visibilityInfo" disabled>
+<legend id="visibilityTitle"></legend><p class="small" id="visibilityInfo"></p>
+<div><label><input type="checkbox" value="display_name"><span></span></label><label><input type="checkbox" value="city"><span></span></label><label><input type="checkbox" value="bio"><span></span></label><label><input type="checkbox" value="interests"><span></span></label><label><input type="checkbox" value="avatar_path"><span></span></label></div>
+</fieldset><button type="button" class="favorite" id="profileReload" hidden></button>
+<button id="profileSaveButton" type="submit" disabled>Profil speichern</button></form><p id="profileStatus" role="status"></p></section>
 <section id="socialFeed" class="hidden" aria-labelledby="feedTitle"><div class="section-heading"><h2 id="feedTitle">Dein Community-Feed</h2><button id="feedRefresh" type="button" class="favorite">Aktualisieren</button></div><p id="feedStatus" class="small" role="status"></p><button id="feedLocation" type="button" class="favorite">📍 Standort in einer Gruppe teilen</button><div id="feedPosts"></div></section><section aria-labelledby="recommendationTitle"><div class="discovery-intro"><div><h2 id="recommendationTitle">Für dich entdecken</h2><p id="recommendationHint" class="small">Entdecke kommende Aktivitäten.</p></div></div><div id="recommendations" class="recommendation-grid"></div><div class="quick-categories" id="quickCategories" aria-label="Aktivitätskategorien"></div></section><div class="feature-strip"><div class="feature"><strong>🧭 Entdecken</strong>Finde Erlebnisse in deiner Nähe.</div><div class="feature"><strong>🤝 Mitmachen</strong>Triff Menschen mit gleichen Interessen.</div><div class="feature"><strong>✨ Organisieren</strong>Starte dein eigenes Treffen.</div></div><div class="section-heading"><h2>Aktivitäten entdecken</h2><span class="small">Deine Community, deine Erlebnisse</span></div>
 <div class="toolbar"><input id="activitySearch" type="search" placeholder="Titel, Ort oder Beschreibung suchen" aria-label="Aktivitäten suchen"><button id="clearActivitySearch" type="button" class="favorite" aria-label="Suche löschen" title="Suche löschen" hidden>✕</button><select id="categoryFilter" aria-label="Kategorie"><option value="">Alle Kategorien</option><option>Wandern</option><option>Sport</option><option>Radfahren</option><option>Laufen</option><option>Fitness</option><option>Reisen</option><option>Treffen</option><option>Spiele</option><option>Essen &amp; Trinken</option><option>Kultur</option><option>Musik</option><option>Tanzen</option><option>Sprachen</option><option>Restaurants</option><option>Nachtleben</option><option>Wellness</option><option>Natur &amp; Tiere</option><option>Kreativität</option><option>Bildung</option><option>Familie</option><option>Shopping &amp; Märkte</option><option>Feste &amp; Veranstaltungen</option><option>Wassersport</option><option>Wintersport</option><option>Sonstiges</option></select><select id="subcategoryFilter" aria-label="Unterkategorie"><option value="">Alle Unterkategorien</option></select><select id="sortOrder" aria-label="Sortierung"><option value="newest">Neueste zuerst</option><option value="recommended">Für dich empfohlen</option><option value="date">Nächster Termin</option><option value="title">Titel A–Z</option></select></div><label class="small"><input id="upcomingOnly" type="checkbox" style="width:auto"> Nur zukünftige Termine</label> <label class="small"><input id="weekendOnly" type="checkbox" style="width:auto"> Dieses Wochenende</label> <button type="button" class="favorite" id="activityToday">Heute</button> <button type="button" class="favorite" id="activityTomorrow">Morgen</button> <label class="small">Von <input id="activityDateFrom" type="date"></label> <label class="small">Bis <input id="activityDateTo" type="date" aria-describedby="activityDateWarning"></label><span id="activityDateWarning" role="status" class="small"></span> <label class="small"><input id="freePlacesOnly" type="checkbox" style="width:auto"> Nur freie Plätze</label> <label class="small"><input id="hideMyActivities" type="checkbox" style="width:auto"> Eigene Aktivitäten ausblenden</label> <button id="resetActivityFilters" type="button" class="favorite">Filter zurücksetzen</button> <label class="small"><input id="favoritesOnly" type="checkbox" style="width:auto"> Nur Merkliste anzeigen</label> <label class="small"><input id="myEventsOnly" type="checkbox" style="width:auto"> Meine Aktivitäten</label> <label class="small"><input id="joinedOnly" type="checkbox" style="width:auto"> Meine Teilnahmen</label>
 <p id="activityCount" class="small" role="status"></p>
@@ -466,7 +476,7 @@ async function setAvatarSource(img,path){
  try{const url=await avatarUrl(path);if(url&&current())img.src=url;}catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;try{const p=await api("/rest/v1/profiles?id=eq."+encodeURIComponent(user.id)+"&select=display_name,city,bio,interests,avatar_path");if(epoch!==avatarAccountEpoch||session?.user?.id!==user.id)return;document.getElementById("displayName").value=p[0]?.display_name||"";document.getElementById("city").value=p[0]?.city||"";document.getElementById("bio").value=p[0]?.bio||"";document.getElementById("interests").value=(p[0]?.interests||[]).join(", ");const photo=document.getElementById("myAvatar");photo.hidden=!p[0]?.avatar_path;if(p[0]?.avatar_path)setAvatarSource(photo,p[0].avatar_path);}catch(e){if(epoch===avatarAccountEpoch&&session?.user?.id===user.id)document.getElementById("profileStatus").textContent=e.message;}}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -3558,7 +3568,7 @@ function albumText(){
  const tr=(...values)=>values[column]||values[2];
  return {
   title:tr("Meine Profilfotos","Moje profilové fotky","My profile photos","Moje profilové fotky","Moje zdjęcia profilowe","Profilképeim","Mes photos de profil","Mis fotos de perfil"),
-  info:tr("Bis zu 50 Fotos. Nur das aktuelle Foto ist im Profil sichtbar.","Najviac 50 fotiek. V profile sa zobrazuje iba hlavná fotka.","Up to 50 photos. Only your current picture appears on your profile.","Nejvýše 50 fotek. V profilu se zobrazí jen hlavní fotka.","Do 50 zdjęć. W profilu widać tylko zdjęcie główne.","Legfeljebb 50 kép. Csak az aktuális kép látható a profilon.","50 photos maximum. Seule la photo actuelle apparaît sur le profil.","Hasta 50 fotos. Solo la foto actual aparece en tu perfil."),
+  info:tr("Bis zu 50 Fotos. Nur das aktuelle Foto kann freigegeben werden.","Najviac 50 fotiek. Zdieľať môžeš iba hlavnú fotku.","Up to 50 photos. Only the current picture can be shared.","Nejvýše 50 fotek. V profilu se zobrazí jen hlavní fotka.","Do 50 zdjęć. W profilu widać tylko zdjęcie główne.","Legfeljebb 50 kép. Csak az aktuális kép látható a profilon.","50 photos maximum. Seule la photo actuelle apparaît sur le profil.","Hasta 50 fotos. Solo la foto actual aparece en tu perfil."),
   full:tr("50 Fotos erreicht. Lösche ein älteres Foto, um Platz zu schaffen.","Máš 50 profilových fotiek. Ak chceš pridať ďalšiu, odstráň niektorú staršiu.","You have 50 profile photos. Delete an older one to add another.","Máš 50 profilových fotek. Pro přidání další odstraň některou starší.","Masz 50 zdjęć profilowych. Usuń starsze zdjęcie, aby dodać kolejne.","Már 50 profilképed van. Új kép hozzáadásához törölj egy régebbit.","Vous avez 50 photos de profil. Supprimez une ancienne photo pour en ajouter une autre.","Tienes 50 fotos de perfil. Elimina una anterior para añadir otra."),
   current:tr("Aktuelles Foto","Hlavná fotka","Current picture","Hlavní fotka","Zdjęcie główne","Aktuális kép","Photo actuelle","Foto actual"),
   choose:tr("Als Profilfoto","Nastaviť ako hlavnú","Set as current","Nastavit jako hlavní","Ustaw jako główne","Legyen profilkép","Choisir comme photo de profil","Usar como principal"),
@@ -3569,11 +3579,14 @@ function albumText(){
  };
 }
 function albumButtons(){
- albumUpload.disabled=!!albumOperation||albumState?.error===true||albumState?.rows?.length>=profilePhotoLimit;
+ const locked=!!albumOperation||!!profileEditor?.saving||!profileEditor?.ready;
+ profileSave.disabled=visibilityPanel.disabled=locked;
+ albumUpload.disabled=locked||albumState?.error===true||albumState?.rows?.length>=profilePhotoLimit;
  albumRefresh.disabled=!!albumOperation;
- for(const button of albumList.querySelectorAll("button"))button.disabled=!!albumOperation;
+ for(const button of albumList.querySelectorAll("button"))button.disabled=locked;
 }
 function resetProfilePhotos(){
+ resetProfileEditor();
  albumOperation?.controller.abort();albumOperation=null;albumState=null;
  albumObserver?.disconnect();albumObserver=null;albumPanel.open=false;
  albumList.replaceChildren();albumCount.textContent=albumNote.textContent="";
@@ -3626,7 +3639,11 @@ function renderProfilePhotos(){
 }
 async function manageProfilePhotos(action="list",path=null){
  const owner=session?.user?.id,epoch=avatarAccountEpoch,copy=albumText();
- if(!owner||albumOperation||logoutInProgress)return;
+ if(!owner||albumOperation||logoutInProgress||profileEditor?.saving)return;
+ if(action!=="list"&&(!activeEditor(profileEditor)||!profileEditor.ready))return;
+ if((action==="upload"||action==="choose")&&photoSettingDirty()){
+  document.getElementById("profileStatus").textContent=visibilityCopy().saveFirst;return;
+ }
  const status=document.getElementById("profileStatus"),input=document.getElementById("avatarFile");
  const file=action==="upload"?input.files[0]:null;
  if(action==="upload"){
@@ -3679,8 +3696,7 @@ async function manageProfilePhotos(action="list",path=null){
    if(!Array.isArray(erased)||erased.length!==1||erased[0]?.name!==path)throw Error();
    avatarSignedCache.delete(path);
   }else{
-   await request("/rest/v1/profiles",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},
-    body:JSON.stringify({id:owner,avatar_path:path})});
+   await request("/rest/v1/rpc/choose_profile_photo",{method:"POST",body:JSON.stringify({p_path:path})});
    if(!valid())return;
    if(file&&input.files[0]===file)input.value="";
    const photo=document.getElementById("myAvatar");void setAvatarSource(photo,path);photo.hidden=false;
@@ -3712,6 +3728,116 @@ albumPanel.addEventListener("toggle",()=>{
 });
 albumRefresh.onclick=()=>void manageProfilePhotos();
 albumUpload.onclick=()=>void manageProfilePhotos("upload");
+const visibilityPanel=document.getElementById("profileVisibility");
+const profileSave=document.getElementById("profileSaveButton");
+const profileRetry=document.getElementById("profileReload");
+const profileFieldNames=["display_name","city","bio","interests","avatar_path"];
+const visibilityBoxes=Array.from(visibilityPanel.querySelectorAll("input[type=checkbox]"));
+let profileEditor=null;
+function visibilityCopy(){
+ const column=["de","sk","en","cs","pl","hu","fr","es"].indexOf(currentLanguage);
+ const tr=(...texts)=>texts[column]||texts[2];
+ return {
+  title:tr("Für Mitglieder sichtbar","Čo vidia ostatní členovia","What members can see","Co vidí ostatní členové","Co widzą inni członkowie","Mit látnak más tagok?","Ce que voient les membres","Qué ven los demás miembros"),
+  info:tr("Dein Profil bleibt auffindbar. Entferne das Häkchen, um eine Angabe auszublenden. Ohne Namen erscheint ein ZAZIMO-Alias.","Tvoj profil zostane vyhľadateľný. Zruš začiarknutie pri údajoch, ktoré chceš skryť. Namiesto skrytého mena sa zobrazí prezývka ZAZIMO.","Your profile stays discoverable. Uncheck any details you want to hide. If you hide your name, members will see a ZAZIMO alias.","Tvůj profil půjde vyhledat. Zruš zaškrtnutí údajů, které chceš skrýt. Místo skrytého jména se zobrazí přezdívka ZAZIMO.","Twój profil można znaleźć. Odznacz dane, które chcesz ukryć. Zamiast ukrytego imienia pojawi się pseudonim ZAZIMO.","A profilod kereshető marad. Töröld a jelölést az elrejteni kívánt adatoknál. Rejtett név helyett ZAZIMO-becenév jelenik meg.","Ton profil reste accessible. Décoche les données à masquer. Un pseudonyme ZAZIMO remplace ton nom masqué.","Tu perfil seguirá apareciendo en las búsquedas. Desmarca los datos que quieras ocultar. Si ocultas tu nombre, aparecerá un alias de ZAZIMO."),
+  fields:tr("Anzeigename|Wohnort|Über mich|Interessen|Profilfoto","Zobrazované meno|Mesto|O mne|Záujmy|Hlavná fotka","Display name|City|About me|Interests|Profile picture","Zobrazované jméno|Město|O mně|Zájmy|Hlavní fotka","Nazwa|Miasto|O mnie|Zainteresowania|Zdjęcie główne","Név|Város|Bemutatkozás|Érdeklődési körök|Profilkép","Nom affiché|Ville|À propos de moi|Centres d’intérêt|Photo de profil","Nombre visible|Ciudad|Sobre mí|Intereses|Foto de perfil").split("|"),
+  reload:tr("Profil neu laden","Znova načítať profil","Reload profile","Znovu načíst profil","Wczytaj profil ponownie","Profil újratöltése","Recharger le profil","Recargar perfil"),
+  failed:tr("Profil konnte nicht geladen werden.","Profil sa nepodarilo načítať.","Could not load your profile.","Profil se nepodařilo načíst.","Nie udało się wczytać profilu.","A profil nem tölthető be.","Impossible de charger le profil.","No se pudo cargar el perfil."),
+  changed:tr("Das Profil hat sich geändert. Beim Neuladen gehen ungespeicherte Änderungen verloren.","Profil sa medzitým zmenil. Opätovným načítaním stratíš neuložené úpravy.","Your profile changed elsewhere. Reloading will discard unsaved edits.","Profil se mezitím změnil. Při načtení ztratíš neuložené změny.","Profil się zmienił. Ponowne wczytanie usunie niezapisane zmiany.","A profil módosult. Az újratöltéssel a nem mentett változások elvesznek.","Le profil a changé. Le rechargement efface les modifications non enregistrées.","Tu perfil ha cambiado. Al recargar perderás los cambios sin guardar."),
+  saveFirst:tr("Speichere zuerst die Sichtbarkeit des Profilfotos.","Najprv ulož viditeľnosť hlavnej fotky.","Save the photo visibility setting first.","Nejprve ulož viditelnost hlavní fotky.","Najpierw zapisz widoczność zdjęcia.","Először mentsd a profilkép láthatóságát.","Enregistre d’abord la visibilité de la photo.","Guarda primero la visibilidad de la foto."),
+ };
+}
+function translateProfileVisibility(){
+ const copy=visibilityCopy();
+ document.getElementById("visibilityTitle").textContent=copy.title;
+ document.getElementById("visibilityInfo").textContent=copy.info;
+ for(const box of visibilityBoxes)box.nextElementSibling.textContent=copy.fields[profileFieldNames.indexOf(box.value)];
+ profileRetry.textContent=copy.reload;
+}
+function resetProfileEditor(){
+ profileEditor?.controller?.abort();profileEditor=null;
+ visibilityPanel.disabled=profileSave.disabled=true;
+ profileRetry.hidden=true;
+ for(const box of visibilityBoxes)box.checked=false;
+}
+function validOwnerProfile(row,owner){
+ return row?.id===owner&&Number.isSafeInteger(row.revision)&&row.revision>=0&&
+  Array.isArray(row.hidden_fields)&&row.hidden_fields.every(key=>profileFieldNames.includes(key))&&
+  Array.isArray(row.interests)&&row.interests.every(i=>typeof i==="string")&&
+  ["display_name","city","bio"].every(name=>row[name]===null||typeof row[name]==="string")&&
+  (row.avatar_path===null||(typeof row.avatar_path==="string"&&row.avatar_path.startsWith(owner+"/")));
+}
+function activeEditor(editor){
+ return !!editor&&editor===profileEditor&&editor.epoch===avatarAccountEpoch&&session?.user?.id===editor.owner&&!logoutInProgress;
+}
+async function loadProfileEditor(owner,epoch){
+ if(!owner||owner!==session?.user?.id||epoch!==avatarAccountEpoch||logoutInProgress)return;
+ resetProfileEditor();
+ const editor=profileEditor={owner,epoch,controller:new AbortController(),ready:false};
+ const status=document.getElementById("profileStatus");
+ status.textContent="";
+ const timer=setTimeout(()=>editor.controller.abort(),15000);
+ try{
+  const row=await api("/rest/v1/rpc/my_profile_details",{signal:editor.controller.signal,cache:"no-store",redirect:"error"},()=>activeEditor(editor));
+  if(!activeEditor(editor))return;
+  if(!validOwnerProfile(row,owner))throw Error();
+  document.getElementById("displayName").value=row.display_name||"";
+  document.getElementById("city").value=row.city||"";
+  document.getElementById("bio").value=row.bio||"";
+  document.getElementById("interests").value=row.interests.join(", ");
+  for(const box of visibilityBoxes)box.checked=!row.hidden_fields.includes(box.value);
+  const photo=document.getElementById("myAvatar");
+  avatarRequests.delete(photo);photo.removeAttribute("src");photo.hidden=!row.avatar_path;
+  if(row.avatar_path)void setAvatarSource(photo,row.avatar_path);
+  editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
+  editor.revision=row.revision;editor.ready=true;
+  visibilityPanel.disabled=profileSave.disabled=false;
+ }catch{
+  if(activeEditor(editor)){profileRetry.hidden=false;status.textContent=visibilityCopy().failed;}
+ }finally{clearTimeout(timer);if(activeEditor(editor))albumButtons();}
+}
+profileRetry.onclick=()=>void loadProfileEditor(session?.user?.id,avatarAccountEpoch);
+function photoSettingDirty(){
+ const box=visibilityBoxes.find(box=>box.value==="avatar_path");
+ return profileEditor?.ready&&box.checked!==profileEditor.avatarVisible;
+}
+visibilityPanel.addEventListener("change",()=>{
+ const note=document.getElementById("profileStatus");
+ note.textContent=photoSettingDirty()?visibilityCopy().saveFirst:"";
+});
+async function saveProfileEditor(interests){
+ const editor=profileEditor;
+ if(!activeEditor(editor)||!editor.ready||editor.saving||albumOperation)return;
+ const status=document.getElementById("profileStatus");
+ const payload={p_display_name:document.getElementById("displayName").value,p_city:document.getElementById("city").value,
+  p_bio:document.getElementById("bio").value,p_interests:interests,
+  p_hidden_fields:visibilityBoxes.filter(box=>!box.checked).map(box=>box.value),p_revision:editor.revision};
+ editor.controller=new AbortController();
+ editor.saving=visibilityPanel.disabled=profileSave.disabled=true;
+ status.textContent="";albumButtons();
+ const timer=setTimeout(()=>editor.controller.abort(),20000);
+ try{
+  const row=await api("/rest/v1/rpc/save_profile_details",{method:"POST",body:JSON.stringify(payload),
+   signal:editor.controller.signal,cache:"no-store",redirect:"error"},()=>activeEditor(editor));
+  if(!activeEditor(editor))return;
+  if(!validOwnerProfile(row,editor.owner)||row.revision!==payload.p_revision+1||
+   row.hidden_fields.length!==payload.p_hidden_fields.length||
+   !row.hidden_fields.every(name=>payload.p_hidden_fields.includes(name)))throw Error();
+  editor.revision=row.revision;editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
+  status.textContent=profileText("Profil gespeichert.");
+  avatarSignedCache.clear();profileRefreshFlight=null;void refreshProfiles();
+ }catch(error){
+  if(!activeEditor(editor))return;
+  if(error.message==="profile_changed"){
+   editor.ready=false;profileRetry.hidden=false;status.textContent=visibilityCopy().changed;
+  }else status.textContent=profileText("Profil konnte nicht gespeichert werden.");
+ }finally{
+  clearTimeout(timer);
+  if(activeEditor(editor)){
+   editor.saving=false;visibilityPanel.disabled=profileSave.disabled=!editor.ready;albumButtons();
+  }
+ }
+}
 document.getElementById("profileForm").addEventListener("submit",async e=>{e.preventDefault();const status=document.getElementById("profileStatus");
   const interests = document.getElementById("interests").value.split(",").map(s => s.trim()).filter(Boolean);
   // A larger catalog must not silently drop selected interests past the existing limit.
@@ -3725,7 +3851,8 @@ document.getElementById("profileForm").addEventListener("submit",async e=>{e.pre
     })[currentLanguage] || "Select up to 173 interests and save your profile again.";
     return;
   }
-  try{await api("/rest/v1/profiles",{method:"POST",headers:{"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({id:session.user.id,display_name:document.getElementById("displayName").value,city:document.getElementById("city").value,bio:document.getElementById("bio").value,interests})});status.textContent=profileText("Profil gespeichert.");}catch(err){status.textContent=profileText('Profil konnte nicht gespeichert werden.');}});
+  await saveProfileEditor(interests);
+});
 async function restoreSession(){if(session?.user||logoutInProgress)return;let stored;try{stored=JSON.parse(localStorage.getItem(sessionKey)||"null");}catch{localStorage.removeItem(sessionKey);return;}if(!stored?.refresh_token)return;if(!navigator.onLine)return;try{const response=await api("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:stored.refresh_token})});if(session?.user||logoutInProgress||localStorage.getItem(sessionKey)!==JSON.stringify(stored))return;await setSession(response);}catch(error){if(!session?.user&&!logoutInProgress&&localStorage.getItem(sessionKey)===JSON.stringify(stored)){const transient=!navigator.onLine||/Offline|Server nicht erreichbar|Serverfehler (?:5\d\d|429)|Failed to fetch|NetworkError|timeout|timed out|rate limit|too many requests/i.test(String(error?.message||error));if(!transient)localStorage.removeItem(sessionKey);}}}
 const themeButton=document.getElementById("themeToggle");
 function syncTheme(){const dark=document.documentElement.dataset.theme==="dark";themeButton.textContent=uiText(dark?"☀ Hell":"☾ Dunkel");themeButton.setAttribute("aria-pressed",String(dark));}
@@ -5126,7 +5253,7 @@ const privacyBox=document.createElement("details");const privacyHeading=document
  privacyStatus.textContent="Daten werden zusammengestellt…";
  try{
    const specs={
-     profile:["profiles","id","display_name,city,bio,interests,created_at","id"],
+
      events:["events","organizer_id","id,title,description,location,starts_at,capacity,created_at,group_id,category,subcategory","id"],
      groups:["community_groups","owner_id","id,name,description,city,created_at","id"],
      memberships:["community_members","user_id","group_id","group_id"],
@@ -5135,10 +5262,12 @@ const privacyBox=document.createElement("details");const privacyHeading=document
      visits:["visit_preferences","user_id","share_visits","user_id"],
      relationships:["relationship_preferences","user_id","seeking_relationship,anti_dating","user_id"]
    };
-   const data={exported_at:new Date().toISOString()};
+   const profile=await api("/rest/v1/rpc/my_profile_details",{cache:"no-store",redirect:"error"},active);
+   if(!active()||!validOwnerProfile(profile,session?.user?.id))throw Error();
+   const data={exported_at:new Date().toISOString(),profile};
    await Promise.all(Object.entries(specs).map(async([key,args])=>{
      const rows=await read(...args);
-     data[key]=key==="profile"?(rows[0]||null):rows;
+     data[key]=rows;
    }));
    if(!active())return;
    const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
@@ -5575,6 +5704,7 @@ function translateStatic() {
   }
   syncUserState();
   renderProfilePhotos();
+  translateProfileVisibility();
   syncLivePrecisionControls();
   syncMessageCount(Number(document.getElementById("messagesOpen").dataset.unread) || 0);
   syncTheme();

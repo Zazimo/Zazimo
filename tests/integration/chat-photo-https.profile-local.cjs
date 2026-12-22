@@ -46,8 +46,7 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   const names = Array.from({ length: 51 }, () => owner.id + "/avatar-" + randomUUID() + ".png");
   const photos = names.slice(0, 50), current = photos[0], previous = photos[1], extra = names[50];
   for (const path of photos) assert.ok((await upload(member, path)).ok);
-  const selected = await request(member, "/rest/v1/profiles", { id: owner.id, avatar_path: current },
-    "POST", { Prefer: "resolution=merge-duplicates,return=minimal" });
+  const selected = await request(member, "/rest/v1/rpc/choose_profile_photo", { p_path:current });
   assert.ok(selected.ok);
   await checkLibrary(member, photos, current);
   await checkLibrary(viewer, []);
@@ -72,6 +71,38 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   const independent = other.id + "/avatar-" + randomUUID() + ".png";
   assert.ok((await upload(viewer, independent)).ok);
   await checkLibrary(viewer, [independent]);
+  // Check the public REST projection and fresh signing requests with another session.
+  const profile = "/rest/v1/profiles?id=eq."+owner.id+"&select=id,display_name,city,bio,interests,avatar_path";
+  const values = { p_display_name:"Hidden owner", p_city:"LocalCity", p_bio:"Private caption",
+    p_interests:["Private interest"], p_hidden_fields:["city","display_name","bio","interests","avatar_path"], p_revision:0 };
+  const saved = await request(member, "/rest/v1/rpc/save_profile_details", values);
+  assert.ok(saved.ok && saved.data?.revision === 1 && saved.data?.avatar_path === current);
+  const own = await request(member,"/rest/v1/rpc/my_profile_details",undefined,"GET");
+  assert.ok(own.ok && own.data.city === values.p_city && own.data.display_name === values.p_display_name);
+  const visible = await request(viewer,profile,undefined,"GET");
+  assert.ok(visible.ok && visible.data?.length === 1 && visible.data[0].id === owner.id);
+  const row = visible.data[0];
+  assert.ok(/^ZAZIMO [0-9a-f]{8}$/.test(row.display_name) && row.city === null && row.bio === null &&
+    row.avatar_path === null && row.interests.length === 0);
+  assert.ok([400,403,404].includes((await sign(viewer,current)).status));
+  assert.ok((await sign(member,current)).ok);
+  await checkLibrary(member,[...photos, extra],current);
+  const stale = await request(member,"/rest/v1/rpc/save_profile_details",{...values,p_hidden_fields:[]});
+  assert.ok(!stale.ok && stale.data?.message==="profile_changed");
+  const reveal = await request(member,"/rest/v1/rpc/save_profile_details",{...values,p_revision:1,p_hidden_fields:["city"]});
+  assert.ok(reveal.ok && reveal.data?.revision===2);
+  const partial = await request(viewer,profile,undefined,"GET");
+  assert.ok(partial.ok && partial.data[0].city===null && partial.data[0].display_name===values.p_display_name);
+  assert.ok((await sign(viewer,current)).ok);
+  console.log("Public profile, hidden fields, private owner read, stale update and new photo signatures verified.");
+  // Exercise the HTTP layer too. Some Storage builds check write permissions
+  // separately from persisting the object. The database race alone cannot test that.
+  assert.ok((await remove(extra)).ok);
+  await checkLibrary(member,photos,current);
+  const racing = [extra, owner.id + "/avatar-" + randomUUID() + ".png"];
+  const outcomes = await Promise.all(racing.map(path=>upload(member,path)));
+  assert.equal(outcomes.filter(r=>r.ok).length,1,"Only one parallel Storage upload may take the 50th slot");
+  await checkLibrary(member,[...photos,racing[outcomes.findIndex(r=>r.ok)]],current);
   console.log("Local Storage verified 50 profile photos, private history, protected current avatar and slot reuse.");
 }
 module.exports = { exerciseProfilePhotos };
