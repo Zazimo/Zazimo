@@ -281,6 +281,71 @@ def run_conditional_withdrawal_cases():
             "explicit accepted friendship removal preserves historical charge")
 
 
+
+def run_atomic_batch_cases():
+    # The SQL suite exercises these transactions directly. Exercise the
+    # actual PostgREST statement/response contract as well: a failed batch
+    # must leave all rows and quota history unchanged, not just return 400.
+    uncapped, capped, recipient = 5400, 5410, 5420
+    for i in range(1, 6):
+        require(send(capped, capped+i, 15400+i)[0] == 201, "batch acceptance cap fixture")
+    require(pending(uncapped,recipient)[0] == 201 and pending(capped,recipient)[0] == 201,
+            "both incoming requests allowed independently of contact quota")
+    path = (f"/friendships?recipient_id=eq.{uid(recipient)}"
+            f"&requester_id=in.({uid(uncapped)},{uid(capped)})&status=eq.pending")
+    require(quota_error(request(path, {"status":"accepted"}, token(recipient),
+                                "PATCH", "return=representation")),
+            "HTTP batch acceptance returns quota error when one requester is capped")
+    status, rows = request(path, jwt=token(recipient))
+    require(status == 200 and len(rows) == 2 and all(r["status"] == "pending" for r in rows),
+            "HTTP batch failure preserves both pending invitations")
+    require(count(uncapped) == 0 and count(capped) == 5 and count(recipient) == 0,
+            "HTTP batch failure rolls back every quota charge")
+    sql(f"update private.new_contact_log set created_at=clock_timestamp()-interval '25 hours' "
+        f"where user_id='{uid(capped)}' and recipient_id='{uid(capped+1)}'")
+    status, rows = request(path, {"status":"accepted"}, token(recipient),
+                           "PATCH", "return=representation")
+    require(status == 200 and len(rows) == 2 and all(r["status"] == "accepted" for r in rows),
+            "explicit HTTP batch retry succeeds once a rolling slot expires")
+    require(count(uncapped) == 1 and count(capped) == 6 and count(recipient) == 0,
+            "batch retry charges each requester once and never the recipient")
+    require(request(path, {"status":"accepted"}, token(recipient),
+                    "PATCH", "return=representation") == (200, []),
+            "stale conditional batch retry is a no-op")
+    require(count(uncapped) == 1 and count(capped) == 6 and count(recipient) == 0,
+            "stale retry leaves ledger unchanged")
+    require(sql(f"select count(*) from private.friend_request_log "
+                f"where user_id in ('{uid(uncapped)}','{uid(capped)}')") == "2",
+            "acceptance never consumes or refunds pending-request spam accounting")
+
+    sender = 5500
+    for i in range(1, 5):
+        require(send(sender,sender+i,15500+i)[0] == 201, "batch DM cap fixture")
+    sql("insert into public.push_subscriptions(id,user_id) values "
+        f"('{uid(15515)}','{uid(5505)}'),('{uid(15516)}','{uid(5506)}')")
+    def message(mid, peer, body):
+        return {"id":uid(mid), "sender_id":uid(sender), "recipient_id":uid(peer), "body":body}
+    payload = [message(15505,5505,"batch first"), message(15506,5506,"batch second")]
+    require(quota_error(request("/direct_messages",payload,token(sender),
+                                prefer="return=representation")),
+            "HTTP batch DM to two new contacts fails with one slot left")
+    require(count(sender) == 4, "failed HTTP batch DM leaves quota unchanged")
+    require(sql(f"select count(*) from public.direct_messages where id in "
+                f"('{uid(15505)}','{uid(15506)}')") == "0",
+            "failed HTTP batch DM leaves neither message")
+    require(sql(f"select count(*) from private.push_delivery_queue where subscription_id in "
+                f"('{uid(15515)}','{uid(15516)}') and category='message'") == "0",
+            "failed HTTP batch DM leaves no queued push")
+    # Two distinct messages to one previously unseen peer use just one slot.
+    payload[1]["recipient_id"] = uid(5505)
+    status, rows = request("/direct_messages",payload,token(sender),prefer="return=representation")
+    require(status == 201 and len(rows) == 2 and {r["id"] for r in rows} == {uid(15505),uid(15506)},
+            "HTTP batch DM to one new contact inserts both messages")
+    require(count(sender) == 5, "same-peer HTTP batch consumes only one contact slot")
+    require(quota_error(send(sender,5506,15507)), "sixth distinct contact still rejected")
+    require(count(sender) == 5, "failed subsequent HTTP send preserves quota")
+
+
 def run_friendship_snapshot_cases():
     # Seed only the disposable fixture, not Auth accounts. A member can have
     # more than 200 incoming requests accumulated over time. Add a foreign
@@ -351,6 +416,7 @@ def main():
         run_cases()
         run_catalog_acl_cases()
         run_conditional_withdrawal_cases()
+        run_atomic_batch_cases()
         run_friendship_snapshot_cases()
         print(f"Unified contact PostgREST regression: {checks} checks passed")
     except Exception:
