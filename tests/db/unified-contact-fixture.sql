@@ -32,9 +32,7 @@ CREATE POLICY block_own_read ON public.user_blocks FOR SELECT TO authenticated U
 GRANT SELECT,INSERT,DELETE ON public.user_blocks TO authenticated;
 CREATE TABLE private.account_suspensions(user_id uuid,revoked_at timestamptz,expires_at timestamptz);
 CREATE FUNCTION private.message_allowed(a uuid,b uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $function$select not exists(select 1 from public.user_blocks where (blocker_id=a and blocked_id=b) or (blocker_id=b and blocked_id=a))$function$;
-CREATE FUNCTION private.account_is_suspended() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
- SELECT EXISTS(SELECT 1 FROM private.account_suspensions WHERE user_id=auth.uid() AND revoked_at IS NULL AND expires_at>now())
-$$;
+CREATE FUNCTION private.account_is_suspended() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $function$ select exists(select 1 from private.account_suspensions s where s.user_id=auth.uid() and s.revoked_at is null and s.expires_at>now()) $function$;
 CREATE FUNCTION private.guard_friend_request_rate() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE uid uuid:=auth.uid(); BEGIN
  IF uid IS NULL OR new.requester_id<>uid THEN RAISE EXCEPTION 'Invalid requester'; END IF;

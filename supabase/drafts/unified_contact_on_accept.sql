@@ -84,6 +84,22 @@ begin
   ) then
     raise exception 'Contact quota requires reviewed message_allowed dependency';
   end if;
+  -- The restrictive receipt policy delegates to this helper. Merely
+  -- checking its policy expression would accept a replaced helper that
+  -- always reports that a suspended recipient is active.
+  if not exists (
+    select 1 from pg_catalog.pg_proc p
+    join pg_catalog.pg_language l on l.oid=p.prolang
+    where p.oid=pg_catalog.to_regprocedure('private.account_is_suspended()')
+      and p.prokind='f' and p.prorettype='boolean'::pg_catalog.regtype
+      and not p.proretset and p.prosecdef and p.provolatile='s'
+      and not p.proisstrict and l.lanname='sql'
+      and p.proconfig=array['search_path=""']
+      and pg_catalog.pg_get_userbyid(p.proowner)=current_user
+      and pg_catalog.md5(p.prosrc)='9087ad0c8df563b2d7d45b30a14bcd6f'
+  ) then
+    raise exception 'Contact quota requires reviewed account_is_suspended dependency';
+  end if;
   -- Crossed requests must resolve to one row, independent of requester
   -- orientation and status. The candidate relies on the existing immediate
   -- undirected pair index for both identity and concurrent INSERT behavior.

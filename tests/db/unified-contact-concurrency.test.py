@@ -131,6 +131,24 @@ for ddl in (
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
 print("PASS: permissive or drifted block authorization helper refuses candidate atomically")
 
+# A reviewed policy predicate still delegates to a mutable function.
+# Exercise the exact production suspension helper and reject drift atomically.
+suspension_state_sql = "select pg_get_functiondef('private.account_is_suspended()'::regprocedure)"
+original_suspension = psql(suspension_state_sql).stdout.strip()
+for ddl in (
+    "create or replace function private.account_is_suspended() returns boolean "
+    "language sql stable security definer set search_path='' as 'select false'",
+    "alter function private.account_is_suspended() security invoker",
+    "alter function private.account_is_suspended() immutable",
+    "alter function private.account_is_suspended() set search_path to public",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and "requires reviewed account_is_suspended dependency" in refused.stderr, refused.stderr
+    assert psql(suspension_state_sql).stdout.strip() == original_suspension
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: permissive or drifted receipt suspension helper refused atomically")
+
 # CREATE OR REPLACE keeps third-party grants and function owners.
 # Reproduce inherited and SET ROLE paths in a transaction; the candidate
 # must refuse both, plus an unexpected owner, with no persistent changes.
