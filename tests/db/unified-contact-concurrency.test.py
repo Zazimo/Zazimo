@@ -218,11 +218,11 @@ assert psql(ledger_hooks).stdout.strip() == "0|0"
 for ledger in ("private.new_contact_log", "private.friend_request_log"):
     for ddl in (
         "create function private.quota_hook_fixture() returns trigger language plpgsql "
-        "as $ begin return null; end $; "
+        "as $hook$ begin return null; end; $hook$; "
         f"create trigger quota_hook_fixture before insert on {ledger} "
         "for each row execute function private.quota_hook_fixture()",
         "create function private.quota_hook_fixture() returns trigger language plpgsql "
-        "as $ begin new.created_at := now()-interval '25 hours'; return new; end $; "
+        "as $hook$ begin new.created_at := now()-interval '25 hours'; return new; end; $hook$; "
         f"create trigger quota_hook_fixture before insert on {ledger} "
         "for each row execute function private.quota_hook_fixture()",
         f"create rule quota_hook_fixture as on insert to {ledger} do instead nothing",
