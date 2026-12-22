@@ -64,6 +64,10 @@ async function setup(t) {
       return route.fulfill({ contentType: "image/jpeg", body: jpeg });
     const row = [a, b].find(actor => req.headers().authorization === "Bearer " + sessionFor(actor).access_token);
     if (!row) return route.abort();
+    if (path === "/rest/v1/profiles" && method === "GET" && url.searchParams.get("id") === "eq." + b.id) {
+      state.publicReads = (state.publicReads || 0) + 1;
+      return reply(state.blocked ? [] : [{id:b.id,display_name:"ZAZIMO abcd1234",city:null,bio:null,interests:[],avatar_path:null}]);
+    }
     if (path === read) {
       if (method !== "GET") state.errors.push("Expected a GET for profile details");
       state.reads.push(row.id);
@@ -197,3 +201,23 @@ for (const operation of ["load", "save"]) {
     await persist(expected, ["city", "avatar_path", "interests"]);
   });
 }
+
+test("a stale member card cannot fill in fields, initials or a photo after they become hidden", async t => {
+  const { a, b, state, page, login } = await setup(t);
+  await login(a);
+  const old = { ...b, display_name:"SecretName", city:"SecretCity", bio:"SecretBio", interests:["SecretHobby"] };
+  const open = () => page.evaluate(async p => {publicProfiles=[p];await openMemberProfile(p);}, old);
+  const dialog = page.locator("dialog[data-member-profile-dialog][open]");
+  await open();
+  assert.equal(await dialog.locator("h2").innerText(), "ZAZIMO abcd1234");
+  assert.doesNotMatch(await dialog.innerText(), /Secret/);
+  assert.equal(await dialog.locator("img").count(),0);
+  assert.equal(await dialog.locator(".presence-fallback").innerText(),"Z");
+  await dialog.evaluate(d=>d.close());
+  state.blocked=true;
+  await open();
+  assert.equal(state.publicReads,2);
+  assert.equal(await dialog.locator("h2").innerText(), "Profil nie je dostupný.");
+  assert.equal(await dialog.locator("[data-presence-user]").count(),0);
+  assert.doesNotMatch(await dialog.innerText(), /Secret|abcd1234/);
+});

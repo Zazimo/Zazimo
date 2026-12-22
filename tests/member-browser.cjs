@@ -25,6 +25,8 @@ async function checkDirectory(browser, viewport) {
     window.fetch = async (url, opts = {}) => {
       const { pathname, searchParams } = new URL(url, location.href);
       const response = data => Response.json(data);
+      if (pathname.endsWith('/profiles') && searchParams.get('id') === 'eq.'+uid(3))
+        return response([{ ...profile(3, 'Roma'), avatar_path:uid(3)+'/fixture.jpg' }]);
       if (pathname.endsWith('/profiles')) return response(searchParams.has('id') ? [] : people);
       if (pathname.endsWith('/user_blocks')) return response([{ blocked_id: uid(4) }]);
       if (pathname.endsWith('/is_platform_admin')) return response(false);

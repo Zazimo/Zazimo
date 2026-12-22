@@ -72,6 +72,12 @@ checks as (
       from api_roles) as function_access,
     exists (select from pg_catalog.pg_trigger where tgrelid=photos and tgfoid=delete_fn
       and tgname='event_chat_photo_deleted' and tgtype=9 and tgenabled in ('O','A')) as deletion_trigger,
+    (select count(*)=2 and bool_and(t.tgenabled in ('O','A') and p.prosecdef and p.provolatile='v'
+        and not exists(select from api_roles where has_function_privilege(role_id,p.oid,'EXECUTE')))
+      from pg_catalog.pg_trigger t join pg_catalog.pg_proc p on p.oid=t.tgfoid
+      where t.tgrelid=photos and p.oid=to_regprocedure('private.guard_retained_chat_photos()')
+        and ((t.tgname='retained_photo_limit' and t.tgtype=5)
+          or (t.tgname='retained_photo_identity' and t.tgtype=17))) as photo_quota_triggers,
     exists (select from pg_catalog.pg_trigger where tgrelid=messages and tgtype=7
       and tgname='event_chat_rate' and tgfoid='private.guard_chat_rate()'::regprocedure
       and tgenabled in ('O','A')) as rate_trigger
@@ -83,6 +89,6 @@ select case when can_inspect_writer then exists (
   (read_rls and parent_cascade and parent_reader and photo_policies and photo_read_only)
     is true as reader_schema_ok,
   (can_inspect_writer and private_tables_locked and rpc_shape and function_access
-    and deletion_trigger and rate_trigger) is true as writer_schema_ok,
+    and deletion_trigger and rate_trigger and photo_quota_triggers) is true as writer_schema_ok,
   checks.*
 from checks;

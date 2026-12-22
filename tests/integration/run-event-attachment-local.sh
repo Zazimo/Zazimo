@@ -91,6 +91,10 @@ case "${ZAZIMO_CHAT_TEST_MODE:-legacy}" in
       -c 'begin; grant update(mime) on public.event_chat_photos to authenticated' \
       -f supabase/chat-photos/postflight.sql -c 'rollback')"
     [[ "$drift" == f\|f\|t\|* ]] || { echo 'Expected column grant drift detection' >&2; exit 1; }
+    drift="$(PGPASSWORD=postgres "${local_psql[@]}" -qAt -F '|' \
+      -c 'begin; alter table public.event_chat_photos disable trigger retained_photo_limit' \
+      -f supabase/chat-photos/postflight.sql -c 'rollback')"
+    [[ "$drift" == f\|t\|f\|* ]] || { echo 'Expected missing quota detection' >&2; exit 1; }
     checks="$(preflight)"
     [[ "$checks" == f\|* ]] || { echo 'Expected existing chat photo installation' >&2; exit 1; }
     # Fresh key only in the isolated database and the mode-0600 status file.
