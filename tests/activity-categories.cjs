@@ -218,7 +218,8 @@ async function checkNoticePages(browser, width) {
 }
 
 async function check(browser, width) {
-  const page = await browser.newPage({ viewport: { width, height: 844 }, locale: 'de-DE', serviceWorkers: 'block' });
+  const context = await browser.newContext({ viewport: { width, height: 844 }, locale: 'de-DE', serviceWorkers: 'block' });
+  const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [];
   const writes = [];
@@ -265,6 +266,74 @@ async function check(browser, width) {
   });
   assert.deepEqual(feedRequests, ['Bearer test-viewer']);
   await cards.locator('h3').filter({ hasText: /^Neu$/ }).waitFor();
+  // Same browser, distinct synthetic identities, no database writes. The
+  // actual rendered favorite buttons and filter must follow the active account.
+  const favoriteFor = title => cards.filter({has:page.getByRole('heading',{name:title,exact:true})})
+    .locator('button[aria-pressed]');
+  assert.equal(await favoriteFor('Neu').getAttribute('aria-pressed'),'false');
+  // Use another tab on this origin to exercise real StorageEvents. No login,
+  // network service or fake events are needed in the second tab.
+  const other = await context.newPage();
+  await other.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<title>Storage writer</title>' }));
+  await other.goto('https://zazimo.test/storage-writer');
+  const key = 'zazimo.favorites.v2:user:viewer';
+  await favoriteFor('Neu').focus();
+  await other.evaluate(key => localStorage.setItem(key, '["event:new"]'),key);
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor();
+  assert.equal(await favoriteFor('Neu').getAttribute('aria-pressed'),'true');
+  assert.ok(await favoriteFor('Neu').evaluate(button=>button===document.activeElement));
+  await other.evaluate(key => localStorage.removeItem(key),key);
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor({state:'detached'});
+  await favoriteFor('Neu').click();
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('zazimo.favorites.v2:user:viewer')),'["event:new"]');
+  await page.evaluate(()=>{
+    document.getElementById('favoritesOnly').checked=true;
+    document.getElementById('favoritesOnly').dispatchEvent(new Event('change'));
+  });
+  assert.deepEqual(await titles(),['Neu']);
+  await other.evaluate(key => localStorage.setItem(key, '["event:other"]'),key);
+  await cards.locator('h3').filter({ hasText: /^Andere$/ }).waitFor();
+  assert.deepEqual(await titles(),['Andere']);
+  await other.evaluate(key => localStorage.setItem(key, '["event:new"]'),key);
+  await cards.locator('h3').filter({ hasText: /^Neu$/ }).waitFor();
+  assert.deepEqual(await titles(),['Neu']);
+  await other.close();
+  await page.evaluate(()=>{
+    const row=remoteActivities.find(a=>a.id==='new');row.name='Neu bearbeitet';render();
+  });
+  assert.deepEqual(await titles(),['Neu bearbeitet']);
+  assert.equal(await favoriteFor('Neu bearbeitet').getAttribute('aria-pressed'),'true');
+  await page.evaluate(()=>{
+    remoteActivities.find(a=>a.id==='new').name='Neu';
+    window.fixturePreviousSession=session;
+    session={user:{id:'another-viewer'},access_token:'synthetic-other'};
+    render();
+  });
+  assert.deepEqual(await titles(),[]);
+  await page.evaluate(()=>{session=window.fixturePreviousSession;delete window.fixturePreviousSession;render();});
+  assert.deepEqual(await titles(),['Neu']);
+  await favoriteFor('Neu').click();
+  await cards.waitFor({state:'detached'});
+  assert.ok(await page.locator('#favoritesOnly').evaluate(el=>el===document.activeElement));
+  assert.deepEqual(await titles(),[]);
+  await page.evaluate(()=>{
+    document.getElementById('favoritesOnly').checked=false;
+    document.getElementById('favoritesOnly').dispatchEvent(new Event('change'));
+  });
+  assert.equal(await favoriteFor('Neu').getAttribute('aria-pressed'),'false');
+  // These two different guest records shared the same legacy pipe-delimited ID.
+  await page.evaluate(row=>{
+    savedActivities.push({...row,name:'A|B',place:'C'},{...row,name:'A',place:'B|C'});
+    render();
+  },saved);
+  await favoriteFor('A|B').click();
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor();
+  assert.equal(await favoriteFor('A|B').getAttribute('aria-pressed'),'true');
+  assert.equal(await favoriteFor('A').getAttribute('aria-pressed'),'false');
+  await favoriteFor('A|B').click();
+  await page.locator('#activities button.favorite[aria-pressed="true"]').waitFor({state:'detached'});
+  await page.evaluate(()=>{savedActivities.splice(-2);render();});
   const german = await combinedSports(page, 'Sport');
   await page.selectOption('#categoryFilter', 'Sport');
   assert.deepEqual(await checkSports(page, 'de'), german);
@@ -366,7 +435,7 @@ async function check(browser, width) {
   console.log('72 sports in 8 groups, activity and profile search passed at ' + width + 'px');
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
-  await page.close();
+  await context.close();
   console.log('Activity category checks passed at ' + width + 'px');
 }
 

@@ -26,7 +26,9 @@ function setup(confirmation, refresh = () => {}, transport = {}) {
     section('let messageSendPending=', 'document.getElementById("authOpen")'), {
     document: {getElementById}, session, blockedIds: [], messageLoadGeneration:0, currentLanguage:'sk',
     lastRenderedConversation:'',lastRenderedMessagesSignature:'',stopChatReads:noop,
-    chatPhoto:null,chatPhotoFailed:false,preparingChatPhoto:false,invalidateMessageLocation:noop,
+    chatPhoto:transport.photo||null,photoInput:{},photoRemove:{},
+    chatPhotoLimitNotice:()=> 'full',eventFileLabels:()=>({chatLimit:'full'}),
+    clearChatPhoto(){transport.removed=true;},chatPhotoFailed:false,preparingChatPhoto:false,invalidateMessageLocation:noop,
     navigator: {onLine:true},AbortController,
     setTimeout:transport.schedule||setTimeout,clearTimeout:transport.cancel||clearTimeout,
     crypto: {randomUUID: () => String(++serial)}, sendText: String, loadMessages: ()=>refresh("thread"),
@@ -45,7 +47,7 @@ function setup(confirmation, refresh = () => {}, transport = {}) {
   type('hello');
   const button={disabled:false};
   const submit = () => events.submit({preventDefault:noop,currentTarget:{querySelector:()=>button}});
-  return {field, button, post, done:submit(), sent, submit, switchTo, type, session};
+  return {field, status:getElementById('messageStatus'), button, post, done:submit(), sent, submit, switchTo, type, session};
 }
 for (const mode of ['success','verified','unconfirmed']) {
   test('recipient switch during send: '+mode, async () => {
@@ -215,3 +217,83 @@ test('changing contacts forgets an unsent location pin, but preserves ordinary d
   assert.equal(c.field.value,'📍 Standort: Hauptbahnhof');
   assert.equal(c.sent.length,1);
 });
+
+
+function photoDraft() {
+  const calls=[];
+  const gate={count:5,paid:false,calls,photo:{user:'me',target:'A',jpeg:'synthetic',version:7},
+    async request(path,options,current) {
+      calls.push({path,body:options.body,current:current()});
+      if(path.startsWith('/rest/v1/chat_photos?')){
+        if(gate.delay)return gate.delay.promise;
+        if(gate.noHint)throw Error('offline hint');
+        return Array.from({length:Math.max(0,gate.count-4)},(_,i)=>({message_id:String(i)}));
+      }
+      if(path.startsWith('/rest/v1/premium_entitlements?'))return gate.paid?[{user_id:'me'}]:[];
+      if(path==='/rest/v1/rpc/send_chat_photo'){
+        if(gate.reject)throw Error(gate.reject);
+        return [];
+      }
+      return [];
+    }};
+  return gate;
+}
+for(const [count,paid,allowed] of [[4,false,true],[5,false,false],[5,true,true],[19,true,true],[20,true,false],[17,false,false]]){
+  test('private photo preflight with '+count+' saved and Premium '+paid,async()=>{
+    const gate=Object.assign(photoDraft(),{count,paid});
+    const c=setup([],()=>{},gate);
+    await c.done;
+    const reads=gate.calls.filter(x=>!x.body);
+    assert.equal(reads.length,count<5||count>=20?1:2);
+    assert.ok(gate.calls.every(x=>x.current));
+    assert.equal(reads[0].path,'/rest/v1/chat_photos?select=message_id&author=eq.me&viewer=eq.A&offset=4&limit=16');
+    if(reads.length===2)assert.equal(reads[1].path,'/rest/v1/premium_entitlements?select=user_id&user_id=eq.me&valid_until=gt.now&limit=1');
+    assert.equal(gate.calls.filter(x=>x.body).length,Number(allowed));
+    assert.equal(c.button.disabled,false);
+    assert.equal(!!gate.removed,allowed);
+    if(!allowed){
+      assert.equal(c.field.value,'hello');assert.equal(c.status.textContent,'full');
+      gate.count=4;
+      await c.submit();
+      assert.equal(c.field.value,'');
+      assert.equal(gate.calls.filter(x=>x.body).length,1);
+    }
+  });
+}
+test('an uncertain retry can recover a send that occupied the final slot',async()=>{
+  const gate=Object.assign(photoDraft(),{count:4,reject:'timeout'});
+  const c=setup([],()=>{},gate);
+  await c.done;
+  gate.count=5;gate.reject=null;
+  await c.submit();
+  const posts=gate.calls.filter(x=>x.body);
+  assert.equal(posts.length,2);
+  assert.equal(posts[1].body,posts[0].body);
+  assert.equal(gate.calls.filter(x=>x.path.includes('chat_photos?')).length,1);
+  assert.equal(c.field.value,'');
+});
+test('failed hint defers to the server and a definitive rejection rechecks before retry',async()=>{
+  const gate=Object.assign(photoDraft(),{noHint:true,reject:'chat_photo_limit'});
+  const c=setup([],()=>{},gate);
+  await c.done;
+  assert.equal(c.field.value,'hello');assert.equal(c.status.textContent,'full');
+  gate.noHint=false;
+  await c.submit();
+  assert.equal(c.field.value,'hello');
+  assert.equal(gate.calls.filter(x=>x.body).length,1);
+  assert.equal(gate.calls.filter(x=>x.path.includes('chat_photos?')).length,2);
+});
+for(const change of ['contact','caption','account']){
+  test('photo preflight cancels when changing '+change,async()=>{
+    const gate=Object.assign(photoDraft(),{delay:Promise.withResolvers()});
+    const c=setup([],()=>{},gate);
+    if(change==='contact')c.switchTo('B');
+    if(change==='caption')c.type('a new caption');
+    if(change==='account')c.session.user.id='other';
+    gate.delay.resolve([]);
+    await c.done;
+    assert.equal(gate.calls.length,1);
+    assert.equal(gate.calls[0].body,undefined);
+    assert.equal(!!gate.removed,false);
+  });
+}

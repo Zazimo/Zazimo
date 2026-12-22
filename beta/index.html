@@ -150,20 +150,27 @@ function addFavoriteButton(account,event,card){
  button.type="button";
  button.className="secondary favorite";
  button.setAttribute("aria-label","Obľúbená aktivita – "+event.title);
- button.onclick=()=>{
+ button.onclick=async()=>{
   if(!activeNotificationSession(account)||button.disabled||!button.isConnected)return;
   const selected=button.getAttribute("aria-pressed")!=="true";
-  try{
+  // Capture the displayed intent now, but read and update the latest list
+  // under the same per-account lock as the main app, even after a redraw.
+  const save=()=>{
+   if(!activeNotificationSession(account))return;
    const ids=favoriteIds(account);
    if(ids.has(id)!==selected){
     if(selected)ids.add(id);else ids.delete(id);
     localStorage.setItem(favoriteKey(account),JSON.stringify([...ids]));
    }
+   updateFavorites(account);
+  };
+  try{
+   const locks=globalThis.navigator?.locks;
+   if(typeof locks?.request==="function")await locks.request(favoriteKey(account),save);
+   else save();
   }catch{
-   el("favoriteStatus").textContent="Obľúbené sa nepodarilo uložiť. Skontroluj úložisko prehliadača.";
-   return;
+   if(activeNotificationSession(account))el("favoriteStatus").textContent="Obľúbené sa nepodarilo uložiť. Skontroluj úložisko prehliadača.";
   }
-  updateFavorites(account);
  };
  account.favoriteCards.push({card,button,id});
  card.append(button);
