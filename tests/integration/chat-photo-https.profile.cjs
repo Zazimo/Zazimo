@@ -55,6 +55,7 @@ async function setup(t, mode = "ok") {
     const reply = (json, status = 200) => route.fulfill({ json, status, headers });
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
     const actor = [owner, other].find(a => req.headers().authorization === "Bearer " + a.token);
+    if (actor && method==="GET" && path==="/rest/v1/rpc/my_profile_photo_limit") return reply(50);
     if (method === "DELETE") {
       const body = req.postDataJSON();
       state.deletes.push({ actor: actor?.id, path, body });

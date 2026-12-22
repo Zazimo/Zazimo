@@ -54,6 +54,28 @@ begin
       where o.bucket_id='avatars' and o.name=r.object_name);
 end $finish$;
 
+-- Only the signed-in member's server-maintained entitlement counts. Read it
+-- again inside the upload policy, even for an already reserved object name.
+do $entitlement$
+begin
+  if not has_table_privilege('authenticated','public.premium_entitlements','SELECT')
+     or has_any_column_privilege('authenticated','public.premium_entitlements','INSERT,UPDATE')
+     or has_any_column_privilege('anon','public.premium_entitlements','INSERT,UPDATE')
+     or has_table_privilege('authenticated','public.premium_entitlements','DELETE,TRUNCATE')
+     or has_table_privilege('anon','public.premium_entitlements','DELETE,TRUNCATE') then
+    raise exception 'Photo limits require read-only member entitlements';
+  end if;
+end $entitlement$;
+create function public.my_profile_photo_limit() returns integer
+language sql stable security invoker set search_path = '' as $limit$
+  select case when exists (
+    select from public.premium_entitlements e
+    where e.user_id=(select auth.uid()) and e.valid_until>statement_timestamp()
+  ) then 50 else 10 end
+$limit$;
+revoke all on function public.my_profile_photo_limit() from public,anon,authenticated,service_role;
+grant execute on function public.my_profile_photo_limit() to authenticated;
+
 create function private.require_photo_space(actor uuid) returns void
 language plpgsql volatile security invoker set search_path = '' as $space$
 begin
@@ -61,7 +83,7 @@ begin
       where o.bucket_id='avatars' and o.name like actor::text || '/%'
         and to_jsonb(o)->>'archived_at' is null
         and (to_jsonb(o)->>'is_delete_marker')::boolean is not true
-      offset 49 limit 1) full_library) then
+      offset (public.my_profile_photo_limit()-1) limit 1) full_library) then
     raise exception 'profile_photo_limit' using errcode='P0001';
   end if;
 end $space$;

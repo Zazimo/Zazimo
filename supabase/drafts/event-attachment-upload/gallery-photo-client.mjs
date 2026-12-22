@@ -16,7 +16,7 @@ const check = signal => {
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
 };
 const encode = (canvas, type) => new Promise(resolve => canvas.toBlob(resolve, type, 0.85));
-const MAX_CHAT_BYTES = 1.5 * 1024 * 1024;
+const MAX_CHAT_BYTES = 500 * 1024;
 function scaledCanvas(source, width, height, scale) {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width * scale));
@@ -62,7 +62,7 @@ export async function compressGalleryPhoto(file, signal, forChat = false) {
     if (!((w === info.width && h === info.height) || (w === info.height && h === info.width))) {
       throw Error("invalid_photo");
     }
-    let scale = Math.min(1, 2048 / Math.max(w, h));
+    let scale = Math.min(1, (forChat ? 1200 : 2048) / Math.max(w, h));
     canvas = scaledCanvas(bitmap, w, h, scale);
     bitmap.close();
     bitmap = null;

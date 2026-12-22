@@ -42,11 +42,20 @@ create policy avatar_delete on storage.objects for delete to authenticated
 create policy other_bucket on storage.objects for all to authenticated
   using (bucket_id='events') with check (bucket_id='events');
 
+-- No billing in this disposable database. Only the test administrator may
+-- grant an entitlement, and each user may read only their own row.
+create table public.premium_entitlements(user_id uuid primary key,valid_until timestamptz not null);
+alter table public.premium_entitlements enable row level security;
+revoke all on public.premium_entitlements from public,anon,authenticated;
+grant select on public.premium_entitlements to authenticated;
+create policy entitlement_own on public.premium_entitlements for select to authenticated
+  using (user_id=(select auth.uid()));
 \ir ../../supabase/chat-photos/profile-photo-limit.sql
 grant usage on schema private to authenticated;
 
 \set owner 11111111-1111-4111-8111-111111111111
 \set other 22222222-2222-4222-8222-222222222222
+insert into public.premium_entitlements values (:'owner',now()+interval '1 day');
 insert into public.profiles(id,avatar_path) values
   (:'owner',:'owner'||'/avatar-1700000000001.jpg'),(:'other',null);
 insert into storage.objects(bucket_id,name,archived_at,is_delete_marker,is_versioned) values
@@ -62,7 +71,8 @@ begin;
 set local role anon;
 do $guest$
 begin
-  if has_function_privilege('anon','public.reserve_profile_photo()','execute')
+  if has_function_privilege('anon','public.my_profile_photo_limit()','execute')
+    or has_function_privilege('anon','public.reserve_profile_photo()','execute')
     or has_function_privilege('anon','public.my_profile_photos()','execute')
     or exists(select from storage.objects where bucket_id='avatars')
     then raise exception 'Anonymous profile photo access'; end if;
@@ -192,6 +202,72 @@ begin
   delete from storage.objects where bucket_id='avatars' and name like auth.uid()::text||'/%';
   if not found then raise exception 'Another reservation kept the previous upload locked'; end if;
 end $other$;
+-- A Free member has ten places. An expired entitlement gives the same cap.
+reset role;
+insert into public.premium_entitlements values (:'other',now()-interval '1 minute');
+set local role authenticated;
+select set_config('request.jwt.claim.sub',:'other',true);
+do $free$
+declare path text;
+begin
+  if public.my_profile_photo_limit()<>10 then raise exception 'Expired entitlement'; end if;
+  for i in 1..10 loop
+    path:=public.reserve_profile_photo();
+    insert into storage.objects(bucket_id,name) values('avatars',path);
+  end loop;
+  if (select count(*) from public.my_profile_photos())<>10 then raise exception '10th rejected'; end if;
+  begin
+    perform public.reserve_profile_photo();
+    raise exception '11th allowed';
+  exception when sqlstate 'P0001' then
+    if sqlerrm<>'profile_photo_limit' then raise; end if;
+  end;
+  delete from storage.objects where bucket_id='avatars' and name=path;
+  path:=public.reserve_profile_photo();
+  insert into storage.objects(bucket_id,name) values('avatars',path);
+  if (select count(*) from public.my_profile_photos())<>10 then raise exception 'Free slot not reused'; end if;
+end $free$;
+reset role;
+update public.premium_entitlements set valid_until=now()+interval '1 day' where user_id=:'other';
+set local role authenticated;
+select public.reserve_profile_photo() as pending_upgrade \gset
+select set_config('test.pending_upgrade',:'pending_upgrade',true);
+reset role;
+delete from public.premium_entitlements where user_id=:'other';
+set local role authenticated;
+do $downgrade$
+declare path text;
+begin
+  if public.my_profile_photo_limit()<>10 then raise exception 'Free cap'; end if;
+  begin
+    insert into storage.objects(bucket_id,name) values('avatars',current_setting('test.pending_upgrade'));
+    raise exception 'Expired reservation accepted';
+  exception when insufficient_privilege then null;
+  end;
+  if (select count(*) from public.my_profile_photos())<>10 then raise exception 'Lost older photos'; end if;
+  delete from storage.objects where bucket_id='avatars' and name like auth.uid()::text||'/%';
+end $downgrade$;
+reset role;
+select set_config('request.jwt.claim.sub',:'owner',true);
+update public.premium_entitlements set valid_until=now()-interval '1 day' where user_id=:'owner';
+set local role authenticated;
+do $over$
+begin
+  if public.my_profile_photo_limit()<>10 or (select count(*) from public.my_profile_photos())<>50
+    then raise exception 'Downgrade discarded Premium photos'; end if;
+  begin
+    perform public.reserve_profile_photo();
+    raise exception 'Allowed an over-limit upload';
+  exception when sqlstate 'P0001' then
+    if sqlerrm<>'profile_photo_limit' then raise; end if;
+  end;
+end $over$;
+reset role;
+update public.premium_entitlements set valid_until=now()+interval '1 day' where user_id=:'owner';
+set local role authenticated;
+select set_config('request.jwt.claim.sub',:'other',true);
+\echo 'Free 10, Premium 50, lapse between reservation and write, deletion and downgrade retention verified.'
+
 reset role;
 update public.profiles set visible=false where id=:'owner';
 set local role authenticated;

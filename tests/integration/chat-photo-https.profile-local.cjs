@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const api = "http://127.0.0.1:54321";
 const bucket = "/storage/v1/object/avatars";
 
-async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
+async function exerciseProfilePhotos(cfg, owner, other, withBlock, setPremium) {
   assert.ok([api, "http://localhost:54321"].includes(cfg.API_URL) &&
     cfg.ANON_KEY && cfg.SERVICE_ROLE_KEY && cfg.SERVICE_ROLE_KEY !== cfg.ANON_KEY);
   assert.ok(owner.id !== other.id && [owner, other].every(account =>
@@ -32,6 +32,12 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
     { id: "avatars", name: "avatars", public: false }, "POST", { apikey: cfg.SERVICE_ROLE_KEY });
   assert.ok(created.ok);
   const member = await login(owner), viewer = await login(other);
+  async function checkLimit(token, expected) {
+    const cap = await request(token, "/rest/v1/rpc/my_profile_photo_limit", undefined, "GET");
+    assert.equal(cap.status,200);
+    assert.equal(cap.data,expected);
+  }
+  await checkLimit(member,10);
   const reservePath = "/rest/v1/rpc/reserve_profile_photo";
   async function reserve(token, account) {
     const result = await request(token, reservePath, {});
@@ -84,6 +90,13 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
     }
     assert.ok((await upload(member, path)).ok);
     photos.push(path);
+    if (photos.length === 10) {
+      await checkLibrary(member,photos);
+      await assertFull();
+      setPremium(true);
+      await checkLimit(member,50);
+      await checkLimit(viewer,10);
+    }
   }
   await checkLibrary(member, photos);
   // Storage authorization and persistence can use separate transactions.
@@ -130,6 +143,14 @@ async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   assertDenied(await sign(member, previous));
   await checkDownload(member, previous, outcomes[0].ok ? png : jpeg);
 
+  setPremium(false);
+  await checkLimit(member,10);
+  await checkLibrary(member,photos,current);
+  await checkDownload(viewer,current,png);
+  await assertFull();
+  setPremium(true);
+  await checkLimit(member,50);
+  console.log("Free 10, Premium 50, expired Premium and retained photo history verified through Auth and Storage.");
   const protectedFile = await remove(current);
   assert.ok([400, 403, 404].includes(protectedFile.status) ||
     (protectedFile.ok && Array.isArray(protectedFile.data) && !protectedFile.data.length));

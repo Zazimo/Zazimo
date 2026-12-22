@@ -14,14 +14,14 @@ const copy = {
     add: "Pridať fotku", remove: "Odstrániť fotku", preview: "Náhľad fotky",
     mute: "Stíšiť čet", unmute: "Zapnúť upozornenia", refresh: "Obnoviť",
     close: "Zavrieť", save: "Stiahnuť fotku", message: "Prídem o ôsmej.",
-    limit: "V tomto čete už máš 20 fotiek. Ak chceš poslať ďalšiu, odstráň jednu zo svojich fotiek.",
+    limit: "Limit fotiek je plný. Uvoľni miesto odstránením vlastných fotiek z tohto četu. Free 5 · Premium 20",
   },
   fr: {
     write: "Écrire un message", caption: "Légende (facultative)", send: "Envoyer",
     add: "Ajouter une photo", remove: "Retirer la photo", preview: "Aperçu de la photo",
     mute: "Mettre le chat en sourdine", unmute: "Activer les notifications", refresh: "Actualiser",
     close: "Fermer", save: "Télécharger la photo", message: "J’arrive à huit heures.",
-    limit: "Vous avez déjà 20 photos dans ce chat. Supprimez une de vos photos pour en envoyer une autre.",
+    limit: "Limite atteinte. Retirez des photos que vous avez envoyées dans cette discussion pour libérer de la place. Free 5 · Premium 20",
   },
 };
 let assets, png, browser;

@@ -10,6 +10,7 @@ profile = "zazimo_profile_test"
 owner = "11111111-1111-4111-8111-111111111111"
 sender = "00000000-0000-4000-8000-000000000001"
 target = "00000000-0000-4000-8000-000000000002"
+free_sender = "00000000-0000-4000-8000-000000000003"
 
 
 def session(name, app="quota_monitor"):
@@ -29,7 +30,7 @@ def read(name, query):
         return out.strip()
 
 
-def race(name, kind, query, expected, rejection):
+def race(name, kind, query, expected, rejection, final=None):
     assert read(name, expected) == "t", "Unexpected fixture counts before " + kind
     # Hold the last committed slot open, then prove the other writer really
     # waited for this transaction before allowing the first one to commit.
@@ -65,16 +66,31 @@ def race(name, kind, query, expected, rejection):
             for process in (first, second):
                 if process.poll() is None:
                     process.kill()
-    assert read(name, expected.replace("=19", "=20").replace("=49", "=50")) == "t"
-    print(kind + " concurrent last slot: one commit, one quota rejection, exact final count")
+    assert read(name, final or expected.replace("=49", "=50")) == "t"
+    print(kind + " concurrent requests verified with exact final count")
 
 
 for kind, prefix in [("dm", "direct_messages"), ("event", "event_chat_messages")]:
     photos = "chat_photos" if kind == "dm" else "event_chat_photos"
-    race(db, kind,
-         lambda _: f"select private.quota_ci_send('{kind}','{sender}','{target}');",
-         f"select (select count(*)=19 from public.{prefix}) and (select count(*)=19 from public.{photos});",
-         "chat_photo_limit")
+    actor = "sender_id" if kind == "dm" else "author_id"
+    owner_column = "author" if kind == "dm" else "author_id"
+
+    def counts(user, n):
+        return (f"select (select count(*)={n} from public.{prefix} where {actor}='{user}') and "
+                f"(select count(*)={n} from public.{photos} where {owner_column}='{user}');")
+
+    for user, cap in [(sender, 20), (free_sender, 5)]:
+        race(db, f"{kind} limit {cap}",
+             lambda _: f"select private.quota_ci_send('{kind}','{user}','{target}');",
+             counts(user, cap-1), "chat_photo_limit", counts(user, cap))
+
+    # A sixth photo sent while a downgrade is pending must wait for that
+    # transaction. It must not be approved using a stale Premium snapshot.
+    read(db, f"insert into public.premium_entitlements values ('{free_sender}',clock_timestamp()+interval '1 day');")
+    race(db, kind + " downgrade",
+         lambda i: (f"delete from public.premium_entitlements where user_id='{free_sender}';" if i == 1
+                    else f"select private.quota_ci_send('{kind}','{free_sender}','{target}');"),
+         counts(free_sender, 5), "chat_photo_limit", counts(free_sender, 5))
 
 race(profile, "profile",
      lambda _: rf"""set local role authenticated;

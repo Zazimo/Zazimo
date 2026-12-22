@@ -82,10 +82,91 @@ insert into storage.objects(bucket_id,name,owner_id,archived_at,is_delete_marker
   ('events',:'owner'||'/event.jpg',:'owner',null,false),
   ('avatars',:'viewer'||'/avatar-1.jpg',:'viewer',null,false);
 
+-- No billing in this disposable database. Only the test administrator may
+-- grant an entitlement, and each user may read only their own row.
+create table public.premium_entitlements(user_id uuid primary key,valid_until timestamptz not null);
+alter table public.premium_entitlements enable row level security;
+revoke all on public.premium_entitlements from public,anon,authenticated;
+grant select on public.premium_entitlements to authenticated;
+create policy entitlement_own on public.premium_entitlements for select to authenticated
+  using (user_id=(select auth.uid()));
 \ir ../../supabase/chat-photos/profile-photo-limit.sql
 \ir ../../supabase/chat-photos/profile-visibility.sql
 
 begin;
+-- Exercise the directory functions in this rollback-only fixture. The queries
+-- match the 2026-12-22 functions. Empty stubs isolate relationship and GPS data.
+create schema extensions;
+create extension if not exists pg_trgm with schema extensions;
+create extension if not exists unaccent with schema extensions;
+grant usage on schema extensions to authenticated;
+create table public.friendships(requester_id uuid,recipient_id uuid,status text);
+grant select on public.friendships to authenticated;
+create function public.relationship_matches() returns table(member_id uuid)
+language sql as $$ select null::uuid where false $$;
+create function public.nearby_members(integer) returns table(member_id uuid,distance_band text)
+language sql as $$ select null::uuid,null::text where false $$;
+insert into public.premium_entitlements values (:'viewer',now()+interval '1 day');
+CREATE FUNCTION public.search_members_advanced(query_text text DEFAULT ''::text, page_size integer DEFAULT 30, page_offset integer DEFAULT 0, sort_mode text DEFAULT 'shared'::text, friends_only boolean DEFAULT false, requests_only boolean DEFAULT false, relationship_only boolean DEFAULT false, premium_city text DEFAULT ''::text, premium_interest text DEFAULT ''::text, premium_shared boolean DEFAULT false)
+ RETURNS TABLE(id uuid, display_name text, city text, bio text, interests text[], avatar_path text, shared_count bigint)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$ with q as (select lower(extensions.unaccent(coalesce(left(trim(query_text),100),''))) as term) select p.id,p.display_name,p.city,p.bio,p.interests,p.avatar_path,(select count(distinct lower(extensions.unaccent(i))) from unnest(p.interests) i where lower(extensions.unaccent(i)) in (select lower(extensions.unaccent(j))
+ from public.profiles me cross join lateral unnest(me.interests) j where me.id=auth.uid())) as shared_count
+ from public.profiles p cross join q where auth.uid() is not null and p.id<>auth.uid() and private.visit_pair_allowed(auth.uid(),p.id)
+ and ( (coalesce(trim(premium_city),'')='' and coalesce(trim(premium_interest),'')='' and not coalesce(premium_shared,false)) or (exists(select 1
+ from public.premium_entitlements e where e.user_id=auth.uid() and e.valid_until>now())
+ and (coalesce(trim(premium_city),'')=''
+ or strpos(lower(extensions.unaccent(coalesce(p.city,''))),lower(extensions.unaccent(left(trim(premium_city),100))))>0)
+ and (coalesce(trim(premium_interest),'')='' or exists(select 1 from unnest(p.interests) i where strpos(lower(extensions.unaccent(i)),lower(extensions.unaccent(left(trim(premium_interest),100))))>0))
+ and (not coalesce(premium_shared,false) or exists(select 1
+ from public.profiles me cross join lateral unnest(me.interests) j cross join lateral unnest(p.interests) i where me.id=auth.uid() and lower(extensions.unaccent(i))=lower(extensions.unaccent(j))))))
+ and (not coalesce(friends_only,false) or exists(select 1
+ from public.friendships f where f.status='accepted'
+ and ((f.requester_id=auth.uid() and f.recipient_id=p.id) or (f.recipient_id=auth.uid() and f.requester_id=p.id))))
+ and (not coalesce(requests_only,false) or exists(select 1
+ from public.friendships f where f.status='pending'
+ and ((f.requester_id=auth.uid() and f.recipient_id=p.id) or (f.recipient_id=auth.uid() and f.requester_id=p.id))))
+ and (not coalesce(relationship_only,false) or exists(select 1
+ from public.relationship_matches() m where m.member_id=p.id))
+ and (q.term=''
+ or strpos(lower(extensions.unaccent(coalesce(p.display_name,''))),q.term)>0
+ or strpos(lower(extensions.unaccent(coalesce(p.city,''))),q.term)>0 or exists(select 1 from unnest(p.interests) i where strpos(lower(extensions.unaccent(i)),q.term)>0) or (length(q.term)>=4
+ and (extensions.similarity(lower(extensions.unaccent(coalesce(p.display_name,''))),q.term)>=0.4 or extensions.similarity(lower(extensions.unaccent(coalesce(p.city,''))),q.term)>=0.4)))
+ order by case when sort_mode='city' then (lower(extensions.unaccent(coalesce(p.city,'')))=lower(extensions.unaccent(coalesce((select me.city
+ from public.profiles me where me.id=auth.uid()),''))) and coalesce(p.city,'')<>'') end desc nulls last, case when sort_mode in ('shared','city') then (select count(distinct lower(extensions.unaccent(i))) from unnest(p.interests) i where lower(extensions.unaccent(i)) in (select lower(extensions.unaccent(j))
+ from public.profiles me cross join lateral unnest(me.interests) j where me.id=auth.uid())) end desc nulls last,lower(p.display_name),p.id limit greatest(1,least(coalesce(page_size,30),100)) offset greatest(0,least(coalesce(page_offset,0),10000)) $function$
+;
+CREATE FUNCTION public.recommend_members()
+ RETURNS TABLE(user_id uuid, display_name text, common_interests text[], distance_km integer)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+ with distances as materialized (
+ select n.member_id,case n.distance_band when '0–5 km' then 5 when '5–10 km' then 10 when '10–25 km' then 25 when '25–50 km' then 50 when '50–100 km' then 100 when '100–250 km' then 250 end as coarse_km
+
+ from public.nearby_members(250) n
+ )
+ select p.id,p.display_name,s.shared,d.coarse_km
+
+ from public.profiles me
+ join public.profiles p on p.id<>me.id
+ cross join lateral (
+ select array(select distinct lower(trim(i)) from unnest(me.interests) i
+ where lower(trim(i)) in (select lower(trim(j)) from unnest(p.interests) j)
+ and lower(trim(i)) not in ('beziehung','relationship','dating','partnerschaft','vzťah','vztah','partnersuche','romance','liebe','láska','laska','zoznamovanie','seznamování')
+ and trim(i)<>'' order by 1) shared
+ ) s
+ left join distances d on d.member_id=p.id
+ where me.id=(select auth.uid()) and private.visit_pair_allowed(me.id,p.id)
+ and cardinality(s.shared)>0
+ order by cardinality(s.shared) desc,d.coarse_km asc nulls last,p.id limit 20
+$function$
+;
+grant execute on function public.search_members_advanced(text,integer,integer,text,boolean,boolean,boolean,text,text,boolean),public.recommend_members() to authenticated;
+
 insert into auth.users(id,email) values(:'signup','never-publish-this@example.com');
 do $permissions$
 declare routine text;
@@ -127,6 +208,7 @@ begin
   update public.profiles set city='Wrong user' where id='11111111-1111-4111-8111-111111111111';
   if found then raise exception 'Legacy client could change another member'; end if;
 end $legacy$;
+update public.profiles set interests=array['Hiking'] where id=auth.uid();
 
 select set_config('request.jwt.claim.sub',:'owner',true);
 do $hide$
@@ -215,6 +297,13 @@ begin
     or exists(select from public.my_profile_photos() where starts_with(path,target::text||'/'))
     or public.my_profile_details()->>'id' is distinct from auth.uid()::text
     then raise exception 'Viewer obtained private data from another profile'; end if;
+  if not exists(select from public.search_members_advanced() where id=target and city is null and avatar_path is null and interests='{}' and bio is null and shared_count=0)
+     or exists(select from public.search_members_advanced('Klara') where id=target)
+     or exists(select from public.search_members_advanced(premium_city=>'Brno') where id=target)
+     or exists(select from public.search_members_advanced(premium_interest=>'Hiking') where id=target)
+     or exists(select from public.search_members_advanced(premium_shared=>true) where id=target)
+     or exists(select from public.recommend_members() where user_id=target)
+    then raise exception 'Discovery exposed hidden profile values'; end if;
 end $discover$;
 
 select set_config('request.jwt.claim.sub',:'owner',true);
@@ -260,6 +349,15 @@ begin
     or public.my_profile_details()->'hidden_fields' is distinct from '[]'::jsonb
     then raise exception 'Restoring public fields failed'; end if;
 end $show$;
+select set_config('request.jwt.claim.sub',:'viewer',true);
+do $visible$
+declare target uuid:='11111111-1111-4111-8111-111111111111';
+begin
+  if not exists(select from public.search_members_advanced('Klara',premium_city=>'Brno',premium_interest=>'Hiking',premium_shared=>true)
+      where id=target and display_name='Klara' and city='Brno' and shared_count=1 and avatar_path=target::text||'/avatar-1.jpg')
+     or not exists(select from public.recommend_members() where user_id=target and common_interests=array['hiking'])
+    then raise exception 'Restored fields not discoverable'; end if;
+end $visible$;
 
 -- A private edit has no visible text change to trigger a revision update.
 select set_config('request.jwt.claim.sub',:'signup',true);
@@ -284,6 +382,10 @@ begin
   if exists(select from public.profiles where id='11111111-1111-4111-8111-111111111111')
     or exists(select from storage.objects where name='11111111-1111-4111-8111-111111111111/avatar-1.jpg')
     then raise exception 'Blocked viewer can find profile or sign avatar'; end if;
+  if exists(select from public.search_members_advanced('Klara') where id='11111111-1111-4111-8111-111111111111')
+     or exists(select from public.recommend_members() where user_id='11111111-1111-4111-8111-111111111111')
+    then raise exception 'Blocked viewer can find private recommendations'; end if;
 end $block$;
+\echo 'Advanced premium filters, shared interests, recommendations and blocking verified.'
 rollback;
 \echo 'Profile privacy, revision checks, signup, legacy clients, avatar ownership and blocks verified.'

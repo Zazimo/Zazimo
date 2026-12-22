@@ -1,9 +1,36 @@
 -- Apply after either photo table exists. Reapply when adding the other one.
--- Existing photos stay intact. The 21st retained photo rejects the whole send.
+-- Free retains 5 photos per sender per conversation. Active Premium retains 20.
+-- Downgrades keep all files. Only a new send over the current limit is denied.
 begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '20s';
 create schema if not exists private;
+
+-- A standalone chat project has no billing authority and uses the Free limit.
+-- This helper runs only inside the trigger with its owner's privileges.
+-- Never take a subscription from the caller, a badge or a token claim.
+create or replace function private.chat_photo_limit_for(sender uuid) returns integer
+language plpgsql volatile security invoker set search_path = '' as $limit$
+declare
+  source_table regclass := to_regclass('public.premium_entitlements');
+  expires_at timestamptz;
+begin
+  if source_table is null or not exists (
+    select from pg_catalog.pg_class t
+     where t.oid=source_table and t.relkind='r' and t.relowner='postgres'::regrole
+  ) or exists (
+    select from unnest(array['anon','authenticated']) r(role_name)
+     where has_any_column_privilege(r.role_name::name,source_table,'INSERT,UPDATE')
+        or has_table_privilege(r.role_name::name,source_table,'DELETE,TRUNCATE,TRIGGER')
+  ) then return 5; end if;
+
+  -- Read after waiting for the conversation and any pending entitlement
+  -- update. A transaction-start timestamp could grant an expired 20th slot.
+  select e.valid_until into expires_at from public.premium_entitlements e
+    where e.user_id=sender for share;
+  return case when expires_at>clock_timestamp() then 20 else 5 end;
+end $limit$;
+revoke all on function private.chat_photo_limit_for(uuid) from public,anon,authenticated,service_role;
 
 -- Count the actual rows, independent of the sender's current visibility.
 -- row_security=off raises an error if the owner cannot see the full set.
@@ -13,6 +40,7 @@ declare
   kind text;
   sender uuid;
   target uuid;
+  max_photos integer;
   over_limit boolean;
 begin
   -- UPDATE triggers only fire for changes to the immutable attachment identity.
@@ -42,13 +70,14 @@ begin
   -- function takes a fresh snapshot which also sees this statement's inserts.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
     'chat-photo:'||kind||':'||sender::text||':'||target::text,0));
+  max_photos := private.chat_photo_limit_for(sender);
   if kind='dm' then
     select exists(select from public.chat_photos f
-      where f.author=sender and f.viewer=target offset 20) into over_limit;
+      where f.author=sender and f.viewer=target offset max_photos) into over_limit;
   else
     select exists(select from public.event_chat_photos f
       join public.event_chat_messages m on m.id=f.message_id
-      where f.author_id=sender and m.event_id=target offset 20) into over_limit;
+      where f.author_id=sender and m.event_id=target offset max_photos) into over_limit;
   end if;
   if over_limit then
     raise exception 'chat_photo_limit' using errcode='P0001';

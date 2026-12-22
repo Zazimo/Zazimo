@@ -112,11 +112,11 @@ async function main() {
           width: bitmap.width, height: bitmap.height, alpha: ctx.getImageData(0, 0, 1, 1).data[3] };
       } finally { bitmap.close(); }
     });
-    const chatLimit = 1.5 * 1024 * 1024;
+    const chatLimit = 500 * 1024;
     assert.ok(dense.gallery > chatLimit, "The same gallery image exceeds the chat limit");
     assert.ok(dense.chat > 0 && dense.chat <= chatLimit, "Chat photo fits without manual resizing");
     assert.equal(dense.type, "image/webp");
-    assert.ok(dense.width < 2048 && Math.abs(dense.width * 3 / 4 - dense.height) < 1);
+    assert.ok(dense.width <= 1200 && Math.abs(dense.width * 3 / 4 - dense.height) < 1);
     assert.equal(dense.alpha, 0);
     console.log("High-detail photo in bytes:", dense.gallery, "gallery,", dense.chat, "chat");
     const rotated = await page.evaluate(async () => {

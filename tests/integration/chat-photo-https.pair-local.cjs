@@ -78,7 +78,13 @@ async function run() {
         and blocked_id='${participant.id}' returning 1`), "1");
     }
   }
-  await require("./chat-photo-https.profile-local.cjs").exerciseProfilePhotos(cfg, organizer, participant, withBlock);
+  function setPremium(active) {
+    // Loopback only. No credit card, subscription or real billing system.
+    sql(`insert into public.premium_entitlements(user_id,valid_until)
+      values ('${organizer.id}',now()+interval '${active ? "1 day" : "-1 day"}')
+      on conflict (user_id) do update set valid_until=excluded.valid_until;`);
+  }
+  await require("./chat-photo-https.profile-local.cjs").exerciseProfilePhotos(cfg, organizer, participant, withBlock, setPremium);
 }
 
 run().catch(error => {

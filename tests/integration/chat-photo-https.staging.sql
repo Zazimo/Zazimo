@@ -71,6 +71,42 @@ begin
       raise exception 'Retry did not return the same receipt';
     end if;
     photo_id := (receipt->>'id')::uuid;
+    -- In the disposable CI database there is no billing authority. Exercise
+    -- the real activity RPC up to five, then retract and reuse the freed slot.
+    if current_database()='zazimo_chat_staging_test' then
+      declare
+        extra_request uuid; extra_proof text; extra_message uuid;
+      begin
+        for i in 2..6 loop
+          execute format('set local role %I',admin_role);
+          extra_request:=gen_random_uuid();
+          select encode(extensions.hmac(convert_to(concat_ws(chr(10),'zazimo-chat-v1',
+            organizer::text,activity::text,extra_request::text,expires::text,
+            encode(sha256(convert_to(caption,'UTF8')),'hex'),'image/png',
+            encode(sha256(convert_to(image,'UTF8')),'hex')),'UTF8'),signing_key,'sha256'),'hex')
+            into strict extra_proof from private.event_chat_photo_writer where singleton;
+          set local role authenticated;
+          if i=6 then
+            if receipt is distinct from public.send_event_chat_photo(activity,request_id,caption,'image/png',image,expires,proof)
+              then raise exception 'Idempotent photo retry failed at quota'; end if;
+            begin
+              perform public.send_event_chat_photo(activity,extra_request,caption,'image/png',image,expires,extra_proof);
+              raise exception 'Free activity RPC accepted photo 6';
+            exception when sqlstate 'P0001' then
+              if sqlerrm<>'chat_photo_limit' then raise; end if;
+            end;
+            if (select count(*) from public.event_chat_messages)<>6 or (select count(*) from public.event_chat_photos)<>5
+              then raise exception 'Activity photo rejection did not roll back its caption'; end if;
+            delete from public.event_chat_messages where id=extra_message;
+            if not found then raise exception 'Activity retraction at limit failed'; end if;
+          end if;
+          extra_message := (public.send_event_chat_photo(activity,extra_request,caption,'image/png',image,expires,extra_proof)->>'id')::uuid;
+        end loop;
+        if (select count(*) from public.event_chat_photos)<>5 then raise exception 'Freed activity slot not reused'; end if;
+        raise exception using errcode='ZC005', message='Discard activity quota rows';
+      exception when sqlstate 'ZC005' then null;
+      end;
+    end if;
     begin
       insert into public.event_chat_pins(event_id,message_id) values (other_activity,photo_id);
       raise exception 'Cross-event pin accepted for organizer of both activities';

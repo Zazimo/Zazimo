@@ -34,6 +34,14 @@ create policy avatar_profile_update on public.profiles for update to authenticat
   using (id=(select auth.uid()))
   with check (id=(select auth.uid()) and starts_with(avatar_path,id::text || '/'));
 commit;
+-- No billing in this disposable database. Only the test administrator may
+-- grant an entitlement, and each user may read only their own row.
+create table public.premium_entitlements(user_id uuid primary key,valid_until timestamptz not null);
+alter table public.premium_entitlements enable row level security;
+revoke all on public.premium_entitlements from public,anon,authenticated;
+grant select on public.premium_entitlements to authenticated;
+create policy entitlement_own on public.premium_entitlements for select to authenticated
+  using (user_id=(select auth.uid()));
 \ir ../../supabase/chat-photos/profile-photo-limit.sql
 \ir ../../supabase/chat-photos/profile-visibility.sql
 \ir ../../supabase/chat-photos/avatar-session-reads.sql
