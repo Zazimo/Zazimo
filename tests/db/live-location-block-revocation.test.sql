@@ -83,6 +83,7 @@ begin
  return found;
 end $function$;
 
+\ir gps-client-acl-dependency.sql
 \ir ../../db/live-location-block-revocation-draft.sql
 CREATE OR REPLACE FUNCTION public.my_active_live_locations()
  RETURNS TABLE(share_id uuid, recipient_id uuid, expires_at timestamp with time zone, updated_at timestamp with time zone)

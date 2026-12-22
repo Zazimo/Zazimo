@@ -24,6 +24,7 @@ grant usage on schema private,auth to authenticated;
 insert into public.live_location_shares(id,sender_id,recipient_id,latitude,longitude,accuracy_m,expires_at) values
  ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',48.123,17.123,5,now()+interval '15 min');
 -- Exercise the actual #11 block revocation and stale-read implementation.
+\ir gps-client-acl-dependency.sql
 \ir ../../db/live-location-block-revocation-draft.sql
 revoke all on function private.start_live_location(uuid,integer),private.my_active_live_locations(),private.read_live_location(uuid) from public,anon,authenticated;
 grant execute on function private.start_live_location(uuid,integer),private.my_active_live_locations(),private.read_live_location(uuid) to authenticated;
