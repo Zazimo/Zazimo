@@ -1007,6 +1007,7 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
       blockGeneration!==friendshipBlockGeneration)){
    ++blocksLoadGeneration;
    invalidateFriendshipsForBlockChange();
+   blocksSnapshotKnown=false;
    if(selected())status.textContent=memberNotice("friendUnknown");
    if(navigator.onLine)await loadBlocks();
    return;
@@ -1030,6 +1031,10 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
   if(current()){
    ++blocksLoadGeneration;
    invalidateFriendshipsForBlockChange();
+   // An ambiguous write invalidates block authority immediately, not only
+   // after the reconciliation read settles. Other contact actions must
+   // obtain a fresh snapshot rather than dispatch against the old list.
+   blocksSnapshotKnown=false;
    if(navigator.onLine)await loadBlocks();
   }
  }finally{if(current())button.disabled=false;}

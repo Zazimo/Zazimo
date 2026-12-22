@@ -1811,3 +1811,68 @@ test('Discovery of unrelated blocks permits explicit text send after an unknown 
   assert.equal(writes,1);
   assert.equal(run('messageSendPending'),null);
 });
+
+
+test('Ambiguous block write immediately invalidates authority during reconciliation', async t => {
+  const stale=Promise.withResolvers();
+  let phase='initial',reads=0,blockWrites=0,messageWrites=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks')){
+      if(opts.method==='POST'){
+        blockWrites++;phase='uncertain';
+        return Response.json({message:'Lost block response'},{status:503});
+      }
+      if(phase==='initial')return blockPage(url,[]);
+      if(phase==='uncertain'){phase='reconciling';return stale.promise;}
+      reads++;
+      return blockPage(url,[{blocked_id:uid(6)}]);
+    }
+    if(url.endsWith('/direct_messages')&&opts.method==='POST'){
+      messageWrites++;return new Response(null,{status:201});
+    }
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  assert.equal(run('blocksSnapshotKnown'),true);
+  byId('messageRecipient').value=uid(6);
+  byId('blockContact').click();await tick();
+  assert.equal(blockWrites,1);
+  assert.equal(phase,'reconciling');
+  assert.equal(run('blocksSnapshotKnown'),false);
+  submitMessage(app,6,'retain during reconciliation');await tick();
+  assert.ok(reads>0);
+  assert.equal(messageWrites,0);
+  assert.equal(byId('messageBody').value,'retain during reconciliation');
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  stale.resolve(Response.json([]));await tick();
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(blockWrites,1);
+});
+
+test('Ambiguous unblock retains the cached block but invalidates mutation authority', async t => {
+  const pending=Promise.withResolvers();
+  let failed=false,reads=0,writes=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='DELETE'){
+      writes++;failed=true;
+      return Response.json({message:'Lost unblock response'},{status:503});
+    }
+    if(failed){reads++;return pending.promise;}
+    return blockPage(url,[{blocked_id:uid(6)}]);
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  byId('messageRecipient').value=uid(6);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  byId('blockContact').click();await tick();
+  assert.equal(writes,1);
+  assert.equal(reads,1);
+  assert.equal(run('blocksSnapshotKnown'),false);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  pending.resolve(Response.json([]));await tick();
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+  assert.equal(writes,1);
+});
