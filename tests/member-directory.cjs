@@ -1309,3 +1309,79 @@ test('A friendship read started before an observed block change cannot publish a
   assert.equal(run('friendships.length'),0);
   assert.equal(await run('loadFriendships()'),true);
 });
+
+test('A block request awaiting token refresh cannot be sent across a connection gap', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0,blocked=false;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='POST'){writes++;blocked=true;return new Response(null,{status:201});}
+    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  byId('messageRecipient').value=uid(6);
+  fixtures.refresh=refresh;
+  run('session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  byId('blockContact').click();await tick();
+  assert.equal(writes,0);
+  assert.equal(byId('blockContact').disabled,true);
+  network(app,false);network(app,true);await tick();
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  refresh.resolve();await tick();
+  assert.equal(writes,0);
+  assert.equal(byId('blockContact').disabled,false);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+  byId('blockContact').click();await tick();
+  assert.equal(writes,1);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+});
+
+test('Deferred unblock cannot survive an observed unblock and reblock during token refresh', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0,blocked=true;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='DELETE'){writes++;blocked=false;return new Response(null,{status:204});}
+    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  byId('messageRecipient').value=uid(6);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  fixtures.refresh=refresh;
+  run('session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  byId('blockContact').click();await tick();
+  assert.equal(writes,0);
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  blocked=false;await run('loadBlocks()');
+  blocked=true;await run('loadBlocks()');
+  refresh.resolve();await tick();
+  assert.equal(writes,0);
+  assert.equal(byId('blockContact').disabled,false);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  byId('blockContact').click();await tick();
+  assert.equal(writes,1);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+});
+
+test('A block list read begun before disconnect cannot remove a known block after reconnect', async t => {
+  const delayed=Promise.withResolvers();
+  let hold=false;
+  const app=await openDirectory(t,url=>{
+    if(!url.includes('/user_blocks'))return;
+    if(hold){hold=false;return delayed.promise;}
+    return Response.json([{blocked_id:uid(6)}]);
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  hold=true;
+  const read=run('loadBlocks()');
+  await tick();
+  network(app,false);network(app,true);await tick();
+  delayed.resolve(Response.json([]));await read;
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  await run('loadBlocks()');
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+});

@@ -938,10 +938,17 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
  const current=()=>session?.user?.id===viewer&&epoch===avatarAccountEpoch;
  const selected=()=>current()&&document.getElementById("messageRecipient").value===id;
  const blocked=blockedIds.includes(id);
+ // A delayed block/unblock awaiting token refresh must not cross a
+ // connection gap or an observed block-list change. In particular, never
+ // send a stale unblock after the user has restored a block elsewhere.
+ const connectionGeneration=friendshipConnectionGeneration,blockGeneration=friendshipBlockGeneration;
+ const canSend=()=>selected()&&navigator.onLine&&
+  connectionGeneration===friendshipConnectionGeneration&&blockGeneration===friendshipBlockGeneration&&
+  blockedIds.includes(id)===blocked;
  button.disabled=true;
  try{
-  if(blocked)await api("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&blocked_id=eq."+encodeURIComponent(id),{method:"DELETE"},selected);
-  else await api("/rest/v1/user_blocks",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({blocker_id:viewer,blocked_id:id})},selected);
+  if(blocked)await friendshipRequest("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&blocked_id=eq."+encodeURIComponent(id),{method:"DELETE"},canSend);
+  else await friendshipRequest("/rest/v1/user_blocks",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({blocker_id:viewer,blocked_id:id})},canSend);
   if(!current())return;
   // A confirmed change must survive a failed reload or an older response.
   ++blocksLoadGeneration;
@@ -2094,6 +2101,9 @@ window.addEventListener("offline",()=>{
  // before a mutation and discard pre-disconnect responses after reconnect.
  ++friendshipLoadGeneration;
  ++friendshipConnectionGeneration;
+ // A pre-gap block-list response is equally stale, even when the member
+ // directory is closed and no automatic reconnect read is scheduled.
+ ++blocksLoadGeneration;
  friendshipSnapshotVerified=false;
  profileRefreshFlight=null;
  ++peoplePremiumGeneration;
