@@ -15,9 +15,21 @@ cleanup() {
   rm -rf -- "$tmp"
 }
 trap cleanup EXIT
+# Exercise the exact Pages release in addition to the WebP host build.
+# Resolve the immutable public file before creating any disposable credentials.
+pages_commit=a4d4547b1cdcb0dec575c123580ba500664d0bc0
+if ! git -C "$repo" show "$pages_commit:index.html" >"$tmp/pages.html" 2>/dev/null; then
+  curl -q --proto '=https' --fail --silent --show-error --max-time 30 --retry 2 \
+    "https://raw.githubusercontent.com/Zazimo/Zazimo/$pages_commit/index.html" -o "$tmp/pages.html"
+fi
+echo "875d01553f0f0ae08282b77fa909d98050fcb9d3a15e46554d3a6f7d0c1d710c  $tmp/pages.html" | sha256sum --check --status
 cd "$tmp"
 supabase init
 initialized=1
+# The function authorizes the caller through Auth /user and checks the
+# member's bearer token again on every database request. Exercise that path
+# with the same publishable API key scheme used on Pages.
+printf '\n[functions.activity-chat-photo]\nverify_jwt = false\n' >> supabase/config.toml
 # Exercise the exact Edge entry point, image parser and pinned decoder on the
 # disposable local Supabase runtime. No hosted credentials or browser secrets.
 fn=supabase/functions/activity-chat-photo
@@ -88,6 +100,6 @@ code="$(curl --noproxy '*' --cacert "$edge/test.crt" --silent --show-error --max
   -H 'Origin: https://127.0.0.1:54989' -H 'Content-Type: image/webp' --data-binary x \
   -o "$tmp/rejected.json" -w '%{http_code}' https://127.0.0.1:54989/event-chat-photos/abcde012-3456-4abc-8123-abcde0123456/photo.webp)"
 [[ "$code" == 401 ]] && grep -q '"sign_in_required"' "$tmp/rejected.json" || { echo "Unexpected unauthenticated reply" >&2; exit 1; }
-node tests/integration/chat-photo-https.pair-local.cjs "$tmp/status.json" "$tmp/spki"
+node tests/integration/chat-photo-https.pair-local.cjs "$tmp/status.json" "$tmp/spki" "$tmp/pages.html"
 local_sql -f supabase/chat-photos/pause.sql
 grep -Eq '^f(\|t)+$' <<<"$(local_sql -F '|' -f supabase/chat-photos/postflight.sql)"

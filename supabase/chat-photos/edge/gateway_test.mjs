@@ -9,6 +9,7 @@ const path = url + "/functions/v1/activity-chat-photo";
 const origin = "https://zazimo.github.io";
 const jwt = role => "test." + Buffer.from(JSON.stringify({role})).toString("base64url") + ".fixture";
 const anon = jwt("anon"), service = jwt("service_role"), bearer = "Bearer " + jwt("authenticated");
+const publishable = "sb_publishable_local_project";
 const actor = crypto.randomUUID(), event = crypto.randomUUID(), requestId = crypto.randomUUID();
 const receipt = {id:crypto.randomUUID(),event_id:event,author_id:actor};
 const headers = {
@@ -35,7 +36,7 @@ function fixture(custom={}, timeoutMs=15000) {
     [sender]:{...receipt,extra:"private"},
     ...custom,
   };
-  const upload = createGateway({ url, anon, service, timeoutMs,
+  const upload = createGateway({ url, anon, publishable, service, timeoutMs,
     fetchImpl:async(target,options)=>{
       const endpoint = new URL(target).pathname;
       calls.push({target,endpoint,...options,data:options.body && JSON.parse(options.body)});
@@ -68,6 +69,17 @@ Deno.test("Pages preflight accepts only the configured origin and upload headers
     await denied(rejected,403,"origin_denied");
   }
   assert.equal(calls.length,0);
+});
+
+Deno.test("only the configured project keys can accompany a member session",async()=>{
+  const {calls,upload}=fixture();
+  for(const apikey of ["", "sb_publishable_other_project", service])
+    await denied(await upload(request(photo,{apikey})),401,"sign_in_required");
+  assert.equal(calls.length,0);
+  const accepted=await upload(request(photo,{apikey:publishable}));
+  assert.equal(accepted.status,201);
+  assert.equal(calls[0].headers.Authorization,bearer);
+  assert.equal(calls[0].headers.apikey,anon);
 });
 
 Deno.test("authenticated retry at five strips EXIF, signs only the verified payload and returns just the receipt",async()=>{

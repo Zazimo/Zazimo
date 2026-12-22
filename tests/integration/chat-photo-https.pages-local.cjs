@@ -1,0 +1,120 @@
+// Run only from the disposable pair stack. The HTML and browser origin are
+// local fixtures. Every permitted data request reaches the real loopback API.
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+const { readFile } = require("node:fs/promises");
+const pages = "https://zazimo.github.io/Zazimo/";
+const backend = "https://api.zazimo.invalid";
+const local = "http://127.0.0.1:54321";
+const upload = "/functions/v1/activity-chat-photo";
+const quota = "/rest/v1/rpc/my_event_chat_photo_quota";
+const paths = new Set([upload, quota, ...[
+  "event_chat_messages", "event_chat_reads", "event_chat_photos", "event_chat_pins",
+  "event_chat_mutes", "event_coordinators", "event_announcement_reads",
+].map(name => "/rest/v1/" + name)]);
+
+async function exercisePages({html, key, event, owner, member}) {
+  assert.match(key, /^sb_publishable_[\w-]+$/);
+  const source = html.replace(/const API="https:\/\/[a-z]{20}\.supabase\.co";/, 'const API="'+backend+'";')
+    .replace(/const KEY="sb_publishable_[\w-]+";/, 'const KEY="'+key+'";');
+  assert.ok(source.includes('const API="'+backend+'";') && source.includes('const KEY="'+key+'";'));
+  const browser = await chromium.launch();
+  const errors = [];
+  let phase = "opening chat";
+  async function open(account, mobile) {
+    const page = await browser.newPage({serviceWorkers:"block", hasTouch:mobile, isMobile:mobile,
+      viewport:{width:mobile ? 390 : 1280, height:844}, locale:"sk-SK", acceptDownloads:true});
+    page.setDefaultTimeout(15000);
+    page.on("pageerror", () => errors.push("browser"));
+    await page.route("**/*", async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.href === pages && req.isNavigationRequest())
+        return route.fulfill({contentType:"text/html", body:source});
+      if (url.origin !== backend || !paths.has(url.pathname) || req.redirectedFrom()) return route.abort();
+      const headers = req.headers();
+      if (headers.authorization !== "Bearer "+account.token || headers.apikey !== key) return route.abort();
+      if (url.pathname === upload && (headers.origin !== new URL(pages).origin ||
+          headers["content-type"] !== "image/jpeg" || headers["x-zazimo-event-id"] !== event))
+        errors.push("upload headers");
+      try {
+        const response = await route.fetch({url:local+url.pathname+url.search,maxRedirects:0,timeout:14000});
+        if (!response.ok()) console.log("Pages loopback",url.pathname,response.status());
+        await route.fulfill({response});
+      } catch {
+        if (!page.isClosed()) await route.abort().catch(()=>{});
+      }
+    });
+    await page.goto(pages);
+    await page.locator("#languageSelect").selectOption("sk");
+    await page.evaluate(({account,event,host}) => {
+      session = {user:{id:account.id},access_token:account.token};
+      openEventChat({id:event,name:"Výlet",organizer_id:host});
+    },{account,event,host:owner.id});
+    const chat = page.locator("dialog[data-event-chat]");
+    const press = button => mobile ? button.tap() : button.click();
+    const update = () => press(chat.getByRole("button",{name:"Obnoviť",exact:true}));
+    return {page,chat,press,update,account};
+  }
+  async function exchange(sender,recipient,caption,fixture) {
+    const {page,chat,press} = sender;
+    const {fixtures} = await import("../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs");
+    const [mimeType,data] = fixtures[fixture];
+    phase = "preparing "+fixture;
+    await chat.locator("textarea").fill(caption);
+    await chat.locator('[data-event-photo="input"]').setInputFiles({
+      name:"Test."+fixture,mimeType,buffer:Buffer.from(data,"base64"),
+    });
+    await chat.locator('form img[src^="blob:"]').waitFor();
+    phase = "sending "+fixture;
+    const [status,posted] = await Promise.all([
+      page.waitForResponse(r=>r.url()===backend+quota && r.request().method()==="POST"),
+      page.waitForResponse(r=>r.url()===backend+upload && r.request().method()==="POST"),
+      press(chat.locator('button[type="submit"]')),
+    ]);
+    assert.deepEqual(await status.json(),{used:0,max_photos:5});
+    assert.equal(posted.status(),201);
+    const receipt = await posted.json();
+    assert.equal(receipt.event_id,event);
+    assert.equal(receipt.author_id,sender.account.id);
+    const article = who => who.chat.getByRole("article").filter({hasText:caption});
+    await article(sender).waitFor();
+    phase = "receiving "+fixture;
+    await recipient.update();
+    const tile = article(recipient);
+    await recipient.press(tile.locator('[data-event-photo="show"]'));
+    const img = tile.locator('img[src^="blob:"]');
+    await img.waitFor();
+    const preview = await img.evaluate(async node => {
+      await node.decode();
+      return Array.from(new Uint8Array(await (await fetch(node.src)).arrayBuffer()));
+    });
+    phase = "saving "+fixture;
+    const [download,fresh] = await Promise.all([
+      recipient.page.waitForEvent("download"),
+      recipient.page.waitForResponse(r=>new URL(r.url()).pathname==="/rest/v1/event_chat_photos" &&
+        new URL(r.url()).searchParams.get("message_id")==="eq."+receipt.id),
+      recipient.press(tile.locator('[data-event-photo="download"]')),
+    ]);
+    assert.equal(download.suggestedFilename(),"ZAZIMO-"+receipt.id+".jpg");
+    const saved = await readFile(await download.path());
+    assert.ok(saved.length>0 && saved.length<=512000 && saved.equals(Buffer.from(preview)));
+    assert.ok(saved.equals(Buffer.from((await fresh.json())[0].image_base64,"base64")));
+    phase = "removing "+fixture;
+    page.once("dialog", d=>d.accept());
+    await press(article(sender).getByRole("button",{name:"Odstrániť",exact:true}));
+    await article(sender).waitFor({state:"detached"});
+    await recipient.update();
+    await tile.waitFor({state:"detached"});
+    console.log("Pages JPEG exchange, fresh download and retraction passed for",fixture);
+  }
+  try {
+    const desktop = await open(owner,false), mobile = await open(member,true);
+    await exchange(desktop,mobile,"Stretnutie pri jazere 🌄","png");
+    await exchange(mobile,desktop,"O ôsmej pri stanici","jpeg");
+    assert.deepEqual(errors,[]);
+  } catch {
+    // Do not emit browser call logs, credentials or message contents.
+    console.error("Pages photo test failed during",phase); throw Error("Pages test");
+  } finally { await browser.close(); }
+}
+module.exports = {exercisePages};

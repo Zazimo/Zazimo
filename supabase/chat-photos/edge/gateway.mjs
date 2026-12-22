@@ -112,13 +112,14 @@ function keyRole(value) {
   catch { return null; }
 }
 
-export function createGateway({ url, anon, service, fetchImpl = fetch, timeoutMs = 15000 }) {
+export function createGateway({ url, anon, publishable = "", service, fetchImpl = fetch, timeoutMs = 15000 }) {
   // All destinations and both API credentials come from deployment settings.
   // Never treat unverified client claims as an identity or an entitlement.
   if (!(/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url) ||
         /^http:\/\/supabase_kong_[a-zA-Z0-9._-]+:8000$/.test(url) ||
         ["http://127.0.0.1:54321","http://kong:8000"].includes(url)) ||
       !(keyRole(anon) === "anon" || /^sb_publishable_[\w-]+$/.test(anon)) ||
+      (publishable !== "" && !/^sb_publishable_[\w-]+$/.test(publishable)) ||
       keyRole(service) !== "service_role" || anon === service ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw Error("invalid configuration");
 
@@ -153,7 +154,7 @@ export function createGateway({ url, anon, service, fetchImpl = fetch, timeoutMs
       const auth = h.get("authorization");
       if (!/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/i.test(auth) || auth.length > 8192 ||
           auth.slice(7) === service || !h.get("apikey") ||
-          !(h.get("apikey") === anon || /^sb_publishable_[\w-]+$/.test(h.get("apikey"))))
+          !(h.get("apikey") === anon || h.get("apikey") === publishable))
         stop(401, "sign_in_required");
       if (h.get("content-type")?.toLowerCase() !== mime || h.has("content-encoding")) stop(415, "invalid_photo_type");
       const length = h.get("content-length");
