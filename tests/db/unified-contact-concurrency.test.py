@@ -215,6 +215,8 @@ for ddl, reason in (
     ("grant update(recipient_id) on public.direct_messages to authenticated", "message identity or trigger boundary writable"),
     ("grant update(sender_id) on public.direct_messages to anon", "message identity or trigger boundary writable"),
     ("grant update(id) on public.direct_messages to public", "message identity or trigger boundary writable"),
+    ("grant update(body) on public.direct_messages to authenticated", "message identity or trigger boundary writable"),
+    ("grant update(read_at) on public.direct_messages to anon", "message identity or trigger boundary writable"),
     ("grant trigger on public.friendships to authenticated", "message identity or trigger boundary writable"),
     ("grant truncate on public.direct_messages to anon", "message identity or trigger boundary writable"),
 ):
@@ -282,6 +284,29 @@ for ddl in (
     assert psql(guard_state_sql).stdout.strip() == original_guard
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
 print("PASS: widened, replaced and missing block policies refused atomically")
+
+# The quota migration must preserve participant confidentiality and sender
+# deletion/recipient receipt boundaries instead of certifying only RLS on.
+conversation_policies_sql = block_policies_sql.replace(
+    "p.tablename='user_blocks'", "p.tablename in ('direct_messages','friendships')"
+).replace("row(p.policyname", "row(p.tablename,p.policyname").replace(
+    "order by p.policyname", "order by p.tablename,p.policyname")
+original_conversation_policies = psql(conversation_policies_sql).stdout.strip()
+for ddl in (
+    "create policy quota_extra_read on public.direct_messages for select to authenticated using (true)",
+    "alter policy dm_delete on public.direct_messages using (true)",
+    "alter policy dm_receipt on public.direct_messages using (sender_id=(select auth.uid()))",
+    "drop policy dm_receipt_suspension on public.direct_messages",
+    "alter policy friend_read on public.friendships to public",
+    "create policy quota_extra_all on public.friendships for all to authenticated using (true) with check (true)",
+    "drop policy friend_remove on public.friendships",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and "reviewed conversation read/delete/receipt policies" in refused.stderr, refused.stderr
+    assert psql(conversation_policies_sql).stdout.strip() == original_conversation_policies
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: conversation privacy, delete and receipt policy drift refused atomically")
 
 # The quota triggers do not protect unrelated SELECT or DELETE operations.
 # Refuse installation if conversation RLS is off or application roles can

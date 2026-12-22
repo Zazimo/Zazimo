@@ -183,18 +183,10 @@ def run_cases():
 
 
 def install_catalog_acl_fixture():
-    # Match the inspected production column grants and read/delete policies.
+    # Read/delete/receipt policies and grants are installed before #55.
+    # Match the production friendship INSERT column grants for HTTP.
     # This is isolated CI schema, not hosted DDL or a proposed permission change.
     sql("""
-      alter table public.direct_messages add column read_at timestamptz;
-      grant update(read_at), delete on public.direct_messages to authenticated;
-      create policy dm_receipt on public.direct_messages for update to authenticated
-        using(recipient_id=auth.uid()) with check(recipient_id=auth.uid());
-      create policy dm_receipt_suspension on public.direct_messages as restrictive
-        for update to authenticated using(not private.account_is_suspended())
-        with check(not private.account_is_suspended());
-      create policy dm_delete on public.direct_messages for delete to authenticated
-        using(sender_id=auth.uid());
       revoke insert(status) on public.friendships from authenticated;
     """)
 

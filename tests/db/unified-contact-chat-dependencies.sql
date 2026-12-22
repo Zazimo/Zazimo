@@ -64,9 +64,6 @@ CREATE TABLE public.chat_photos(
  CHECK(length(jpeg) BETWEEN 16 AND 700000 AND left(jpeg,4)='/9j/' AND jpeg !~ '[^a-zA-Z0-9+/=]')
 );
 ALTER TABLE public.chat_photos ENABLE ROW LEVEL SECURITY;
-GRANT SELECT ON public.direct_messages TO authenticated;
-CREATE POLICY dm_read ON public.direct_messages FOR SELECT TO authenticated
- USING(auth.uid() IN(sender_id,recipient_id));
 GRANT INSERT,SELECT ON public.chat_photos TO authenticated;
 CREATE POLICY photo_write ON public.chat_photos FOR INSERT TO authenticated
  WITH CHECK(author=auth.uid() AND EXISTS(

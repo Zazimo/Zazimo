@@ -14,7 +14,7 @@ $$;
 CREATE FUNCTION private.fixture_id(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
  SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid
 $$;
-CREATE TABLE public.direct_messages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),sender_id uuid NOT NULL,recipient_id uuid NOT NULL,body text NOT NULL);
+CREATE TABLE public.direct_messages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),sender_id uuid NOT NULL,recipient_id uuid NOT NULL,body text NOT NULL,read_at timestamptz);
 CREATE TABLE public.friendships(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),requester_id uuid NOT NULL,recipient_id uuid NOT NULL,status text NOT NULL DEFAULT 'pending',CHECK(requester_id<>recipient_id),CHECK(status IN ('pending','accepted')));
 -- Match the production undirected friendship-pair uniqueness constraint.
 CREATE UNIQUE INDEX friendships_pair ON public.friendships(least(requester_id,recipient_id),greatest(requester_id,recipient_id));
@@ -88,6 +88,24 @@ END $acl_order$;
 -- Enable conversation RLS before candidate installation, as in production.
 ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.friendships ENABLE ROW LEVEL SECURITY;
+-- Install the production read/delete/receipt boundary BEFORE #55 so its
+-- preflight and repeated-install checks run against the same permissions
+-- as the later real HTTP tests.
+GRANT SELECT,DELETE ON public.direct_messages TO authenticated;
+GRANT UPDATE(read_at) ON public.direct_messages TO authenticated;
+CREATE POLICY dm_read ON public.direct_messages FOR SELECT TO authenticated
+ USING((sender_id=(SELECT auth.uid())) OR (recipient_id=(SELECT auth.uid())));
+CREATE POLICY dm_delete ON public.direct_messages FOR DELETE TO authenticated
+ USING(sender_id=(SELECT auth.uid()));
+CREATE POLICY dm_receipt ON public.direct_messages FOR UPDATE TO authenticated
+ USING(recipient_id=(SELECT auth.uid())) WITH CHECK(recipient_id=(SELECT auth.uid()));
+CREATE POLICY dm_receipt_suspension ON public.direct_messages AS RESTRICTIVE
+ FOR UPDATE TO authenticated USING(NOT (SELECT private.account_is_suspended()))
+ WITH CHECK(NOT (SELECT private.account_is_suspended()));
+CREATE POLICY friend_read ON public.friendships FOR SELECT TO authenticated
+ USING(((SELECT auth.uid())=requester_id) OR ((SELECT auth.uid())=recipient_id));
+CREATE POLICY friend_remove ON public.friendships FOR DELETE TO authenticated
+ USING(((SELECT auth.uid())=requester_id) OR ((SELECT auth.uid())=recipient_id));
 CREATE TEMP TABLE quota_original_friend_guard AS
  SELECT pg_get_functiondef('private.guard_friend_request_rate()'::regprocedure) AS definition,
         oid AS trigger_oid FROM pg_trigger WHERE tgrelid='public.friendships'::regclass
@@ -142,8 +160,6 @@ CREATE POLICY dm_insert ON public.direct_messages FOR INSERT TO authenticated WI
 -- the new invariant trigger independently denies forbidden writes.
 CREATE POLICY friend_send ON public.friendships FOR INSERT TO authenticated WITH CHECK(requester_id=auth.uid() AND status='pending');
 CREATE POLICY friend_pair_allowed ON public.friendships FOR INSERT TO authenticated WITH CHECK(auth.uid() IN (requester_id,recipient_id) AND private.message_allowed(requester_id,recipient_id));
-CREATE POLICY friend_read ON public.friendships FOR SELECT TO authenticated USING(auth.uid() IN (requester_id,recipient_id));
 CREATE POLICY friend_accept ON public.friendships FOR UPDATE TO authenticated USING(recipient_id=auth.uid() AND status='pending') WITH CHECK(recipient_id=auth.uid() AND status='accepted');
-CREATE POLICY friend_remove ON public.friendships FOR DELETE TO authenticated USING(auth.uid() IN (requester_id,recipient_id));
 CREATE FUNCTION private.assert_ok(ok boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAIL: %',label; END IF; RAISE NOTICE 'PASS: %',label; END $$;

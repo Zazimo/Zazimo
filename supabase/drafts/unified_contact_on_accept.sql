@@ -184,6 +184,37 @@ begin
   then
     raise exception 'Contact quota requires reviewed owner-scoped block policies';
   end if;
+  -- Quota triggers cannot protect unrelated reads, deletes or read receipts.
+  -- Require the reviewed production policies for these operations; INSERT and
+  -- friendship UPDATE remain independently guarded at the trigger boundary.
+  -- Names and whitespace do not matter; duplicate/widened/ALL policies do.
+  if (with expected(tablename,cmd,permissive,qual,with_check) as (values
+    ('direct_messages','SELECT','PERMISSIVE','((sender_id=(SELECTauth.uid()ASuid))OR(recipient_id=(SELECTauth.uid()ASuid)))',null),
+    ('direct_messages','DELETE','PERMISSIVE','(sender_id=(SELECTauth.uid()ASuid))',null),
+    ('direct_messages','UPDATE','PERMISSIVE','(recipient_id=(SELECTauth.uid()ASuid))','(recipient_id=(SELECTauth.uid()ASuid))'),
+    ('direct_messages','UPDATE','RESTRICTIVE','(NOT(SELECTprivate.account_is_suspended()ASaccount_is_suspended))','(NOT(SELECTprivate.account_is_suspended()ASaccount_is_suspended))'),
+    ('friendships','SELECT','PERMISSIVE','(((SELECTauth.uid()ASuid)=requester_id)OR((SELECTauth.uid()ASuid)=recipient_id))',null),
+    ('friendships','DELETE','PERMISSIVE','(((SELECTauth.uid()ASuid)=requester_id)OR((SELECTauth.uid()ASuid)=recipient_id))',null)
+  ), actual as (
+    select tablename::text,cmd,permissive,
+      pg_catalog.regexp_replace(qual,'[[:space:]]','','g') qual,
+      pg_catalog.regexp_replace(with_check,'[[:space:]]','','g') with_check
+    from pg_catalog.pg_policies
+    where schemaname='public' and (
+      (tablename='direct_messages' and cmd in ('SELECT','DELETE','UPDATE','ALL'))
+      or (tablename='friendships' and cmd in ('SELECT','DELETE','ALL'))
+    )
+    and roles=array['authenticated']::pg_catalog.name[]
+  )
+  select exists((select * from actual except all select * from expected)
+    union all (select * from expected except all select * from actual)) 
+    or exists(select 1 from pg_catalog.pg_policies
+      where schemaname='public' and (
+        (tablename='direct_messages' and cmd in ('SELECT','DELETE','UPDATE','ALL'))
+        or (tablename='friendships' and cmd in ('SELECT','DELETE','ALL'))
+      ) and roles is distinct from array['authenticated']::pg_catalog.name[])) then
+    raise exception 'Contact quota requires reviewed conversation read/delete/receipt policies';
+  end if;
   -- DM accounting runs on actual INSERTs. A client must not repoint an
   -- existing message to a new pair (or change its id to interfere with
   -- transition-table identity). Leave read-receipt updates and the existing
@@ -197,9 +228,10 @@ begin
       and (reachable.oid=c.relowner or reachable.rolsuper or reachable.rolcreaterole
         or pg_catalog.has_table_privilege(reachable.oid,c.oid,'TRUNCATE,TRIGGER')
         or (c.oid='public.direct_messages'::pg_catalog.regclass and (
-          pg_catalog.has_column_privilege(reachable.oid,c.oid,'id','UPDATE')
-          or pg_catalog.has_column_privilege(reachable.oid,c.oid,'sender_id','UPDATE')
-          or pg_catalog.has_column_privilege(reachable.oid,c.oid,'recipient_id','UPDATE')
+          exists(select 1 from pg_catalog.pg_attribute a
+            where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped
+              and (a.attname<>'read_at' or reachable.rolname='anon')
+              and pg_catalog.has_column_privilege(reachable.oid,c.oid,a.attnum,'UPDATE'))
         )))
   ) then
     raise exception 'Contact quota message identity or trigger boundary writable by application role';
