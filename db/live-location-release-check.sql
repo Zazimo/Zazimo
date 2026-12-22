@@ -221,6 +221,38 @@ with release_phase as (
     )))
    and pg_has_role(a.oid,p.oid,'MEMBER')
  ),'Origin/local trigger semantics; no app-reachable replication SET, elevated roles or direct GPS table/column or maintenance privileges'
+ -- The reviewed RPCs consult blocks and Premium entitlement directly.
+ -- A writable authority can defeat otherwise correct GPS RPC checks.
+ union all select 'gps_authority_boundary',
+ (select count(*)=2 from pg_class c
+  where c.oid in (to_regclass('public.user_blocks'),to_regclass('public.premium_entitlements'))
+   and c.relkind='r' and c.relrowsecurity
+   and c.relowner=(select relowner from pg_class where oid=to_regclass('public.live_location_shares')))
+ and not exists(
+  select 1 from pg_roles app cross join pg_roles reachable cross join pg_class c
+  where app.rolname in ('anon','authenticated')
+   and pg_has_role(app.oid,reachable.oid,'MEMBER')
+   and c.oid in (to_regclass('public.user_blocks'),to_regclass('public.premium_entitlements'))
+   and (reachable.oid=c.relowner or reachable.rolsuper or reachable.rolbypassrls or reachable.rolcreaterole
+    or has_table_privilege(reachable.oid,c.oid,'UPDATE,TRUNCATE,TRIGGER')
+    or has_any_column_privilege(reachable.oid,c.oid,'UPDATE')
+    or (c.oid=to_regclass('public.premium_entitlements') and (
+     has_table_privilege(reachable.oid,c.oid,'INSERT,DELETE')
+     or has_any_column_privilege(reachable.oid,c.oid,'INSERT'))))
+ )
+ -- Even ordinary DELETE on blocks is only safe with the reviewed
+ -- owner-scoped RLS. Check the full policy set, including ALL policies.
+ and (select count(*) from pg_policies where schemaname='public' and tablename='user_blocks')=3
+ and (select count(distinct cmd) from pg_policies
+  where schemaname='public' and tablename='user_blocks'
+   and permissive='PERMISSIVE' and roles=array['authenticated']::name[]
+   and (
+    (cmd in ('SELECT','DELETE') and with_check is null
+      and regexp_replace(qual,'[[:space:]]','','g')='(blocker_id=(SELECTauth.uid()ASuid))')
+    or (cmd='INSERT' and qual is null
+      and regexp_replace(with_check,'[[:space:]]','','g')='(blocker_id=(SELECTauth.uid()ASuid))')
+   ))=3,
+ 'Reviewed block owner policies, no app-reachable block UPDATE/TRUNCATE/TRIGGER or Premium entitlement writes'
  -- Direct table ACL alone does not detect owner-executed views or WAL exports.
  union all select 'no_gps_views',not exists(
   select 1 from pg_depend d join pg_rewrite r on r.oid=d.objid

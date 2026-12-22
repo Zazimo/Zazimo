@@ -33,6 +33,15 @@ alter table public.live_location_shares
  drop constraint live_location_shares_recipient_id_fkey,
  add constraint live_location_shares_sender_id_fkey foreign key(sender_id) references auth.users(id) on delete cascade,
  add constraint live_location_shares_recipient_id_fkey foreign key(recipient_id) references auth.users(id) on delete cascade;
+-- Model the reviewed block/entitlement authority contracts in this
+-- rollback-only fixture. Other RPC/concurrency fixtures remain unchanged.
+alter table public.user_blocks enable row level security;
+alter table public.premium_entitlements enable row level security;
+create policy gps_fixture_block_select on public.user_blocks for select to authenticated using (blocker_id=(select auth.uid()));
+create policy gps_fixture_block_delete on public.user_blocks for delete to authenticated using (blocker_id=(select auth.uid()));
+create policy gps_fixture_block_insert on public.user_blocks for insert to authenticated with check (blocker_id=(select auth.uid()));
+grant select,insert,delete on public.user_blocks to authenticated;
+grant select on public.premium_entitlements to authenticated;
 create schema cron;
 create table cron.job(jobid bigint,jobname text,schedule text,active boolean,command text,database text,username text);
 create table cron.job_run_details(jobid bigint,status text,start_time timestamptz,end_time timestamptz,database text,username text,command text);
@@ -295,6 +304,24 @@ create materialized view public.gps_fixture_cache as select latitude from public
     ("gps_publication", "create publication gps_fixture_publication for table public.live_location_shares;", {"no_gps_publication"}),
     ("all_tables_publication", "create publication gps_fixture_publication for all tables;", {"no_gps_publication"}),
     ("schema_publication", "create publication gps_fixture_publication for tables in schema public;", {"no_gps_publication"}),
+    ("authority_block_truncate", "grant truncate on public.user_blocks to authenticated;", {"gps_authority_boundary"}),
+    ("authority_block_trigger_indirect", """
+create role gps_fixture_block_admin nologin;
+grant trigger on public.user_blocks to gps_fixture_block_admin;
+grant gps_fixture_block_admin to anon with inherit false, set true;
+""", {"gps_authority_boundary"}),
+    ("authority_block_column_update", "grant update(blocker_id) on public.user_blocks to authenticated;", {"gps_authority_boundary"}),
+    ("authority_block_rls_disabled", "alter table public.user_blocks disable row level security;", {"gps_authority_boundary"}),
+    ("authority_block_delete_policy", "alter policy gps_fixture_block_delete on public.user_blocks using (true);", {"gps_authority_boundary"}),
+    ("authority_block_extra_all_policy", "create policy gps_fixture_extra on public.user_blocks for all to authenticated using (true);", {"gps_authority_boundary"}),
+    ("authority_premium_insert", "grant insert(user_id,valid_until) on public.premium_entitlements to authenticated;", {"gps_authority_boundary"}),
+    ("authority_premium_update_indirect", """
+create role gps_fixture_entitlement_admin nologin;
+grant update(valid_until) on public.premium_entitlements to gps_fixture_entitlement_admin;
+grant gps_fixture_entitlement_admin to authenticated with inherit false, set true;
+""", {"gps_authority_boundary"}),
+    ("authority_premium_delete", "grant delete on public.premium_entitlements to anon;", {"gps_authority_boundary"}),
+    ("authority_premium_rls_disabled", "alter table public.premium_entitlements disable row level security;", {"gps_authority_boundary"}),
     ("app_replication_set_direct", "grant set on parameter session_replication_role to authenticated;", {"app_role_boundary"}),
     ("app_replication_set_indirect", """
 create role gps_fixture_replica nologin;
@@ -346,7 +373,7 @@ if precision:
     setup += "\nset local zazimo.gps_release_phase='precision';\n"
     cases = [
         ("precision_baseline", "", set()),
-        *[case for case in cases if case[0].startswith(("legacy_rpc_", "app_replication_")) or case[0]=="legacy_wrapper_owner_drift" or case[0] in ("block_trigger_role_path", "block_trigger_extra_binding")],
+        *[case for case in cases if case[0].startswith(("legacy_rpc_", "app_replication_", "authority_")) or case[0]=="legacy_wrapper_owner_drift" or case[0] in ("block_trigger_role_path", "block_trigger_extra_binding")],
         ("precision_legacy_gate_cannot_pass", "set local zazimo.gps_release_phase='base';", {"gps_rpc_acl", "reviewed_rpc_revision"}),
         ("precision_wrong_phase", "set local zazimo.gps_release_phase='typo';", {"gps_rpc_acl", "reviewed_rpc_revision", "precision_schema"}),
         ("precision_wrong_default", "alter table public.live_location_shares alter column precision_mode set default 'precise';", {"precision_schema"}),
@@ -404,7 +431,7 @@ for name, mutation, expected in cases:
     if result.returncode:
         raise AssertionError(f"{name}: psql failed: {result.stderr}")
     rows = [line.split("|", 2) for line in result.stdout.splitlines() if "|" in line]
-    expected_count = 20 if precision and name not in ("precision_legacy_gate_cannot_pass", "precision_wrong_phase") else (17 if name == "precision_wrong_phase" else 16)
+    expected_count = 21 if precision and name not in ("precision_legacy_gate_cannot_pass", "precision_wrong_phase") else (18 if name == "precision_wrong_phase" else 17)
     if len(rows) != expected_count or any(len(row) != 3 or row[1] not in ("t", "f") for row in rows):
         raise AssertionError(f"{name}: unexpected gate output: {result.stdout}")
     failed = {row[0] for row in rows if row[1] == "f"}
