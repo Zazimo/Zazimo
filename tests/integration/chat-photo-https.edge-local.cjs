@@ -43,12 +43,25 @@ async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}
   } finally {await browser.close();}
   const head={'x-zazimo-event-id':event,'content-type':'image/jpeg','x-zazimo-caption':encodeURIComponent('Výlet 🏔️')};
   const upload=(token,id,bytes=jpeg)=>call(path,token,bytes,{...head,'x-zazimo-request-id':id});
+  const requested=['authorization','apikey','content-type','x-zazimo-event-id','x-zazimo-caption','x-zazimo-request-id'];
   const preflight=await fetch(host+path,{method:'OPTIONS',headers:{origin,'access-control-request-method':'POST',
-    'access-control-request-headers':'authorization, apikey, content-type, x-zazimo-event-id, x-zazimo-caption, x-zazimo-request-id'},
+    'access-control-request-headers':requested.join(', ')},
     signal:AbortSignal.timeout(45000)});
-  console.log('Edge preflight HTTP',preflight.status);
-  assert.ok(preflight.ok&&preflight.headers.get('access-control-allow-origin')===origin);
+  // The local Kong proxy may answer OPTIONS directly. Check that the actual
+  // non-cookie browser request is allowed, then exercise the handler's own
+  // origin restriction on POST with an otherwise valid login.
+  const allowed=preflight.headers.get('access-control-allow-origin');
+  const permits=name=>(preflight.headers.get('access-control-allow-'+name)||'').toLowerCase().split(/\s*,\s*/);
+  console.log('Edge preflight HTTP',preflight.status,'origin',allowed,'methods',permits('methods'),'headers',permits('headers'));
+  assert.ok(preflight.ok&&[origin,'*'].includes(allowed));
+  assert.ok(permits('methods').includes('post'));
+  assert.ok(requested.every(name=>permits('headers').includes(name)));
+  const other=await call(path,a,jpeg,{...head,origin:'https://other.invalid','x-zazimo-request-id':randomUUID()});
+  console.log('Unrelated origin HTTP',other.status);
+  assert.equal(other.status,403);
+  assert.equal(other.data?.error,'origin_denied');
   const noMember=await call(path,cfg.ANON_KEY,jpeg,{...head,apikey:cfg.PUBLISHABLE_KEY,'x-zazimo-request-id':randomUUID()});
+  console.log('No signed-in member HTTP',noMember.status);
   assert.equal(noMember.status,401);
   assert.equal(noMember.data?.error,'sign_in_required');
   await quota(a,0,5);

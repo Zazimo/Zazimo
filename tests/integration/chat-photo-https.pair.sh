@@ -44,11 +44,26 @@ fi
 supabase status -o json >"$tmp/status.json"
 cd "$repo"
 python3 - "$tmp/status.json" <<'PY'
-import json,pathlib,sys
-cfg=json.loads(pathlib.Path(sys.argv[1]).read_text())
+import json,pathlib,re,sys
+# Some CLI releases prefix --output json with a warning about function
+# authorization. Keep only the one verified local configuration, never log it.
+path=pathlib.Path(sys.argv[1])
+raw=path.read_text()
+matches=[]
+for match in re.finditer(r'(?m)^\s*\{',raw):
+    try:
+        candidate,_=json.JSONDecoder().raw_decode(raw[match.start():].lstrip())
+    except ValueError:
+        continue
+    if isinstance(candidate,dict) and 'API_URL' in candidate:
+        matches.append(candidate)
+assert len(matches)==1, 'Expected one local CLI JSON object'
+cfg=matches[0]
 assert cfg["API_URL"] in ("http://127.0.0.1:54321","http://localhost:54321")
 assert cfg["DB_URL"].split("@")[-1] in ("127.0.0.1:54322/postgres","localhost:54322/postgres")
 assert cfg["ANON_KEY"] and cfg["ANON_KEY"] != cfg["SERVICE_ROLE_KEY"]
+assert cfg.get("PUBLISHABLE_KEY","").startswith("sb_publishable_"), 'Local publishable key missing'
+path.write_text(json.dumps(cfg))
 PY
 local_sql() {
   PGPASSWORD=postgres psql -X -w -qAt -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"
