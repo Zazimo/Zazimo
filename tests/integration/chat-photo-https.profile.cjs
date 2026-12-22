@@ -69,9 +69,14 @@ async function setup(t, mode = "ok") {
       return reply([{ name: target }]);
     }
     if (!actor) return route.abort();
+    if (path === "/rest/v1/rpc/reserve_profile_photo" && method === "POST") {
+      if(actor.paths.length>=50)return reply({message:"profile_photo_limit"},400);
+      actor.pending ??= actor.id+"/avatar-"+randomUUID();
+      return reply(actor.pending);
+    }
     if (path === rpc) {
       state.reads++;
-      if (method !== "GET") state.errors.push("Expected read-only photo list");
+      if (method !== "POST") state.errors.push("Expected library reconciliation");
       if (state.mode === "unavailable") return reply({ message: "Unavailable" }, 503);
       const rows = actor.paths.map(path => ({ path, is_current: path === actor.current }));
       if (state.mode === "foreign") rows[0].path = other.current;
@@ -88,11 +93,11 @@ async function setup(t, mode = "ok") {
     if (path.startsWith(bucket + "/") && method === "POST") {
       const name = path.slice(bucket.length + 1);
       state.uploads.push(name);
-      if (!name.startsWith(actor.id + "/") || actor.paths.length >= 50 || actor.paths.includes(name)) {
+      if (name!==actor.pending || !name.startsWith(actor.id + "/") || actor.paths.length >= 50 || actor.paths.includes(name)) {
         state.errors.push("Unexpected avatar upload");
         return reply({ message: "Denied" }, 403);
       }
-      actor.paths.unshift(name);
+      actor.paths.unshift(name); actor.pending=null;
       return reply({ Key: "avatars/" + name });
     }
     if (path === "/rest/v1/rpc/my_profile_details" && method === "GET")
@@ -167,7 +172,7 @@ test("50 photos block upload until a confirmed old-photo deletion, then allow on
 for (const mode of ["unavailable", "foreign"]) {
   test(mode + " photo list prevents deletion or upload and can be retried", async t => {
     const { state, page, remove, upload, retry, expand, expectCount } = await setup(t, mode);
-    const response = page.waitForResponse(r => new URL(r.url()).pathname === rpc && r.request().method() === "GET");
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === rpc && r.request().method() === "POST");
     await expand();
     await (await response).finished();
     await retry.waitFor();

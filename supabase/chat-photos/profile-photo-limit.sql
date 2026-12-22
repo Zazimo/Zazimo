@@ -21,58 +21,107 @@ begin
 end $check$;
 create schema if not exists private;
 
--- A new path consumes a slot even if its name differs from the app's usual
--- <uid>/avatar-<timestamp>.jpg, .png or .webp. Only live names count. JSON
--- extraction also works on older Storage installations without versioning.
-create function private.profile_photo_write(target_bucket text, target_name text, prior_id uuid)
-returns boolean language plpgsql volatile security definer
-set search_path = '' set row_security = off as $quota$
-declare
-  folder text := auth.uid()::text || '/';
-  occupied bigint;
-  replacing boolean;
+-- Storage can authorize a request before the bytes arrive. Give concurrent
+-- requests one server-selected name. Object uniqueness protects the slot
+-- across those two transactions. Never issue an arbitrary second pending name.
+create table private.pending_profile_photos(
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  object_name text not null unique
+);
+alter table private.pending_profile_photos enable row level security;
+revoke all on private.pending_profile_photos from public,anon,authenticated,service_role;
+
+create function private.lock_profile_photos(actor uuid) returns void
+language plpgsql volatile security invoker set search_path = '' as $lock$
 begin
-  -- UPDATE must not turn a non-avatar into an avatar, rename an avatar,
-  -- or move the current photo out from under profiles.avatar_path.
-  if target_bucket is distinct from 'avatars' then
-    return not exists (select from storage.objects o where o.id=prior_id
-      and o.bucket_id='avatars' and starts_with(o.name,folder));
-  end if;
-  if folder is null or not coalesce(starts_with(target_name,folder),false) then
-    return false;
-  end if;
-  if prior_id is not null and not exists (select from storage.objects o
-      where o.id=prior_id and o.bucket_id='avatars' and o.name=target_name) then
-    return false;
-  end if;
-  if current_setting('transaction_isolation') <> 'read committed' then
+  if current_setting('transaction_isolation')<>'read committed' then
     raise exception 'Profile photo writes require READ COMMITTED';
   end if;
-  -- Keep the lock and count in separate statements. VOLATILE obtains a
-  -- fresh snapshot here after any concurrent uploader has committed.
-  perform pg_advisory_xact_lock(hashtextextended('avatars/' || folder,0));
-  select count(distinct o.name),bool_or(o.name=target_name) into occupied,replacing
-    from storage.objects o
-    where o.bucket_id='avatars' and o.name like folder || '%'
-      and to_jsonb(o)->>'archived_at' is null
-      and (to_jsonb(o)->>'is_delete_marker')::boolean is not true;
-  if occupied>=50 and not coalesce(replacing,false) then
-    raise exception using errcode='P0001',message='profile_photo_limit';
+  perform pg_advisory_xact_lock(hashtextextended('avatars/'||actor::text||'/',0));
+end $lock$;
+revoke all on function private.lock_profile_photos(uuid) from public,anon,authenticated,service_role;
+
+-- Only the private reservation is consumed. Storage owns all object rows.
+-- A lost reply can be recovered by listing the library or reserving again.
+create function private.finish_profile_photo() returns void
+language plpgsql volatile security definer set search_path = '' set row_security = off as $finish$
+declare actor uuid:=auth.uid();
+begin
+  if actor is null then raise exception 'Login required' using errcode='42501'; end if;
+  perform private.lock_profile_photos(actor);
+  delete from private.pending_profile_photos r
+    where r.user_id=actor and exists(select from storage.objects o
+      where o.bucket_id='avatars' and o.name=r.object_name);
+end $finish$;
+
+create function private.require_photo_space(actor uuid) returns void
+language plpgsql volatile security invoker set search_path = '' as $space$
+begin
+  if exists(select from (select distinct o.name from storage.objects o
+      where o.bucket_id='avatars' and o.name like actor::text || '/%'
+        and to_jsonb(o)->>'archived_at' is null
+        and (to_jsonb(o)->>'is_delete_marker')::boolean is not true
+      offset 49 limit 1) full_library) then
+    raise exception 'profile_photo_limit' using errcode='P0001';
   end if;
-  return true;
+end $space$;
+revoke all on function private.require_photo_space(uuid) from public,anon,authenticated,service_role;
+
+create function private.reserve_profile_photo() returns text
+language plpgsql volatile security definer set search_path = '' set row_security = off as $reserve$
+declare actor uuid:=auth.uid(); pending text; suspended boolean;
+begin
+  if actor is null or not exists(select from public.profiles where id=actor) then
+    raise exception 'Profile unavailable' using errcode='42501';
+  end if;
+  if to_regprocedure('private.account_is_suspended()') is not null then
+    select private.account_is_suspended() into suspended;
+    if suspended is not false then raise exception 'Profile unavailable' using errcode='42501'; end if;
+  end if;
+  perform private.finish_profile_photo();
+  perform private.require_photo_space(actor);
+  select object_name into pending from private.pending_profile_photos where user_id=actor;
+  if pending is null then
+    pending:=actor::text||'/avatar-'||gen_random_uuid()::text;
+    insert into private.pending_profile_photos(user_id,object_name) values(actor,pending);
+  end if;
+  return pending;
+end $reserve$;
+create function public.reserve_profile_photo() returns text
+language sql volatile security invoker set search_path = '' as $$ select private.reserve_profile_photo() $$;
+
+create function private.profile_photo_write(target_name text) returns boolean
+language plpgsql volatile security definer set search_path = '' set row_security = off as $quota$
+declare actor uuid:=auth.uid();
+begin
+  if actor is null or not coalesce(starts_with(target_name,actor::text||'/'),false) then return false; end if;
+  perform private.lock_profile_photos(actor);
+  perform private.require_photo_space(actor);
+  return exists(select from private.pending_profile_photos
+    where user_id=actor and object_name=target_name);
 end $quota$;
-revoke all on function private.profile_photo_write(text,text,uuid)
+create function private.profile_photo_pending(target_name text) returns boolean
+language sql stable security definer set search_path = '' set row_security = off as $pending$
+  select exists(select from private.pending_profile_photos
+    where user_id=auth.uid() and object_name=target_name)
+$pending$;
+revoke all on function private.reserve_profile_photo(),public.reserve_profile_photo(),
+  private.finish_profile_photo(),private.profile_photo_write(text),private.profile_photo_pending(text)
   from public,anon,authenticated,service_role;
-grant execute on function private.profile_photo_write(text,text,uuid) to authenticated;
+grant execute on function private.reserve_profile_photo(),public.reserve_profile_photo(),
+  private.finish_profile_photo(),private.profile_photo_write(text),private.profile_photo_pending(text)
+  to authenticated;
 
 create policy profile_photo_limit_insert on storage.objects as restrictive
   for insert to authenticated with check (
-    case when bucket_id='avatars' then private.profile_photo_write(bucket_id,name,null)
-      else true end);
+    case when bucket_id='avatars' then private.profile_photo_write(name) else true end);
+-- Photos are immutable. Replacements receive a fresh name, so earlier signed
+-- URLs cannot silently show a different image once an older file is removed.
 create policy profile_photo_limit_update on storage.objects as restrictive
-  for update to authenticated
-  using (bucket_id is distinct from 'avatars' or starts_with(name,(select auth.uid())::text || '/'))
-  with check (private.profile_photo_write(bucket_id,name,id));
+  for update to authenticated using (bucket_id is distinct from 'avatars')
+  with check (bucket_id is distinct from 'avatars');
+create policy profile_photo_keep_pending on storage.objects as restrictive
+  for delete to authenticated using (bucket_id is distinct from 'avatars' or not private.profile_photo_pending(name));
 create policy profile_photo_keep_current on storage.objects as restrictive
   for delete to authenticated using (bucket_id is distinct from 'avatars' or (
     starts_with(name,(select auth.uid())::text || '/') and not exists (
@@ -94,14 +143,16 @@ create policy profile_photo_history_private on storage.objects as restrictive
 
 create function public.my_profile_photos()
 returns table(path text,is_current boolean)
-language sql stable security invoker set search_path = '' as $list$
-  select distinct o.name,coalesce(o.name=p.avatar_path,false)
+language plpgsql volatile security invoker set search_path = '' as $list$
+begin
+  perform private.finish_profile_photo();
+  return query select distinct o.name,coalesce(o.name=p.avatar_path,false)
     from storage.objects o left join public.profiles p on p.id=(select auth.uid())
     where o.bucket_id='avatars' and o.name like (select auth.uid())::text || '/%'
       and to_jsonb(o)->>'archived_at' is null
       and (to_jsonb(o)->>'is_delete_marker')::boolean is not true
-    order by 2 desc,1 desc
-$list$;
+    order by 2 desc,1 desc;
+end $list$;
 revoke all on function public.my_profile_photos() from public,anon,authenticated,service_role;
 grant execute on function public.my_profile_photos() to authenticated;
 notify pgrst,'reload schema';

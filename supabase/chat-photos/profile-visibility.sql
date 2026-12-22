@@ -36,16 +36,6 @@ revoke all on private.profile_details from public,anon,authenticated,service_rol
 
 -- Selecting and removing a photo take the same transaction lock used by the
 -- upload quota. Read the object or current pointer *after* obtaining the lock.
-create function private.lock_profile_photos(actor uuid) returns void
-language plpgsql volatile security invoker set search_path = '' as $lock$
-begin
-  if current_setting('transaction_isolation')<>'read committed' then
-    raise exception 'Profile photo writes require READ COMMITTED';
-  end if;
-  perform pg_advisory_xact_lock(hashtextextended('avatars/'||actor::text||'/',0));
-end $lock$;
-revoke all on function private.lock_profile_photos(uuid) from public,anon,authenticated,service_role;
-
 create function private.require_profile_photo(actor uuid,path text) returns void
 language plpgsql volatile security invoker set search_path = '' as $photo$
 begin
@@ -219,6 +209,7 @@ begin
     raise exception 'profile_changed' using errcode='P0001';
   end if;
   perform private.require_profile_photo(actor,p_path);
+  perform private.finish_profile_photo();
   insert into private.profile_details(user_id) values(actor) on conflict(user_id) do nothing;
   update private.profile_details set avatar_path=p_path
     where user_id=actor and 'avatar_path'=any(hidden_fields);
@@ -263,14 +254,16 @@ alter policy profile_photo_keep_current on storage.objects using (
   case when bucket_id='avatars' then private.can_remove_profile_photo(name) else true end);
 create or replace function public.my_profile_photos()
 returns table(path text,is_current boolean)
-language sql stable security invoker set search_path = '' as $list$
-  select distinct o.name,coalesce(o.name=(select public.my_profile_details()->>'avatar_path'),false)
+language plpgsql volatile security invoker set search_path = '' as $list$
+begin
+  perform private.finish_profile_photo();
+  return query select distinct o.name,coalesce(o.name=(select public.my_profile_details()->>'avatar_path'),false)
     from storage.objects o
     where o.bucket_id='avatars' and o.name like (select auth.uid())::text || '/%'
       and to_jsonb(o)->>'archived_at' is null
       and (to_jsonb(o)->>'is_delete_marker')::boolean is not true
-    order by 2 desc,1 desc
-$list$;
+    order by 2 desc,1 desc;
+end $list$;
 revoke all on function public.my_profile_photos() from public,anon,authenticated,service_role;
 grant execute on function public.my_profile_photos() to authenticated;
 notify pgrst,'reload schema';

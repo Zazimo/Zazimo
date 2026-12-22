@@ -3658,7 +3658,7 @@ async function manageProfilePhotos(action="list",path=null){
  const request=(url,options={})=>api(url,{...options,signal,cache:"no-store",redirect:"error"},()=>valid()&&!signal.aborted);
  const timer=setTimeout(()=>op.controller.abort(),30000);
  const read=async()=>{
-  const results=await request("/rest/v1/rpc/my_profile_photos");
+  const results=await request("/rest/v1/rpc/my_profile_photos",{method:"POST",body:"{}"});
   if(!valid())return null;
   const seen=new Set();
   if(!Array.isArray(results)||results.filter(row=>row?.is_current===true).length>1)throw Error();
@@ -3682,8 +3682,10 @@ async function manageProfilePhotos(action="list",path=null){
   if(action==="upload"){
    if(rows.length>=profilePhotoLimit){status.textContent=copy.full;return;}
    if(input.files[0]!==file)return;
-   const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file.type];
-   path=owner+"/avatar-"+crypto.randomUUID()+"."+ext;
+   path=await request("/rest/v1/rpc/reserve_profile_photo",{method:"POST",body:"{}"});
+   if(!valid()||input.files[0]!==file)return;
+   if(typeof path!=="string"||!path.startsWith(owner+"/avatar-")||
+     !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(path.slice(owner.length+8)))throw Error();
    await request("/storage/v1/object/avatars/"+path,{method:"POST",
     headers:{"Content-Type":file.type,"x-upsert":"false"},body:file});
    if(!valid())return;

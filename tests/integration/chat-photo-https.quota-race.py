@@ -45,13 +45,17 @@ def race(name, kind, query, expected, rejection):
             second.stdin.write("begin;\n" + query(2) + "\ncommit;\n")
             second.stdin.flush()
             deadline = time.monotonic() + 8
-            while read(name, """select exists (
+            # The competing profile client must wait while reserving, before
+            # it can issue a Storage INSERT or encounter the unique name index.
+            waiting = " and strpos(b.query,'reserve_profile_photo')>0" if name == profile else ""
+            while read(name, f"""select exists (
               select from pg_stat_activity a join pg_stat_activity b
                 on a.pid=any(pg_blocking_pids(b.pid))
               where a.application_name='quota_first' and b.application_name='quota_second'
                 and a.datname=current_database() and b.datname=current_database()
+                {waiting}
             );""") != "t":
-                assert time.monotonic() < deadline and second.poll() is None, "Concurrent insert did not wait"
+                assert time.monotonic() < deadline and second.poll() is None, "Concurrent " + kind + " write did not wait"
                 time.sleep(0.06)
             _, err = first.communicate("commit;\n", timeout=10)
             assert first.returncode == 0, err
@@ -73,7 +77,8 @@ for kind, prefix in [("dm", "direct_messages"), ("event", "event_chat_messages")
          "chat_photo_limit")
 
 race(profile, "profile",
-     lambda n: f"""set local role authenticated;
+     lambda _: rf"""set local role authenticated;
        select set_config('request.jwt.claim.sub','{owner}',true);
-       insert into storage.objects(bucket_id,name) values('avatars',auth.uid()::text||'/avatar-999999999999{n}.jpg');""",
+       select public.reserve_profile_photo() as reserved_path \gset
+       insert into storage.objects(bucket_id,name) values('avatars',:'reserved_path');""",
      "select count(*)=49 from storage.objects;", "profile_photo_limit")

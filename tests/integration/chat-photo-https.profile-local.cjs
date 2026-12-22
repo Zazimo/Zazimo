@@ -31,6 +31,20 @@ async function exerciseProfilePhotos(cfg, owner, other) {
     { id: "avatars", name: "avatars", public: false }, "POST", { apikey: cfg.SERVICE_ROLE_KEY });
   assert.ok(created.ok);
   const member = await login(owner), viewer = await login(other);
+  const reservePath = "/rest/v1/rpc/reserve_profile_photo";
+  async function reserve(token, account) {
+    const result = await request(token, reservePath, {});
+    assert.ok(result.ok && typeof result.data === "string" && result.data.startsWith(account.id + "/") &&
+      /^avatar-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(result.data.slice(account.id.length + 1)));
+    return result.data;
+  }
+  async function assertFull() {
+    const result = await request(member, reservePath, {});
+    assert.ok(!result.ok && result.data?.code === "P0001" && result.data.message === "profile_photo_limit");
+  }
+  function assertDenied(result) {
+    assert.ok([400, 403, 404].includes(result.status), "Storage must reject an unreserved or protected path");
+  }
   const upload = (token, path) => request(token, bucket + "/" + path, png, "POST",
     { "content-type": "image/png", "x-upsert": "false" });
   const sign = (token, path) => request(token, "/storage/v1/object/sign/avatars/" + path, { expiresIn: 60 });
@@ -43,9 +57,37 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   }
 
   await checkLibrary(member, []);
-  const names = Array.from({ length: 51 }, () => owner.id + "/avatar-" + randomUUID() + ".png");
-  const photos = names.slice(0, 50), current = photos[0], previous = photos[1], extra = names[50];
-  for (const path of photos) assert.ok((await upload(member, path)).ok);
+  assert.ok([401, 403, 404].includes((await request(cfg.ANON_KEY, reservePath, {})).status));
+  const unreserved = owner.id + "/avatar-" + randomUUID();
+  assertDenied(await upload(member, unreserved));
+  const photos = [];
+  for (let i = 0; i < 49; i++) {
+    const path = await reserve(member, owner);
+    assert.ok(!photos.includes(path));
+    if (!i) {
+      assert.equal(await reserve(member, owner), path, "Retry must reuse the pending path");
+      assertDenied(await upload(viewer, path));
+    }
+    assert.ok((await upload(member, path)).ok);
+    photos.push(path);
+  }
+  await checkLibrary(member, photos);
+  // Storage authorization and persistence can use separate transactions.
+  // Concurrent callers must receive one name and only one POST may create it.
+  const [first, second] = await Promise.all([reserve(member, owner), reserve(member, owner)]);
+  assert.equal(first, second, "Concurrent reservations issued two names for the last slot");
+  assert.ok(!photos.includes(first));
+  assertDenied(await upload(member, unreserved));
+  const outcomes = await Promise.all([upload(member, first), upload(member, second)]);
+  assert.equal(outcomes.filter(r => r.ok).length, 1, "Only one POST may consume the 50th slot");
+  assert.ok([400, 403, 409].includes(outcomes.find(r => !r.ok).status));
+  photos.push(first);
+  await checkLibrary(member, photos);
+  await assertFull();
+  const overLimit = await upload(member, unreserved);
+  assert.ok([400, 403, 422].includes(overLimit.status) || (overLimit.status === 500 &&
+    /profile_photo_limit|P0001|DatabaseError/.test(JSON.stringify(overLimit.data))));
+  const current = photos[0], previous = photos.at(-1);
   const selected = await request(member, "/rest/v1/rpc/choose_profile_photo", { p_path:current, p_revision:0 });
   assert.ok(selected.ok && selected.data===1);
   await checkLibrary(member, photos, current);
@@ -59,21 +101,27 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   assert.ok([400, 403, 404].includes((await sign(viewer, previous)).status));
   assert.ok((await sign(member, previous)).ok);
 
-  // The same 51st path must succeed after exactly one old file is removed.
-  const refused = await upload(member, extra);
-  assert.ok([400, 403, 422].includes(refused.status) || (refused.status === 500 &&
-    /profile_photo_limit|P0001|DatabaseError/.test(JSON.stringify(refused.data))));
   const protectedFile = await remove(current);
   assert.ok([400, 403, 404].includes(protectedFile.status) ||
     (protectedFile.ok && Array.isArray(protectedFile.data) && !protectedFile.data.length));
   await checkLibrary(member, photos, current);
   const removed = await remove(previous);
   assert.ok(removed.ok && removed.data?.length === 1 && removed.data[0].name === previous);
-  photos.splice(1, 1);
+  photos.pop();
   await checkLibrary(member, photos, current);
+  // A deleted object can still have outstanding signed URLs. Never assign
+  // that path again, even if a slot is free and the caller owns the folder.
+  const extra = await reserve(member, owner);
+  assert.ok(extra !== previous && !photos.includes(extra));
+  assertDenied(await upload(member, previous));
+  assertDenied(await request(member, bucket + "/" + current, png, "PUT",
+    { "content-type": "image/png", "x-upsert": "false" }));
+  assertDenied(await request(member, bucket + "/" + current, png, "POST",
+    { "content-type": "image/png", "x-upsert": "true" }));
   assert.ok((await upload(member, extra)).ok);
   await checkLibrary(member, [...photos, extra], current);
-  const independent = other.id + "/avatar-" + randomUUID() + ".png";
+  await assertFull();
+  const independent = await reserve(viewer, other);
   assert.ok((await upload(viewer, independent)).ok);
   await checkLibrary(viewer, [independent]);
   // Check the public REST projection and fresh signing requests with another session.
@@ -104,14 +152,6 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   assert.ok(partial.ok && partial.data[0].city===null && partial.data[0].display_name===values.p_display_name);
   assert.ok((await sign(viewer,current)).ok);
   console.log("Public profile, hidden fields, private owner read, stale update and new photo signatures verified.");
-  // Exercise the HTTP layer too. Some Storage builds check write permissions
-  // separately from persisting the object. The database race alone cannot test that.
-  assert.ok((await remove(extra)).ok);
-  await checkLibrary(member,photos,current);
-  const racing = [extra, owner.id + "/avatar-" + randomUUID() + ".png"];
-  const outcomes = await Promise.all(racing.map(path=>upload(member,path)));
-  assert.equal(outcomes.filter(r=>r.ok).length,1,"Only one parallel Storage upload may take the 50th slot");
-  await checkLibrary(member,[...photos,racing[outcomes.findIndex(r=>r.ok)]],current);
-  console.log("Local Storage verified 50 profile photos, private history, protected current avatar and slot reuse.");
+  console.log("Local Storage verified one reserved last slot, 50 photos, protected paths and safe slot reuse.");
 }
 module.exports = { exerciseProfilePhotos };
