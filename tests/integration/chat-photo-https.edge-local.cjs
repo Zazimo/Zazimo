@@ -1,0 +1,86 @@
+// Real Auth, Edge runtime and PostgREST on the pair job's throwaway CLI stack.
+const {randomUUID}=require('node:crypto');
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const host='http://127.0.0.1:54321', path='/functions/v1/activity-chat-photo';
+const origin='https://zazimo.github.io';
+async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}){
+  assert.ok([host,'http://localhost:54321'].includes(cfg.API_URL));
+  assert.equal(sql('select scope from private.chat_staging_marker'),'activity-chat-v1');
+  for(const a of [organizer,participant])assert.match(a.id,/^[a-f0-9-]{36}$/);
+  const event=randomUUID();
+  sql(`insert into public.events(id,organizer_id,title,starts_at) values ('${event}','${organizer.id}','Local photo test',now()+interval '1 day');
+       insert into public.event_participants(event_id,user_id) values ('${event}','${participant.id}');`);
+  setPremium(false);
+  async function call(route,token,body,extra={},method='POST'){
+    const r=await fetch(host+route,{method,signal:AbortSignal.timeout(30000),redirect:'error',
+      headers:{'content-type':'application/json',origin,apikey:cfg.ANON_KEY,authorization:'Bearer '+token,...extra},
+      body:body==null?undefined:Buffer.isBuffer(body)?body:JSON.stringify(body)});
+    const data=await r.json().catch(()=>null);
+    return {status:r.status,data};
+  }
+  async function login({email,password,id}){
+    const r=await call('/auth/v1/token?grant_type=password',cfg.ANON_KEY,{email,password});
+    assert.ok(r.data?.access_token&&r.data?.user.id===id);
+    return r.data.access_token;
+  }
+  const [a,b]=await Promise.all([organizer,participant].map(login));
+  const quota=async(token,used,max_photos)=>{
+    const r=await call('/rest/v1/rpc/my_event_chat_photo_quota',token,{p_event_id:event});
+    assert.equal(r.status,200);assert.deepEqual(r.data,{used,max_photos});
+  };
+  const browser=await chromium.launch();
+  let jpeg;
+  try {
+    const page=await browser.newPage();
+    jpeg=Buffer.from(await page.evaluate(()=>{
+      const c=document.createElement('canvas');c.width=1200;c.height=960;
+      const ctx=c.getContext('2d');ctx.fillStyle='#ffae44';ctx.fillRect(0,0,c.width,c.height);
+      return c.toDataURL('image/jpeg',.84).split(',')[1];
+    }),'base64');
+  } finally {await browser.close();}
+  const head={'x-zazimo-event-id':event,'content-type':'image/jpeg','x-zazimo-caption':encodeURIComponent('Výlet 🏔️')};
+  const upload=(token,id,bytes=jpeg)=>call(path,token,bytes,{...head,'x-zazimo-request-id':id});
+  const preflight=await fetch(host+path,{method:'OPTIONS',headers:{origin,'access-control-request-method':'POST',
+    'access-control-request-headers':'authorization, apikey, content-type, x-zazimo-event-id, x-zazimo-caption, x-zazimo-request-id'},
+    signal:AbortSignal.timeout(45000)});
+  console.log('Edge preflight HTTP',preflight.status);
+  assert.ok(preflight.ok&&preflight.headers.get('access-control-allow-origin')===origin);
+  await quota(a,0,5);
+  const denied=await call('/rest/v1/rpc/authorize_event_chat_jpeg',a,{p_actor:organizer.id,p_event_id:event,p_request_id:randomUUID(),p_body:'x',p_photo:jpeg.toString('base64')});
+  assert.ok([401,403,404].includes(denied.status));
+  const bad=await upload(a,randomUUID(),Buffer.from('bad file'));
+  console.log('Corrupt image HTTP',bad.status);assert.equal(bad.status,422);
+  const first=randomUUID(),good=await upload(a,first);
+  console.log('Validated camera JPEG HTTP',good.status);
+  assert.equal(good.status,201);
+  assert.match(good.data.id,/^[a-f0-9-]{36}$/);
+  assert.deepEqual(good.data,{id:good.data.id,event_id:event,author_id:organizer.id});
+  const link='/rest/v1/event_chat_photos?select=message_id,image_base64,mime&message_id=eq.'+good.data.id;
+  const read=()=>call(link,b,null,{},'GET');
+  const received=(await read()).data;
+  assert.ok(received?.length===1&&received[0].mime==='image/jpeg'&&received[0].image_base64.startsWith('/9j/'));
+  assert.equal((await upload(a,first)).data.id,good.data.id);
+  await quota(a,1,5);await quota(b,0,5);
+  await withBlock(async()=>{
+    assert.deepEqual((await read()).data,[]);
+    assert.equal((await upload(b,randomUUID())).status,403);
+  });
+  assert.equal((await read()).data.length,1);
+  // Fill the Free limit, then use an active entitlement on the same account.
+  for(let i=1;i<5;i++)assert.equal((await upload(a,randomUUID())).status,201);
+  await quota(a,5,5);
+  const next=randomUUID(),rejected=await upload(a,next);
+  assert.equal(rejected.status,409);assert.equal(rejected.data?.error,'chat_photo_limit');
+  assert.equal((await upload(a,first)).data.id,good.data.id);
+  setPremium(true);await quota(a,5,20);await quota(b,0,5);
+  assert.equal((await upload(a,next)).status,201);
+  setPremium(false);await quota(a,6,5);
+  assert.equal((await upload(a,randomUUID())).status,409);
+  assert.equal(sql(`select count(*) from public.event_chat_messages where event_id='${event}'`),'6');
+  sql(`delete from public.event_participants where event_id='${event}' and user_id='${participant.id}'`);
+  assert.equal((await upload(b,randomUUID())).status,403);
+  assert.deepEqual((await read()).data,[]);
+  console.log('Local Edge authenticated JPEG, retries, rejection at six, upgrade, expiry, blocked peer and withdrawal passed.');
+}
+module.exports={exerciseEdge};

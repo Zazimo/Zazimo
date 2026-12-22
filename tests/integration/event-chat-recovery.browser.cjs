@@ -72,6 +72,7 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null, l
           headers: Object.fromEntries(new Headers(options.headers)) });
       }
       if (![location.origin, backend].includes(url.origin)) throw Error("Unexpected origin");
+      if (url.pathname === "/rest/v1/rpc/my_event_chat_photo_quota")return Response.json({used:0,max_photos:5});
       if (url.pathname === "/auth/v1/token") {
         if (state.stallRefresh) await new Promise(resolve => state.resumeRefresh = resolve);
         return Response.json({
@@ -716,8 +717,9 @@ for (const width of [390, 1280]) {
     await page.waitForFunction(() => fixture.posts === 1 && !document.querySelector("dialog[data-event-chat] button[type=submit]").disabled);
     const writes = await page.evaluate(() => fixture.writes);
     const endpoint = origin + "/event-chat-photos/" + id + "/photo.webp";
-    assert.deepEqual(writes.map(r => r.url), [backend + "/auth/v1/token?grant_type=refresh_token", endpoint]);
-    const { headers, credentials, redirect, mode } = writes[1];
+    assert.deepEqual(writes.map(r => r.url), [backend + "/auth/v1/token?grant_type=refresh_token", backend + "/rest/v1/rpc/my_event_chat_photo_quota", endpoint]);
+    assert.equal(writes[1].headers.authorization,"Bearer rotated");
+    const { headers, credentials, redirect, mode } = writes[2];
     assert.deepEqual([credentials, redirect, mode], ["omit", "error", "same-origin"]);
     assert.deepEqual(Object.keys(headers).sort(), ["authorization", "content-type", "x-zazimo-caption", "x-zazimo-request-id"]);
     assert.equal(headers.authorization, "Bearer rotated");

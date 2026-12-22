@@ -125,6 +125,11 @@ test("activity recipient saves once, loses access, then reopens only with a fres
       assert.equal(url.origin, api);
       assert.equal(headers.apikey, key);
       const reply = json => route.fulfill({ json, headers: { "Access-Control-Allow-Origin": site } });
+      if (url.pathname === "/rest/v1/rpc/my_event_chat_photo_quota") {
+        assert.equal(req.method(),"POST");
+        assert.deepEqual(req.postDataJSON(),{p_event_id:event});
+        return reply({used:0,max_photos:5});
+      }
       if (url.pathname === "/rest/v1/event_chat_messages") {
         assert.equal(req.method(), "GET");
         assert.equal(url.searchParams.get("event_id"), "eq." + event);

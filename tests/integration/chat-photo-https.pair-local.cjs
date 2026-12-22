@@ -85,12 +85,13 @@ async function run() {
       on conflict (user_id) do update set valid_until=excluded.valid_until;`);
   }
   await require("./chat-photo-https.profile-local.cjs").exerciseProfilePhotos(cfg, organizer, participant, withBlock, setPremium);
+  await require("./chat-photo-https.edge-local.cjs").exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql});
 }
 
 run().catch(error => {
   // Avoid Playwright call logs, response contents and account details.
   console.error("Local chat pair failed (" + (error?.name === "TimeoutError" ? "timeout" : "check") + ").");
-  const source = error?.stack?.match(/chat-photo-https\.(?:pair(?:-local)?|profile-local)\.cjs:\d+:\d+/g);
+  const source = error?.stack?.match(/chat-photo-https\.(?:pair(?:-local)?|profile-local|edge-local)\.cjs:\d+:\d+/g);
   if (source) console.error(source.slice(0, 3).join(", "));
   process.exitCode = 1;
 });

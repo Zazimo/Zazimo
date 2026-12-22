@@ -72,6 +72,11 @@ for (const [mode, origin] of Object.entries(targets)) {
         }
         return route.fulfill({ json, headers: { "Access-Control-Allow-Origin": site } });
       }
+      if (req.method() === "POST" && url.origin === api && url.pathname === "/rest/v1/rpc/my_event_chat_photo_quota") {
+        if(req.postDataJSON().p_event_id!==event || req.headers().authorization!=="Bearer offline-member")
+          errors.push("Incorrect photo quota query");
+        return route.fulfill({ json:{used:0,max_photos:5}, headers:{"Access-Control-Allow-Origin":site} });
+      }
       if (uploads.length && req.method() === "POST" && url.origin === api) {
         const headers = { "Access-Control-Allow-Origin": site };
         if (url.pathname === "/rest/v1/event_chat_reads") return route.fulfill({ json: [{ read_at: sentAt }], headers });
@@ -172,6 +177,7 @@ async function openDegradedChat(t, mode, missing) {
     }
     if (url.origin === target.api && url.pathname.startsWith("/rest/v1/")) {
       const send = (json, status = 200) => route.fulfill({ status, json, headers: { "Access-Control-Allow-Origin": site } });
+      if(method==="POST" && url.pathname==="/rest/v1/rpc/my_event_chat_photo_quota")return send({used:0,max_photos:5});
       if (["/rest/v1/event_chat_messages", "/rest/v1/event_chat_photos"].includes(url.pathname)) {
         if (req.headers().apikey !== target.key || req.headers().authorization !== "Bearer offline-member")
           errors.push("Incorrect credentials for " + url.pathname);

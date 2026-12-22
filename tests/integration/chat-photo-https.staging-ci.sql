@@ -31,3 +31,8 @@ begin;
 commit;
 \ir chat-photo-https.staging.sql
 \echo 'Staging chat roles, delivery, removal, pause and rollback verified.'
+\ir ../../supabase/chat-photos/activity-quota.sql
+-- Mirror the main project's server role only on this disposable database.
+grant usage on schema private to service_role;
+\ir ../../supabase/chat-photos/edge-authorize.sql
+\ir chat-photo-https.edge-ci.sql

@@ -42,6 +42,7 @@ async function open(t, width, height, language, fullChat = null) {
     viewport: { width, height }, hasTouch: true, isMobile: true, locale: language, serviceWorkers: "block",
   });
   const errors = [], sent = [];
+  const quota = { checks: 0, used: fullChat === "activity" ? 19 : 0, max_photos: fullChat ? 20 : 5, keys: [] };
   page.on("pageerror", error => errors.push(error.message));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   page.setDefaultTimeout(7500);
@@ -70,14 +71,28 @@ async function open(t, width, height, language, fullChat = null) {
     if (url.origin === site && post && path === "/event-chat-photos/" + event + "/photo.webp") {
       const body = decodeURIComponent(req.headers()["x-zazimo-caption"] || "");
       sent.push({ kind: "photo", body });
+      quota.keys.push(req.headers()["x-zazimo-request-id"]);
       if (fullChat === "activity") return route.fulfill({ status: 409, json: { error: "chat_photo_limit" } });
-      bytes = req.postDataBuffer();
       const receipt = { id: photo, author_id: user, event_id: event };
+      if (bytes && quota.keys.at(-1) === quota.keys[0]) {
+        if (!bytes.equals(req.postDataBuffer())) errors.push("Retry changed the photo");
+        return route.fulfill({ status: 201, json: receipt });
+      }
+      bytes = req.postDataBuffer();
       rows.unshift({ ...receipt, body, created_at: new Date().toISOString(), event_chat_photos: { message_id: photo } });
+      if (quota.loseReceipt) return route.fulfill({ status: 502, json: {} });
       return route.fulfill({ status: 201, json: receipt });
     }
     if (url.origin !== api || !path.startsWith("/rest/v1/")) return route.abort();
     const reply = (json, status = 200) => route.fulfill({ json, status, headers: { "access-control-allow-origin": site } });
+    if (path === "/rest/v1/rpc/my_event_chat_photo_quota") {
+      if (!post || req.headers().authorization !== "Bearer offline-member" ||
+          req.postData() !== JSON.stringify({ p_event_id: event })) errors.push("Unexpected quota lookup");
+      quota.checks++;
+      if (quota.status === 404) return reply({ code: "PGRST202", message: "Missing function" }, 404);
+      if (quota.status) return reply({ message: "Denied" }, quota.status);
+      return reply({ used: quota.used, max_photos: quota.max_photos });
+    }
     if (fullChat === "private") {
       if (path === "/rest/v1/profiles") return reply([{ id: author, display_name: "Test" }]);
       if (path === "/rest/v1/direct_messages") {
@@ -128,15 +143,84 @@ async function open(t, width, height, language, fullChat = null) {
   const input = chat.locator("form textarea");
   await chat.getByRole("region").getByText(pin.body, { exact: true }).waitFor();
   assert.ok((await chat.locator("h2").innerText()).includes(title));
-  return { page, chat, input, button, sent };
+  return { page, chat, input, button, sent, quota };
 }
+
+async function activityDraft(t) {
+  const state = await open(t, 390, 844, "sk");
+  const { chat, input } = state;
+  const preview = chat.getByAltText(copy.sk.preview, { exact: true });
+  await chat.locator("input[data-chat-file]").setInputFiles({ name: "Hike.png", mimeType: "image/png", buffer: png });
+  await preview.waitFor();
+  await input.fill(copy.sk.message);
+  return { ...state, preview, send: chat.locator('form button[type="submit"]') };
+}
+
+for (const [used, maximum] of [[5, 5], [20, 20], [17, 5]]) {
+  test("activity quota stops bytes at " + used + "/" + maximum + " and rechecks after removal", async t => {
+    const { chat, input, preview, send, sent, quota } = await activityDraft(t);
+    const src = await preview.getAttribute("src");
+    quota.used = used;
+    quota.max_photos = maximum;
+    await send.tap();
+    await chat.getByText(copy.sk.limit, { exact: true }).waitFor();
+    assert.deepEqual(sent, []);
+    assert.equal(quota.checks, 1);
+    assert.equal(await preview.getAttribute("src"), src);
+    assert.equal(await input.inputValue(), copy.sk.message);
+    assert.ok(await input.isEditable());
+    quota.used = maximum - 1;
+    await send.tap();
+    await preview.waitFor({ state: "hidden" });
+    assert.equal(quota.checks, 2);
+    assert.deepEqual(sent, [{ kind: "photo", body: copy.sk.message }]);
+  });
+}
+
+test("activity upload with lost receipt can replay its own last slot", async t => {
+  const { chat, preview, send, sent, quota } = await activityDraft(t);
+  quota.used = 4;
+  quota.loseReceipt = true;
+  await send.tap();
+  await chat.getByText(/Odoslanie nie je potvrdené/).waitFor();
+  quota.used = 5;
+  await send.tap();
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(quota.checks, 1);
+  assert.equal(sent.length, 2);
+  assert.ok(quota.keys[0] && quota.keys[0] === quota.keys[1]);
+  assert.deepEqual(sent[0], sent[1]);
+});
+
+for (const status of [401, 403]) {
+  test("quota denial " + status + " never submits a photo or text", async t => {
+    const { chat, input, preview, send, sent, quota } = await activityDraft(t);
+    quota.status = status;
+    await send.tap();
+    await chat.getByText("Do tejto aktivity nemôžeš nahrať fotku.", { exact: true }).waitFor();
+    assert.equal(quota.checks, 1);
+    assert.deepEqual(sent, []);
+    assert.ok(await preview.isVisible());
+    assert.equal(await input.inputValue(), copy.sk.message);
+    assert.ok(await input.isEditable());
+  });
+}
+
+test("an older writer can still verify the limit if the quota RPC is missing", async t => {
+  const { preview, send, sent, quota } = await activityDraft(t);
+  quota.status = 404;
+  await send.tap();
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(quota.checks, 1);
+  assert.deepEqual(sent, [{ kind: "photo", body: copy.sk.message }]);
+});
 
 // These are the two distinct server responses to the same quota. The separate
 // SQL tests exercise counting and concurrency. Here the actual submit handlers
 // must preserve the prepared image, caption and controls without a text retry.
 for (const kind of ["activity", "private"]) for (const [language, labels] of Object.entries(copy)) {
   test(kind + " photo 21 keeps its editable draft and explains the limit in " + language, async t => {
-    const { page, chat, input, button, sent } = await open(t, 390, 844, language, kind);
+    const { page, chat, input, button, sent, quota } = await open(t, 390, 844, language, kind);
     const dm = kind === "private";
     const existing = chat.locator(dm ? "#messageThread img[data-private-photo]" : "[data-chat-tile]");
     const preview = chat.locator(dm ? "#chatPhotoPreview" : "form img");
@@ -159,6 +243,16 @@ for (const kind of ["activity", "private"]) for (const [language, labels] of Obj
     assert.equal(await input.inputValue(), labels.message);
     assert.ok(await input.isEditable());
     for (const action of [send, add, remove]) assert.ok(await action.isEnabled());
+    if (!dm) {
+      // Another device occupied the last slot after our optimistic check.
+      // A definitive rejection must perform another check even with the same caption.
+      assert.equal(quota.checks, 1);
+      quota.used = 20;
+      await send.tap();
+      await page.waitForFunction(() => !document.querySelector("dialog[data-event-chat] button[type=submit]").disabled);
+      assert.equal(quota.checks, 2);
+      assert.equal(sent.length, 1);
+    }
     await remove.tap();
     await preview.waitFor({ state: "hidden" });
     assert.equal(await input.inputValue(), labels.message);

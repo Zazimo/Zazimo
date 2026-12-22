@@ -1692,6 +1692,23 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
    }
   }
  };
+ // Read only the sender's counters. The visible timeline can be truncated,
+ // and a second device may take the last place before the actual INSERT.
+ async function slotsFull(upload,current){
+  let quota;
+  try{
+   quota=await readEventAttachmentMetadata((signal,guard)=>api(
+    "/rest/v1/rpc/my_event_chat_photo_quota",
+    {method:"POST",body:JSON.stringify({p_event_id:eventId}),signal,
+     cache:"no-store",redirect:"error"},guard),upload,current,4500);
+  }catch(error){
+   // Older installations enforce the limit in the writer but lack this RPC.
+   // Never turn a membership denial, deadline or cancellation into an upload.
+   if(error.status===404&&error.postgrestCode==="PGRST202")return false;
+   throw error;
+  }
+  return Number.isSafeInteger(quota?.used)&&[5,20].includes(quota.max_photos)&&quota.used>=quota.max_photos;
+ }
  async function submit(){
   const item=draft;
   if(!canUpload||!active()||textOnly||form.inert||send.disabled||!item)return;
@@ -1699,17 +1716,29 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
   const caption=input.value.trim();
   if([...caption].length>500){status.textContent=captionLimit;return;}
   // A retry after a lost response reuses the same immutable bytes and ID.
-  if(item.caption!==caption){item.caption=caption;item.id=crypto.randomUUID();}
+  if(item.caption!==caption){item.caption=caption;item.id=crypto.randomUUID();item.uncertain=false;}
   const upload=item.upload=new AbortController();
   const current=()=>active()&&!textOnly&&!form.inert&&draft===item&&!upload.signal.aborted;
   send.disabled=pick.disabled=remove.disabled=picker.disabled=input.readOnly=true;
   status.textContent=labels.uploadBusy;
   try{
+   // A previous send with no receipt may occupy the last slot itself.
+   // Replay only that exact request. Every new attempt checks afresh.
+   if(!item.uncertain){
+    const full=await slotsFull(upload,current);
+    if(!current())return;
+    if(input.value.trim()!==caption){status.textContent=labels.chatLimitInfo;return;}
+    if(full){status.textContent=labels.chatLimit;return;}
+   }
    const ext={"image/webp":"webp","image/jpeg":"jpg","image/png":"png"}[item.body.type];
    const receipt=await readEventAttachmentMetadata((signal,guard)=>api(
     "/event-chat-photos/"+encodeURIComponent(eventId)+"/photo."+ext,
     {method:"POST",body:item.body,signal,headers:{"Content-Type":item.body.type,
-     "x-zazimo-caption":encodeURIComponent(caption),"x-zazimo-request-id":item.id}},guard),
+     "x-zazimo-caption":encodeURIComponent(caption),"x-zazimo-request-id":item.id}},()=>{
+      if(!guard()||input.value.trim()!==caption)return false;
+      item.uncertain=true;
+      return true;
+     }),
     upload,current,90000);
    if(!current())return;
    if(!validEventAttachmentFolder(receipt?.id)||receipt.event_id!==eventId||receipt.author_id!==user)throw Error("upload_unknown");
@@ -1719,12 +1748,13 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
    if(!current())return;
    const code=error.message;
    const denied=[401,403].includes(error?.status)||["membership_required","storage_denied","sign_in_required"].includes(code);
+   if(denied||code==="chat_photo_limit"||code==="chat_rate_limit")item.uncertain=false;
    if(denied)clearChatHistory();
    status.textContent=denied?labels.photoDenied:
     ["photo_limit","body_too_large"].includes(code)?labels.photoLimit:
     code==="invalid_photo"?labels.photoRejected:code==="invalid_caption"?captionLimit:
     code==="chat_photo_limit"?labels.chatLimit:code==="chat_rate_limit"?rateLimit:
-    ["photo_busy","photo_unavailable","authorization_unavailable"].includes(code)?labels.chatPhotoBusy:unknown;
+    !item.uncertain||["photo_busy","photo_unavailable","authorization_unavailable"].includes(code)?labels.chatPhotoBusy:unknown;
   }finally{
    item.upload=null;
    if(active()){remove.disabled=input.readOnly=false;updateControls();}

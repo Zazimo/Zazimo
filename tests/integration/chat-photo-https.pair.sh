@@ -18,7 +18,14 @@ trap cleanup EXIT
 cd "$tmp"
 supabase init
 initialized=1
-if ! supabase start -x studio,postgres-meta,edge-runtime,realtime,logflare,vector,supavisor >"$tmp/start.log" 2>&1; then
+# Exercise the exact Edge entry point, image parser and pinned decoder on the
+# disposable local Supabase runtime. No hosted credentials or browser secrets.
+fn=supabase/functions/activity-chat-photo
+mkdir -p "$fn"
+cp "$repo"/supabase/chat-photos/edge/index.ts "$fn/"
+sed 's#../../drafts/event-attachment-upload/#./#g' "$repo"/supabase/chat-photos/edge/gateway.mjs >"$fn/gateway.mjs"
+cp "$repo"/supabase/drafts/event-attachment-upload/photo-{jpeg-validation,preflight,privacy}.mjs "$fn/"
+if ! supabase start -x studio,postgres-meta,realtime,logflare,vector,supavisor >"$tmp/start.log" 2>&1; then
   echo 'Could not start the disposable Supabase service' >&2
   exit 1
 fi
@@ -37,6 +44,9 @@ local_sql() {
 local_sql --single-transaction -f supabase/chat-photos/staging-base.sql
 local_sql -f supabase/chat-photos/install.sql
 local_sql -f supabase/chat-photos/conversation-limit.sql
+local_sql -f supabase/chat-photos/activity-quota.sql
+local_sql -c 'grant usage on schema private to service_role'
+local_sql -f supabase/chat-photos/edge-authorize.sql
 local_sql --single-transaction -f supabase/chat-photos/staging-chat.sql
 local_sql --single-transaction -v zazimo_disposable_pair=local-only -f tests/integration/chat-photo-https.leave-ci.sql
 local_sql -f tests/integration/chat-photo-https.staging.sql
@@ -60,6 +70,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 
   -keyout "$edge/test.key" -out "$edge/test.crt" >/dev/null 2>&1
 openssl x509 -in "$edge/test.crt" -pubkey -noout | openssl pkey -pubin -outform DER |
   openssl dgst -sha256 -binary | openssl base64 -A > "$tmp/spki"
+deno test --no-lock --allow-read=supabase/drafts/event-attachment-upload supabase/chat-photos/edge/gateway_test.mjs
 deno cache --no-lock tests/integration/chat-photo-https.pair-server.mjs \
   supabase/drafts/event-attachment-upload/photo-{validation-worker,jpeg-validation}.mjs
 deno run --cached-only --no-lock --no-prompt --allow-read=supabase/drafts/event-attachment-upload \
