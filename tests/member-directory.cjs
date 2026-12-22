@@ -1645,3 +1645,53 @@ test('Failed block refresh retains cached display but requires a fresh read befo
   assert.equal(run('blocksSnapshotKnown'),true);
   assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
 });
+
+
+test('Deferred direct message cannot cross a connection gap while awaiting token refresh', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.endsWith('/direct_messages')&&opts.method==='POST'){writes++;return new Response(null,{status:201});}
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  fixtures.refresh=refresh;
+  run('session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  submitMessage(app,6,'keep this draft');await tick();
+  assert.equal(writes,0);
+  network(app,false);network(app,true);await tick();
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  refresh.resolve();await tick();
+  assert.equal(writes,0);
+  assert.equal(byId('messageBody').value,'keep this draft');
+  assert.equal(run('messageSendPending'),null);
+  assert.equal(run('pendingMessageIds.size'),0);
+  submitMessage(app,6,'keep this draft');await tick();
+  assert.equal(writes,1);
+});
+
+test('Deferred direct message cannot survive an observed block and unblock during token refresh', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0,blocked=false;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.endsWith('/direct_messages')&&opts.method==='POST'){writes++;return new Response(null,{status:201});}
+    if(url.includes('/user_blocks'))return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  fixtures.refresh=refresh;
+  run('session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  submitMessage(app,6,'retain this draft');await tick();
+  assert.equal(writes,0);
+  // Model the completed block snapshots independently of the token-refresh
+  // wait: they advance the same authority generation as a real block change.
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  blocked=true;assert.equal(await run('loadBlocks()'),true);
+  blocked=false;assert.equal(await run('loadBlocks()'),true);
+  refresh.resolve();await tick();
+  assert.equal(writes,0);
+  assert.equal(byId('messageBody').value,'retain this draft');
+  assert.equal(run('messageSendPending'),null);
+  submitMessage(app,6,'retain this draft');await tick();
+  assert.equal(writes,1);
+});

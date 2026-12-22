@@ -1512,14 +1512,19 @@ pendingMessageIds.set(draftKey,messageId);const finishSentDraft=()=>{
 };
 invalidateMessageLocation();messageSendPending=attempt;const button=e.currentTarget.querySelector("button[type=submit]");attempt.button=button;if(button)button.disabled=true;try{
  let recovered=false;
+ // A send waiting for token refresh must not cross an observed block change
+ // or a disconnect/reconnect cycle. Backend authorization remains decisive.
+ const connectionGeneration=friendshipConnectionGeneration;
+ const blockGeneration=friendshipBlockGeneration;
+ const sameSendContext=()=>connectionGeneration===friendshipConnectionGeneration&&blockGeneration===friendshipBlockGeneration;
  try{
   if(photo)await chatDeliveryRequest("/rest/v1/rpc/send_chat_photo",{method:"POST",body:JSON.stringify({mid:messageId,target:recipient_id,caption:body,picture:photo.jpeg})},()=>{
-   if(!navigator.onLine||!active()||chatPhoto!==photo||blockedIds.includes(recipient_id))return false;
+   if(!navigator.onLine||!active()||!sameSendContext()||chatPhoto!==photo||blockedIds.includes(recipient_id))return false;
    attempt.dispatched=true;
    photoRemove.disabled=photoInput.disabled=true;
    return true;
   });else await chatDeliveryRequest("/rest/v1/direct_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({id:messageId,sender_id:user,recipient_id,body})},()=>{
-   if(!navigator.onLine||!active()||blockedIds.includes(recipient_id))return false;
+   if(!navigator.onLine||!active()||!sameSendContext()||blockedIds.includes(recipient_id))return false;
    attempt.dispatched=true;
    return true;
   });
@@ -1527,7 +1532,7 @@ invalidateMessageLocation();messageSendPending=attempt;const button=e.currentTar
   if(messageSendPending!==attempt)return;
   if(!attempt.dispatched){
    if(!previousMessageId)pendingMessageIds.delete(draftKey);
-   if(active()&&(!photo||chatPhoto===photo))status.textContent=blockedIds.includes(recipient_id)?sendText(0):!navigator.onLine?sendText(1):err.name==="TimeoutError"?sendText(4):err.message;
+   if(active()&&(!photo||chatPhoto===photo))status.textContent=blockedIds.includes(recipient_id)?sendText(0):!navigator.onLine?sendText(1):!sameSendContext()?memberNotice("friendUnknown"):err.name==="TimeoutError"?sendText(4):err.message;
    return;
   }
   if(session?.user?.id===user&&navigator.onLine){
