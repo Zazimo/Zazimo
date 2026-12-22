@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,"..","index.html"),"utf8");
 
 function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  const begin=source.indexOf('const eventListColumns=');
- const end=source.indexOf('const avatarSignedCache=',begin);
+ const end=source.indexOf('const avatarCache=',begin);
  assert.ok(begin>=0&&end>begin);
  const line=prefix=>source.split("\n").find(x=>x.startsWith(prefix));
  const fields={};
@@ -26,7 +26,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,memberWarningsRequest:0,receivedLikesRequest:0,
   historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop},sessionKey:"dummy",
   AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
-  resetMemberDirectory:noop,resetNotificationView:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
+  resetAvatarReads:noop,resetProfilePhotos:noop,loadProfileEditor:noop,resetMemberDirectory:noop,resetNotificationView:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
   syncUserState:noop,syncMessageCount:noop,
   stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
@@ -42,7 +42,9 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  };
  const categoryStart=source.indexOf("function normalizeActivityCategory("),categoryEnd=source.indexOf("function loadActivities(",categoryStart);
  assert.ok(categoryStart>=0&&categoryEnd>categoryStart);
- vm.runInNewContext(source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
+ const galleryStart=source.indexOf("function retireEventAttachmentDialogs()"),galleryEnd=source.indexOf("function openEventAttachments(",galleryStart);
+ assert.ok(galleryStart>=0&&galleryEnd>galleryStart);
+ vm.runInNewContext(source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
  return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }

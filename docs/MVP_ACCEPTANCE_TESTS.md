@@ -14,11 +14,17 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] Sort by common interests and distance, with stable tie-breaking.
 - [ ] Each member appears once, including after repeated refreshes.
 - [ ] Anti-Dating disables relationship-based ranking and recommendations when enabled.
-- [ ] Relationship is an optional interest; archery has its own category.
+- [ ] Relationship is optional. Archery is listed under Sport, including previously saved activities.
 
 ## Activities and groups
+- [ ] On a phone, choose Slovak, Czech, Polish, Hungarian, German and English. Follow the hiking shortcut, switch languages and confirm the search still finds the sample hike. Search for a member's activity and verify that the title and description are unchanged.
+- [ ] With two test members of the same activity, open the gallery, load more photos and download an original and a ZIP with duplicate photo names. Check the names, files and selection in the device's download manager. Sign out while a preview is loading and check the next account sees no previous previews.
+- [ ] In activity chat, exchange compressed camera photos and download one. Verify each member's own limit, release a slot by deleting a message and confirm that leaving the activity removes access to further downloads.
 - [ ] Create, edit, join, leave and cancel an activity with permission checks.
-- [ ] Filter activities by date, location and category; empty states are clear.
+- [ ] Filter activities by date, location and category. Empty states are clear.
+- [ ] On Android and desktop, save two different events simultaneously from main and beta in the same browser profile. Confirm both selections in both tabs after reloading. Rename an event and check its saved state.
+- [ ] With favorites filtered, sign out and sign in as another member. Confirm no inherited filter or saved event. Return to the first account and verify the list.
+- [ ] Update an existing installed app, reopen offline after worker activation, and check guest favorites. Verify storage error feedback, recovery and keyboard focus.
 - [ ] Group membership and organizer roles are enforced server-side.
 - [ ] Duplicate clicks do not create duplicate joins or posts.
 
