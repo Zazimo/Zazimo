@@ -102,10 +102,23 @@ async function exercisePair({ browser, site, api: backend, key, event, organizer
     const draft = chat.locator("form img");
     await draft.waitFor();
     if (caption) await chat.locator("form textarea").fill(caption);
-    step(name + " upload");
+    step(name + " check own photo quota");
+    // Both authors are making their first upload to this empty activity.
+    // Listen for both responses before submitting. If the proxy drops the RPC,
+    // report that failure immediately instead of timing out on the photo POST.
     const [upload] = await Promise.all([
       page.waitForResponse(r => r.url() === site + "/event-chat-photos/" + event + "/photo.webp" &&
         r.request().method() === "POST"),
+      page.waitForResponse(r => r.url() === backend + "/rest/v1/rpc/my_event_chat_photo_quota" &&
+        r.request().method() === "POST").then(async response => {
+        console.log(name, "quota HTTP", response.status());
+        assert.equal(response.status(), 200);
+        assert.deepEqual(response.request().postDataJSON(), { p_event_id: event });
+        const quota = await response.json();
+        assert.equal(quota.used, 0);
+        assert.ok(quota.max_photos === 5 || (!disposable && quota.max_photos === 20));
+        step(name + " upload");
+      }),
       press(chat.locator("button[type=submit]")),
     ]);
     assert.equal(upload.status(), 201);
