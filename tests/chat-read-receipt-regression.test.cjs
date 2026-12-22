@@ -7,21 +7,33 @@ const { setImmediate: settle } = require('node:timers/promises');
 
 // Exercise the application's dialog, message loader and receipt writer together.
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
-const start = html.indexOf('function openEventChat(');
+const start = html.indexOf('function activityChatPhotos(');
 const end = html.indexOf('function showEventMembers(', start);
 assert.ok(start >= 0 && end > start);
-const openChat = html.slice(start, end);
+const labelsStart = html.indexOf('function eventFileLabels(');
+const labelsEnd = html.indexOf('\n}', labelsStart);
+assert.ok(labelsStart >= 0 && labelsEnd > labelsStart && labelsEnd < start);
+const fileLabels = html.slice(labelsStart, labelsEnd + 2);
+const openChat = fileLabels + '\n' + html.slice(start, end);
 const stamp = n => '2026-12-15T12:15:00.12300' + n + '+00:00';
 const message = n => ({id: n, author_id: 'friend', body: 'Message ' + n, created_at: stamp(n)});
 
 class Element extends EventTarget {
   childNodes = [];
   style = {};
+  dataset = {};
+  isConnected = true;
+  insertBefore(child, reference) {
+    const index = this.childNodes.indexOf(reference);
+    if(index < 0) throw Error('Missing reference element');
+    this.childNodes.splice(index, 0, child);
+  }
   textContent = '';
   clientHeight = 100;
   scrollHeight = 500;
   scrollTop = 0;
   setAttribute(name, value) { this[name] = value; }
+  removeAttribute(name) { delete this[name]; }
   append(...children) { this.childNodes.push(...children); }
   replaceChildren(...children) { this.childNodes = children; }
   showModal() { this.open = true; }
@@ -33,10 +45,11 @@ function chat({write, messages, hidden = false} = {}) {
   const document = Object.assign(new EventTarget(), {
     hidden, body: new Element(), createElement: () => new Element()
   });
-  const session = {user: {id: 'viewer'}};
+  const session = {user: {id: 'viewer'}, access_token:'fixture'};
   const state = {writes: [], notifications: 0, rows: [message(2), message(1)], document, session};
   const context = {
     document, session, URLSearchParams, queueMicrotask, currentLanguage: "sk",
+    avatarAccountEpoch: 0, logoutInProgress: false, blockedIds: [], AbortController,
     console: {warn() {}}, recentChatReports: [], pendingChatReports: new Map(),
     publicProfiles: [], presenceAvatar: () => new Element(),
     setInterval(fn) { state.poll = fn; }, clearInterval() {},
@@ -59,6 +72,23 @@ function chat({write, messages, hidden = false} = {}) {
   state.bodies = () => state.list.childNodes.map(item => item.childNodes[2].textContent);
   return state;
 }
+
+test('chat includes both file actions and complete gallery labels for all six locales', async () => {
+  const c = chat();
+  await settle();
+  const buttons = c.dialog.childNodes.map(n => n.textContent);
+  assert.ok(buttons.includes('📎 Prílohy'));
+  assert.ok(buttons.includes('Fotogaléria'));
+  const labels = runInNewContext(fileLabels + '\neventFileLabels');
+  for (const language of ['de','sk','cs','en','pl','hu']) {
+    const values = labels(language);
+    assert.ok(Object.values(values).every(value => typeof value === 'string' && value.trim()));
+    assert.match(values.zipLimit, /25 MiB.*100 MiB/);
+    assert.match(values.invalid, /25 MiB/);
+    assert.notEqual(values.selectAll, values.deselect);
+  }
+  assert.deepEqual(labels('unknown'), labels('en'));
+});
 
 test('receipt failure leaves the chat readable and a later refresh retries once', async () => {
   const c = chat({write({body}, state) {

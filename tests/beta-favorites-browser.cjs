@@ -76,6 +76,75 @@ async function check(browser,width){
   await page.locator("#events .favorite").first().waitFor();
   return page;
  }
+ // Exercise both real documents at the same origin. Hold the lock so both
+ // save attempts must queue before either tab can update the shared list.
+ async function checkMainAndBeta(beta){
+  const main=await context.newPage();
+  await main.route("**/*",route=>{
+   const url=new URL(route.request().url());
+   if(url.origin==="https://zazimo.test"&&["/","/activity-share.js","/activity-photo-preview.js","/homepage-shortcuts.js","/data/interest-catalog.json"].includes(url.pathname)){
+    return route.fulfill({path:path.join(__dirname,"..",url.pathname==="/"?"index.html":url.pathname)});
+   }
+   if(url.pathname.startsWith("/rest/v1/"))return route.fulfill({json:[]});
+   return route.abort();
+  });
+  await main.goto("https://zazimo.test/");
+  await main.selectOption("#languageSelect","sk");
+  await main.evaluate(async()=>{
+   window.loadMember=async id=>{
+    await setSession({user:{id,email:id+"@example.invalid"},access_token:"fixture"});
+    remoteActivities=["Výlet","Šípky"].map((name,i)=>({id:String(i),name,place:"Nitra",date:"2099-01-02T18:00",description:"Test"}));
+    render();
+   };
+   await window.loadMember("alice");
+  });
+  const key="zazimo.favorites.v2:user:alice";
+  const trip=main.locator("#activities article").filter({hasText:"Výlet"}).locator("button[aria-pressed]");
+  const filter=main.locator("#favoritesOnly");
+  await beta.evaluate(name=>new Promise(ready=>{
+   navigator.locks.request(name,()=>new Promise(release=>{window.releaseFavorites=release;ready();}));
+  }),key);
+  await Promise.all([trip.click(),beta.locator("#events .favorite").nth(1).click()]);
+  // Check the resolved count explicitly. A Promise returned from a polling
+  // predicate can itself be truthy before the lock snapshot is available.
+  const queued=await beta.evaluate(async name=>{
+   const snapshot=await navigator.locks.query();
+   return snapshot.pending.filter(lock=>lock.name===name).length;
+  },key);
+  assert.equal(queued,2,"Both main and beta must be waiting on the same account lock");
+  assert.deepEqual(await main.evaluate(name=>JSON.parse(localStorage.getItem(name)||"[]"),key),[]);
+  await beta.evaluate(()=>window.releaseFavorites());
+  await main.waitForFunction(()=>document.querySelectorAll('#activities .favorite[aria-pressed="true"]').length===2);
+  await beta.waitForFunction(()=>document.querySelectorAll('#events .favorite[aria-pressed="true"]').length===2);
+  assert.deepEqual(await main.evaluate(name=>JSON.parse(localStorage.getItem(name)).sort(),key),["event:0","event:1"]);
+  await filter.check();
+  await main.evaluate(()=>window.loadMember("bob"));
+  assert.equal(await filter.isChecked(),false);
+  assert.equal(await trip.getAttribute("aria-pressed"),"false");
+  await main.evaluate(()=>window.loadMember("alice"));
+  assert.equal(await trip.getAttribute("aria-pressed"),"true");
+  await filter.check();
+  // Simulate transient read denial without damaging the underlying list.
+  await main.evaluate(name=>{
+   const get=Storage.prototype.getItem;
+   window.restoreRead=()=>{Storage.prototype.getItem=get;};
+   Storage.prototype.getItem=function(k){
+    if(k===name)throw Error("Unavailable");
+    return get.call(this,k);
+   };
+   render();
+  },key);
+  assert.ok(await filter.isDisabled());
+  assert.equal(await filter.isChecked(),false);
+  assert.ok(await trip.isDisabled());
+  assert.match(await main.textContent("#favoriteStatus"),/nepodarilo načítať/);
+  await main.evaluate(()=>window.restoreRead());
+  await main.click("#favoriteRetry");
+  assert.ok(await filter.isEnabled());
+  assert.equal(await trip.getAttribute("aria-pressed"),"true");
+  assert.equal(await main.textContent("#favoriteStatus"),"");
+  await main.close();
+ }
  async function checkLongCard(page){
   const card=page.locator("#events .card:visible").filter({hasText:"Š".repeat(120)});
   await card.waitFor();
@@ -157,13 +226,14 @@ async function check(browser,width){
   await a.locator('#events .favorite[aria-pressed="true"]').waitFor({state:"detached"});
   assert.ok(await b.getByLabel("Len obľúbené").evaluate(node=>node===document.activeElement));
   assert.equal(await b.locator("#events .card:visible").count(),0);
+  await checkMainAndBeta(a);
   await checkCreate(c);
   await c.evaluate(()=>window.switchUser("alice"));
   assert.equal(await c.locator("#events .card").count(),0);
   assert.equal(await c.locator("#app").isVisible(),false);
   assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
-  console.log("Beta favorites, account isolation, cross-tab filter, participation and activity creation passed at "+width+"px");
+  console.log("Main/beta queued favorites, account isolation, cross-tab filter, participation and activity creation passed at "+width+"px");
  }finally{await context.close();}
 }
 (async()=>{

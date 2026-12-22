@@ -25,7 +25,11 @@ async function checkDirectory(browser, viewport) {
     window.fetch = async (url, opts = {}) => {
       const { pathname, searchParams } = new URL(url, location.href);
       const response = data => Response.json(data);
-      if (pathname.endsWith('/profiles')) return response(searchParams.has('id') ? [] : people);
+      if (pathname.endsWith('/profiles')) {
+        if (searchParams.get('id') === 'eq.' + uid(3))
+          return response([{ ...profile(3, 'Roma'), avatar_path: uid(3) + '/fixture.jpg' }]);
+        return response(searchParams.has('id') ? [] : people);
+      }
       if (pathname.endsWith('/user_blocks')) return response([{ blocked_id: uid(4) }]);
       if (pathname.endsWith('/is_platform_admin')) return response(false);
       if (pathname.endsWith('/premium_entitlements')) {
@@ -86,7 +90,11 @@ async function checkDirectory(browser, viewport) {
   const contacts = page.locator('#messageForm #contactQuota');
   await contacts.filter({ hasText: /0 von 5.*Bestehende Chats.*24 Stunden/ }).waitFor();
   assert.equal(await page.locator('#messageForm button[type=submit]').isEnabled(), true);
-  await page.evaluate(() => openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'), avatar_path: 'fixture.jpg' }));
+  // The cached card has stale details. Render the current directory projection.
+  await page.evaluate(() => openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'),
+    display_name: 'Old name', city: 'Old city', avatar_path: null }));
+  assert.equal(await page.locator('dialog[data-member-profile-dialog] h2').innerText(), 'Roma');
+  assert.doesNotMatch(await page.locator('dialog[data-member-profile-dialog]').innerText(), /Old name|Old city/);
   const like = page.locator('dialog[data-member-profile-dialog] button[aria-pressed]');
   const likes = page.locator('dialog[open] [data-photo-like-quota]');
   await likes.filter({ hasText: /Foto-Likes.*1 von 5/ }).waitFor();
@@ -131,11 +139,13 @@ async function checkDirectory(browser, viewport) {
   await page.close();
 }
 
-(async () => {
+require('node:test')('Member directory on desktop and mobile', async () => {
   const browser = await chromium.launch();
   try {
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
       await checkDirectory(browser, viewport);
     }
   } finally { await browser.close(); }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});
+
+require('./profile-browser.cjs');
