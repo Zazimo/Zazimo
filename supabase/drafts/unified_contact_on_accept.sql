@@ -138,6 +138,23 @@ begin
   ) then
     raise exception 'Contact quota ledger owner, RLS or effective ACL mismatch';
   end if;
+  -- The private ledgers must record actual charges. A custom BEFORE INSERT
+  -- trigger can silently suppress a charge or backdate it; an INSERT rule
+  -- can redirect or discard it even while ACLs and RLS remain correct.
+  -- Production ledgers have no such write hooks. Preserve internal FK
+  -- triggers (account deletion) and refuse unreviewed custom hooks.
+  if exists (
+    select 1 from pg_catalog.pg_trigger t
+    where t.tgrelid in ('private.new_contact_log'::pg_catalog.regclass,
+                       'private.friend_request_log'::pg_catalog.regclass)
+      and not t.tgisinternal
+  ) or exists (
+    select 1 from pg_catalog.pg_rewrite r
+    where r.ev_class in ('private.new_contact_log'::pg_catalog.regclass,
+                         'private.friend_request_log'::pg_catalog.regclass)
+  ) then
+    raise exception 'Contact quota ledger requires unmodified write paths';
+  end if;
   -- Quota and moderation are server authorities. A client-reachable
   -- INSERT/UPDATE/DELETE (including column-level grants) on either table
   -- could mint Premium or remove a suspension without going through the

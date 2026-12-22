@@ -205,6 +205,38 @@ for ddl, reason in (
     assert psql("select count(*) from pg_roles where rolname='quota_ledger_fixture'").stdout.strip() == "0"
 print("PASS: ledger direct/indirect ACL, RLS, owner and pair-key drift refused atomically")
 
+# A ledger can silently lose a charge even with intact ACLs and pair keys.
+# Reject a trigger that skips the row or backdates it, and an INSTEAD rule.
+# All DDL is transaction-local in the disposable fixture, never hosted.
+ledger_hooks = """
+select (select count(*) from pg_trigger where not tgisinternal
+  and tgrelid in ('private.new_contact_log'::regclass,'private.friend_request_log'::regclass)),
+ (select count(*) from pg_rewrite where ev_class in
+  ('private.new_contact_log'::regclass,'private.friend_request_log'::regclass))
+"""
+assert psql(ledger_hooks).stdout.strip() == "0|0"
+for ledger in ("private.new_contact_log", "private.friend_request_log"):
+    for ddl in (
+        "create function private.quota_hook_fixture() returns trigger language plpgsql "
+        "as $ begin return null; end $; "
+        f"create trigger quota_hook_fixture before insert on {ledger} "
+        "for each row execute function private.quota_hook_fixture()",
+        "create function private.quota_hook_fixture() returns trigger language plpgsql "
+        "as $ begin new.created_at := now()-interval '25 hours'; return new; end $; "
+        f"create trigger quota_hook_fixture before insert on {ledger} "
+        "for each row execute function private.quota_hook_fixture()",
+        f"create rule quota_hook_fixture as on insert to {ledger} do instead nothing",
+    ):
+        refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+        assert refused.returncode != 0 and "ledger requires unmodified write paths" in refused.stderr, refused.stderr
+        assert psql(ledger_hooks).stdout.strip() == "0|0"
+        assert psql("select to_regprocedure('private.quota_hook_fixture()') is null").stdout.strip() == "t"
+        assert psql(ledger_state).stdout.strip() == original_ledger
+        assert psql(pair_key).stdout.strip() == original_key
+        assert psql(guard_state_sql).stdout.strip() == original_guard
+        assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: six charge-suppressing or backdating ledger hook variants refused atomically")
+
 # A direct or role-reachable write to the Premium/moderation authority or
 # DM identity can bypass the shared quota even with private ledgers intact.
 # Check the actual grants in the disposable DB and roll back all ACL probes.
