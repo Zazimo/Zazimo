@@ -124,10 +124,27 @@ All 17 profile browser cases passed. In the [disposable two-account run](https:/
 
 The production avatars bucket was switched to private in the Storage dashboard. A database read confirmed the setting, zero objects, the 2 MiB limit, JPEG/PNG/WebP restrictions and authenticated access to visible profile photos. Blocked accounts remain excluded. The [web reader](https://github.com/Zazimo/Zazimo/commit/173e9d8e5bed01d5fa00c97b5e510872efeec48f) and [integration reader](https://github.com/Zazimo/Zazimo/commit/3d5261f3bd8083fa30343712ae2f21bdc0fdc67c) use the signed-in member's session for downloads. They revoke local image URLs after decoding and clear pending requests and images on account change. Run `node --test tests/avatar-reads.cjs` for the reader checks. The extra database policy in `avatar-session-reads.sql` is separate from the profile editor and the album limit. Production migration `20261222151439` installed the restrictive `avatars_session_access` policy after [Pages deployment](https://github.com/Zazimo/Zazimo/actions/runs/51091962082) succeeded. Do not apply it twice.
 
-The [disposable two-account checks](https://github.com/Zazimo/Zazimo/actions/runs/51092304859/job/157765249461) verified direct downloads of current photos, denial of visitor requests and single and batch signing, blocking in both directions, owner access, and restoration after unblocking. All 17 profile browser cases passed. The production database showed no anonymous read path and both avatar policies in the authenticated query plan. No production photo or test account was created. Verify a real upload during final member acceptance. The editor and 50-photo library still need a separate rollout.
+The [disposable two-account checks](https://github.com/Zazimo/Zazimo/actions/runs/51092304859/job/157765249461) verified direct downloads of current photos, denial of visitor requests and single and batch signing, blocking in both directions, owner access, and restoration after unblocking. All 17 profile browser cases passed. The production database showed no anonymous read path and both avatar policies in the authenticated query plan. No production photo or test account was created. Verify a real upload during final member acceptance.
+
+### Free and Premium photo allowances (2026-12-22)
+
+[GitHub Pages](https://github.com/Zazimo/Zazimo/actions/runs/51096830129) deployed [the editor and private chat changes](https://github.com/Zazimo/Zazimo/commit/d41b331c5b58794b342b9163b48c37696556fb54). Production migration `20261222153523` then installed `profile-photo-limit.sql`, `profile-visibility.sql` and `conversation-limit.sql` together. The profile migrations have already run. The signed-in member directory respects blocks and field visibility. Only the owner can browse the profile library.
+
+| Plan | Profile, including current photo | Per sender in each private chat |
+| --- | ---: | ---: |
+| Free | 10 | 5 |
+| Active Premium | 50 | 20 |
+
+A downgrade preserves all photos. New uploads resume once the stored count falls below the applicable limit. The web client bounds new static photos to 1,200 px and 500 KiB. Chat encoding, retries, downloads and additional conversations affect actual traffic. The direct message form checks IDs before sending the picture. An uncertain retry uses its previous message ID. The server verifies each insertion even when the preliminary read fails.
+
+Production checks confirmed the private bucket, session policy, six authenticated owner APIs, two private tables with no direct member access, both chat guards and the 10/5 fallback. The entitlement table is read-only for members. No Premium entitlement, photo or user was created in production for this release. The security advisor returned its prior findings.
+
+The [database and Storage checks](https://github.com/Zazimo/Zazimo/actions/runs/51096384491) covered PostgreSQL 16 and 17, two disposable accounts, both upload gateways, concurrent writes, deletion, expiry, visibility, blocking, filters and recommendations. The [web tests](https://github.com/Zazimo/Zazimo/actions/runs/51096834178) covered the editor and retained library. The [updated browser fixture](https://github.com/Zazimo/Zazimo/actions/runs/51096764747) distinguishes the quota lookup from a download and confirmed zero photo posts at five before a successful retry.
+
+Activity photo uploads remain off. Only isolated staging received activity migration `20261222153140`. It has no entitlement source, so the verified fallback is five per sender per activity. The shared-schema Premium limit of 20 passed disposable database tests. Before enabling uploads, verify the activity service against the same authoritative member entitlements as private chat and repeat the two-account checks.
 
 ### Remaining release checks
 
-- [ ] Follow the [deployment order](../supabase/chat-photos/README.md#photo-limits-and-profile-visibility) on an isolated full profile system. Confirm that an unsigned avatar URL and a signed-out request cannot obtain the photo. Check the current bucket setting again before deployment.
+- [ ] At final acceptance, check a new avatar with a signed-out browser and a public object URL. Both must fail. Keep the bucket private. See the [installation notes](../supabase/chat-photos/README.md#photo-limits-and-profile-visibility).
 - [ ] With two test accounts, hide each field on one device and check the directory, search filters, profile, avatar, recommendations and chat on the other. Test blocking in both directions. Allow previously issued five-minute image links to expire.
 - [ ] At final Android and desktop acceptance, repeat the last-slot checks, confirm discarded changes cannot reappear after logout and check old versus current photos before confirming removal.
