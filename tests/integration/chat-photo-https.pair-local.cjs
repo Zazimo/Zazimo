@@ -37,28 +37,34 @@ async function run() {
     assert.ok(typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id));
     return { id, email, password };
   }
-  const organizer = await account(), participant = await account(), event = randomUUID();
+  const organizer = await account(), participant = await account();
   assert.notEqual(organizer.id, participant.id);
-  sql(`begin;
-    insert into public.profiles(id,display_name) values ('${organizer.id}','Alex'), ('${participant.id}','Sam');
+  sql(`insert into public.profiles(id,display_name) values ('${organizer.id}','Alex'), ('${participant.id}','Sam');`);
+  async function checkEvent(leave) {
+    const event = randomUUID();
+    sql(`begin;
     insert into public.events(id,organizer_id,title,location,starts_at)
-    values ('${event}','${organizer.id}','Spoločná túra','Mníchov',now()+interval '1 day');
+    values ('${event}','${organizer.id}','ZAZIMO test ${event}','Mníchov',now()+interval '1 day');
     insert into public.event_participants(event_id,user_id) values ('${event}','${participant.id}');
     commit;`);
+    function verifyRows() {
+      assert.equal(sql(`select count(*)=2 and count(distinct f.author_id)=2 and
+        count(distinct f.image_base64)=2 from public.event_chat_photos f
+        join public.event_chat_messages m on f.message_id=m.id where m.event_id='${event}'`), "t");
+    }
+    await exercisePair({ browser, site, api: site, key: cfg.ANON_KEY, event, organizer, participant, verifyRows, leave });
+    assert.equal(sql(`select (select count(*) from public.event_participants where event_id='${event}')=${leave ? 0 : 1}
+      and not exists(select from public.event_chat_photos)
+      and not exists(select from public.event_chat_messages)
+      and not exists(select from public.event_chat_pins)
+      and not exists(select from public.event_announcement_reads)
+      and (select count(*) from private.event_chat_photo_retractions)=${leave ? 4 : 2}`), "t");
+  }
   const browser = await chromium.launch({ args: ["--ignore-certificate-errors-spki-list=" + spki] });
   try {
-    let removed = false;
-    async function withdraw() {
-      assert.ok(!removed);
-      assert.equal(sql(`delete from public.event_participants where event_id='${event}' and user_id='${participant.id}' returning 1`), "1");
-      removed = true;
-    }
-    await exercisePair({ browser, site, event, organizer, participant, withdraw });
-    assert.ok(removed);
-    assert.equal(sql(`select count(*)=2 and count(distinct f.author_id)=2 and
-      count(distinct f.image_base64)=2 from public.event_chat_photos f
-      join public.event_chat_messages m on f.message_id=m.id where m.event_id='${event}'`), "t");
-    console.log("Two authenticated UI sessions exchanged distinct photos over HTTPS. Both rows and authors verified.");
+    await checkEvent(false);
+    await checkEvent(true);
+    console.log("Both authors, distinct photos, departure, retractions and pin cleanup verified.");
   } finally { await browser.close(); }
 }
 

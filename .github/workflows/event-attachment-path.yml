@@ -162,6 +162,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check hosted test safeguards without network access
+        run: node --test tests/integration/chat-photo-https.pair-guards.cjs tests/integration/chat-photo-https.deployment.cjs
       - name: Install Chromium for the two-account test
         run: |
           npm install --no-save --ignore-scripts playwright@1.51.1

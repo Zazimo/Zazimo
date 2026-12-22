@@ -24,4 +24,9 @@ begin;
 \ir ../../supabase/chat-photos/staging-chat.sql
 commit;
 \ir chat-photo-https.staging.sql
+begin;
+\set zazimo_disposable_pair local-only
+\ir chat-photo-https.leave-ci.sql
+commit;
+\ir chat-photo-https.staging.sql
 \echo 'Staging chat roles, delivery, removal, pause and rollback verified.'

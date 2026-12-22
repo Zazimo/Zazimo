@@ -1,12 +1,23 @@
-// End-to-end test for the disposable HTTPS host. Both accounts sign in through
+// End-to-end test for an isolated HTTPS host. Both accounts sign in through
 // the invitation link. No browser responses, credentials or UI state are faked.
 const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 
-async function exercisePair({ browser, site, event, organizer, participant, withdraw }) {
+async function exercisePair({ browser, site, api: backend, key, event, organizer, participant, verifyRows, leave = false }) {
   const { fixtures } = await import("../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs");
   const origin = new URL(site);
   assert.ok(origin.protocol === "https:" && site === origin.origin);
+  const disposable = site === "https://127.0.0.1:54989";
+  assert.ok(disposable || !leave);
+  if (disposable) assert.equal(backend, site);
+  else {
+    const { checkOrigin } = await import("../../supabase/chat-photos/project.mjs");
+    const { checkStagingProject } = await import("../../supabase/chat-photos/staging-project.mjs");
+    checkOrigin(site);
+    checkStagingProject(new URL(backend).hostname.split(".")[0], backend, key);
+  }
+  for (const id of [organizer.id, participant.id, event])
+    assert.match(id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
   assert.ok(organizer.id && participant.id && organizer.id !== participant.id);
   const contexts = [];
   let phase = "setup";
@@ -23,8 +34,14 @@ async function exercisePair({ browser, site, event, organizer, participant, with
       acceptDownloads: true,
     });
     contexts.push(context);
-    await context.route("**/*", route => new URL(route.request().url()).origin === site
-      ? route.continue() : route.abort("blockedbyclient"));
+    await context.route("**/*", route => {
+      const request = route.request(), url = new URL(request.url());
+      const web = url.origin === site && (url.pathname.startsWith("/Zazimo/") ||
+        url.pathname === "/event-chat-photos/" + event + "/photo.webp");
+      const service = url.origin === backend && (url.pathname.startsWith("/rest/v1/") ||
+        url.pathname === "/auth/v1/token");
+      return !request.redirectedFrom() && (web || service) ? route.continue() : route.abort("blockedbyclient");
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on("response", response => {
@@ -45,11 +62,31 @@ async function exercisePair({ browser, site, event, organizer, participant, with
     await page.locator("#email").fill(account.email);
     await page.locator("#password").fill(account.password);
     const [login] = await Promise.all([
-      page.waitForResponse(r => r.url() === site + "/auth/v1/token?grant_type=password" &&
+      page.waitForResponse(r => r.url() === backend + "/auth/v1/token?grant_type=password" &&
         r.request().method() === "POST"),
       press(page.locator("#loginBtn")),
     ]);
-    assert.ok(login.ok() && (await login.json()).user?.id === account.id);
+    assert.ok(login.ok() && login.request().headers().apikey === key &&
+      (await login.json()).user?.id === account.id);
+    step(name + " verify empty test activity");
+    await page.locator("#eventDialog[open] #eventChatOpen").waitFor();
+    // Both actors must see the exact pair, no other role, no conversation
+    // and an event intentionally marked for this single-use fixture.
+    const empty = await page.evaluate(async ({ id, host, guest }) => {
+      const suffix = "?event_id=eq." + id;
+      const [events, attendees, roles, posts, pins, mutes] = await Promise.all([
+        api("/rest/v1/events?id=eq." + id + "&select=organizer_id,title"),
+        api("/rest/v1/event_participants" + suffix + "&select=user_id&limit=2"),
+        api("/rest/v1/event_coordinators" + suffix + "&select=user_id&limit=1"),
+        api("/rest/v1/event_chat_messages" + suffix + "&select=id&limit=1"),
+        api("/rest/v1/event_chat_pins" + suffix + "&select=message_id&limit=1"),
+        api("/rest/v1/event_chat_mutes" + suffix + "&select=user_id&limit=1"),
+      ]);
+      return events.length === 1 && events[0].organizer_id === host &&
+        events[0].title === "ZAZIMO test " + id && attendees.length === 1 &&
+        attendees[0].user_id === guest && [roles, posts, pins, mutes].every(rows => rows.length === 0);
+    }, { id: event, host: organizer.id, guest: participant.id });
+    assert.ok(empty);
     step(name + " event detail and chat");
     await press(page.locator("#eventDialog[open] #eventChatOpen"));
     await button("Chat stummschalten").waitFor();
@@ -91,7 +128,7 @@ async function exercisePair({ browser, site, event, organizer, participant, with
   function freshRead(viewer, id) {
     return viewer.page.waitForResponse(r => {
       const url = new URL(r.url());
-      return r.request().method() === "GET" && url.pathname === "/rest/v1/event_chat_photos" &&
+      return r.request().method() === "GET" && url.origin === backend && url.pathname === "/rest/v1/event_chat_photos" &&
         url.searchParams.get("message_id") === "eq." + id;
     });
   }
@@ -116,6 +153,32 @@ async function exercisePair({ browser, site, event, organizer, participant, with
     assert.ok(fresh.equals(await readFile(await download.path())));
     return fresh;
   }
+  async function retract(sender, id) {
+    step(sender.name + " retract own photo");
+    const article = sender.chat.getByRole("article").filter({
+      has: sender.page.locator('[data-chat-tile="' + id + '"]'),
+    });
+    const remove = article.getByRole("button", { name: "Löschen", exact: true });
+    sender.page.once("dialog", dialog => dialog.type() === "confirm" &&
+      dialog.message() === "Nachricht wirklich löschen?" ? dialog.accept() : dialog.dismiss());
+    const [reply] = await Promise.all([
+      sender.page.waitForResponse(r => r.request().method() === "DELETE" &&
+        r.url() === backend + "/rest/v1/event_chat_messages?id=eq." + id + "&event_id=eq." + event),
+      sender.press(remove),
+    ]);
+    assert.ok(reply.ok());
+    await tile(sender, id).waitFor({ state: "detached" });
+  }
+  async function expectDenied(viewer, id, { save, image }) {
+    step(viewer.name + " refuse download and retire preview");
+    const [denied] = await Promise.all([freshRead(viewer, id), viewer.press(save)]);
+    assert.equal(denied.status(), 200);
+    assert.deepEqual(await denied.json(), []);
+    await save.waitFor({ state: "hidden" });
+    await image.waitFor({ state: "detached" });
+    await viewer.refresh();
+    await tile(viewer, id).waitFor({ state: "detached" });
+  }
   try {
     const desktop = await open(organizer, false);
     const mobile = await open(participant, true);
@@ -136,17 +199,37 @@ async function exercisePair({ browser, site, event, organizer, participant, with
     const second = await send(mobile, "jpeg");
     const b = await receive(desktop, second);
     assert.ok(first !== second && !a.equals(b));
-    step("withdraw participant with organizer preview open");
-    const { save, image } = await preview(mobile, first);
-    await withdraw();
-    step("refuse download and retire preview");
-    const [denied] = await Promise.all([freshRead(mobile, first), mobile.press(save)]);
-    assert.equal(denied.status(), 200);
-    assert.deepEqual(await denied.json(), []);
-    await save.waitFor({ state: "hidden" });
-    await image.waitFor({ state: "detached" });
-    await mobile.refresh();
+    if (disposable) verifyRows();
+    const stale = await preview(desktop, second);
+    await retract(mobile, second);
+    await expectDenied(desktop, second, stale);
+    await desktop.button("✓ Pripnuté").waitFor();
+    step("reopen mobile chat and check stored preferences");
+    await mobile.press(mobile.button("Schließen"));
+    await mobile.chat.waitFor({ state: "detached" });
+    await mobile.press(mobile.page.locator("#eventDialog[open] #eventChatOpen"));
+    await mobile.button("Benachrichtigungen aktivieren").waitFor();
+    await mobile.button("✓ Prečítané").waitFor();
+    const pinned = await preview(mobile, first);
+    if (leave) {
+      step("withdraw participant with organizer preview open");
+      // Only the disposable stack supports self-withdrawal. Exercise the
+      // ordinary authenticated client while the image remains on screen.
+      const departed = await mobile.page.evaluate(async ({ id, user }) => {
+        const rows = await api("/rest/v1/event_participants?event_id=eq." + id + "&user_id=eq." + user,
+          { method: "DELETE", headers: { Prefer: "return=representation" } });
+        return rows.length === 1 && rows[0].event_id === id && rows[0].user_id === user;
+      }, { id: event, user: participant.id });
+      assert.ok(departed);
+      await expectDenied(mobile, first, pinned);
+      await retract(desktop, first);
+    } else {
+      await retract(desktop, first);
+      await expectDenied(mobile, first, pinned);
+    }
     await mobile.chat.locator("[data-chat-tile]").first().waitFor({ state: "detached" });
+    await mobile.chat.getByRole("region").waitFor({ state: "hidden" });
+    await desktop.chat.getByRole("region").waitFor({ state: "hidden" });
     assert.equal(mobile.downloads.length, 1);
     assert.equal(desktop.downloads.length, 1);
     step("passed");

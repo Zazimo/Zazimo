@@ -37,6 +37,7 @@ local_sql() {
 local_sql --single-transaction -f supabase/chat-photos/staging-base.sql
 local_sql -f supabase/chat-photos/install.sql
 local_sql --single-transaction -f supabase/chat-photos/staging-chat.sql
+local_sql --single-transaction -v zazimo_disposable_pair=local-only -f tests/integration/chat-photo-https.leave-ci.sql
 local_sql -f tests/integration/chat-photo-https.staging.sql
 local_sql -c "insert into private.event_chat_photo_writer(signing_key) values(extensions.gen_random_bytes(32)) returning encode(signing_key,'hex')" |
   python3 -c 'import json,pathlib,re,sys
@@ -70,6 +71,10 @@ edge_id="$(docker run --detach --network host --user "$(id -u):$(id -g)" \
 curl --noproxy '*' --cacert "$edge/test.crt" --silent --fail --retry 5 --retry-connrefused \
   --retry-delay 1 --max-time 4 https://127.0.0.1:54989/Zazimo/ >/dev/null
 kill -0 "$server"
+code="$(curl --noproxy '*' --cacert "$edge/test.crt" --silent --show-error --max-time 8 \
+  -H 'Origin: https://127.0.0.1:54989' -H 'Content-Type: image/webp' --data-binary x \
+  -o "$tmp/rejected.json" -w '%{http_code}' https://127.0.0.1:54989/event-chat-photos/abcde012-3456-4abc-8123-abcde0123456/photo.webp)"
+[[ "$code" == 401 ]] && grep -q '"sign_in_required"' "$tmp/rejected.json" || { echo "Unexpected unauthenticated reply" >&2; exit 1; }
 node tests/integration/chat-photo-https.pair-local.cjs "$tmp/status.json" "$tmp/spki"
 local_sql -f supabase/chat-photos/pause.sql
 grep -Eq '^f(\|t)+$' <<<"$(local_sql -F '|' -f supabase/chat-photos/postflight.sql)"

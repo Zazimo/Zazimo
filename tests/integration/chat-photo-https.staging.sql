@@ -21,6 +21,7 @@ declare
   proof text;
   receipt jsonb;
   finished boolean := false;
+  self_leave boolean := has_table_privilege('authenticated','public.event_participants','DELETE');
 begin
   if to_regclass('private.chat_staging_marker') is null then
     raise exception 'Missing isolated chat staging marker';
@@ -41,7 +42,8 @@ begin
     insert into public.events(id,organizer_id,title,starts_at)
       values (activity,organizer,'Chat smoke test',now()+interval '1 day'),
              (other_activity,organizer,'Different activity',now()+interval '1 day');
-    insert into public.event_participants(event_id,user_id) values (activity,participant);
+    insert into public.event_participants(event_id,user_id)
+      values (activity,participant),(other_activity,participant);
     expires := floor(extract(epoch from clock_timestamp()))::bigint+60;
     -- One disposable key, never returned to the caller or to the simulated user.
     insert into private.event_chat_photo_writer(signing_key) values (extensions.gen_random_bytes(32))
@@ -55,6 +57,12 @@ begin
     if auth.uid() is distinct from participant then raise exception 'Simulated identity failed'; end if;
     insert into public.event_chat_messages(event_id,author_id,body) values (activity,participant,'Hello') returning id into text_id;
     perform set_config('request.jwt.claim.sub',organizer::text,true);
+    if self_leave then
+      if not exists(select from public.event_participants where event_id=activity and user_id=participant)
+        then raise exception 'Attendance missing before cross-account delete'; end if;
+      delete from public.event_participants where event_id=activity and user_id=participant;
+      if found then raise exception 'Organizer removed another attendee'; end if;
+    end if;
     if not exists (select 1 from public.event_chat_messages where event_id=activity
       and author_id=participant and body='Hello') then raise exception 'Missing text'; end if;
     receipt := public.send_event_chat_photo(activity,request_id,caption,'image/png',image,expires,proof);
@@ -92,6 +100,23 @@ begin
     exception when insufficient_privilege then null;
     end;
     perform set_config('request.jwt.claim.sub',participant::text,true);
+    if self_leave then
+      -- A participant without any other role immediately loses membership in
+      -- that event only. The client cannot restore attendance or grant roles.
+      delete from public.event_participants where event_id=other_activity and user_id=participant;
+      if not found or private.chat_member(other_activity) or not private.chat_member(activity)
+        then raise exception 'Leaving as participant did not isolate the selected activity'; end if;
+      begin
+        insert into public.event_participants(event_id,user_id) values(other_activity,participant);
+        raise exception 'Participant could re-enroll without an invitation';
+      exception when insufficient_privilege then null;
+      end;
+      begin
+        insert into public.event_coordinators(event_id,user_id) values(other_activity,participant);
+        raise exception 'Participant assigned a coordinator role';
+      exception when insufficient_privilege then null;
+      end;
+    end if;
     if (select count(*) from public.event_chat_messages)<>2 or
       not exists (select 1 from public.event_chat_photos where message_id=(receipt->>'id')::uuid
         and image_base64=image and author_id=organizer) then raise exception 'Missing recipient image'; end if;
@@ -153,8 +178,19 @@ begin
     end;
     execute format('set local role %I',admin_role);
     delete from private.chat_suspensions where user_id=participant;
-    delete from public.event_participants where event_id=activity and user_id=participant;
-    set local role authenticated;
+    if self_leave then
+      set local role authenticated;
+      delete from public.event_participants where event_id=activity and user_id=participant;
+      if not found or exists(select from public.event_participants where event_id=activity and user_id=participant)
+        or not exists(select from public.event_coordinators where event_id=activity and user_id=participant)
+        then raise exception 'Leaving changed the independent coordinator assignment'; end if;
+      delete from public.event_participants where event_id=activity and user_id=participant;
+      if found then raise exception 'Duplicate leave removed another row'; end if;
+    else
+      -- Hosted staging keeps enrollment and withdrawal administrator-only.
+      delete from public.event_participants where event_id=activity and user_id=participant;
+      set local role authenticated;
+    end if;
     if not exists(select from public.event_chat_photos) then raise exception 'Coordinator lost access'; end if;
     insert into public.event_chat_pins(event_id,message_id) values (activity,text_id)
       on conflict(event_id) do update set event_id=excluded.event_id,message_id=excluded.message_id;
@@ -167,6 +203,7 @@ begin
     execute format('set local role %I',admin_role);
     delete from public.event_coordinators where event_id=activity and user_id=participant;
     set local role authenticated;
+    if private.chat_member(activity) then raise exception 'Membership persisted after last role removal'; end if;
     if exists (select 1 from public.event_chat_photos) or exists (select 1 from public.event_chat_messages)
       or exists(select from public.event_chat_pins) or exists(select from public.event_announcement_reads)
       or exists(select from public.event_chat_mutes)
@@ -204,6 +241,7 @@ begin
     if not finished then raise; end if;
   end;
   if exists (select 1 from auth.users) or exists (select 1 from public.events)
+    or exists(select from public.event_participants) or exists(select from public.event_coordinators)
     or exists (select 1 from private.event_chat_photo_writer)
     or exists (select 1 from private.event_chat_photo_retractions)
     or exists (select 1 from public.event_chat_messages) or exists (select 1 from public.event_chat_photos)
