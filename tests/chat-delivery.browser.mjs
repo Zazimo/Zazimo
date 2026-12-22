@@ -12,6 +12,7 @@ const [alice,bob,carol]=profiles;
 let profileDelay;
 let confirmPhotoDeletion=false;
 const photos=new Map(),photoReads=[];
+let fullFreeThread=false,slotChecks=0,photoPosts=0,planChecks=0;
 const rows=new Map(),posts=[],lookups=[],receipts=[],errors=[],browsers=[];
 const cors={
  'access-control-allow-origin':new URL(url).origin,
@@ -42,10 +43,11 @@ async function handle(route,user){
   return reply(profiles.filter(p=>!q.has('id')||q.get('id')==='eq.'+p.id));
  }
  if(pathname==='/rest/v1/rpc/send_chat_photo'){
+  photoPosts++;
   assert.equal(method,'POST');
   assert.equal(req.headers().authorization,'Bearer test-'+user.id);
   const {mid,target,caption,picture}=req.postDataJSON();
-  assert.ok(mid&&!rows.has(mid)&&picture.startsWith('/9j/')&&picture.length<=700000);
+  assert.ok(mid&&!rows.has(mid)&&picture.startsWith('/9j/')&&picture.length<=682664);
   assert.equal(target,user===alice?bob.id:alice.id);
   photos.set(mid,{message_id:mid,author:user.id,viewer:target,jpeg:picture});
   rows.set(mid,{id:mid,sender_id:user.id,recipient_id:target,body:caption,created_at:new Date().toISOString(),read_at:null});
@@ -54,10 +56,27 @@ async function handle(route,user){
  if(pathname==='/rest/v1/chat_photos'){
   assert.equal(method,'GET');
   assert.equal(req.headers().authorization,'Bearer test-'+user.id);
+  if(q.get('select')==='message_id'){
+   assert.equal(req.postData(),null);
+   assert.equal(q.get('author'),'eq.'+bob.id);
+   assert.equal(q.get('viewer'),'eq.'+alice.id);
+   assert.equal(q.get('offset'),'4');
+   assert.equal(q.get('limit'),'16');
+   slotChecks++;
+   return reply(fullFreeThread?[{message_id:'slot-five'}]:[]);
+  }
   const id=q.get('message_id').slice(3),photo=photos.get(id);
   const visible=!!photo&&[photo.author,photo.viewer].includes(user.id);
   photoReads.push({id,user:user.id,visible});
   return reply(visible?[photo]:[]);
+ }
+ if(pathname==='/rest/v1/premium_entitlements'&&q.get('select')==='user_id'){
+  assert.equal(method,'GET');
+  assert.equal(req.headers().authorization,'Bearer test-'+bob.id);
+  assert.equal(q.get('user_id'),'eq.'+bob.id);
+  assert.equal(q.get('valid_until'),'gt.now');
+  planChecks++;
+  return reply([]);
  }
  if(pathname!=='/rest/v1/direct_messages'){
   if(pathname.startsWith('/rest/v1/'))return reply([]);
@@ -252,7 +271,16 @@ try{
   name:'trip.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')
  });
  await mobile.locator('#chatPhotoPreview').waitFor();
+ fullFreeThread=true;
  await send(mobile,caption);
+ assert.deepEqual([slotChecks,planChecks,photoPosts,photos.size,photoReads.length],[1,1,0,0,0]);
+ assert.equal(await mobile.locator('#messageBody').inputValue(),caption);
+ assert.ok(await mobile.locator('#chatPhotoPreview').isVisible());
+ assert.match(await mobile.locator('#messageStatus').textContent(),/Free 5 .*Premium 20/);
+ fullFreeThread=false;
+ await send(mobile);
+ assert.deepEqual([slotChecks,planChecks,photoPosts],[2,1,1]);
+ console.log('Free chat at five stopped before sending bytes. A free slot allowed the intact draft.');
  assert.equal(photos.size,1);
  const [photoId,photo]=photos.entries().next().value;
  assert.equal(rows.get(photoId).body,'📷 Foto '+caption);
