@@ -37,9 +37,16 @@ alter table public.live_location_shares
 -- rollback-only fixture. Other RPC/concurrency fixtures remain unchanged.
 alter table public.user_blocks enable row level security;
 alter table public.premium_entitlements enable row level security;
-create policy gps_fixture_block_select on public.user_blocks for select to authenticated using (blocker_id=(select auth.uid()));
-create policy gps_fixture_block_delete on public.user_blocks for delete to authenticated using (blocker_id=(select auth.uid()));
-create policy gps_fixture_block_insert on public.user_blocks for insert to authenticated with check (blocker_id=(select auth.uid()));
+-- The precision HTTP fixture already installs the reviewed policies.
+-- Do not duplicate or replace existing policies; the gate must detect drift.
+do $block_policies$
+begin
+ if not exists(select 1 from pg_policies where schemaname='public' and tablename='user_blocks') then
+  create policy "View own blocks" on public.user_blocks for select to authenticated using (blocker_id=(select auth.uid()));
+  create policy "Unblock users" on public.user_blocks for delete to authenticated using (blocker_id=(select auth.uid()));
+  create policy "Block users" on public.user_blocks for insert to authenticated with check (blocker_id=(select auth.uid()));
+ end if;
+end $block_policies$;
 grant select,insert,delete on public.user_blocks to authenticated;
 grant select on public.premium_entitlements to authenticated;
 create schema cron;
@@ -312,7 +319,7 @@ grant gps_fixture_block_admin to anon with inherit false, set true;
 """, {"gps_authority_boundary"}),
     ("authority_block_column_update", "grant update(blocker_id) on public.user_blocks to authenticated;", {"gps_authority_boundary"}),
     ("authority_block_rls_disabled", "alter table public.user_blocks disable row level security;", {"gps_authority_boundary"}),
-    ("authority_block_delete_policy", "alter policy gps_fixture_block_delete on public.user_blocks using (true);", {"gps_authority_boundary"}),
+    ("authority_block_delete_policy", "alter policy \"Unblock users\" on public.user_blocks using (true);", {"gps_authority_boundary"}),
     ("authority_block_extra_all_policy", "create policy gps_fixture_extra on public.user_blocks for all to authenticated using (true);", {"gps_authority_boundary"}),
     ("authority_premium_insert", "grant insert(user_id,valid_until) on public.premium_entitlements to authenticated;", {"gps_authority_boundary"}),
     ("authority_premium_update_indirect", """
