@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read

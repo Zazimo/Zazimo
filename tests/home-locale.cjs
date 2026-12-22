@@ -96,8 +96,10 @@ module.exports = async function checkHomeLocale(browser, width) {
       assert.doesNotMatch(await hero.innerText(),/Mehr erleben|Gemeinsam statt allein|Treffen organisieren|Draußen unterwegs|Was hast du vor|Neue Leute kennenlernen/);
       assert.doesNotMatch(await page.innerText('#activityCount'),/Aktivitäten gefunden/);
     }
+    assert.equal(await page.inputValue('#activitySearch'), '', 'Reset must survive language change in '+locale);
     await hikeLink.click();
     assert.equal((await titles()).length,1,'Hiking shortcut in '+locale);
+    assert.equal(await page.locator('[data-hero-search]').count(),4,'Only links should be shortcuts');
     await page.click('#resetActivityFilters');
   }
   await page.fill('#activitySearch', 'My manual search');

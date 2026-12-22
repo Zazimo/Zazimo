@@ -1889,7 +1889,7 @@ const uniqueActivities=[...new Map([...sampleActivities,...localActivitiesForDis
 document.getElementById("exportJoinedCalendar").classList.toggle("hidden",!session?.user||!participants.some(p=>p.user_id===session.user.id&&remoteActivities.some(a=>String(a.id)===String(p.event_id)&&a.date&&Number.isFinite(new Date(a.date).getTime()))));
 const terms = query.split(/\s+/).filter(Boolean);
 // The visible shortcut text is local. The stored category keys remain stable.
-const shortcut = query && Array.from(document.querySelectorAll("[data-hero-search]"))
+const shortcut = query && Array.from(document.querySelectorAll(".hero-shortcuts a[data-hero-search]"))
   .find(link => normalizeActivitySearch(link.dataset.searchLabel)===query)?.dataset.heroSearch;
 const matchesQuery = a => {
   if (!terms.length) return true;
@@ -5018,12 +5018,12 @@ function translateStatic() {
     if (node) node.nodeValue = source.replace(key, () => text);
     else el.setAttribute(attr, text);
   }
-  for (const link of document.querySelectorAll("[data-hero-search]")) {
+  for (const link of document.querySelectorAll(".hero-shortcuts a[data-hero-search]")) {
     const field = document.getElementById("activitySearch");
     const previous = link.dataset.searchLabel;
     // Each localized link has one emoji followed by a space and its search term.
     const label = link.textContent.slice(link.textContent.indexOf(" ")+1).trim();
-    if (field.dataset.heroSearch===link.dataset.heroSearch && field.value===previous) field.value=label;
+    if (field.dataset.activeShortcut===link.dataset.heroSearch && field.value===previous) field.value=label;
     link.dataset.searchLabel=label;
   }
   syncUserState();
@@ -5142,7 +5142,10 @@ document.addEventListener("keydown",event=>{if(event.defaultPrevented||event.alt
 // Clear search without resetting the remaining activity filters.
 const clearActivitySearch=document.getElementById("clearActivitySearch");
 const activitySearchField=document.getElementById("activitySearch");
-const updateClearActivitySearch=()=>{clearActivitySearch.hidden=!activitySearchField.value;};
+const updateClearActivitySearch=()=>{
+  clearActivitySearch.hidden=!activitySearchField.value;
+  if (!activitySearchField.value) delete activitySearchField.dataset.activeShortcut;
+};
 activitySearchField.addEventListener("input",updateClearActivitySearch);
 clearActivitySearch.addEventListener("click",()=>{activitySearchField.value="";updateClearActivitySearch();render();activitySearchField.focus();});
 updateClearActivitySearch();
