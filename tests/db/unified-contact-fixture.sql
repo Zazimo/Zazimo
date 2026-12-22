@@ -24,7 +24,12 @@ CREATE TABLE private.friend_request_log(user_id uuid NOT NULL,created_at timesta
 -- Match the private, RLS-enabled production ledgers before migration.
 ALTER TABLE private.new_contact_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE private.friend_request_log ENABLE ROW LEVEL SECURITY;
-CREATE TABLE public.user_blocks(blocker_id uuid,blocked_id uuid);
+CREATE TABLE public.user_blocks(blocker_id uuid NOT NULL,blocked_id uuid NOT NULL,PRIMARY KEY(blocker_id,blocked_id));
+ALTER TABLE public.user_blocks ENABLE ROW LEVEL SECURITY;
+CREATE POLICY block_own_insert ON public.user_blocks FOR INSERT TO authenticated WITH CHECK(blocker_id=(SELECT auth.uid()));
+CREATE POLICY block_own_delete ON public.user_blocks FOR DELETE TO authenticated USING(blocker_id=(SELECT auth.uid()));
+CREATE POLICY block_own_read ON public.user_blocks FOR SELECT TO authenticated USING(blocker_id=(SELECT auth.uid()));
+GRANT SELECT,INSERT,DELETE ON public.user_blocks TO authenticated;
 CREATE TABLE private.account_suspensions(user_id uuid,revoked_at timestamptz,expires_at timestamptz);
 CREATE FUNCTION private.message_allowed(a uuid,b uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $function$select not exists(select 1 from public.user_blocks where (blocker_id=a and blocked_id=b) or (blocker_id=b and blocked_id=a))$function$;
 CREATE FUNCTION private.account_is_suspended() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$

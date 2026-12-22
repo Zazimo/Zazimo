@@ -13,7 +13,7 @@
 -- Bound subsequent DDL lock upgrades (including DROP TRIGGER).
 lock table public.direct_messages, public.friendships,
   private.new_contact_log, private.friend_request_log,
-  public.premium_entitlements, private.account_suspensions
+  public.premium_entitlements, private.account_suspensions, public.user_blocks
   in share row exclusive mode nowait;
 set local lock_timeout = '2s';
 do $quota_preflight$
@@ -141,6 +141,26 @@ begin
       ),false)
   ) then
     raise exception 'Contact quota entitlement or suspension authority writable by application role';
+  end if;
+  -- The reviewed message_allowed helper trusts the block relation. A
+  -- client-reachable TRUNCATE bypasses row policies and can remove a
+  -- recipient's block; UPDATE/ownership/trigger privileges also invalidate
+  -- this boundary. Ordinary RLS-scoped block/unblock DML remains permitted.
+  if not exists (
+    select 1 from pg_catalog.pg_class c
+    where c.oid=pg_catalog.to_regclass('public.user_blocks')
+      and c.relkind='r' and c.relrowsecurity
+      and pg_catalog.pg_get_userbyid(c.relowner)=current_user
+      and not exists (
+        select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+        where a.rolname in ('anon','authenticated')
+          and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+          and (reachable.oid=c.relowner or reachable.rolsuper or reachable.rolcreaterole
+            or pg_catalog.has_table_privilege(reachable.oid,c.oid,'UPDATE,TRUNCATE,TRIGGER')
+            or pg_catalog.has_any_column_privilege(reachable.oid,c.oid,'UPDATE'))
+      )
+  ) then
+    raise exception 'Contact quota block authority owner, RLS or effective ACL mismatch';
   end if;
   -- DM accounting runs on actual INSERTs. A client must not repoint an
   -- existing message to a new pair (or change its id to interfere with

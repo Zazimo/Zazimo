@@ -86,7 +86,7 @@ outside = install_candidate("-f", str(candidate))
 assert outside.returncode != 0 and "transaction" in outside.stderr.lower(), outside.stderr
 assert psql(guard_state_sql).stdout.strip() == original_guard
 
-for table in ("public.direct_messages", "public.friendships", "private.new_contact_log", "private.friend_request_log", "public.premium_entitlements", "private.account_suspensions"):
+for table in ("public.direct_messages", "public.friendships", "private.new_contact_log", "private.friend_request_log", "public.premium_entitlements", "private.account_suspensions", "public.user_blocks"):
     # Interactive psql holds a writer-compatible table lock until explicitly
     # rolled back. The readiness marker avoids timing-dependent sleeps.
     holder = subprocess.Popen(
@@ -231,6 +231,34 @@ allowed = install_candidate("-c", "begin; grant select on public.premium_entitle
 assert allowed.returncode == 0, allowed.stderr
 assert psql(authority_acl).stdout.strip() == original_authority_acl
 print("PASS: quota authority and DM identity ACL drift refused atomically; entitlement reads remain compatible")
+
+# The reviewed block helper is only as authoritative as its source table.
+# All probes are transactional; verify no catalog or role changes survive.
+block_acl_sql = """
+select c.oid::text||':'||c.relowner::text||':'||c.relrowsecurity::text||':'||
+ coalesce(c.relacl::text,'')||':'||coalesce((
+ select string_agg(a.attnum::text||':'||coalesce(a.attacl::text,''),',' order by a.attnum)
+ from pg_attribute a where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped),'')
+from pg_class c where c.oid='public.user_blocks'::regclass
+"""
+original_block_acl = psql(block_acl_sql).stdout.strip()
+for ddl in (
+    "alter table public.user_blocks disable row level security",
+    "grant truncate on public.user_blocks to anon",
+    "grant trigger on public.user_blocks to authenticated",
+    "grant update on public.user_blocks to authenticated",
+    "grant update(blocker_id) on public.user_blocks to public",
+    "create role quota_block_fixture; grant quota_block_fixture to anon with inherit false, set true; "
+    "grant truncate on public.user_blocks to quota_block_fixture",
+    "create role quota_block_fixture; alter table public.user_blocks owner to quota_block_fixture",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and "block authority owner, RLS or effective ACL mismatch" in refused.stderr, refused.stderr
+    assert psql(block_acl_sql).stdout.strip() == original_block_acl
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+    assert psql("select count(*) from pg_roles where rolname='quota_block_fixture'").stdout.strip() == "0"
+print("PASS: block source RLS, ownership and direct/indirect destructive or UPDATE grant drift refused atomically")
 
 # The quota triggers do not protect unrelated SELECT or DELETE operations.
 # Refuse installation if conversation RLS is off or application roles can

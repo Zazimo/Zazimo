@@ -680,4 +680,44 @@ END $missing_subject$;
 ROLLBACK TO SAVEPOINT missing_friend_subject;
 RELEASE SAVEPOINT missing_friend_subject;
 
+
+-- A block belongs to its creator, not the blocked peer. Exercise the
+-- production-shaped RLS with ordinary authenticated DML, not an admin.
+SET LOCAL ROLE authenticated;
+DO $block_authority$
+DECLARE blocker uuid:=private.fixture_id(9300); peer uuid:=private.fixture_id(9301); affected integer;
+BEGIN
+ PERFORM set_config('request.jwt.claim.sub',blocker::text,true);
+ INSERT INTO public.user_blocks(blocker_id,blocked_id) VALUES(blocker,peer);
+ PERFORM private.assert_ok(EXISTS(SELECT 1 FROM public.user_blocks WHERE blocker_id=blocker AND blocked_id=peer),'owner sees own block');
+ PERFORM set_config('request.jwt.claim.sub',peer::text,true);
+ DELETE FROM public.user_blocks WHERE blocker_id=blocker AND blocked_id=peer;
+ GET DIAGNOSTICS affected=ROW_COUNT;
+ PERFORM private.assert_ok(affected=0,'blocked peer cannot delete another user block');
+ BEGIN
+   INSERT INTO public.user_blocks(blocker_id,blocked_id) VALUES(blocker,private.fixture_id(9302));
+   RAISE EXCEPTION 'Unexpected spoofed block';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+   INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(peer,blocker,'blocked');
+   RAISE EXCEPTION 'Unexpected blocked DM';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+   INSERT INTO public.friendships(requester_id,recipient_id) VALUES(peer,blocker);
+   RAISE EXCEPTION 'Unexpected blocked request';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('request.jwt.claim.sub',blocker::text,true);
+ DELETE FROM public.user_blocks WHERE blocker_id=blocker AND blocked_id=peer;
+ GET DIAGNOSTICS affected=ROW_COUNT;
+ PERFORM private.assert_ok(affected=1,'owner may remove own block');
+ PERFORM set_config('request.jwt.claim.sub',peer::text,true);
+ INSERT INTO public.direct_messages(sender_id,recipient_id,body) VALUES(peer,blocker,'allowed after unblock');
+END $block_authority$;
+RESET ROLE;
+DO $block_authority_accounting$
+BEGIN
+ PERFORM private.assert_ok((SELECT count(*)=1 FROM private.new_contact_log WHERE user_id=private.fixture_id(9301) AND recipient_id=private.fixture_id(9300)),'blocked attempts spend nothing; first allowed DM spends once');
+ PERFORM private.assert_ok(NOT EXISTS(SELECT 1 FROM private.friend_request_log WHERE user_id=private.fixture_id(9301)),'blocked friend request leaves no spam charge');
+END $block_authority_accounting$;
+
 ROLLBACK;
