@@ -10,14 +10,18 @@ const inputs = new Set([
   "ZAZIMO_STAGING_ANON_KEY", "ZAZIMO_CHAT_STAGING_ORIGIN",
 ]);
 
-export async function buildStagingHost(output, env = process.env) {
+export async function stagingTarget(env) {
   // Unlike the web-only builder, refuse mixed target settings and credentials
   // intended for runtime use, even if they would otherwise be ignored.
   if (Object.keys(env).some(name => !inputs.has(name) &&
       /^(?:ZAZIMO_(?:STAGING|CHAT_|SIGNING_|TLS_)|SUPABASE_|DATABASE_URL$|PGPASSWORD$)/.test(name)))
     throw Error("Use an isolated staging build environment");
+  return stagingWeb(env);
+}
+
+export async function buildStagingHost(output, env = process.env) {
   const project = env.ZAZIMO_STAGING_PROJECT_REF;
-  const { config, assets: web } = await stagingWeb(env);
+  const { config, assets: web } = await stagingTarget(env);
   const assets = new Map();
   for (const [file, text] of web) assets.set("web/" + file, text);
   await addService(assets, "staging", config);

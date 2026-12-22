@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-node --test tests/integration/chat-photo-https.host.cjs
+node --test tests/integration/chat-photo-https.host.cjs tests/integration/chat-photo-https.deployment.cjs
 deno run --no-prompt tests/integration/chat-photo-https.worker.mjs
 
 # Each subshell tears down its loopback listener before the next host takes

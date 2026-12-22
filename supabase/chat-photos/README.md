@@ -131,6 +131,14 @@ The listener binds to loopback by default. Check the hostname, certificate and A
 
 The signed CI job builds both hosts with disposable local TLS and key files. Each host must serve its exact web bundle and reject incorrect hosts, foreign origins and unsigned sessions. A second check exercises JPEG, PNG and WebP inside each built uploader without network access using simulated Auth and REST. The browser suite uses the staging proxy's actual web files. None of these checks confirms hosted credentials or domain ownership.
 
+### Check the deployed test site before login
+
+After the staging host starts, use the same source revision, Node 22 or later, and the same five public settings as for the build. Run `node supabase/chat-photos/check-staging-host.mjs` from the checkout in a clean environment. This command makes network requests. Use only a separate test hostname and project you control.
+
+The check compares the served application and ten public assets byte for byte with the expected build. It checks HTML and JavaScript MIME types. Only after a match does it send the public key to the configured test project's Auth settings endpoint. Finally it sends a single placeholder byte to the photo route without a user token. The expected response is HTTP 401 with `sign_in_required` and caching disabled. Redirects, invalid TLS, mismatched assets and unexpected replies stop the check. Diagnostics omit response bodies and credentials.
+
+Run `node --test tests/integration/chat-photo-https.deployment.cjs` to exercise this check offline with the packaged service and simulated HTTP responses. The check never creates a session. Actual acceptance still requires delivery, download and membership withdrawal with authenticated test users.
+
 ## Database checks after installation
 
 Run `postflight.sql` as the migration owner after installation, after provisioning and again after any pause. It reads catalogs and the existence of the writer row only. An error, a missing value or a failed diagnostic needs review before continuing.

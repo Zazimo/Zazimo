@@ -71,3 +71,11 @@ Automated tests simulate a slow session refresh, a pending download, delayed mes
 - [ ] In an isolated environment with the activity gateway enabled, verify captions at the 500-character limit, retry after a lost response, removal and loss of access. Check that each accepted photo appears only once.
 - [ ] From each account, save a received and a sent photo in both chats on Android and desktop. Compare the file to the copy stored in the chat. Repeat while deleting the message or withdrawing access during a slow download. Verify that no new file is offered after denial and that a copy already saved remains on the device.
 - [ ] Remove attendance during a slow photo upload while the sender is still a coordinator. Confirm that the draft survives, the app does not resend it automatically and one explicit retry produces at most one message. Repeat after withdrawing all roles and check that shared content disappears.
+
+## Activity chat photo staging · 22 December 2026
+
+[Commit 9ea3536](https://github.com/Zazimo/Zazimo/commit/9ea35362fdc1e159df1495f57d9c71a9e9ed9a94) passed [all four isolated jobs](https://github.com/Zazimo/Zazimo/actions/runs/51069299984). Both packaged hosts served their expected web builds on loopback HTTPS and required a login. The packaged decoders processed JPEG, PNG and WebP with simulated Auth and REST. A separate disposable Supabase stack checked access before and after installation, key provisioning and pause. The organizer retained the same photos after pause and a former participant remained unable to read them.
+
+The production preflight returned all 27 flags true before installation. This was a read-only check. The live photo table, service and browser configuration were left unchanged.
+
+Follow the [staging instructions](../supabase/chat-photos/README.md#package-a-complete-staging-host) using a separate project, signing key and HTTPS host. The new `check-staging-host.mjs` command checks the exact public build, the Auth settings endpoint and unauthenticated upload rejection. Its automated tests run offline. Hosted acceptance remains open and includes the two-account Android and desktop tests above. Keep the production writer disabled until verified.
