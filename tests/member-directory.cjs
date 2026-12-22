@@ -1876,3 +1876,80 @@ test('Ambiguous unblock retains the cached block but invalidates mutation author
   assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
   assert.equal(writes,1);
 });
+
+
+test('In-flight block write denies contact mutations even after a complete pre-commit read', async t => {
+  const reply=Promise.withResolvers();
+  let blocked=false,blockWrites=0,textWrites=0,photoWrites=0,friendWrites=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks')){
+      if(opts.method==='POST'){blockWrites++;return reply.promise;}
+      return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
+    }
+    if(url.endsWith('/direct_messages')&&opts.method==='POST'){textWrites++;return new Response(null,{status:201});}
+    if(url.endsWith('/send_chat_photo')&&opts.method==='POST'){photoWrites++;return new Response(null,{status:201});}
+    if(url.endsWith('/friendships')&&opts.method==='POST'){friendWrites++;return new Response(null,{status:201});}
+    if(url.includes('/friendships'))return friendshipPage(url,[]);
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  const friend=run('friendControls(fixtures.profile(6,"Bravo")).children[0]');
+  byId('messageRecipient').value=uid(6);
+  byId('blockContact').click();await tick();
+  assert.equal(blockWrites,1);
+  assert.ok(run('blockWritePending'));
+  assert.equal(await run('loadBlocks()'),true);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+  submitMessage(app,6,'retain during block');await tick();
+  assert.equal(textWrites,0);
+  assert.equal(byId('messageBody').value,'retain during block');
+  assert.equal(run('pendingMessageIds.size'),0);
+  run('chatPhoto={user:fixtures.uid(1),target:fixtures.uid(6),jpeg:"synthetic",version:42}');
+  submitMessage(app,6,'retain photo');await tick();
+  assert.equal(photoWrites,0);
+  assert.equal(run('chatPhoto?.version'),42);
+  assert.equal(byId('messageBody').value,'retain photo');
+  await friend.onclick();
+  assert.equal(friendWrites,0);
+  blocked=true;
+  reply.resolve(new Response(null,{status:201}));await tick();
+  assert.equal(run('blockWritePending'),null);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  await friend.onclick();
+  assert.equal(friendWrites,0);
+  submitMessage(app,6,'retain photo');await tick();
+  assert.equal(photoWrites,0);
+  assert.equal(blockWrites,1);
+});
+
+test('In-flight unblock cannot authorize a contact write before its response', async t => {
+  const reply=Promise.withResolvers();
+  let blocked=true,unblockWrites=0,textWrites=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks')){
+      if(opts.method==='DELETE'){unblockWrites++;blocked=false;return reply.promise;}
+      return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
+    }
+    if(url.endsWith('/direct_messages')&&opts.method==='POST'){textWrites++;return new Response(null,{status:201});}
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  byId('messageRecipient').value=uid(6);
+  byId('blockContact').click();await tick();
+  assert.equal(unblockWrites,1);
+  assert.equal(await run('loadBlocks()'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+  assert.ok(run('blockWritePending'));
+  submitMessage(app,6,'retain during unblock');await tick();
+  assert.equal(textWrites,0);
+  assert.equal(run('pendingMessageIds.size'),0);
+  assert.equal(byId('messageBody').value,'retain during unblock');
+  reply.resolve(new Response(null,{status:204}));await tick();
+  assert.equal(run('blockWritePending'),null);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  submitMessage(app,6,'retain during unblock');await tick();
+  assert.equal(textWrites,1);
+  assert.equal(unblockWrites,1);
+});

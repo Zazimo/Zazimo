@@ -24,7 +24,7 @@ function setup(confirmation, refresh = () => {}, transport = {}) {
   vm.runInNewContext(section('let messageDraftRecipient=', 'let messageLocationGeneration=') +
     section('const memberNotices=', 'const likeQuotaSelector=') +
     section('let messageSendPending=', 'document.getElementById("authOpen")'), {
-    document: {getElementById}, session, blockedIds: [], blocksSnapshotKnown:true, messageLoadGeneration:0, friendshipConnectionGeneration:0, friendshipBlockGeneration:0, currentLanguage:'sk',
+    document: {getElementById}, session, blockedIds: [], blocksSnapshotKnown:true, blockWritePending:null, messageLoadGeneration:0, friendshipConnectionGeneration:0, friendshipBlockGeneration:0, currentLanguage:'sk',
     lastRenderedConversation:'',lastRenderedMessagesSignature:'',stopChatReads:noop,
     chatPhoto:null,chatPhotoFailed:false,preparingChatPhoto:false,invalidateMessageLocation:noop,
     navigator: {onLine:true},AbortController,
