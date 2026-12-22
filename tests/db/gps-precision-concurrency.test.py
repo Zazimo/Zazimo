@@ -216,10 +216,18 @@ print("PASS: precision migration rejects repeat/partial/overloaded RPC installat
 legacy_routine = """SELECT md5(pg_get_functiondef(p.oid))||':'||coalesce(p.proacl::text,'')
  FROM pg_proc p WHERE p.oid=to_regprocedure('private.update_live_location(uuid,double precision,double precision,double precision)')"""
 original_legacy = sql(legacy_routine)
+# The empty-fix constraint is independent of the precision columns. Remove it
+# explicitly in the simulated clean installation, and verify rollback restores it.
+empty_fix_constraint = """SELECT pg_get_constraintdef(oid)||\':\'||convalidated::text
+ FROM pg_constraint WHERE conrelid=\'public.live_location_shares\'::regclass
+ AND conname=\'live_location_precision_empty_fix_time_check\'"""
+original_empty_fix_constraint = sql(empty_fix_constraint)
+assert original_empty_fix_constraint
 for client, grant in (("anon", "EXECUTE"), ("authenticated", "EXECUTE WITH GRANT OPTION")):
     # SQL GRANT places WITH GRANT OPTION after TO, not after EXECUTE.
     option = " WITH GRANT OPTION" if grant.endswith("OPTION") else ""
     drift = (drop_routines + "ALTER TABLE public.live_location_shares "
+             "DROP CONSTRAINT live_location_precision_empty_fix_time_check, "
              "DROP COLUMN precision_mode, DROP COLUMN precision_revision; "
              "CREATE ROLE fixture_gps_helper NOLOGIN; "
              f"GRANT fixture_gps_helper TO {client} WITH INHERIT FALSE; "
@@ -230,12 +238,14 @@ for client, grant in (("anon", "EXECUTE"), ("authenticated", "EXECUTE WITH GRANT
     assert rejected.returncode != 0 and "GPS precision RPC owner or effective ACL mismatch" in rejected.stderr, rejected.stderr
     assert sql(precision_routines) == installed_routines
     assert sql(legacy_routine) == original_legacy
+    assert sql(empty_fix_constraint) == original_empty_fix_constraint
     assert sql(catalog) == original and sql(functions) == original_functions
     assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_helper')") == "t"
 print("PASS: precision migration rejects SET ROLE helper and inherited default RPC grant paths atomically")
 
 drift = (drop_routines + "ALTER TABLE public.live_location_shares "
-         "DROP COLUMN precision_mode, DROP COLUMN precision_revision; "
+         "DROP CONSTRAINT live_location_precision_empty_fix_time_check, "
+             "DROP COLUMN precision_mode, DROP COLUMN precision_revision; "
          "CREATE ROLE fixture_gps_helper NOLOGIN; "
          "GRANT fixture_gps_helper TO authenticated WITH INHERIT FALSE; "
          "ALTER DEFAULT PRIVILEGES IN SCHEMA private GRANT EXECUTE ON FUNCTIONS TO fixture_gps_helper;")
@@ -244,6 +254,7 @@ rejected = subprocess.run(PSQL + ["-c", "BEGIN; " + drift, "-f", str(candidate)]
 assert rejected.returncode != 0 and "GPS precision internal writer ACL mismatch" in rejected.stderr, rejected.stderr
 assert sql(precision_routines) == installed_routines
 assert sql(legacy_routine) == original_legacy
+assert sql(empty_fix_constraint) == original_empty_fix_constraint
 assert sql(catalog) == original and sql(functions) == original_functions
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_helper')") == "t"
 print("PASS: internal GPS writer denies inherited default EXECUTE paths atomically")
