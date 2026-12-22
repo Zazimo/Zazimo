@@ -9,6 +9,7 @@ set local statement_timeout='15s';
 -- revocation path, and the share table at the DDL lock level from the start.
 -- This candidate requires an isolated, quiet deployment window.
 lock table public.user_blocks in access exclusive mode nowait;
+lock table public.premium_entitlements in access exclusive mode nowait;
 lock table public.live_location_shares in access exclusive mode nowait;
 -- Do not allow direct table grants to bypass the precision RPC.
 do $preflight$
@@ -41,6 +42,11 @@ begin
    raise exception 'GPS direct ACL must be repaired first';
   end if;
  end loop;
+ -- The release audit is not a substitute for migration preflight. In
+ -- replica mode the ordinary block and FK triggers need not fire.
+ if pg_catalog.current_setting('session_replication_role') not in ('origin','local') then
+  raise exception 'GPS precision migration requires origin/local trigger semantics';
+ end if;
  -- Match the release audit's effective role boundary. NOINHERIT does
  -- not prevent SET ROLE into a role with direct coordinate access.
  if exists (
@@ -50,6 +56,7 @@ begin
     and c.oid='public.live_location_shares'::pg_catalog.regclass
     and pg_catalog.pg_has_role(a.oid,p.oid,'MEMBER')
     and (p.rolsuper or p.rolbypassrls or p.rolcreaterole or p.oid=c.relowner
+      or pg_catalog.has_parameter_privilege(p.oid,'session_replication_role','SET')
       or (p.oid<>a.oid and (
         pg_catalog.has_table_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
         or pg_catalog.has_any_column_privilege(p.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
@@ -57,6 +64,48 @@ begin
       )))
  ) then
   raise exception 'GPS elevated app role membership must be removed first';
+ end if;
+ -- The RPCs read blocks and entitlements as the table owner. Correct
+ -- GPS ACLs cannot compensate for a client that can erase another user's
+ -- block, suppress the revocation trigger or mint its own Premium.
+ -- Lock both authority tables above and require the same reviewed
+ -- boundary as the release audit BEFORE changing consent or coordinates.
+ if (select count(*) from pg_catalog.pg_class c
+     where c.oid in ('public.user_blocks'::pg_catalog.regclass,
+                     'public.premium_entitlements'::pg_catalog.regclass)
+       and c.relkind='r' and c.relrowsecurity
+       and c.relowner=(select relowner from pg_catalog.pg_class
+         where oid='public.live_location_shares'::pg_catalog.regclass))<>2
+   or exists (
+    select 1 from pg_catalog.pg_roles app cross join pg_catalog.pg_roles reachable
+    cross join pg_catalog.pg_class c
+    where app.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(app.oid,reachable.oid,'MEMBER')
+      and c.oid in ('public.user_blocks'::pg_catalog.regclass,
+                    'public.premium_entitlements'::pg_catalog.regclass)
+      and (reachable.oid=c.relowner or reachable.rolsuper
+        or reachable.rolbypassrls or reachable.rolcreaterole
+        or pg_catalog.has_table_privilege(reachable.oid,c.oid,'UPDATE,TRUNCATE,TRIGGER')
+        or pg_catalog.has_any_column_privilege(reachable.oid,c.oid,'UPDATE')
+        or (c.oid='public.premium_entitlements'::pg_catalog.regclass and (
+          pg_catalog.has_table_privilege(reachable.oid,c.oid,'INSERT,DELETE')
+          or pg_catalog.has_any_column_privilege(reachable.oid,c.oid,'INSERT'))))
+   )
+   or (select count(*) from pg_catalog.pg_policies
+       where schemaname='public' and tablename='user_blocks')<>3
+   or (select count(distinct cmd) from pg_catalog.pg_policies
+       where schemaname='public' and tablename='user_blocks'
+        and permissive='PERMISSIVE' and roles=array['authenticated']::pg_catalog.name[]
+        and (
+         (cmd in ('SELECT','DELETE') and with_check is null
+          and pg_catalog.regexp_replace(qual,'[[:space:]]','','g')
+           ='(blocker_id=(SELECTauth.uid()ASuid))')
+         or (cmd='INSERT' and qual is null
+          and pg_catalog.regexp_replace(with_check,'[[:space:]]','','g')
+           ='(blocker_id=(SELECTauth.uid()ASuid))')
+        ))<>3
+ then
+  raise exception 'GPS reviewed block and entitlement authority required';
  end if;
  -- Precision is RPC-only. Direct table ACL alone does not detect a
  -- definer-owned view or a logical replication publication exporting fixes.

@@ -407,6 +407,8 @@ def main():
     sql("""begin;
       -- Reproduce the deployed user_blocks policies, verified 2026-12-15.
       alter table public.user_blocks enable row level security;
+      alter table public.premium_entitlements enable row level security;
+      grant select on public.premium_entitlements to authenticated;
       alter table public.user_blocks add constraint user_blocks_no_self check(blocker_id <> blocked_id);
       revoke all on public.user_blocks from public, anon, authenticated;
       grant select, insert, delete on public.user_blocks to authenticated;

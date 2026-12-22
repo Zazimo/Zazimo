@@ -94,10 +94,31 @@ functions = """SELECT string_agg(p.oid::text||':'||md5(pg_get_functiondef(p.oid)
  to_regprocedure('public.update_live_location(uuid,double precision,double precision,double precision)'))"""
 original_functions = sql(functions)
 assert original_functions
+authority_catalog = """SELECT jsonb_build_object(
+ 'tables',(SELECT jsonb_agg(jsonb_build_array(relname,relowner,relrowsecurity,relacl::text) ORDER BY relname)
+  FROM pg_class WHERE oid IN ('public.user_blocks'::regclass,'public.premium_entitlements'::regclass)),
+ 'policies',(SELECT jsonb_agg(to_jsonb(p) ORDER BY tablename,policyname)
+  FROM pg_policies p WHERE schemaname='public' AND tablename IN ('user_blocks','premium_entitlements')),
+ 'replication_acl',(SELECT paracl::text FROM pg_parameter_acl WHERE parname='session_replication_role'))"""
+original_authorities = sql(authority_catalog)
 for ddl, reason in (
     ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER TABLE public.live_location_shares OWNER TO fixture_gps_owner", "GPS precision migration must run as share table owner"),
     ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER FUNCTION private.update_live_location(uuid,double precision,double precision,double precision) OWNER TO fixture_gps_owner", "GPS legacy update owner must match share table owner"),
     ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER FUNCTION private.approximate_location_1km(double precision,double precision) OWNER TO fixture_gps_owner", "GPS reviewed quantizer required"),
+    ("GRANT TRUNCATE ON public.user_blocks TO authenticated", "GPS reviewed block and entitlement authority required"),
+    ("GRANT UPDATE(blocker_id) ON public.user_blocks TO authenticated", "GPS reviewed block and entitlement authority required"),
+    ("CREATE ROLE fixture_gps_authority NOLOGIN; GRANT TRIGGER ON public.user_blocks TO fixture_gps_authority; GRANT fixture_gps_authority TO anon WITH INHERIT FALSE, SET TRUE", "GPS reviewed block and entitlement authority required"),
+    ("ALTER TABLE public.user_blocks DISABLE ROW LEVEL SECURITY", "GPS reviewed block and entitlement authority required"),
+    ('ALTER POLICY "Unblock users" ON public.user_blocks USING (true)', "GPS reviewed block and entitlement authority required"),
+    ("CREATE POLICY fixture_gps_extra ON public.user_blocks FOR ALL TO authenticated USING (true)", "GPS reviewed block and entitlement authority required"),
+    ("GRANT INSERT(user_id,valid_until) ON public.premium_entitlements TO authenticated", "GPS reviewed block and entitlement authority required"),
+    ("GRANT DELETE ON public.premium_entitlements TO anon", "GPS reviewed block and entitlement authority required"),
+    ("CREATE ROLE fixture_gps_authority NOLOGIN; GRANT UPDATE(valid_until) ON public.premium_entitlements TO fixture_gps_authority; GRANT fixture_gps_authority TO authenticated WITH INHERIT FALSE, SET TRUE", "GPS reviewed block and entitlement authority required"),
+    ("ALTER TABLE public.premium_entitlements DISABLE ROW LEVEL SECURITY", "GPS reviewed block and entitlement authority required"),
+    ("CREATE ROLE fixture_gps_authority NOLOGIN; ALTER TABLE public.premium_entitlements OWNER TO fixture_gps_authority", "GPS reviewed block and entitlement authority required"),
+    ("GRANT SET ON PARAMETER session_replication_role TO authenticated", "GPS elevated app role membership must be removed first"),
+    ("CREATE ROLE fixture_gps_authority NOLOGIN; GRANT SET ON PARAMETER session_replication_role TO fixture_gps_authority; GRANT fixture_gps_authority TO anon WITH INHERIT FALSE, SET TRUE", "GPS elevated app role membership must be removed first"),
+    ("SET LOCAL session_replication_role='replica'", "GPS precision migration requires origin/local trigger semantics"),
     ("ALTER TABLE public.user_blocks DISABLE TRIGGER revoke_gps_on_block", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
@@ -153,6 +174,8 @@ for ddl, reason in (
     assert rejected.returncode != 0 and reason in rejected.stderr, rejected.stderr
     assert sql(catalog) == original
     assert sql(functions) == original_functions
+    assert sql(authority_catalog) == original_authorities
+    assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_authority')") == "t"
     assert sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
     assert sql("SELECT has_any_column_privilege('authenticated','public.live_location_shares','SELECT')") == "f"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_owner')") == "t"

@@ -25,6 +25,17 @@ insert into public.live_location_shares(id,sender_id,recipient_id,latitude,longi
  ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',48.123,17.123,5,now()+interval '15 min');
 -- Exercise the actual #11 block revocation and stale-read implementation.
 \ir gps-client-acl-dependency.sql
+-- Model the reviewed hosted authority boundaries before the precision DDL.
+alter table public.user_blocks enable row level security;
+alter table public.premium_entitlements enable row level security;
+grant select,insert,delete on public.user_blocks to authenticated;
+grant select on public.premium_entitlements to authenticated;
+create policy "View own blocks" on public.user_blocks for select to authenticated
+ using (blocker_id=(select auth.uid()));
+create policy "Block users" on public.user_blocks for insert to authenticated
+ with check (blocker_id=(select auth.uid()));
+create policy "Unblock users" on public.user_blocks for delete to authenticated
+ using (blocker_id=(select auth.uid()));
 \ir ../../db/live-location-block-revocation-draft.sql
 revoke all on function private.start_live_location(uuid,integer),private.my_active_live_locations(),private.read_live_location(uuid) from public,anon,authenticated;
 grant execute on function private.start_live_location(uuid,integer),private.my_active_live_locations(),private.read_live_location(uuid) to authenticated;
