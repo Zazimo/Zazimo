@@ -1,9 +1,11 @@
 // Build two separate Docker contexts. Never read or package runtime secrets.
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sourceText, writeTree } from "./assets.mjs";
 import { releaseAssets } from "./build-release.mjs";
-import { liveRef } from "./project.mjs";
+import { checkOrigin, checkRelease, liveRef } from "./project.mjs";
+import { checkStagingProject } from "./staging-project.mjs";
 
 function service(context, uid, memory, processes) {
   return {
@@ -14,7 +16,7 @@ function service(context, uid, memory, processes) {
   };
 }
 
-function compose(url) {
+function compose(url, environment) {
   return {
     services: {
       proxy: {
@@ -25,7 +27,7 @@ function compose(url) {
       upload: {
         ...service("./service", 10002, "384m", 64),
         network_mode: "service:proxy", depends_on: ["proxy"],
-        environment: { ZAZIMO_CHAT_RELEASE_PROJECT: liveRef, ZAZIMO_CHAT_RELEASE_ORIGIN: url.origin },
+        environment,
         secrets: ["signing_key"],
       },
     },
@@ -39,17 +41,41 @@ function compose(url) {
 
 export async function buildHost(output, env = process.env) {
   // Reuse every release check, including the exact origin, project and key pin.
+  const origin = env.ZAZIMO_CHAT_RELEASE_ORIGIN;
   const source = await releaseAssets(env);
-  const url = new URL(env.ZAZIMO_CHAT_RELEASE_ORIGIN);
+  await writeHost(output, source, "release", origin, liveRef);
+}
+
+// Host identity, Deno permissions and nginx settings all derive from the
+// validated build target. No runtime fallback between environments.
+export async function writeHost(output, source, mode, origin, project) {
+  if (mode !== "release" && mode !== "staging") throw Error("Unknown host target");
+  const config = JSON.parse(source.get("service/chat-photos/" + mode + ".json"));
+  let environment;
+  if (mode === "release") {
+    checkRelease(config, project, origin);
+    environment = { ZAZIMO_CHAT_RELEASE_PROJECT: project, ZAZIMO_CHAT_RELEASE_ORIGIN: origin };
+  } else {
+    checkOrigin(origin);
+    if (config.origin !== origin) throw Error("Unexpected staging origin");
+    checkStagingProject(project, config.api, config.key);
+    environment = {
+      ZAZIMO_STAGING_PROJECT_REF: project, ZAZIMO_CHAT_STAGING_ORIGIN: origin,
+      ZAZIMO_CHAT_STAGING_KEY_SHA256: createHash("sha256").update(config.key).digest("hex"),
+    };
+  }
+  const url = new URL(origin);
   const assets = new Map();
   for (const [file, text] of source) assets.set(file.startsWith("web/") ? "proxy/" + file : file, text);
   const template = file => sourceText("supabase/chat-photos/host/" + file);
-  assets.set("compose.json", JSON.stringify(compose(url), null, 2) + "\n");
+  assets.set("compose.json", JSON.stringify(compose(url, environment), null, 2) + "\n");
   assets.set("proxy/Dockerfile", await template("proxy.Dockerfile"));
   assets.set("proxy/nginx.conf", (await template("nginx.conf"))
     .replace("@HOST@", url.hostname).replace("@AUTHORITY@", url.host));
-  assets.set("service/Dockerfile", (await template("upload.Dockerfile")).replace("@PROJECT@", liveRef));
-  assets.set("service/chat-photos/serve-container.mjs", await template("serve-container.mjs"));
+  assets.set("service/Dockerfile", (await template("upload.Dockerfile"))
+    .replace("@PROJECT@", project).replace("@MODE@", mode)
+    .replace("@SETTINGS@", Object.keys(environment).join(",")));
+  assets.set("service/chat-photos/serve-container.mjs", (await template("serve-container.mjs")).replaceAll("@MODE@", mode));
   await writeTree(output, assets);
 }
 

@@ -1,6 +1,7 @@
 // Exercise the packaged service, including its private decoder workers.
 // Run with Deno's network permissions disabled. A synthetic transport replies
 // to the exact Auth and REST endpoints and never sends traffic to the project.
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,14 +9,23 @@ import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { fixtures } from "../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs";
 
-const directory = globalThis.Deno?.args?.[0] ?? process.argv[2];
+const [directory, mode = "release"] = globalThis.Deno?.args ?? process.argv.slice(2);
+assert.ok(mode === "release" || mode === "staging");
 const entry = join(directory, "service/chat-photos");
-const config = JSON.parse(await readFile(join(entry, "release.json"), "utf8"));
-const settings = {
+const config = JSON.parse(await readFile(join(entry, mode + ".json"), "utf8"));
+const settings = mode === "staging" ? {
+  ZAZIMO_STAGING_PROJECT_REF: "abcdefghijklmnopqrst",
+  ZAZIMO_CHAT_STAGING_ORIGIN: "https://chat-stage.example.invalid",
+  ZAZIMO_CHAT_STAGING_KEY_SHA256: createHash("sha256").update("sb_publishable_fake_stage_only").digest("hex"),
+} : {
   ZAZIMO_CHAT_RELEASE_PROJECT: "yurqbwylqbzuvpgdcyvv",
   ZAZIMO_CHAT_RELEASE_ORIGIN: "https://chat-release.example.invalid",
-  ZAZIMO_CHAT_SIGNING_KEY: "c".repeat(64),
 };
+settings.ZAZIMO_CHAT_SIGNING_KEY = "c".repeat(64);
+if (mode === "staging") {
+  assert.ok(config.api === "https://abcdefghijklmnopqrst.supabase.co" &&
+    config.key === "sb_publishable_fake_stage_only" && config.origin === settings.ZAZIMO_CHAT_STAGING_ORIGIN);
+}
 const event = crypto.randomUUID(), user = crypto.randomUUID();
 const auth = "Bearer synthetic.member.token";
 const original = globalThis.fetch;
@@ -37,8 +47,9 @@ try {
     sent++;
     return Response.json({ id: crypto.randomUUID(), event_id: event, author_id: user });
   };
-  const { releaseHandler } = await import(pathToFileURL(join(entry, "serve-release.mjs")).href);
-  const handle = releaseHandler(config, name => settings[name]);
+  const service = await import(pathToFileURL(join(entry, "serve-" + mode + ".mjs")).href);
+  const handler = mode === "staging" ? service.stagingHostHandler : service.releaseHandler;
+  const handle = handler(config, name => settings[name]);
   for (const format of ["png", "jpeg", "webp"]) {
     const [mime, bytes] = fixtures[format];
     const request = new Request(config.origin + "/event-chat-photos/" + event + "/photo." + (format === "jpeg" ? "jpg" : format), {
@@ -48,7 +59,7 @@ try {
     const result = await handle(request);
     assert.equal(result.status, 201, "Packaged " + format + " upload");
     assert.equal((await result.json()).author_id, user);
-    console.log("Packaged service accepted " + mime + " with simulated Auth and REST.");
+    console.log("Packaged " + mode + " service accepted " + mime + " with simulated Auth and REST.");
   }
   assert.equal(sent, 3);
 } finally {

@@ -3,13 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkReader, checkRelease, liveRef } from "./project.mjs";
 import { files, replaceSetting, sourceText, writeTree } from "./assets.mjs";
-
-const modules = [
-  "chat-photos/project.mjs", "chat-photos/serve-release.mjs",
-  ...["gateway", "preflight", "validation", "validation-worker", "privacy",
-      "jpeg-validation", "png-validation", "webp-validation"]
-    .map(name => "drafts/event-attachment-upload/photo-" + name + ".mjs"),
-];
+import { addService } from "./service-assets.mjs";
 
 export async function releaseWeb(env, reader) {
   // A build process never needs to hold the runtime signing key or DB access.
@@ -46,9 +40,7 @@ export async function releaseWeb(env, reader) {
 
 export async function releaseAssets(env) {
   const { config, assets } = await releaseWeb(env, false);
-  for (const file of modules) assets.set("service/" + file, await sourceText("supabase/" + file));
-  assets.set("service/chat-photos/release.json", JSON.stringify(config) + "\n");
-  assets.set("proxy/nginx-chat.conf", await sourceText("supabase/chat-photos/nginx-chat.conf"));
+  await addService(assets, "release", config);
   return assets;
 }
 

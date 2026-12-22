@@ -7,7 +7,7 @@ import { files, replaceSetting, sourceText, writeTree } from "./assets.mjs";
 import { stagingConfig } from "../../tests/integration/staging-config.mjs";
 
 const loopback = "https://127.0.0.1:54989";
-async function emit(output, origin, api, key, reader = false) {
+async function webAssets(origin, api, key, reader = false) {
   const assets = new Map();
   let originalKey;
   for (const file of files) {
@@ -33,10 +33,10 @@ async function emit(output, origin, api, key, reader = false) {
       throw Error("Unexpected live project or private credential in staging asset");
     assets.set("Zazimo/" + file, text);
   }
-  await writeTree(output, assets);
+  return assets;
 }
 
-export async function buildStaging(output, env = process.env) {
+export async function stagingWeb(env) {
   // URL parsing errors can include the raw value, including embedded credentials.
   if ("ZAZIMO_CHAT_READER_ORIGIN" in env) throw Error("Unexpected reader origin in staging");
   let config;
@@ -47,20 +47,25 @@ export async function buildStaging(output, env = process.env) {
   if (![url, url + "/"].includes(env.ZAZIMO_STAGING_URL)) throw Error("Use the exact staging URL");
   const origin = env.ZAZIMO_CHAT_STAGING_ORIGIN;
   checkOrigin(origin);
-  await emit(output, origin, url, key);
+  return { config: { origin, api: url, key }, assets: await webAssets(origin, url, key) };
+}
+
+export async function buildStaging(output, env = process.env) {
+  const { assets } = await stagingWeb(env);
+  await writeTree(output, assets);
 }
 
 // The disposable nginx fixture proxies only the two local chat read endpoints.
 export async function buildLoopback(output, anon) {
   checkPublicKey(anon);
-  await emit(output, loopback, loopback, anon);
+  await writeTree(output, await webAssets(loopback, loopback, anon));
 }
 
 // Separate loopback-only listener with no upload route.
 export async function buildLoopbackReader(output, anon) {
   checkPublicKey(anon);
   const local = "https://127.0.0.1:54990";
-  await emit(output, local, local, anon, true);
+  await writeTree(output, await webAssets(local, local, anon, true));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

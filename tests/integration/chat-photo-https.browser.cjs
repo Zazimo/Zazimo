@@ -15,10 +15,11 @@ const key = "sb_publishable_synthetic_stage";
 const releaseOrigin = "https://chat-release.example.invalid";
 let browser, directory, output, release, releaseConfig;
 before(async () => {
-  const { buildStaging } = await import("../../supabase/chat-photos/build-staging.mjs");
+  const { buildStagingHost } = await import("../../supabase/chat-photos/build-staging-host.mjs");
   directory = await mkdtemp(join(tmpdir(), "zazimo-chat-browser-"));
-  output = join(directory, "public");
-  await buildStaging(output, {
+  const staging = join(directory, "staging");
+  output = join(staging, "proxy/web");
+  await buildStagingHost(staging, {
     ZAZIMO_ALLOW_STAGING_TESTS: "true", ZAZIMO_STAGING_PROJECT_REF: ref,
     ZAZIMO_STAGING_URL: apiOrigin, ZAZIMO_STAGING_ANON_KEY: key, ZAZIMO_CHAT_STAGING_ORIGIN: origin,
   });

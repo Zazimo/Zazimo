@@ -73,6 +73,23 @@ case "${ZAZIMO_CHAT_TEST_MODE:-legacy}" in
     check_chat_projection before
     PGPASSWORD=postgres "${local_psql[@]}" -f supabase/chat-photos/install.sql
     check_chat_projection after
+    postflight() {
+      local state
+      state="$(PGPASSWORD=postgres "${local_psql[@]}" -qAt -F '|' -f supabase/chat-photos/postflight.sql)"
+      if ! grep -Eq "^$1(\|t){3,}$" <<<"$state"; then
+        echo 'Unexpected chat photo grants, schema or signer state' >&2
+        PGPASSWORD=postgres "${local_psql[@]}" -x -f supabase/chat-photos/postflight.sql
+        exit 1
+      fi
+      echo "Chat photo schema and access checks passed (signer provisioned: $1)."
+    }
+    postflight f
+    # A column-level grant must invalidate reader readiness. Exercise only
+    # the disposable stack, before provisioning, and never commit the change.
+    drift="$(PGPASSWORD=postgres "${local_psql[@]}" -qAt -F '|' \
+      -c 'begin; grant update(mime) on public.event_chat_photos to authenticated' \
+      -f supabase/chat-photos/postflight.sql -c 'rollback')"
+    [[ "$drift" == f\|f\|t\|* ]] || { echo 'Expected column grant drift detection' >&2; exit 1; }
     checks="$(preflight)"
     [[ "$checks" == f\|* ]] || { echo 'Expected existing chat photo installation' >&2; exit 1; }
     # Fresh key only in the isolated database and the mode-0600 status file.
@@ -86,6 +103,7 @@ key=sys.stdin.read().strip()
 assert re.fullmatch("[0-9a-f]{64}",key) and key!=cfg["PHOTO_GATE"]
 cfg["CHAT_SIGNING_KEY"]=key
 p.write_text(json.dumps(cfg))' "$tmp/status.json"
+    postflight t
     # Mount only the test TLS materials, configuration and a small browser
     # build. Never expose the checkout, CLI status, service key or DB proof.
     edge="$tmp/edge"
@@ -139,4 +157,5 @@ esac
 ZAZIMO_LOCAL_ATTACHMENT_STATUS="$tmp/status.json" deno test --allow-env=ZAZIMO_LOCAL_ATTACHMENT_STATUS --allow-read="$tmp/status.json",supabase/drafts/event-attachment-upload --allow-run=node --allow-net=127.0.0.1:54321,127.0.0.1:54988 tests/integration/event-attachment-gateway.local.mjs
 if [ "${ZAZIMO_CHAT_TEST_MODE:-legacy}" = signed ]; then
   PGPASSWORD=postgres "${local_psql[@]}" -f tests/integration/chat-photo-pause.sql
+  postflight f
 fi

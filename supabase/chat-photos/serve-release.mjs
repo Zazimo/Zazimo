@@ -3,11 +3,15 @@
 import { createChatPhotoService } from "../drafts/event-attachment-upload/photo-gateway.mjs";
 import { checkRelease } from "./project.mjs";
 
-export function releaseHandler(config, get) {
+export function prepareService(config, get) {
   checkRelease(config, get("ZAZIMO_CHAT_RELEASE_PROJECT"), get("ZAZIMO_CHAT_RELEASE_ORIGIN"));
-  return createChatPhotoService({
-    supabaseUrl: config.api, apiKey: config.key, signingKey: get("ZAZIMO_CHAT_SIGNING_KEY"),
-  });
+  const { api, key } = config;
+  return signingKey => createChatPhotoService({ supabaseUrl: api, apiKey: key, signingKey });
+}
+
+export function releaseHandler(config, get) {
+  const create = prepareService(config, get);
+  return create(get("ZAZIMO_CHAT_SIGNING_KEY"));
 }
 
 if (import.meta.main) {

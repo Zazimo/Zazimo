@@ -109,6 +109,39 @@ The parent directory must exist. Choose a new output directory outside the check
 
 The web build and service each require a matching non-production project origin and reference. The build rejects the original browser key, secret key formats and mismatched legacy JWT claims. An opaque publishable key does not identify its project locally. Verify that key and control of the separate hostname before use. These checks do not verify credentials with the provider. Run the signed disposable test above for two-way HTTPS delivery or `node --test tests/integration/chat-photo-https.browser.cjs` with Playwright for simulated cross-origin reads.
 
+## Package a complete staging host
+
+For the Docker path, use the five public staging settings above in a clean build process. Set the project reference, API URL and browser key from the same **separate** Supabase project. Use a different hostname, certificate, signing key and Compose project from production. The command below builds the web root, proxy and uploader together. No server, DNS or database is modified.
+
+```sh
+node supabase/chat-photos/build-staging-host.mjs /srv/zazimo/chat-stage-new
+```
+
+The staging builder reuses the web-only checks. It rejects release settings, private Supabase settings and signing material. The service image contains only the staging entry point. The launcher checks the configured hostname, project and public key fingerprint against Compose before opening its signing secret. The fingerprint detects mismatched builds. Independently confirm the public key belongs to the project.
+
+In a separate runtime session, follow steps 1 and 2 below on the test database. Set the three file paths from the single-host instructions to the staging files outside both image contexts. Use the generated Compose project in place of steps 3 and 4.
+
+```sh
+cd /srv/zazimo/chat-stage-new
+docker compose --env-file /dev/null -p zazimo-chat-stage -f compose.json config --quiet
+docker compose --env-file /dev/null -p zazimo-chat-stage -f compose.json up -d --build
+```
+
+The listener binds to loopback by default. Check the hostname, certificate and Auth redirects before granting access to the test devices. Complete step 5 on the test host. To stop it, run `docker compose --env-file /dev/null -p zazimo-chat-stage -f compose.json down` from the same directory and follow the pause procedure on that test database.
+
+The signed CI job builds both hosts with disposable local TLS and key files. Each host must serve its exact web bundle and reject incorrect hosts, foreign origins and unsigned sessions. A second check exercises JPEG, PNG and WebP inside each built uploader without network access using simulated Auth and REST. The browser suite uses the staging proxy's actual web files. None of these checks confirms hosted credentials or domain ownership.
+
+## Database checks after installation
+
+Run `postflight.sql` as the migration owner after installation, after provisioning and again after any pause. It reads catalogs and the existence of the writer row only. An error, a missing value or a failed diagnostic needs review before continuing.
+
+| Phase | signer_provisioned | reader_schema_ok | writer_schema_ok | All diagnostics |
+| --- | --- | --- | --- | --- |
+| New installation or paused | false | true | true | true |
+| Key provisioned | true | true | true | true |
+
+The checks cover the message relationship, read policies, table and column privileges, triggers, RPC signatures and execution grants. They cannot verify the policy expressions, key agreement, API schema cache or successful delivery. Verify those independently. A provisioned key alone does not establish that the service is working.
+
 ## Same-origin HTTPS route
 
 The following is a template for an independently controlled staging host. Substitute the actual hostname, valid certificate paths and web root. The web root must contain only public browser assets, including the three browser photo modules. Keep SQL, service sources, repository metadata and secrets outside it. Use a dedicated hostname without untrusted scripts or other tenants. Point the server at the generated web root. Keep the checked-in origin empty.
@@ -149,7 +182,7 @@ Use the same authority as ZAZIMO_CHAT_STAGING_ORIGIN. For a nondefault port incl
 
 ## Deployment sequence for an independent staging environment
 
-1. Confirm that the target has the current chat policies, helper functions, rate trigger and pgcrypto in the extensions schema. Review grants on public and private schemas. Keep private outside the PostgREST exposed schemas. Inspect the migration and run `install.sql` once with a migration owner in a transaction-aware SQL client. It makes no changes to existing chat grants or policies. Name conflicts or missing prerequisites abort installation. The empty writer table leaves publication disabled.
+1. Run `preflight.sql` and review every result. Confirm that the target has the current chat policies, helper functions, rate trigger and pgcrypto in the extensions schema. Review grants on public and private schemas. Keep private outside the PostgREST exposed schemas. Inspect the migration and run `install.sql` once with a migration owner in a transaction-aware SQL client. It makes no changes to existing chat grants or policies. Name conflicts or missing prerequisites abort installation. The empty writer table leaves publication disabled.
 2. Use a secret manager to generate a unique 32-byte random key for this environment. Provision the same 64 lowercase hex characters to the service and database using a private, parameterized administrator connection with statement parameter logging disabled. Never put the key into a browser build, request header, repository, SQL history, console output or CI artifact. The database holds secret key material, so limit administrative and backup access. Use a fresh key for rotation.
 
 ```sql
