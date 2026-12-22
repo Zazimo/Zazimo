@@ -14,11 +14,14 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] Sort by common interests and distance, with stable tie-breaking.
 - [ ] Each member appears once, including after repeated refreshes.
 - [ ] Anti-Dating disables relationship-based ranking and recommendations when enabled.
-- [ ] Relationship is an optional interest; archery has its own category.
+- [ ] Relationship is optional. Archery is listed under Sport, including previously saved activities.
 
 ## Activities and groups
 - [ ] Create, edit, join, leave and cancel an activity with permission checks.
-- [ ] Filter activities by date, location and category; empty states are clear.
+- [ ] Filter activities by date, location and category. Empty states are clear.
+- [ ] On Android and desktop, save two different events simultaneously from main and beta in the same browser profile. Confirm both selections in both tabs after reloading. Rename an event and check its saved state.
+- [ ] With favorites filtered, sign out and sign in as another member. Confirm no inherited filter or saved event. Return to the first account and verify the list.
+- [ ] Update an existing installed app, reopen offline after worker activation, and check guest favorites. Verify storage error feedback, recovery and keyboard focus.
 - [ ] Group membership and organizer roles are enforced server-side.
 - [ ] Duplicate clicks do not create duplicate joins or posts.
 

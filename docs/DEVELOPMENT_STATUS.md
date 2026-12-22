@@ -1,4 +1,27 @@
-# ZAZIMO — development status (2026-12-16)
+# ZAZIMO development status
+
+## Review on 21 December 2026
+
+The [main snapshot](https://github.com/Zazimo/Zazimo/commit/c4c8c5e3b86731b191184473f20f68894577f8a4) has a [successful Pages deployment](https://github.com/Zazimo/Zazimo/actions/runs/49849576669). There were four open issues and 30 open pull requests at review time. Several PRs are earlier stages of the same feature. Review the integrated candidates before merging individual drafts.
+
+| Area | Evidence and remaining work |
+| --- | --- |
+| Accounts and discovery | Main has profiles, member search, relationship preferences, groups, coordinators and blocking. Offline member checks passed. Premium education filtering lacks a profile field and query support. [Auth and MFA](https://github.com/Zazimo/Zazimo/pull/57) still need hosted testing. |
+| Activities | Main includes the map picker, invitations, attendance, activity chat and 72 sports including archery. Browser fixtures passed for a guest meeting point, directions and invitations. Google autocomplete is a separate [candidate](https://github.com/Zazimo/Zazimo/pull/26). Check the configured domain before promotion. |
+| Chat and notifications | Private and activity chat, read receipts and older unread changes have offline tests. The authenticated direct-message UPDATE grant is limited to read_at. Verify hosted API permissions for [#5](https://github.com/Zazimo/Zazimo/issues/5). Device push registration and server delivery are disabled. Keep in-app notification checks separate. |
+| Free and Premium | [#55](https://github.com/Zazimo/Zazimo/issues/55) passed [isolated database checks](https://github.com/Zazimo/Zazimo/actions/runs/50410882701). The deployed friendship triggers still lack acceptance accounting. Resolve the sixth acceptance, inbound contacts and trusted writes before promotion. Complete [#4](https://github.com/Zazimo/Zazimo/issues/4) on isolated staging. Checkout remains a draft. |
+| Location | All 37 public tables had row-level security enabled. The last eight GPS cleanup runs succeeded. Production has no precision column. [#54](https://github.com/Zazimo/Zazimo/pull/54) includes consent, client and SQL tests. The [hosted job](https://github.com/Zazimo/Zazimo/actions/runs/50693854835) was skipped. Verify approximate default, revocation and cleanup on isolated staging before deploying [#53](https://github.com/Zazimo/Zazimo/issues/53). |
+| Photos | [Covers](https://github.com/Zazimo/Zazimo/pull/52) and [gallery](https://github.com/Zazimo/Zazimo/pull/58) are candidates. The [combined attachment run](https://github.com/Zazimo/Zazimo/actions/runs/50742854169) passed PostgreSQL 16/17 and local Storage. Remaining work includes bounded WebP decoding, enforcing validation during upload, private access, hosted cleanup and device tests. |
+
+### Account favorites in [#33](https://github.com/Zazimo/Zazimo/pull/33)
+
+- Reproduced on main at 390 px with two simulated sessions. After switching accounts, the filter stayed checked and the second account saw the first account’s saved event. The same test with the candidate cleared the filter and the second heart.
+- Main and beta use the same per-account storage key and stable event IDs. Web Locks serialize read-modify-write updates where supported. Other browsers retain best-effort writes. A session change invalidates queued actions. A temporary storage error keeps the original list intact. The updated offline shell has a new cache name.
+- Favorites remain in this browser. The previous mixed list stays untouched. Only recognizable, unambiguous guest entries can be recovered. Previously saved remote activities without a known owner must be selected again. Browser storage is accessible to people with access to the browser profile.
+- Local candidate verification with mocked services passed 198 Node tests, zero failed or skipped, plus HTML checks and six Chromium scripts. The two-document fixture queued simultaneous saves and verified both selections, an actual session switch in the UI code, and recovery after a failed read at 360, 390 and 1280 px. No hosted account, database mutation or physical device was used.
+- Before release, check the candidate in CI and reconcile any overlapping card, translation and offline shell changes. Final manual checks are tracked in [MVP acceptance](MVP_ACCEPTANCE_TESTS.md).
+
+## Historical notes from 16 December 2026
 
 This file records verified facts, draft work and open tasks. Always re-check main, open PRs/issues and Supabase before coding. Do not infer that a feature is production-ready from its existence in code.
 
