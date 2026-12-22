@@ -260,6 +260,29 @@ for ddl in (
     assert psql("select count(*) from pg_roles where rolname='quota_block_fixture'").stdout.strip() == "0"
 print("PASS: block source RLS, ownership and direct/indirect destructive or UPDATE grant drift refused atomically")
 
+# RLS can remain enabled while a permissive policy allows a blocked peer
+# to delete a block or forge another user's block. Reject policy drift.
+block_policies_sql = """
+select coalesce(string_agg(row(p.policyname,p.permissive,p.roles,p.cmd,
+ p.qual,p.with_check)::text,',' order by p.policyname),'')
+from pg_policies p where p.schemaname='public' and p.tablename='user_blocks'
+"""
+original_block_policies = psql(block_policies_sql).stdout.strip()
+for ddl in (
+    "create policy quota_extra_delete on public.user_blocks for delete to authenticated using (true)",
+    "create policy quota_extra_all on public.user_blocks for all to public using (true) with check (true)",
+    "alter policy block_own_delete on public.user_blocks using (blocked_id=(select auth.uid()))",
+    "alter policy block_own_insert on public.user_blocks with check (true)",
+    "alter policy block_own_read on public.user_blocks to public",
+    "drop policy block_own_delete on public.user_blocks",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and "reviewed owner-scoped block policies" in refused.stderr, refused.stderr
+    assert psql(block_policies_sql).stdout.strip() == original_block_policies
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: widened, replaced and missing block policies refused atomically")
+
 # The quota triggers do not protect unrelated SELECT or DELETE operations.
 # Refuse installation if conversation RLS is off or application roles can
 # bypass it, and verify rollback restores the catalog and both guards.

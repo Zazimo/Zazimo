@@ -162,6 +162,28 @@ begin
   ) then
     raise exception 'Contact quota block authority owner, RLS or effective ACL mismatch';
   end if;
+  -- RLS enabled alone is not enough: a permissive DELETE/ALL policy can
+  -- let a blocked peer remove another person's block. Require the exact
+  -- reviewed owner-scoped policy set (names are not security-relevant).
+  -- Any additional policy or different role/predicate needs fresh review.
+  if (select count(*) from pg_catalog.pg_policies
+      where schemaname='public' and tablename='user_blocks')<>3
+    or (select count(*) from pg_catalog.pg_policies
+      where schemaname='public' and tablename='user_blocks'
+        and permissive='PERMISSIVE' and roles=array['authenticated']::pg_catalog.name[]
+        and (
+          (cmd in ('SELECT','DELETE') and with_check is null
+            and pg_catalog.regexp_replace(qual,'[[:space:]]','','g')
+              ='(blocker_id=(SELECTauth.uid()ASuid))')
+          or (cmd='INSERT' and qual is null
+            and pg_catalog.regexp_replace(with_check,'[[:space:]]','','g')
+              ='(blocker_id=(SELECTauth.uid()ASuid))')
+        ))<>3
+    or (select count(distinct cmd) from pg_catalog.pg_policies
+      where schemaname='public' and tablename='user_blocks')<>3
+  then
+    raise exception 'Contact quota requires reviewed owner-scoped block policies';
+  end if;
   -- DM accounting runs on actual INSERTs. A client must not repoint an
   -- existing message to a new pair (or change its id to interfere with
   -- transition-table identity). Leave read-receipt updates and the existing
