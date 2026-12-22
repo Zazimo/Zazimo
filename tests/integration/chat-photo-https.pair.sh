@@ -40,6 +40,7 @@ local_sql -f supabase/chat-photos/conversation-limit.sql
 local_sql --single-transaction -f supabase/chat-photos/staging-chat.sql
 local_sql --single-transaction -v zazimo_disposable_pair=local-only -f tests/integration/chat-photo-https.leave-ci.sql
 local_sql -f tests/integration/chat-photo-https.staging.sql
+local_sql -v zazimo_disposable_pair=local-only -f tests/integration/chat-photo-https.profile-local.sql
 local_sql -c "insert into private.event_chat_photo_writer(signing_key) values(extensions.gen_random_bytes(32)) returning encode(signing_key,'hex')" |
   python3 -c 'import json,pathlib,re,sys
 key=sys.stdin.read().strip()

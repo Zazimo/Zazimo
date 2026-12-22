@@ -66,12 +66,13 @@ async function run() {
     await checkEvent(true);
     console.log("Both authors, distinct photos, departure, retractions and pin cleanup verified.");
   } finally { await browser.close(); }
+  await require("./chat-photo-https.profile-local.cjs").exerciseProfilePhotos(cfg, organizer, participant);
 }
 
 run().catch(error => {
   // Avoid Playwright call logs, response contents and account details.
   console.error("Local chat pair failed (" + (error?.name === "TimeoutError" ? "timeout" : "check") + ").");
-  const source = error?.stack?.match(/chat-photo-https\.pair(?:-local)?\.cjs:\d+:\d+/g);
+  const source = error?.stack?.match(/chat-photo-https\.(?:pair(?:-local)?|profile-local)\.cjs:\d+:\d+/g);
   if (source) console.error(source.slice(0, 3).join(", "));
   process.exitCode = 1;
 });

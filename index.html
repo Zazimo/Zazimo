@@ -444,22 +444,26 @@ async function refreshRemote(afterLogin=false){
 const avatarSignedCache=new Map();
 async function avatarUrl(path){
  if(!session?.access_token||!path)return "";
- const owner=session.user?.id;
+ const owner=session.user?.id,epoch=avatarAccountEpoch;
  const cached=avatarSignedCache.get(path);
  if(cached&&cached.owner===owner&&cached.until>Date.now())return cached.url;
  const encoded=path.split("/").map(encodeURIComponent).join("/");
  const data=await api("/storage/v1/object/sign/avatars/"+encoded,{method:"POST",body:JSON.stringify({expiresIn:300})});
+ if(session?.user?.id!==owner||avatarAccountEpoch!==epoch)return "";
  const signed=data.signedURL||data.signedUrl||"";
  if(!signed)throw Error("Profilfoto konnte nicht geladen werden.");
  const url=signed.startsWith("http")?signed:API+(signed.startsWith("/storage/v1/")?signed:"/storage/v1/"+signed.replace(/^[/]+/, ""));
  avatarSignedCache.set(path,{owner,url,until:Date.now()+240000});
  return url;
 }
+const avatarRequests=new WeakMap();
 async function setAvatarSource(img,path){
  if(!img||!path||!session?.access_token)return;
- const user=session.user?.id;
+ const user=session.user?.id,epoch=avatarAccountEpoch,request={};
+ avatarRequests.set(img,request);
+ const current=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&avatarRequests.get(img)===request&&img.isConnected;
  img.removeAttribute("src");
- try{const url=await avatarUrl(path);if(session?.user?.id===user&&img.isConnected)img.src=url;}catch{img.alt="Profilfoto nicht verfügbar";}
+ try{const url=await avatarUrl(path);if(url&&current())img.src=url;}catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
 async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;try{const p=await api("/rest/v1/profiles?id=eq."+encodeURIComponent(user.id)+"&select=display_name,city,bio,interests,avatar_path");if(epoch!==avatarAccountEpoch||session?.user?.id!==user.id)return;document.getElementById("displayName").value=p[0]?.display_name||"";document.getElementById("city").value=p[0]?.city||"";document.getElementById("bio").value=p[0]?.bio||"";document.getElementById("interests").value=(p[0]?.interests||[]).join(", ");const photo=document.getElementById("myAvatar");photo.hidden=!p[0]?.avatar_path;if(p[0]?.avatar_path)setAvatarSource(photo,p[0].avatar_path);}catch(e){if(epoch===avatarAccountEpoch&&session?.user?.id===user.id)document.getElementById("profileStatus").textContent=e.message;}}}
@@ -1035,6 +1039,7 @@ function eventFileLabels(language=currentLanguage){
  const index=languages.indexOf(language);
  const labels={
   // Activity chat controls. Keep the order of the language list above.
+  chatLimitInfo:["Bis zu 20 eigene Fotos pro Chat.","V každom čete môžeš mať najviac 20 vlastných fotiek.","Up to 20 of your photos per chat.","V každém chatu můžeš mít nejvýše 20 vlastních fotek.","Do 20 własnych zdjęć w każdym czacie.","Beszélgetésenként legfeljebb 20 saját kép.","Jusqu’à 20 photos par personne dans chaque conversation.","Hasta 20 fotos por persona en cada chat."],
   chatLimit:["Du hast 20 Fotos in diesem Chat. Lösche eines deiner Fotos, um ein weiteres zu senden.","V tomto čete už máš 20 fotiek. Ak chceš poslať ďalšiu, odstráň jednu zo svojich fotiek.","You have 20 photos in this chat. Delete one of yours to send another.","V tomto chatu už máš 20 fotek. Pro odeslání další odstraň jednu ze svých fotek.","Masz już 20 zdjęć na tym czacie. Usuń jedno ze swoich zdjęć, aby wysłać kolejne.","Már 20 képed van ebben a csevegésben. Új kép küldéséhez töröld az egyiket.","Vous avez déjà 20 photos dans ce chat. Supprimez une de vos photos pour en envoyer une autre.","Ya tienes 20 fotos en este chat. Elimina una de las tuyas para enviar otra."],
   chatWrite:["Nachricht schreiben", "Napíš správu", "Write a message", "Napiš zprávu", "Napisz wiadomość", "Üzenet írása", "Écrire un message", "Escribe un mensaje"],
   chatSend:["Senden", "Odoslať", "Send", "Odeslat", "Wyślij", "Küldés", "Envoyer", "Enviar"],
@@ -1642,7 +1647,7 @@ function mountEventChatPhotos(d,form,input,send,status,list,eventId,user,reload,
    if(!current())return;
    if(body.size>1572864)throw Error("photo_limit");
    item.url=URL.createObjectURL(body);
-   item.body=body;preview.src=item.url;preview.hidden=false;status.textContent="";
+   item.body=body;preview.src=item.url;preview.hidden=false;status.textContent=labels.chatLimitInfo;
   }catch(error){
    if(current()){
     item.error=error.message==="photo_limit"?labels.photoLimit:labels.photoRejected;
@@ -3177,6 +3182,10 @@ const originalPhotoRemoveLabel=document.getElementById("chatPhotoRemove").textCo
 const photoInput=document.getElementById("chatPhotoInput"),photoPreview=document.getElementById("chatPhotoPreview"),photoRemove=document.getElementById("chatPhotoRemove");
 function clearChatPhoto(){
  privatePhotoPreparation?.abort();privatePhotoPreparation=null;
+ if(chatPhoto){
+  const status=document.getElementById("messageStatus"),labels=eventFileLabels();
+  if([labels.chatLimitInfo,labels.chatLimit].includes(status.textContent))status.textContent="";
+ }
  if(chatPhotoFailed||preparingChatPhoto){
   const status=document.getElementById("messageStatus");
   if([photoFailureNotice(),privatePhotoBusyNotice()].includes(status.textContent))status.textContent="";
@@ -3232,7 +3241,7 @@ photoInput.onchange=async()=>{
   const jpeg=await readEventAttachmentMetadata((signal,guard)=>preparePrivateChatPhoto(file,guard),scope,current,20000);
   if(!current())return;
   chatPhoto={user,target,jpeg,version};photoPreview.src="data:image/jpeg;base64,"+jpeg;
-  photoPreview.hidden=photoRemove.hidden=false;document.getElementById("messageBody").required=false;status.textContent="";
+  photoPreview.hidden=photoRemove.hidden=false;document.getElementById("messageBody").required=false;status.textContent=eventFileLabels().chatLimitInfo;
  }catch{if(current()){
   chatPhotoFailed=true;
   photoRemove.hidden=false;
