@@ -173,26 +173,36 @@ export async function checkChatPhotos({owner, member, event, call, gate, service
   }
   // Fill the sender's retained slots in one conversation. Exact retries
   // and a different sender are independent of this limit.
-  const keys = Array.from({length: 21}, () => crypto.randomUUID());
+  // The standalone activity fixture has no entitlement source. PostgreSQL
+  // tests separately cover Premium, expiry and downgrade in the shared DB.
+  const freeLimit = 5;
+  const keys = Array.from({length: freeLimit + 1}, () => crypto.randomUUID());
   const sent = [];
-  for (let i=0; i<20; i++) sent.push(await receipt(member,keys[i],"Image " + i));
-  assert.equal(await receipt(member,keys[19],"Image 19"), sent[19]);
-  const full = await upload(member,keys[20],"Image 20");
+  for (let i=0; i<freeLimit; i++) sent.push(await receipt(member,keys[i],"Image " + i));
+  const lastIndex = freeLimit - 1;
+  assert.equal(await receipt(member,keys[lastIndex],"Image " + lastIndex), sent[lastIndex]);
+  const extraCaption = "Over quota";
+  const full = await upload(member,keys[freeLimit],extraCaption);
   assert.equal(full.status,409);
   assert.deepEqual(await full.json(),{error:"chat_photo_limit"});
-  assert.equal((await rows(list,owner)).length,20,"No orphan caption at 21");
-  assert.equal((await storedIds()).length,20);
+  const retained = await rows(list,owner);
+  assert.equal(retained.length,freeLimit,"No orphan caption at the Free limit");
+  assert.deepEqual(retained.map(r=>r.id).sort(),[...sent].sort());
+  assert.equal(retained.some(r=>r.body===extraCaption),false);
+  assert.equal((await storedIds()).length,freeLimit);
   const other = await receipt(owner,crypto.randomUUID(),"Other author");
   const retract = async (account,id) =>
     expect(await call(messages+"&id=eq."+id,account.token,{method:"DELETE"}),"Retract test photo");
   await retract(member,sent.shift());
-  sent.push(await receipt(member,keys[20],"Image 20"));
-  assert.equal((await storedIds()).length,21);
+  const recovered = await receipt(member,keys[freeLimit],extraCaption);
+  sent.push(recovered);
+  assert.equal((await rows(list,owner)).find(r=>r.id===recovered)?.body,extraCaption);
+  assert.equal((await storedIds()).length,freeLimit+1);
   await retract(owner,other);
   for(const id of sent)await retract(member,id);
   assert.deepEqual(await rows(list,owner),[]);
   assert.deepEqual(await storedIds(),[]);
-  console.log("Retained photo limit verified for two authors, retry at 20, rejection at 21 and reuse after removal");
+  console.log("Free photo limit verified for two authors, retry at 5, rejection at 6 and reuse after removal");
   // The combined minute limit counts direct and activity messages. Use only
   // synthetic timestamps from the disposable sender, never private content.
   const recent = "/rest/v1/local_event_chat_recent_direct";
