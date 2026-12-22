@@ -1754,3 +1754,60 @@ test('Deferred photo message retains its attachment and caption after connection
   assert.equal(run('pendingMessageIds.size'),0);
   assert.match(byId('messageStatus').textContent,/Nachricht nicht gesendet|Message not sent/);
 });
+
+
+test('Unknown block snapshot must be verified before sending text or photo; discovered target block preserves draft', async t => {
+  let phase='fail',writes=0,reads=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks')){
+      reads++;
+      if(phase==='fail')return Response.json({message:'Unavailable'},{status:503});
+      return blockPage(url,phase==='blocked'?[{blocked_id:uid(6)}]:[{blocked_id:uid(5)}]);
+    }
+    if((url.endsWith('/direct_messages')||url.endsWith('/send_chat_photo'))&&opts.method==='POST'){
+      writes++;return new Response(null,{status:201});
+    }
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  assert.equal(run('blocksSnapshotKnown'),false);
+  const initialReads=reads;
+  submitMessage(app,6,'retain text');await tick();
+  assert.ok(reads>initialReads);
+  assert.equal(writes,0);
+  assert.equal(byId('messageBody').value,'retain text');
+  assert.equal(run('pendingMessageIds.size'),0);
+  assert.equal(run('messageSendPending'),null);
+  phase='blocked';
+  byId('messageRecipient').value=uid(6);
+  run('chatPhoto={user:fixtures.uid(1),target:fixtures.uid(6),jpeg:"synthetic",version:42}');
+  submitMessage(app,6,'retain caption');await tick();
+  assert.equal(writes,0);
+  assert.equal(run('chatPhoto?.version'),42);
+  assert.equal(byId('messageBody').value,'retain caption');
+  assert.equal(run('pendingMessageIds.size'),0);
+  assert.equal(run('messageSendPending'),null);
+  phase='unrelated';
+  assert.equal(await run('loadBlocks()'),true);
+  submitMessage(app,6,'retain caption');await tick();
+  assert.equal(writes,1);
+});
+
+test('Discovery of unrelated blocks permits explicit text send after an unknown snapshot', async t => {
+  let available=false,writes=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks'))return available
+      ?blockPage(url,[{blocked_id:uid(5)}]):Response.json({message:'Unavailable'},{status:503});
+    if(url.endsWith('/direct_messages')&&opts.method==='POST'){
+      writes++;return new Response(null,{status:201});
+    }
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  assert.equal(run('blocksSnapshotKnown'),false);
+  available=true;
+  submitMessage(app,6,'safe retry');await tick();
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(writes,1);
+  assert.equal(run('messageSendPending'),null);
+});
