@@ -660,11 +660,196 @@ async function load(){
  try{const folders=await api(bucket+"list/event-attachments",{method:"POST",body:JSON.stringify({prefix:a.id,limit:100})});if(!latest())return;const files=await Promise.all(folders.filter(f=>!f.id&&/^[0-9a-f-]{36}$/i.test(f.name)).map(async f=>({folder:f.name,rows:await api(bucket+"list/event-attachments",{method:"POST",body:JSON.stringify({prefix:prefix+f.name,limit:100})})})));if(!latest())return;list.replaceChildren();if(status.textContent==="Anhänge konnten nicht geladen werden.")status.textContent="";chosen.clear();allPhotos.clear();for(const f of files)for(const x of f.rows.filter(x=>x.id&&(!photosOnly||/\.(jpe?g|png|webp)$/i.test(x.name)))){const path=prefix+f.folder+"/"+x.name;const b=document.createElement("button");b.type="button";b.textContent=x.name.replace(/^[0-9a-f-]{36}-/i,"");b.onclick=async()=>{try{const result=await api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60})});if(!active()||!result?.signedURL)return;const link=document.createElement("a");link.href=API+"/storage/v1"+result.signedURL;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Datei öffnen";b.after(link);}catch{status.textContent="Datei nicht verfügbar.";}};const tile=document.createElement("div");tile.className="event-photo-tile";if(photosOnly){const img=document.createElement("img");img.alt=b.textContent;img.loading="lazy";img.hidden=true;tile.append(img);api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:120})}).then(result=>{if(active()&&tile.isConnected&&result?.signedURL){img.src=API+"/storage/v1"+result.signedURL;img.hidden=false;}}).catch(()=>{});}if(photosOnly){allPhotos.set(path,b.textContent);const c=document.createElement("input");c.type="checkbox";c.setAttribute("aria-label","Foto auswählen: "+b.textContent);c.onchange=()=>c.checked?chosen.set(path,b.textContent):chosen.delete(path);tile.append(c);}tile.append(b);if(/\.(jpe?g|png|webp)$/i.test(x.name)){const download=document.createElement("button");download.type="button";download.textContent="Foto herunterladen";download.onclick=async()=>{download.disabled=true;try{const result=await api(bucket+"sign/event-attachments/"+enc(path),{method:"POST",body:JSON.stringify({expiresIn:60})});if(!active()||!result?.signedURL)return;const response=await fetch(API+"/storage/v1"+result.signedURL,{signal:transfers.signal});if(!response.ok)throw Error("Download");const blob=await response.blob();if(!active())return;const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=b.textContent;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch{status.textContent="Download fehlgeschlagen.";}finally{download.disabled=false;}};tile.append(download);}list.append(tile);}if(!list.childNodes.length)list.textContent="Keine sichtbaren Anhänge.";}catch{if(latest())status.textContent="Anhänge konnten nicht geladen werden.";}}refresh.onclick=load;upload.onclick=async()=>{const f=file.files[0];if(!active()||!f)return;const ext=f.name.split(".").pop().toLowerCase();const types={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",mp4:"video/mp4",pdf:"application/pdf",gpx:"application/gpx+xml",xml:"application/xml"};if((photosOnly&&!/^(jpg|jpeg|png|webp)$/.test(ext))||!types[ext]||f.size>26214400||!f.size){status.textContent="Dateityp nicht erlaubt oder Datei zu groß (25 MB).";return;}upload.disabled=true;try{const safe=f.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-100);const path=prefix+user+"/"+crypto.randomUUID()+"-"+safe;await api(bucket+"event-attachments/"+enc(path),{method:"POST",headers:{"Content-Type":types[ext],"x-upsert":"false"},body:f});if(active()){file.value="";status.textContent="Datei gespeichert.";await load();}}catch{status.textContent="Upload fehlgeschlagen.";}finally{upload.disabled=false;}};d.showModal();load();}
 const pendingChatReports=new Map();
 const recentChatReports=new Set();
+// The chat list embeds attachment IDs only. Bytes are fetched on demand with
+// the viewer's session and never persisted to browser storage.
+function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
+ const epoch=avatarAccountEpoch;
+ const active=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ const allowed=()=>active()&&!!session.access_token&&!blockedIds.includes(a.organizer_id);
+ const t=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
+ const label={
+  pick:t("Foto hinzufügen","Pridať fotku","Attach photo"),remove:t("Foto entfernen","Odobrať fotku","Remove photo"),
+  show:t("Foto anzeigen","Zobraziť fotku","Show photo"),hide:t("Foto ausblenden","Skryť fotku","Hide photo"),
+  save:t("Foto herunterladen","Stiahnuť fotku","Download photo"),
+  prepare:t("Foto wird vorbereitet…","Pripravujem fotku…","Preparing photo…"),
+  invalid:t("Anderes Bild wählen (JPG, PNG, WebP bis 12 MB).","Vyber inú fotku (JPG, PNG, WebP do 12 MB).","Choose another JPG, PNG or WebP up to 12 MB."),
+  caption:t("Bildunterschrift auf 500 Zeichen kürzen.","Skráť popis fotky na 500 znakov.","Shorten the caption to 500 characters."),
+  fail:t("Foto nicht verfügbar.","Fotka nie je dostupná.","Photo unavailable."),
+  retry:t("Versand nicht bestätigt. Bitte mit derselben Auswahl erneut senden.","Odoslanie sa nepotvrdilo. Skús znova s rovnakou fotkou a popisom.","Delivery unconfirmed. Retry with the same photo and caption."),
+  denied:t("Kein Zugriff auf diesen Chat.","K tomuto četu nemáš prístup.","You cannot access this chat."),
+  wait:t("Bitte später erneut senden.","Skús odoslať neskôr.","Try sending again later."),
+  posting:t("Foto wird gesendet…","Odosielam fotku…","Sending photo…")
+ };
+ function button(text,action){
+  const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=text;b.dataset.eventPhoto=action;
+  return b;
+ }
+ function image(alt){
+  const img=document.createElement("img");img.alt=alt;img.hidden=true;
+  img.style.cssText="max-width:100%;max-height:34vh;object-fit:contain;border-radius:12px";return img;
+ }
+ const picker=document.createElement("input"),pick=button(label.pick,"pick"),remove=button(label.remove,"remove");
+ const preview=image(label.pick),note=document.createElement("div"),tools=document.createElement("div");
+ picker.type="file";picker.accept="image/jpeg,image/png,image/webp";picker.hidden=true;picker.dataset.eventPhoto="input";
+ note.setAttribute("role","status");note.className="small";note.dataset.eventPhoto="status";
+ tools.style.cssText="display:flex;align-items:center;gap:8px;flex-wrap:wrap";
+ preview.style.maxHeight="108px";remove.hidden=true;
+ tools.append(picker,pick,preview,remove);form.insertBefore(tools,send);form.insertBefore(note,send);
+ const reads=new Map(),lifetime=new AbortController();
+ let selection=null,posting=false;
+ function reset(){
+  if(selection?.url)URL.revokeObjectURL(selection.url);
+  selection=null;picker.value="";input.required=true;
+  remove.hidden=preview.hidden=true;preview.removeAttribute("src");note.textContent="";
+ }
+ function buttons(){
+  picker.disabled=pick.disabled=remove.disabled=posting;
+  send.disabled=posting||!!(selection&&!selection.blob);
+ }
+ remove.onclick=()=>{if(!posting){reset();buttons();}};
+ pick.onclick=()=>{if(!posting&&allowed()&&(!send.disabled||selection))picker.click();};
+ picker.onchange=async()=>{
+  const file=picker.files[0];if(!file||!allowed()||posting)return;
+  reset();
+  const draft=selection={pending:new Map()};
+  const current=()=>allowed()&&selection===draft;
+  remove.hidden=false;note.textContent=label.prepare;buttons();
+  try{
+   if(!file.size||file.size>12*1024*1024||!["image/jpeg","image/png","image/webp"].includes(file.type))throw Error();
+   const blob=await prepareProfilePhoto(file,current);
+   if(!current())return;
+   draft.blob=blob;draft.url=URL.createObjectURL(blob);
+   preview.src=draft.url;preview.hidden=false;input.required=false;
+   note.textContent=t("Bildunterschrift optional · 500 Zeichen","Voliteľný popis · 500 znakov","Optional caption · 500 characters");
+  }catch{if(current())note.textContent=label.invalid;}
+  finally{if(active()&&selection===draft)buttons();}
+ };
+ function retire(entry){
+  entry.controller?.abort();
+  if(entry.url)URL.revokeObjectURL(entry.url);
+  entry.img.removeAttribute("src");entry.root.remove();if(reads.get(entry.id)===entry)reads.delete(entry.id);
+ }
+ function prune(force=false){
+  for(const entry of reads.values())if(force||!entry.valid())retire(entry);
+ }
+ d._checkActivityPhotos=prune;
+ d.addEventListener("close",()=>{lifetime.abort();reset();prune();},{once:true});
+ // Keep a visible photo open across a poll while the attachment still exists.
+ function attach(item,m,slot){
+  const rel=m.event_chat_photos;
+  if(!allowed()||blockedIds.includes(m.author_id)||!(Array.isArray(rel)?rel:[rel]).some(p=>p?.message_id===m.id))return;
+  const id=slot+":"+m.id+":"+m.author_id;
+  if(reads.has(id)){item.append(reads.get(id).root);return;}
+  const root=document.createElement("div"),img=image(label.show),toggle=button(label.show,"show"),save=button(label.save,"download");
+  const hint=document.createElement("span");hint.setAttribute("role","status");
+  root.append(toggle,save,img,hint);item.append(root);
+  const valid=()=>allowed()&&!blockedIds.includes(m.author_id)&&root.isConnected&&d.contains(root);
+  const entry={id,root,img,valid};reads.set(id,entry);
+  async function get(download){
+   if(!valid()){retire(entry);return;}
+   if(entry.controller)return;
+   hint.textContent="";
+   if(!download&&entry.url){
+    URL.revokeObjectURL(entry.url);entry.url=null;img.removeAttribute("src");img.hidden=true;toggle.textContent=label.show;return;
+   }
+   const ctl=entry.controller=new AbortController(),timer=setTimeout(()=>ctl.abort(),20000);
+   const current=()=>valid()&&!ctl.signal.aborted;
+   save.disabled=toggle.disabled=true;
+   try{
+    const rows=await api("/rest/v1/event_chat_photos?message_id=eq."+encodeURIComponent(m.id)+"&select=message_id,mime,image_base64",
+     {signal:ctl.signal,cache:"no-store",redirect:"error"},current);
+    if(!current())return;
+    const row=rows?.[0],encoded=row?.image_base64;
+    if(!Array.isArray(rows)||rows.length!==1||row?.message_id!==m.id||row.mime!=="image/jpeg"||
+       typeof encoded!=="string"||!encoded.startsWith("/9j/")||encoded.length>682668)throw Error();
+    const raw=atob(encoded);
+    if(raw.length>500*1024||!raw.endsWith("\xff\xd9"))throw Error();
+    const blob=new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:"image/jpeg"});
+    const url=URL.createObjectURL(blob);
+    if(download){
+     const link=document.createElement("a");link.download="ZAZIMO-"+m.id+".jpg";link.href=url;
+     root.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    }else{
+     entry.url=url;img.src=url;img.hidden=false;toggle.textContent=label.hide;
+    }
+   }catch{
+    if(valid()){
+     if(entry.url){URL.revokeObjectURL(entry.url);entry.url=null;img.removeAttribute("src");img.hidden=true;toggle.textContent=label.show;}
+     hint.textContent=label.fail;
+    }
+   }finally{
+    clearTimeout(timer);entry.controller=null;save.disabled=toggle.disabled=false;
+    if(!valid()&&reads.get(id)===entry)retire(entry);
+   }
+  }
+  toggle.onclick=()=>get(false);save.onclick=()=>get(true);
+ }
+ async function messages(filters,fields){
+  const path="/rest/v1/event_chat_messages?"+filters+"&select="+fields;
+  const options={signal:lifetime.signal,cache:"no-store"};
+  try{return await api(path+",event_chat_photos(message_id)",options,active);}
+  catch(error){
+   if(error.status===401||error.status===403)prune(true);
+   if(!active()||!["PGRST200","PGRST205"].includes(error.postgrestCode))throw error;
+   return api(path,options,active);
+  }
+ }
+ async function submit(caption){
+  const draft=selection,revision=getRevision();
+  if(posting||!draft?.blob)return;
+  if(!allowed()){note.textContent=label.denied;return;}
+  if(!navigator.onLine){note.textContent=label.wait;return;}
+  if(Array.from(caption).length>500){note.textContent=label.caption;return;}
+  const current=()=>allowed()&&selection===draft&&getRevision()===revision&&input.value.trim()===caption;
+  const prior=draft.pending.get(caption),key=prior||crypto.randomUUID();
+  posting=true;buttons();note.textContent=label.posting;
+  const ctl=new AbortController(),cancel=()=>ctl.abort(),timer=setTimeout(cancel,45000);
+  lifetime.signal.addEventListener("abort",cancel,{once:true});
+  const guard=()=>current()&&navigator.onLine&&!ctl.signal.aborted;
+  const options={method:"POST",signal:ctl.signal,redirect:"error",cache:"no-store"};
+  try{
+   if(!prior){
+    const quota=await api("/rest/v1/rpc/my_event_chat_photo_quota",{...options,body:JSON.stringify({p_event_id:a.id})},guard);
+    if(!guard())throw Error();
+    if(!Number.isSafeInteger(quota?.used)||quota.used<0||![5,20].includes(quota.max_photos))throw Error();
+    if(quota.used>=quota.max_photos)throw Error("chat_photo_limit");
+   }
+   const headers={"Content-Type":"image/jpeg","x-zazimo-event-id":a.id,"x-zazimo-request-id":key,"x-zazimo-caption":encodeURIComponent(caption)};
+   const result=await api("/functions/v1/activity-chat-photo",{...options,headers,body:draft.blob},()=>{
+    if(!guard())return false;
+    draft.pending.set(caption,key);return true;
+   });
+   if(!result?.id||result.event_id!==a.id||result.author_id!==user)throw Error();
+   if(!active()||selection!==draft)return;
+   if(current())input.value="";
+   reset();void load();
+  }catch(error){
+   if(!active()||selection!==draft)return;
+   if(error.status===401||error.status===403||error.message==="membership_required")prune(true);
+   if(["chat_photo_limit","chat_rate_limit","membership_required"].includes(error.message))draft.pending.delete(caption);
+   note.textContent=error.message==="chat_photo_limit"?chatPhotoLimitNotice():
+    error.message==="membership_required"||error.status===403?label.denied:
+    error.status===429||error.message==="chat_rate_limit"?label.wait:
+    draft.pending.has(caption)?label.retry:label.wait;
+  }finally{
+   clearTimeout(timer);lifetime.signal.removeEventListener("abort",cancel);posting=false;
+   if(active())buttons();
+  }
+ }
+ return {get selected(){return !!selection;},attach,prune,messages,submit};
+}
 function openEventChat(a){const user=session?.user?.id;if(!user||!a.id)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";attachments.textContent="📎 Anhänge";attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent="Fotogalerie";gallery.onclick=()=>openEventAttachments(a,true);const mute=document.createElement("button");mute.type="button";mute.disabled=true;mute.textContent="Benachrichtigungen…";let muted=false;function paintMute(){mute.textContent=muted?"Benachrichtigungen aktivieren":"Chat stummschalten";}api("/rest/v1/event_chat_mutes?event_id=eq."+encodeURIComponent(a.id)+"&select=muted").then(rows=>{if(!d.open||session?.user?.id!==user)return;muted=!!rows[0]?.muted;paintMute();mute.disabled=false;}).catch(()=>{mute.textContent="Einstellung nicht verfügbar";});mute.onclick=async()=>{if(!d.open||session?.user?.id!==user)return;mute.disabled=true;try{await api("/rest/v1/event_chat_mutes",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:user,event_id:a.id,muted:!muted})});muted=!muted;paintMute();refreshNotifications();}catch{status.textContent="Speichern fehlgeschlagen.";}finally{mute.disabled=false;}};const reportStatus=document.createElement("div");reportStatus.setAttribute("role","status");
  for(const pending of [...recentChatReports,...pendingChatReports.values()]){
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
- d.append(h,pinned,list,form,status,reportStatus,attachments,gallery,mute,refresh,close);document.body.append(d);d.addEventListener("close",()=>d.remove());let displayedReadTime=null,savedReadMicros=null,writingRead=false;
+ const photos=activityChatPhotos({d,a,user,input,send,form,load,getRevision:()=>draftRevision});
+if(currentLanguage!=="de"){
+ const sk=currentLanguage==="sk";
+ input.placeholder=sk?"Napíš správu":"Write a message";
+ send.textContent=sk?"Odoslať":"Send";refresh.textContent=sk?"Obnoviť":"Refresh";
+ close.textContent=sk?"Zavrieť":"Close";attachments.textContent=sk?"📎 Prílohy":"📎 Attachments";gallery.textContent=sk?"Fotogaléria":"Photo gallery";
+}
+d.append(h,pinned,list,form,status,reportStatus,attachments,gallery,mute,refresh,close);document.body.append(d);d.addEventListener("close",()=>d.remove());let displayedReadTime=null,savedReadMicros=null,writingRead=false;
 function chatListAtBottom(){
  return list.clientHeight>0&&list.scrollHeight-list.scrollTop-list.clientHeight<=2;
 }
@@ -713,7 +898,8 @@ list.addEventListener("scroll",markVisibleChatRead,{passive:true});
 document.addEventListener("visibilitychange",markVisibleChatRead);
 d.addEventListener("close",()=>document.removeEventListener("visibilitychange",markVisibleChatRead),{once:true});
 const loadErrorMessage=currentLanguage==="sk"?"Správy sa nepodarilo načítať.":"Chat konnte nicht geladen werden.";
-let busy=false,loadQueued=false;async function load(){if(!d.open||session?.user?.id!==user)return;if(busy){loadQueued=true;return;}busy=true;try{const rows=await api("/rest/v1/event_chat_messages?event_id=eq."+encodeURIComponent(a.id)+"&select=id,author_id,body,created_at&order=created_at.desc,id.desc&limit=100");if(!d.open||session?.user?.id!==user)return;const [pins,coordinators]=await Promise.all([api("/rest/v1/event_chat_pins?event_id=eq."+encodeURIComponent(a.id)+"&select=message_id"),api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id").catch(()=>[])]);if(!d.open||session?.user?.id!==user)return;const coordinatorIds=new Set(coordinators.map(c=>c.user_id));const pinId=pins[0]?.message_id;const pinRows=pinId?await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(pinId)+"&event_id=eq."+encodeURIComponent(a.id)+"&select=body,author_id,created_at"):[];if(!d.open||session?.user?.id!==user)return;pinned.replaceChildren();pinned.hidden=!pinRows.length;if(pinRows.length){const pinHeading=document.createElement("strong");pinHeading.textContent=currentLanguage==="sk"?"📌 Dôležité organizačné oznámenie":"📌 Wichtige organisatorische Mitteilung";const pinBody=document.createElement("p");pinBody.textContent=pinRows[0].body;pinBody.style.whiteSpace="pre-wrap";pinned.setAttribute("role","region");pinned.setAttribute("aria-label",pinHeading.textContent);const pinMeta=document.createElement("div");pinMeta.className="chat-identity";const pinAuthor=pinRows[0].author_id;const pinLabel=document.createElement("span");pinLabel.className="small";pinLabel.textContent=(publicProfiles.find(p=>p.id===pinAuthor)?.display_name||"ZAZIMO Mitglied")+" · "+new Date(pinRows[0].created_at).toLocaleString();pinMeta.append(presenceAvatar(pinAuthor,pinAuthor===a.organizer_id?"organizer":coordinatorIds.has(pinAuthor)?"coordinator":""),pinLabel);pinned.append(pinHeading,pinMeta,pinBody);const ack=document.createElement("button");ack.type="button";ack.textContent=currentLanguage==="sk"?"Potvrdiť prečítanie":"Als gelesen bestätigen";ack.disabled=true;pinned.append(ack);api("/rest/v1/event_announcement_reads?message_id=eq."+encodeURIComponent(pinId)+"&user_id=eq."+encodeURIComponent(user)+"&select=message_id").then(reads=>{if(!d.open||session?.user?.id!==user||!ack.isConnected)return;if(reads.length){ack.textContent=currentLanguage==="sk"?"✓ Prečítané":"✓ Gelesen";}else ack.disabled=false;}).catch(()=>{if(ack.isConnected)ack.textContent=currentLanguage==="sk"?"Stav nedostupný":"Status nicht verfügbar";});ack.onclick=async()=>{if(!d.open||session?.user?.id!==user||ack.disabled)return;ack.disabled=true;try{await api("/rest/v1/event_announcement_reads",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify({user_id:user,message_id:pinId})});if(session?.user?.id===user){ack.textContent=currentLanguage==="sk"?"✓ Prečítané":"✓ Gelesen";refreshNotifications();}}catch(e){if(session?.user?.id===user){ack.disabled=false;status.textContent=e.message;}}};if(a.organizer_id===user||coordinatorIds.has(user)){const unpin=document.createElement("button");unpin.textContent=currentLanguage==="sk"?"Odopnúť oznámenie":"Lösen";unpin.onclick=async()=>{if(!d.open||session?.user?.id!==user||unpin.disabled)return;unpin.disabled=true;try{const coordinatorsNow=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id").catch(()=>[]);if(!d.open||session?.user?.id!==user)return;if(a.organizer_id!==user&&!coordinatorsNow.some(c=>c.user_id===user)){status.textContent=currentLanguage==="sk"?"Nemáš oprávnenie odopnúť oznámenie.":"Keine Berechtigung zum Lösen.";return;}await api("/rest/v1/event_chat_pins?event_id=eq."+encodeURIComponent(a.id),{method:"DELETE"});if(d.open&&session?.user?.id===user)await load();}catch{if(d.open&&session?.user?.id===user)status.textContent=currentLanguage==="sk"?"Odopnutie sa nepodarilo.":"Lösen fehlgeschlagen.";}finally{unpin.disabled=false;}};pinned.append(unpin);}}const followLatest=!list.childNodes.length||chatListAtBottom(),previousScroll=list.scrollTop;list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.textContent=currentLanguage==="sk"?"📌 Pripnúť oznámenie":"📌 Anheften";pin.disabled=m.id===pinId;if(pin.disabled)pin.textContent=currentLanguage==="sk"?"✓ Pripnuté":"✓ Angeheftet";pin.onclick=async()=>{if(!d.open||session?.user?.id!==user||pin.disabled)return;if(pinId&&pinId!==m.id&&!confirm(currentLanguage==="sk"?"Nahradiť aktuálne pripnuté oznámenie?":"Aktuell angeheftete Mitteilung ersetzen?"))return;pin.disabled=true;try{await api("/rest/v1/event_chat_pins",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({event_id:a.id,message_id:m.id})});await load();}catch{status.textContent="Anheften fehlgeschlagen.";}finally{pin.disabled=false;}};item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent="Löschen";del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm("Nachricht wirklich löschen?"))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}});await load();}catch{status.textContent="Löschen fehlgeschlagen.";}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent="Melden";report.onclick=()=>{const key=JSON.stringify([user,m.id]);
+let busy=false,loadQueued=false;async function load(){if(!d.open||session?.user?.id!==user)return;if(busy){loadQueued=true;return;}busy=true;try{const rows=await photos.messages("event_id=eq."+encodeURIComponent(a.id)+"&order=created_at.desc,id.desc&limit=100","id,author_id,body,created_at");if(!d.open||session?.user?.id!==user)return;const [pins,coordinators]=await Promise.all([api("/rest/v1/event_chat_pins?event_id=eq."+encodeURIComponent(a.id)+"&select=message_id"),api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id").catch(()=>[])]);if(!d.open||session?.user?.id!==user)return;const coordinatorIds=new Set(coordinators.map(c=>c.user_id));const pinId=pins[0]?.message_id;const pinRows=pinId?await photos.messages("id=eq."+encodeURIComponent(pinId)+"&event_id=eq."+encodeURIComponent(a.id),"id,body,author_id,created_at"):[];if(!d.open||session?.user?.id!==user)return;pinned.replaceChildren();pinned.hidden=!pinRows.length;if(pinRows.length){const pinHeading=document.createElement("strong");pinHeading.textContent=currentLanguage==="sk"?"📌 Dôležité organizačné oznámenie":"📌 Wichtige organisatorische Mitteilung";const pinBody=document.createElement("p");pinBody.textContent=pinRows[0].body;pinBody.style.whiteSpace="pre-wrap";pinned.setAttribute("role","region");pinned.setAttribute("aria-label",pinHeading.textContent);const pinMeta=document.createElement("div");pinMeta.className="chat-identity";const pinAuthor=pinRows[0].author_id;const pinLabel=document.createElement("span");pinLabel.className="small";pinLabel.textContent=(publicProfiles.find(p=>p.id===pinAuthor)?.display_name||"ZAZIMO Mitglied")+" · "+new Date(pinRows[0].created_at).toLocaleString();pinMeta.append(presenceAvatar(pinAuthor,pinAuthor===a.organizer_id?"organizer":coordinatorIds.has(pinAuthor)?"coordinator":""),pinLabel);pinned.append(pinHeading,pinMeta,pinBody);photos.attach(pinned,pinRows[0],"pin");const ack=document.createElement("button");ack.type="button";ack.textContent=currentLanguage==="sk"?"Potvrdiť prečítanie":"Als gelesen bestätigen";ack.disabled=true;pinned.append(ack);api("/rest/v1/event_announcement_reads?message_id=eq."+encodeURIComponent(pinId)+"&user_id=eq."+encodeURIComponent(user)+"&select=message_id").then(reads=>{if(!d.open||session?.user?.id!==user||!ack.isConnected)return;if(reads.length){ack.textContent=currentLanguage==="sk"?"✓ Prečítané":"✓ Gelesen";}else ack.disabled=false;}).catch(()=>{if(ack.isConnected)ack.textContent=currentLanguage==="sk"?"Stav nedostupný":"Status nicht verfügbar";});ack.onclick=async()=>{if(!d.open||session?.user?.id!==user||ack.disabled)return;ack.disabled=true;try{await api("/rest/v1/event_announcement_reads",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify({user_id:user,message_id:pinId})});if(session?.user?.id===user){ack.textContent=currentLanguage==="sk"?"✓ Prečítané":"✓ Gelesen";refreshNotifications();}}catch(e){if(session?.user?.id===user){ack.disabled=false;status.textContent=e.message;}}};if(a.organizer_id===user||coordinatorIds.has(user)){const unpin=document.createElement("button");unpin.textContent=currentLanguage==="sk"?"Odopnúť oznámenie":"Lösen";unpin.onclick=async()=>{if(!d.open||session?.user?.id!==user||unpin.disabled)return;unpin.disabled=true;try{const coordinatorsNow=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id").catch(()=>[]);if(!d.open||session?.user?.id!==user)return;if(a.organizer_id!==user&&!coordinatorsNow.some(c=>c.user_id===user)){status.textContent=currentLanguage==="sk"?"Nemáš oprávnenie odopnúť oznámenie.":"Keine Berechtigung zum Lösen.";return;}await api("/rest/v1/event_chat_pins?event_id=eq."+encodeURIComponent(a.id),{method:"DELETE"});if(d.open&&session?.user?.id===user)await load();}catch{if(d.open&&session?.user?.id===user)status.textContent=currentLanguage==="sk"?"Odopnutie sa nepodarilo.":"Lösen fehlgeschlagen.";}finally{unpin.disabled=false;}};pinned.append(unpin);}}const followLatest=!list.childNodes.length||chatListAtBottom(),previousScroll=list.scrollTop;list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);photos.attach(item,m,"thread");if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.textContent=currentLanguage==="sk"?"📌 Pripnúť oznámenie":"📌 Anheften";pin.disabled=m.id===pinId;if(pin.disabled)pin.textContent=currentLanguage==="sk"?"✓ Pripnuté":"✓ Angeheftet";pin.onclick=async()=>{if(!d.open||session?.user?.id!==user||pin.disabled)return;if(pinId&&pinId!==m.id&&!confirm(currentLanguage==="sk"?"Nahradiť aktuálne pripnuté oznámenie?":"Aktuell angeheftete Mitteilung ersetzen?"))return;pin.disabled=true;try{await api("/rest/v1/event_chat_pins",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({event_id:a.id,message_id:m.id})});await load();}catch{status.textContent="Anheften fehlgeschlagen.";}finally{pin.disabled=false;}};item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent=currentLanguage==="de"?"Löschen":currentLanguage==="sk"?"Odstrániť":"Delete";
+del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm(currentLanguage==="de"?"Nachricht und zugehöriges Foto löschen?":currentLanguage==="sk"?"Odstrániť správu aj s prípadnou fotkou?":"Delete the message and any attached photo?"))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}},()=>d.open&&session?.user?.id===user&&item.isConnected);await load();}catch{status.textContent="Löschen fehlgeschlagen.";}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent="Melden";report.onclick=()=>{const key=JSON.stringify([user,m.id]);
  if(!d.open||session?.user?.id!==user)return;
  if(pendingChatReports.has(key)){
   const pending=pendingChatReports.get(key).result;
@@ -736,7 +922,7 @@ let busy=false,loadQueued=false;async function load(){if(!d.open||session?.user?
   recentChatReports.add(entry);
   setTimeout(()=>{recentChatReports.delete(entry);result.remove();},10000);
  }
-}};rd.append(heading,reason,submit,cancel,note);document.body.append(rd);rd.addEventListener("close",()=>{d.removeEventListener("close",closeReport);rd.remove();});rd.showModal();};item.append(report);}list.append(item);}if(!rows.length)list.textContent="Noch keine sichtbaren Nachrichten.";list.scrollTop=followLatest?list.scrollHeight:previousScroll;displayedReadTime=rows.length?rows[rows.length-1].created_at:null;
+}};rd.append(heading,reason,submit,cancel,note);document.body.append(rd);rd.addEventListener("close",()=>{d.removeEventListener("close",closeReport);rd.remove();});rd.showModal();};item.append(report);}list.append(item);}photos.prune();if(!rows.length)list.textContent="Noch keine sichtbaren Nachrichten.";list.scrollTop=followLatest?list.scrollHeight:previousScroll;displayedReadTime=rows.length?rows[rows.length-1].created_at:null;
 if(status.textContent===loadErrorMessage)status.textContent="";
 void markVisibleChatRead();
 }catch{
@@ -746,7 +932,9 @@ let draftRevision=0;
 input.addEventListener("input",()=>{draftRevision++;});
 form.onsubmit=async e=>{e.preventDefault();if(session?.user?.id!==user||!d.open||send.disabled)return;
 const submittedRevision=draftRevision;
-const body=input.value.trim();if(!body)return;send.disabled=true;try{await api("/rest/v1/event_chat_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_id:a.id,author_id:user,body})},()=>d.open&&session?.user?.id===user);if(d.open&&session?.user?.id===user){if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";status.textContent="";await load();}}catch{if(d.open&&session?.user?.id===user)status.textContent="Nachricht konnte nicht gesendet werden.";}finally{send.disabled=false;}};d.showModal();load();const poll=setInterval(()=>{if(!d.open||session?.user?.id!==user){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
+const body=input.value.trim();
+if(photos.selected){await photos.submit(body);return;}
+if(!body)return;send.disabled=true;try{await api("/rest/v1/event_chat_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_id:a.id,author_id:user,body})},()=>d.open&&session?.user?.id===user);if(d.open&&session?.user?.id===user){if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";status.textContent="";await load();}}catch{if(d.open&&session?.user?.id===user)status.textContent="Nachricht konnte nicht gesendet werden.";}finally{send.disabled=false;}};d.showModal();load();const poll=setInterval(()=>{if(!d.open||session?.user?.id!==user){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
 function showEventMembers(a){const user=session?.user?.id;if(!user||!a.id)return;const d=document.createElement("dialog");d.className="detail-dialog";d.dataset.memberProfileDialog="true";const h=document.createElement("h2");h.textContent=(currentLanguage==="sk"?"Účastníci · ":"Teilnehmende · ")+a.name;const list=document.createElement("div");const close=document.createElement("button");close.textContent=currentLanguage==="sk"?"Zavrieť":"Schließen";close.onclick=()=>d.close();d.append(h,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();list.textContent=currentLanguage==="sk"?"Načítava sa…":"Wird geladen…";Promise.all([api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id&limit=1000"),api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id").catch(()=>[])]).then(([rows,coordinators])=>{if(!d.open||session?.user?.id!==user)return;list.replaceChildren();const coordinatorIds=new Set(coordinators.map(x=>x.user_id));const ids=[...new Set([a.organizer_id,...coordinatorIds,...rows.map(x=>x.user_id)].filter(Boolean))];if(!ids.length){list.textContent=currentLanguage==="sk"?"Zatiaľ žiadni účastníci.":"Noch keine Teilnehmenden.";return;}for(const id of ids){const p=publicProfiles.find(x=>x.id===id);const row=document.createElement("div");row.className="chat-identity";const name=document.createElement("button");name.type="button";name.textContent=(p?.display_name||"ZAZIMO Mitglied")+(id===a.organizer_id?" · "+(currentLanguage==="sk"?"Organizátor":"Organisation"):coordinatorIds.has(id)?" · "+(currentLanguage==="sk"?"Koordinátor":"Koordinator"):"");name.disabled=!p;name.onclick=()=>openMemberProfile(p);row.append(presenceAvatar(id,id===a.organizer_id?"organizer":coordinatorIds.has(id)?"coordinator":""),name);if(id!==a.organizer_id&&rows.some(x=>x.user_id===id)&&(user===a.organizer_id||coordinatorIds.has(user))){const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent=currentLanguage==="sk"?"Odobrať":"Entfernen";remove.onclick=async()=>{if(!d.open||session?.user?.id!==user||remove.disabled)return;if(!confirm(currentLanguage==="sk"?"Odobrať účastníka z aktivity?":"Teilnehmer aus der Aktivität entfernen?"))return;if(!d.open||session?.user?.id!==user)return;if(!navigator.onLine){alert(currentLanguage==="sk"?"Bez internetového pripojenia nemožno odobrať účastníka.":"Ohne Internetverbindung kann der Teilnehmer nicht entfernt werden.");return;}remove.disabled=true;try{const [freshEvents,freshCoordinators]=await Promise.all([api("/rest/v1/events?id=eq."+encodeURIComponent(a.id)+"&select=id,organizer_id&limit=1"),api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id&limit=1")]);if(!d.open||session?.user?.id!==user)return;const freshEvent=freshEvents[0];if(!freshEvent||(freshEvent.organizer_id!==user&&!freshCoordinators.some(c=>c.user_id===user))||id===freshEvent.organizer_id)throw Error(currentLanguage==="sk"?"Nemáte oprávnenie odobrať tohto účastníka.":"Keine Berechtigung, diesen Teilnehmer zu entfernen.");const currentMembership=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(id)+"&select=user_id&limit=1");if(!d.open||session?.user?.id!==user)return;if(!currentMembership.some(p=>p.user_id===id)){row.remove();throw Error(currentLanguage==="sk"?"Účastník už nie je prihlásený na aktivitu.":"Der Teilnehmer ist bereits abgemeldet.");}const result=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(id)+"&select=user_id",{method:"DELETE",headers:{"Prefer":"return=representation"}});if(!d.open||session?.user?.id!==user)return;if(!Array.isArray(result)||!result.some(x=>x.user_id===id))throw Error(currentLanguage==="sk"?"Účastníka sa nepodarilo odobrať.":"Teilnehmer konnte nicht entfernt werden.");row.remove();await refreshParticipants();}catch(error){if(d.open&&session?.user?.id===user)alert(error.message|| (currentLanguage==="sk"?"Odstránenie zlyhalo.":"Entfernen fehlgeschlagen."));}finally{remove.disabled=false;}};row.append(remove);}list.append(row);}refreshPresence();}).catch(()=>{if(d.open&&session?.user?.id===user)list.textContent=currentLanguage==="sk"?"Účastníkov sa nepodarilo načítať.":"Teilnehmende konnten nicht geladen werden.";});}
 function eventShareLink(a){const url=new URL(location.href);url.search="";url.hash="";if(a.id!=null&&String(a.id).trim())url.searchParams.set("event",String(a.id).trim());return url.href;}
 // No provider requests on export. Both exports and the clipboard use the
@@ -971,6 +1159,7 @@ async function loadBlocks(){
   const added=next.some(id=>!blockedIds.includes(id));
   blockedIds=next;
   if(added){
+   for(const dialog of document.querySelectorAll("dialog[data-event-chat]"))dialog._checkActivityPhotos?.();
    if(directoryVisible())renderPeople();
    renderNearbyPage();
    if(!recToggle.disabled&&recToggle.checked)void refreshMemberRecommendations();
@@ -995,6 +1184,7 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
   // A confirmed change must survive a failed reload or an older response.
   ++blocksLoadGeneration;
   blockedIds=blocked?blockedIds.filter(other=>other!==id):[...new Set([...blockedIds,id])];
+  if(!blocked)for(const dialog of document.querySelectorAll("dialog[data-event-chat]"))dialog._checkActivityPhotos?.();
   updateBlockButton();
   if(selected())status.textContent=blocked?chatText(1):chatText(2);
   clearMemberSearch();
