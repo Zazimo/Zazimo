@@ -7,7 +7,7 @@ const { setImmediate: settle } = require('node:timers/promises');
 
 // Exercise the application's dialog, message loader and receipt writer together.
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
-const start = html.indexOf('function openEventChat(');
+const start = html.indexOf('async function readVisibleIdentities(');
 const end = html.indexOf('function showEventMembers(', start);
 assert.ok(start >= 0 && end > start);
 const labelsStart = html.indexOf('function eventFileLabels(');
@@ -19,6 +19,8 @@ const stamp = n => '2026-12-15T12:15:00.12300' + n + '+00:00';
 const message = n => ({id: n, author_id: 'friend', body: 'Message ' + n, created_at: stamp(n)});
 
 class Element extends EventTarget {
+  dataset = {};
+  querySelectorAll() { return []; }
   childNodes = [];
   style = {};
   textContent = '';
@@ -45,6 +47,7 @@ function chat({write, messages, hidden = false} = {}) {
     // The enabled build runs in event-attachment-gateway.browser.cjs.
     eventPhotoGatewayEnabled: false,
     console: {warn() {}}, recentChatReports: [], pendingChatReports: new Map(),
+    performance, AbortController, setTimeout, clearTimeout, avatarAccountEpoch: 0, logoutInProgress: false, blockedIds: [],
     publicProfiles: [], presenceAvatar: () => new Element(),
     setInterval(fn) { state.poll = fn; }, clearInterval() {},
     refreshNotifications() { state.notifications++; },

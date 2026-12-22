@@ -2,6 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../index.html'), 'utf8');
+const identityStart = html.indexOf('async function readVisibleIdentities(');
+const identityEnd = html.indexOf('function openEventChat(', identityStart);
+assert.ok(identityStart >= 0 && identityEnd > identityStart);
+const authors = html.slice(identityStart, identityEnd);
 const start = html.indexOf('let chatReadObserver=');
 const end = html.indexOf('document.addEventListener("visibilitychange"', start);
 assert.ok(start >= 0 && end > start);
@@ -12,7 +16,7 @@ function element() {
     contains(card){return this.children.includes(card);},
     getBoundingClientRect:()=>({left:0,right:240,top:0,bottom:50,width:240,height:50}),
     append(...items) { this.children.push(...items); },
-    replaceChildren() { this.children = []; this.text = ''; },
+    replaceChildren(...items) { this.children = items; this.text = ''; },
     querySelectorAll() { return []; },
     set textContent(value) { this.replaceChildren(); this.text = value; },
     get textContent() { return this.text + this.children.map(x => x.textContent).join(''); }
@@ -25,7 +29,8 @@ function chat(clock = Date) {
     messageRecipient: { value: 'A' }, messagesPanel: { classList: { contains: () => false } }
   };
   const session = { user: { id: 'me' }, access_token: 'one' };
-  const load = vm.runInNewContext(html.slice(start, end) + '\nloadMessages', {
+  const load = vm.runInNewContext(authors + html.slice(start, end) + '\nloadMessages', {
+    performance, AbortController, setTimeout, clearTimeout, avatarAccountEpoch: 0, logoutInProgress: false,
     Date: class extends Date {static now(){return clock.now();}}, session, publicProfiles: [], presenceAvatar: element,
     blockedIds:[],messageCache:[],chatText:()=>"retry",currentLanguage:"sk",refreshUnreadBadge:()=>{},
     window:{innerHeight:500,innerWidth:500},

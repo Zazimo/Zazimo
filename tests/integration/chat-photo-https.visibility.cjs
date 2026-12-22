@@ -270,3 +270,162 @@ test("a stale member card cannot fill in fields, initials or a photo after they 
   assert.equal(await dialog.locator("[data-presence-user]").count(),0);
   assert.doesNotMatch(await dialog.innerText(), /Secret|abcd1234/);
 });
+
+test("late visitors stay with their owner and switching back cannot restore an older sharing preference", async t => {
+  const { a, b, page, login } = await setup(t);
+  const visitors = page.locator("#visitorsList"), share = page.locator("#shareVisits");
+  await page.evaluate(() => {
+    const original = api;
+    window.visitPreferenceReads = 0;
+    let lists = 0;
+    api = async (path, ...args) => {
+      if (path.startsWith("/rest/v1/visit_preferences?")) {
+        if (++window.visitPreferenceReads === 1) {
+          await new Promise(resolve => { window.releaseOldPreference = resolve; });
+          return [{ share_visits: true }];
+        }
+        return [{ share_visits: false }];
+      }
+      if (path === "/rest/v1/rpc/my_profile_visit_count") return ++lists === 1 ? 34 : 17;
+      if (path.startsWith("/rest/v1/premium_entitlements?"))
+        return [{ valid_until: new Date(Date.now() + 86400000).toISOString() }];
+      if (path.startsWith("/rest/v1/profile_visits?")) {
+        if (lists !== 1) return [];
+        await new Promise(resolve => { window.releaseOldVisitors = resolve; });
+        return [{ viewer_id: crypto.randomUUID(), visited_at: "2025-02-01T10:00:00Z" }];
+      }
+      return original(path, ...args);
+    };
+  });
+
+  await login(a);
+  await page.locator("#visitorsOpen").tap();
+  await page.waitForFunction(() => window.releaseOldVisitors && window.releaseOldPreference);
+  await login(b);
+  assert.equal(await visitors.textContent(), "");
+  await page.locator("#visitorsOpen").tap();
+  await visitors.locator("p").waitFor();
+  const current = await visitors.textContent();
+  assert.match(current, /17/);
+  await page.evaluate(() => window.releaseOldVisitors());
+  await tick(page);
+  assert.equal(await visitors.textContent(), current);
+
+  // The user ID matches again, but the latest login has already read an opt-out.
+  await login(a);
+  assert.equal(await page.evaluate(() => window.visitPreferenceReads), 3);
+  assert.equal(await share.isChecked(), false);
+  await page.evaluate(() => window.releaseOldPreference());
+  await tick(page);
+  assert.equal(await share.isChecked(), false);
+});
+
+test("an unchanged private thread refreshes hidden names and pictures without clearing the draft", async t => {
+  const { a, b, page, login } = await setup(t);
+  await login(a);
+  await page.evaluate(async ({viewer,peer,path})=>{
+    const original=api, stamp=new Date().toISOString();
+    const before={id:peer,display_name:"FormerName",avatar_path:path};
+    const message={id:crypto.randomUUID(),sender_id:peer,recipient_id:viewer,
+      body:"Chat content",created_at:stamp,read_at:stamp};
+    publicProfiles=[before];
+    window.currentAuthor=before;
+    window.lookups=[];
+    api=async (url,options,...args)=>{
+      if(url.startsWith("/rest/v1/direct_messages?"))return [message];
+      if(url.startsWith("/rest/v1/profiles?")){
+        window.lookups.push([url,options.cache]);
+        const response=window.currentAuthor;
+        if(window.holdAuthor)await new Promise(resolve=>{window.releaseAuthor=resolve;});
+        return response?[response]:[];
+      }
+      if(url.startsWith("/storage/v1/object/sign/avatars/"))return {signedURL:url+"?token=offline"};
+      return original(url,options,...args);
+    };
+    document.getElementById("messagesPanel").classList.remove("hidden");
+    document.getElementById("messageRecipient").replaceChildren(new Option(before.display_name,peer));
+    await loadMessages();
+  },{viewer:a.id,peer:b.id,path:b.avatar_path});
+  const identity=page.locator("#messageThread .chat-identity"),draft=page.locator("#messageBody");
+  await identity.locator("img[src]").waitFor();
+  assert.match(await identity.textContent(),/FormerName/);
+  const card=await page.locator("#messageThread [data-chat-id]").elementHandle();
+  await draft.fill("Keep this draft");
+  await page.evaluate(async id=>{
+    window.holdAuthor=true;
+    await loadMessages();
+    window.holdAuthor=false;
+    window.currentAuthor={id,display_name:"ZAZIMO abcd1234",avatar_path:null};
+    await loadMessages();
+  },b.id);
+  await page.waitForFunction(()=>!!window.releaseAuthor);
+  await page.evaluate(()=>window.releaseAuthor());
+  await tick(page);
+  assert.equal(await identity.locator("img").count(),0);
+  assert.equal(await identity.locator(".presence-fallback").textContent(),"Z");
+  assert.doesNotMatch(await identity.textContent(),/FormerName/);
+  assert.match(await identity.textContent(),/ZAZIMO abcd1234/);
+  assert.equal(await page.locator("#messageRecipient option:checked").textContent(),"ZAZIMO abcd1234");
+  assert.equal(await card.evaluate(node=>node.isConnected),true);
+  assert.equal(await draft.inputValue(),"Keep this draft");
+  assert.deepEqual(await page.evaluate(()=>window.lookups),Array(3).fill([
+    "/rest/v1/profiles?select=id,display_name,avatar_path&id=in.("+b.id+")","no-store"
+  ]));
+  await page.evaluate(async()=>{window.currentAuthor=null;await loadMessages();});
+  await tick(page);
+  assert.doesNotMatch(await identity.textContent(),/FormerName|abcd1234/);
+  assert.equal(await identity.locator(".presence-fallback").textContent(),"?");
+  assert.equal(await draft.inputValue(),"Keep this draft");
+});
+
+test("account change closes and clears an open ownership transfer history", async t=>{
+  const {a,b,page,login}=await setup(t);
+  await login(a);
+  await page.evaluate(()=>{
+    privacyBox.open=true;
+    transferPanel.open=true;
+    const original=api;
+    api=async (path,...args)=>{
+      if(path.startsWith("/rest/v1/ownership_transfer_requests?")){
+        await new Promise(resolve=>{window.finishHistory=resolve;});
+        return [{status:"pending",recipient_id:session.user.id,event_id:"former-event"}];
+      }
+      return original(path,...args);
+    };
+  });
+  await page.waitForFunction(()=>!!window.finishHistory);
+  await page.evaluate(()=>{transferRoot.textContent="Old transfer history";});
+  await login(b);
+  await page.evaluate(()=>window.finishHistory());
+  await tick(page);
+  assert.deepEqual(await page.evaluate(()=>[transferPanel.open,transferRoot.textContent]),[false,""]);
+});
+
+test("the activity author and the pinned announcement use the same fresh profile", async t=>{
+  const {a,b,page,login}=await setup(t);
+  await login(a);
+  await page.evaluate(({viewer,author})=>{
+    const original=api,event=crypto.randomUUID();
+    const row={id:crypto.randomUUID(),author_id:author,body:"Meet at 8",created_at:new Date().toISOString()};
+    publicProfiles=[{id:author,display_name:"Outdated name",avatar_path:author+"/outdated.jpg"}];
+    participants=[{event_id:event,user_id:viewer}];
+    window.visibleName="First name";
+    api=async (path,options,...args)=>{
+      if(path.startsWith("/rest/v1/event_chat_messages?"))return [row];
+      if(path.startsWith("/rest/v1/event_chat_pins?"))return [{message_id:row.id}];
+      if(path.startsWith("/rest/v1/profiles?"))return [{id:author,display_name:window.visibleName,avatar_path:null}];
+      return original(path,options,...args);
+    };
+    openEventChat({id:event,name:"Walk",organizer_id:author});
+  },{viewer:a.id,author:b.id});
+  const chat=page.locator("dialog[data-event-chat]"),names=chat.locator(".chat-identity");
+  await names.filter({hasText:"First name"}).nth(1).waitFor();
+  await chat.locator("textarea").fill("Route suggestion");
+  await page.evaluate(()=>{window.visibleName="ZAZIMO abcd1234";});
+  await chat.getByRole("button",{name:"Obnoviť",exact:true}).tap();
+  await names.filter({hasText:"ZAZIMO abcd1234"}).nth(1).waitFor();
+  assert.equal(await names.locator(".event-role-icon.organizer").count(),2);
+  assert.equal(await names.locator("img").count(),0);
+  assert.doesNotMatch(await chat.innerText(),/First name|Outdated name/);
+  assert.equal(await chat.locator("textarea").inputValue(),"Route suggestion");
+});

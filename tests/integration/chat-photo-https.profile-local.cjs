@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const api = "http://127.0.0.1:54321";
 const bucket = "/storage/v1/object/avatars";
 
-async function exerciseProfilePhotos(cfg, owner, other) {
+async function exerciseProfilePhotos(cfg, owner, other, withBlock) {
   assert.ok([api, "http://localhost:54321"].includes(cfg.API_URL) &&
     cfg.ANON_KEY && cfg.SERVICE_ROLE_KEY && cfg.SERVICE_ROLE_KEY !== cfg.ANON_KEY);
   assert.ok(owner.id !== other.id && [owner, other].every(account =>
@@ -129,6 +129,29 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   const independent = await reserve(viewer, other);
   assert.ok((await upload(viewer, independent)).ok);
   await checkLibrary(viewer, [independent]);
+  const secondSelection = await request(viewer, "/rest/v1/rpc/choose_profile_photo",
+    { p_path: independent, p_revision: 0 });
+  assert.ok(secondSelection.ok && secondSelection.data === 1);
+  await checkLibrary(viewer, [independent], independent);
+
+  // Request only the ID. A match would disclose a hidden value even if the
+  // projection returned by a direct profile read concealed that field.
+  async function checkMatch(token, id, expected, filter = {}) {
+    const query = new URLSearchParams({ select: "id", id: "eq." + id, ...filter });
+    const result = await request(token, "/rest/v1/profiles?" + query, undefined, "GET");
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.data, expected ? [{ id }] : []);
+  }
+  const filters = {
+    display_name: "ilike.*Hidden*", city: "eq.LocalCity", bio: "ilike.*caption*",
+    interests: 'cs.{"Private interest"}', avatar_path: "eq." + current,
+  };
+  async function checkFilters(hidden) {
+    await checkMatch(viewer, owner.id, true);
+    for (const [field, condition] of Object.entries(filters)) {
+      await checkMatch(viewer, owner.id, !hidden.includes(field), { [field]: condition });
+    }
+  }
   // Check the public REST projection and fresh signing requests with another session.
   const profile = "/rest/v1/profiles?id=eq."+owner.id+"&select=id,display_name,city,bio,interests,avatar_path";
   const values = { p_display_name:"Hidden owner", p_city:"LocalCity", p_bio:"Private caption",
@@ -144,6 +167,7 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   const row = visible.data[0];
   assert.ok(/^ZAZIMO [0-9a-f]{8}$/.test(row.display_name) && row.city === null && row.bio === null &&
     row.avatar_path === null && row.interests.length === 0);
+  await checkFilters(values.p_hidden_fields);
   assert.ok([400,403,404].includes((await sign(viewer,current)).status));
   assert.ok((await sign(member,current)).ok);
   await checkLibrary(member,[...photos, extra],current);
@@ -155,7 +179,30 @@ async function exerciseProfilePhotos(cfg, owner, other) {
   assert.ok(reveal.ok && reveal.data?.revision===3);
   const partial = await request(viewer,profile,undefined,"GET");
   assert.ok(partial.ok && partial.data[0].city===null && partial.data[0].display_name===values.p_display_name);
-  assert.ok((await sign(viewer,current)).ok);
+  await checkFilters(["city"]);
+  const full = await request(member, "/rest/v1/rpc/save_profile_details",
+    { ...values, p_revision: 3, p_hidden_fields: [] });
+  assert.ok(full.ok && full.data?.revision === 4);
+  await checkMatch(viewer, owner.id, true, { city: filters.city });
+
+  // One directed block must hide both profiles and prevent new signed URLs
+  // in both directions. Each person must still have access to their own file.
+  async function checkPairAccess(visible) {
+    for (const [token, target, photo] of [[viewer, owner, current], [member, other, independent]]) {
+      await checkMatch(token, target.id, visible);
+      const signed = await sign(token, photo);
+      if (visible) assert.ok(signed.ok && (signed.data?.signedURL || signed.data?.signedUrl));
+      else assertDenied(signed);
+    }
+  }
+  await checkPairAccess(true);
+  await withBlock(async () => {
+    await checkPairAccess(false);
+    await checkMatch(viewer, owner.id, false, { city: filters.city });
+    assert.ok((await sign(member, current)).ok && (await sign(viewer, independent)).ok);
+  });
+  await checkPairAccess(true);
+  console.log("PostgREST profile filters, two-way block enforcement and restored access verified.");
   console.log("Public profile, hidden fields, private owner read, stale update and new photo signatures verified.");
   console.log("Local Storage verified one reserved last slot, 50 photos, protected paths and safe slot reuse.");
 }

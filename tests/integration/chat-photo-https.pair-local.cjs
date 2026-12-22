@@ -66,7 +66,19 @@ async function run() {
     await checkEvent(true);
     console.log("Both authors, distinct photos, departure, retractions and pin cleanup verified.");
   } finally { await browser.close(); }
-  await require("./chat-photo-https.profile-local.cjs").exerciseProfilePhotos(cfg, organizer, participant);
+  // Only the disposable stack provisions blocks. The two ordinary sessions
+  // stay signed in across all requests before, during and after this change.
+  async function withBlock(check) {
+    assert.equal(sql(`insert into private.chat_blocks(blocker_id,blocked_id)
+      select '${organizer.id}', '${participant.id}' from private.chat_staging_marker
+      where scope='activity-chat-v1' returning 1`), "1");
+    try { await check(); }
+    finally {
+      assert.equal(sql(`delete from private.chat_blocks where blocker_id='${organizer.id}'
+        and blocked_id='${participant.id}' returning 1`), "1");
+    }
+  }
+  await require("./chat-photo-https.profile-local.cjs").exerciseProfilePhotos(cfg, organizer, participant, withBlock);
 }
 
 run().catch(error => {
