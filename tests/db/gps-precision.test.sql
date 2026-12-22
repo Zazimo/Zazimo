@@ -133,6 +133,19 @@ begin
   if failed_constraint is distinct from 'live_location_precision_consent_check' then raise; end if;
  end;
 end $no_implicit_precision$;
+-- Independently reject timestamp-only active fixes after a consent reset.
+do $empty_fix_time$
+declare failed_constraint text;
+begin
+ begin
+  update public.live_location_shares set updated_at=clock_timestamp()
+   where id='00000000-0000-4000-8000-000000000010';
+  raise exception 'Active empty fix retained timestamp';
+ exception when check_violation then
+  get stacked diagnostics failed_constraint=constraint_name;
+  if failed_constraint is distinct from 'live_location_precision_empty_fix_time_check' then raise; end if;
+ end;
+end $empty_fix_time$;
 -- Check the migration's output before any fixture grant can mask a defect.
 do $precision_acl_fixture$
 declare signature text; routine oid;
@@ -191,7 +204,7 @@ begin
  assert private.update_live_location(x,48.137154,11.576124,5);
  assert (select latitude<>48.137154 and longitude<>11.576124 and accuracy_m=1000 from public.live_location_shares);
  assert public.set_live_location_precision(x,true,0);
- assert (select latitude is null and precision_mode='precise' from public.live_location_shares);
+ assert (select latitude is null and longitude is null and accuracy_m is null and updated_at is null and precision_mode='precise' from public.live_location_shares);
  assert not private.update_live_location(x,48.137154,11.576124,5), 'Legacy precise sample forbidden';
  assert not public.update_live_location_v2(x,48.137154,11.576124,5,0), 'Stale sample forbidden';
  assert public.update_live_location_v2(x,48.137154,11.576124,5,1);
@@ -203,7 +216,7 @@ begin
  assert not public.set_live_location_precision(x,true,1);
  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
  assert public.set_live_location_precision(x,false,1);
- assert (select latitude is null and longitude is null and accuracy_m is null and precision_mode='approximate' and precision_revision=2 from public.live_location_shares);
+ assert (select latitude is null and longitude is null and accuracy_m is null and updated_at is null and precision_mode='approximate' and precision_revision=2 from public.live_location_shares);
  assert not public.set_live_location_precision(x,true,0), 'Delayed original opt-in cannot undo downgrade';
  assert not public.update_live_location_v2(x,48.137154,11.576124,5,1), 'Old precise sample must be refused';
  assert private.update_live_location(x,48.137154,11.576124,1234);
@@ -217,7 +230,8 @@ begin
  delete from public.user_blocks;
  assert not public.set_live_location_precision(x,true,3);
  assert (select stopped_at is not null and latitude is null and longitude is null and accuracy_m is null from public.live_location_shares), 'Block/unblock permanently clears precise coordinates';
- update public.live_location_shares set stopped_at=null,expires_at=now();
+ -- Synthetic reactivation for expiry tests only: clear the legacy stop timestamp.
+ update public.live_location_shares set stopped_at=null,expires_at=now(),updated_at=null;
  assert not public.set_live_location_precision(x,true,3);
  assert not private.update_live_location(x,0,0,1);
 end$$;

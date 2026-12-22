@@ -373,13 +373,14 @@ with release_phase as (
   select 1 from (values
    ('live_location_precision_mode_check','(precision_mode = ANY (ARRAY[''approximate''::text, ''precise''::text]))'),
    ('live_location_precision_revision_check','(precision_revision >= 0)'),
-   ('live_location_precision_consent_check','((precision_mode <> ''precise''::text) OR (precision_revision > 0))')
+   ('live_location_precision_consent_check','((precision_mode <> ''precise''::text) OR (precision_revision > 0))'),
+   ('live_location_precision_empty_fix_time_check','((stopped_at IS NOT NULL) OR (latitude IS NOT NULL) OR (updated_at IS NULL))')
   ) expected(name,expression)
   where not exists(select 1 from pg_constraint c
    where c.conrelid=to_regclass('public.live_location_shares') and c.conname=expected.name
     and c.contype='c' and c.convalidated
     and pg_get_expr(c.conbin,c.conrelid)=expected.expression)
- ),'Explicit precision phase, non-null approximate/zero defaults and validated mode, revision and consent checks'
+ ),'Explicit precision phase, non-null approximate/zero defaults and validated mode, revision, consent and empty-fix timestamp checks'
  where (select name from release_phase)<>'base'
  union all select 'precision_rpc_boundary',coalesce((
   select not p.prosecdef and p.provolatile='i' and not p.proisstrict and p.proparallel='u'
@@ -430,6 +431,7 @@ with release_phase as (
   cross join lateral (select to_jsonb(s)->>'precision_mode' as mode,to_jsonb(s)->>'precision_revision' as revision) m
   where not coalesce(m.mode in ('approximate','precise') and m.revision ~ '^[0-9]+$'
     and (m.mode<>'precise' or m.revision<>'0')
+    and (s.stopped_at is not null or s.latitude is not null or s.updated_at is null)
     and case when m.mode='approximate' then
       case when s.latitude is null and s.longitude is null then s.accuracy_m is null
       when s.latitude between -90 and 90 and s.longitude between -180 and 180 then
@@ -441,7 +443,7 @@ with release_phase as (
          - floor((s.longitude+180)*greatest(1,round(40075.0*cos(radians(s.latitude))))/360.0)-0.5)<1e-8
       else false end
     else true end,false)
- ),'Approximate stored fixes are grid centers with coarse accuracy; precise consent has a positive revision (no coordinates returned)'
+ ),'Approximate stored fixes are grid centers with coarse accuracy; precise consent has a positive revision and active empty fixes have no timestamp (no coordinates returned)'
  where (select name from release_phase)='precision'
 )
 select check_name,passed,detail from checks order by check_name;

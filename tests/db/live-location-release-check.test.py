@@ -399,6 +399,16 @@ returns boolean language plpgsql security invoker set search_path='' as $fixture
         ("precision_immutable_read", "alter function public.read_live_location_v2(uuid) immutable;", {"gps_rpc_acl"}),
         ("precision_exact_fix_disguised", "update public.live_location_shares set latitude=48.137154,longitude=11.576124,accuracy_m=1000,updated_at=started_at where id='00000000-0000-4000-8000-000000000013';", {"precision_stored_fixes"}),
         ("precision_valid_grid", "update public.live_location_shares s set latitude=q.latitude,longitude=q.longitude,accuracy_m=1000,updated_at=started_at from private.approximate_location_1km(48.137154,11.576124) q where s.id='00000000-0000-4000-8000-000000000013';", set()),
+        ("precision_missing_empty_fix_time_check", "alter table public.live_location_shares drop constraint live_location_precision_empty_fix_time_check;", {"precision_schema"}),
+        ("precision_timestamp_only_active_fix", """
+alter table public.live_location_shares drop constraint live_location_precision_empty_fix_time_check;
+update public.live_location_shares set latitude=null,longitude=null,accuracy_m=null,updated_at=started_at
+ where id='00000000-0000-4000-8000-000000000013';
+""", {"precision_schema","precision_stored_fixes"}),
+        ("precision_timestamp_only_stopped_fix", """
+update public.live_location_shares set latitude=null,longitude=null,accuracy_m=null,updated_at=started_at,stopped_at=now()
+ where id='00000000-0000-4000-8000-000000000013';
+""", set()),
         ("precision_missing_consent_check", "alter table public.live_location_shares drop constraint live_location_precision_consent_check;", {"precision_schema"}),
         ("precision_unvalidated_consent", """
 alter table public.live_location_shares drop constraint live_location_precision_consent_check;

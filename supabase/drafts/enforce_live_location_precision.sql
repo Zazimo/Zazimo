@@ -305,6 +305,14 @@ update public.live_location_shares
 set latitude=null, longitude=null, accuracy_m=null, updated_at=null
 where precision_mode='approximate' and (latitude is not null or longitude is not null or accuracy_m is not null or updated_at is not null);
 
+-- A newly created grant or a cleared consent epoch must not expose the
+-- timestamp of an earlier fix through either read RPC. The legacy stop and
+-- block paths may retain timestamps on stopped rows, which are unreadable
+-- and purged. Preserve that compatibility until those paths are migrated.
+alter table public.live_location_shares
+  add constraint live_location_precision_empty_fix_time_check
+  check (stopped_at is not null or latitude is not null or updated_at is null);
+
 create function private.set_live_location_precision(share uuid, precise boolean, expected_revision bigint)
 returns boolean language plpgsql security definer set search_path=''
 as $$
