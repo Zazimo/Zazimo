@@ -1385,3 +1385,64 @@ test('A block list read begun before disconnect cannot remove a known block afte
   await run('loadBlocks()');
   assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
 });
+
+
+test('Delayed successful unblock cannot remove a newer observed block if reconciliation fails', async t => {
+  const reply=Promise.withResolvers();
+  let writes=0,blocked=true,failRead=false;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='DELETE'){writes++;blocked=false;return reply.promise;}
+    if(failRead)return Response.json({}, {status:503});
+    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  byId('messageRecipient').value=uid(6);
+  byId('blockContact').click();await tick();
+  assert.equal(writes,1);
+  await run('loadBlocks()');
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+  blocked=true;await run('loadBlocks()');
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  failRead=true;
+  reply.resolve(new Response(null,{status:204}));await tick();
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(byId('blockContact').disabled,false);
+  assert.equal(writes,1);
+});
+
+test('Lost block response reconciles by reading, not retrying the write', async t => {
+  let writes=0,blocked=false;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='POST'){writes++;blocked=true;throw Error('response lost');}
+    return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+  });
+  const {run,byId,tick}=app;
+  byId('messageRecipient').value=uid(6);
+  byId('blockContact').click();await tick();
+  assert.equal(writes,1);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(byId('blockContact').disabled,false);
+});
+
+test('Reconciliation deadline releases the block control without discarding the confirmed block', async t => {
+  let writes=0,blocked=false;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='POST'){writes++;blocked=true;return new Response(null,{status:201});}
+    if(blocked)return new Promise(()=>{});
+    return Response.json([]);
+  });
+  const {run,byId,tick}=app;
+  byId('messageRecipient').value=uid(6);
+  byId('blockContact').click();await tick();
+  assert.equal(writes,1);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(byId('blockContact').disabled,true);
+  await tick(15001);
+  assert.equal(byId('blockContact').disabled,false);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.equal(writes,1);
+});

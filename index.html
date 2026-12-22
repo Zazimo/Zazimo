@@ -908,7 +908,7 @@ async function loadBlocks(){
  if(!viewer){blockedIds=[];updateBlockButton();return;}
  const current=()=>session?.user?.id===viewer&&generation===blocksLoadGeneration;
  try{
-  const rows=await api("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&select=blocked_id",{},current);
+  const rows=await friendshipRequest("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&select=blocked_id",{},()=>current()&&navigator.onLine);
   if(!current())return;
   const next=rows.map(r=>r.blocked_id);
   const added=next.some(id=>!blockedIds.includes(id));
@@ -950,6 +950,18 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
   if(blocked)await friendshipRequest("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&blocked_id=eq."+encodeURIComponent(id),{method:"DELETE"},canSend);
   else await friendshipRequest("/rest/v1/user_blocks",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({blocker_id:viewer,blocked_id:id})},canSend);
   if(!current())return;
+  // A delayed successful DELETE is not evidence that the peer is still
+  // unblocked after a connection gap or a later observed block change.
+  // Keep the conservative local state until a fresh read confirms it.
+  // Never replay the mutation during reconciliation.
+  if(blocked&&(connectionGeneration!==friendshipConnectionGeneration||
+      blockGeneration!==friendshipBlockGeneration)){
+   ++blocksLoadGeneration;
+   invalidateFriendshipsForBlockChange();
+   if(selected())status.textContent=memberNotice("friendUnknown");
+   if(navigator.onLine)await loadBlocks();
+   return;
+  }
   // A confirmed change must survive a failed reload or an older response.
   ++blocksLoadGeneration;
   invalidateFriendshipsForBlockChange();
@@ -965,6 +977,13 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
   if(navigator.onLine)await loadBlocks();
  }catch{
   if(selected())status.textContent=chatText(3);
+  // A failed or timed-out request may have committed. Refresh, but never
+  // retry the write automatically or label an ambiguous result as success.
+  if(current()){
+   ++blocksLoadGeneration;
+   invalidateFriendshipsForBlockChange();
+   if(navigator.onLine)await loadBlocks();
+  }
  }finally{if(current())button.disabled=false;}
 });
 let chatReadObserver=null;
