@@ -1517,3 +1517,61 @@ test('Block pagination shares one deadline and does not publish an incomplete li
   assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
   assert.equal(run('blockedIds.includes(fixtures.uid(5))'),false);
 });
+
+
+test('Unknown initial block list cannot reverse a displayed block intent on discovery', async t => {
+  let available=false,blocked=true,writes=[];
+  const app=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/user_blocks'))return;
+    if(opts.method==='POST'||opts.method==='DELETE'){
+      writes.push(opts.method);blocked=opts.method==='POST';return new Response(null,{status:204});
+    }
+    if(!available)return Response.json({}, {status:503});
+    return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
+  });
+  const {run,byId,tick}=app;
+  byId('peopleClose').click();
+  byId('messageRecipient').value=uid(6);
+  assert.equal(run('blocksSnapshotKnown'),false);
+  byId('blockContact').click();await tick();
+  assert.deepEqual(writes,[]);
+  assert.equal(run('blocksSnapshotKnown'),false);
+  assert.equal(byId('blockContact').disabled,false);
+  available=true;
+  byId('blockContact').click();await tick();
+  assert.deepEqual(writes,[]);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  assert.match(byId('blockContact').textContent,/freigeben/);
+  byId('blockContact').click();await tick();
+  assert.deepEqual(writes,['DELETE']);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),false);
+});
+
+test('Friendship intent requires a complete initial block snapshot, and never writes through a discovered block', async t => {
+  let available=false,writes=0,blocked=true,rows=[];
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks')){
+      if(!available)return Response.json({}, {status:503});
+      return blockPage(url,blocked?[{blocked_id:uid(6)}]:[]);
+    }
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes++;rows=[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status:'pending'}];return new Response(null,{status:201});}
+    return friendshipPage(url,rows);
+  });
+  const {run,byId}=app;
+  byId('peopleClose').click();
+  const old=run('friendControls(fixtures.profile(6,"Bravo")).children[0]');
+  assert.equal(run('blocksSnapshotKnown'),false);
+  await old.onclick();
+  assert.equal(writes,0);
+  available=true;
+  await old.onclick();
+  assert.equal(writes,0);
+  assert.equal(run('blocksSnapshotKnown'),true);
+  assert.equal(run('blockedIds.includes(fixtures.uid(6))'),true);
+  blocked=false;
+  await run('loadBlocks()');
+  await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  assert.equal(writes,1);
+});

@@ -931,11 +931,11 @@ async function blockSnapshot(viewer,current){
 }
 async function loadBlocks(){
  const generation=++blocksLoadGeneration,viewer=session?.user?.id;
- if(!viewer){blockedIds=[];updateBlockButton();return;}
+ if(!viewer){blockedIds=[];blocksSnapshotKnown=false;updateBlockButton();return false;}
  const current=()=>session?.user?.id===viewer&&generation===blocksLoadGeneration;
  try{
   const rows=await blockSnapshot(viewer,current);
-  if(!current())return;
+  if(!current())return false;
   const next=rows.map(r=>r.blocked_id);
   const added=next.some(id=>!blockedIds.includes(id));
   // The initial list is discovery, not evidence that an existing block changed.
@@ -952,8 +952,9 @@ async function loadBlocks(){
    renderNearbyPage();
    if(!recToggle.disabled&&recToggle.checked)void refreshMemberRecommendations();
   }
- }catch{if(!current())return;}
+ }catch{if(current())updateBlockButton();return false;}
  updateBlockButton();
+ return true;
 }
 function updateBlockButton(){const id=document.getElementById("messageRecipient").value;document.getElementById("blockContact").textContent=blockedIds.includes(id)?"Kontakt freigeben":"Kontakt blockieren";}
 document.getElementById("blockContact").addEventListener("click",async()=>{
@@ -967,12 +968,25 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
  // A delayed block/unblock awaiting token refresh must not cross a
  // connection gap or an observed block-list change. In particular, never
  // send a stale unblock after the user has restored a block elsewhere.
- const connectionGeneration=friendshipConnectionGeneration,blockGeneration=friendshipBlockGeneration;
- const canSend=()=>selected()&&navigator.onLine&&
+ const connectionGeneration=friendshipConnectionGeneration;
+ let blockGeneration=friendshipBlockGeneration;
+ const canSend=()=>selected()&&navigator.onLine&&blocksSnapshotKnown&&
   connectionGeneration===friendshipConnectionGeneration&&blockGeneration===friendshipBlockGeneration&&
   blockedIds.includes(id)===blocked;
  button.disabled=true;
  try{
+  // An unknown initial list is not proof that the selected peer is unblocked.
+  // Require a complete read before the first mutation. If discovery changes
+  // the displayed intent, require another explicit click, never reverse it.
+  if(!blocksSnapshotKnown){
+   const verified=await loadBlocks();
+   if(!selected()||!navigator.onLine||connectionGeneration!==friendshipConnectionGeneration||
+       !verified||blockedIds.includes(id)!==blocked){
+    if(selected())status.textContent=memberNotice("friendUnknown");
+    return;
+   }
+   blockGeneration=friendshipBlockGeneration;
+  }
   if(blocked)await friendshipRequest("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&blocked_id=eq."+encodeURIComponent(id),{method:"DELETE"},canSend);
   else await friendshipRequest("/rest/v1/user_blocks",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({blocker_id:viewer,blocked_id:id})},canSend);
   if(!current())return;
@@ -991,7 +1005,6 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
   // A confirmed change must survive a failed reload or an older response.
   ++blocksLoadGeneration;
   invalidateFriendshipsForBlockChange();
-  blocksSnapshotKnown=true;
   blockedIds=blocked?blockedIds.filter(other=>other!==id):[...new Set([...blockedIds,id])];
   updateBlockButton();
   if(selected())status.textContent=blocked?chatText(1):chatText(2);
@@ -1728,11 +1741,20 @@ function friendControls(p){
    const connectionGeneration=friendshipConnectionGeneration;
    const blockGeneration=friendshipBlockGeneration;
    const sameContext=()=>connectionGeneration===friendshipConnectionGeneration&&blockGeneration===friendshipBlockGeneration;
-   const canSend=()=>current()&&navigator.onLine&&sameContext();
+   const canSend=()=>current()&&navigator.onLine&&blocksSnapshotKnown&&sameContext();
    const mutation={};friendshipMutation=mutation;
    b.disabled=true;
    let writeError=null,writeAttempted=false;
    try{
+    // Never treat failure of the initial block-list read as an empty list.
+    // An observed block change invalidates this intent; the user can retry.
+    if(!blocksSnapshotKnown){
+     const verified=await loadBlocks();
+     if(!verified||!canSend()){
+      if(sameAccount())status.textContent=memberNotice("friendUnknown");
+      return;
+     }
+    }
     // If the last snapshot failed or belongs to an earlier mutation, read
     // before allowing another explicit action. Do not replay a write.
     if(!friendshipSnapshotVerified){
