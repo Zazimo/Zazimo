@@ -241,7 +241,7 @@ for (const mode of Object.keys(targets)) {
     assert.ok(await notice.isVisible());
     assert.equal(state.reads.length, 0);
     state.missing = false;
-    await chat.getByRole("button", { name: "Aktualisieren", exact: true }).click();
+    await chat.getByRole("button", { name: "Obnoviť", exact: true }).click();
     await chat.locator("[data-chat-download]").waitFor();
     assert.deepEqual(state.lists, [embedded, plain, plain, embedded]);
     assert.deepEqual(state.reads, ["eq." + first.id]);

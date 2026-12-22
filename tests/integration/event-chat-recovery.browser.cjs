@@ -28,7 +28,7 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
+async function thread(t, width, delayPhoto = false, mixed = false, pin = null, language = "sk") {
   const local = pin === null;
   const build = local ? html : standard.replace(hostedSwitch, 'const eventChatPhotoGatewayOrigin="' + pin + '";');
   const page = await browser.newPage({ viewport: { width, height: 844 }, serviceWorkers: "block" });
@@ -49,10 +49,10 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
   });
   await page.goto(origin);
   await page.clock.install();
-  await page.evaluate(({ png, delayPhoto, mixed, backend }) => {
+  await page.evaluate(({ png, delayPhoto, mixed, backend, language }) => {
     const user = crypto.randomUUID(), event = crypto.randomUUID(), author = crypto.randomUUID(), id = crypto.randomUUID();
     const row = { id, author_id: author, body: "Hike", created_at: new Date().toISOString(), event_chat_photos: { message_id: id } };
-    currentLanguage = "sk";
+    currentLanguage = language;
     session = { user: { id: user }, access_token: "test-session" };
     participants = [{ event_id: event, user_id: user }];
     const state = window.fixture = { rows: [row], writes: [], event, attendance: participants, reads: 0,
@@ -162,7 +162,7 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
       return Response.json([]);
     };
     openEventChat({ id: event, name: "Synthetic chat", organizer_id: organizer });
-  }, { png, delayPhoto, mixed, backend });
+  }, { png, delayPhoto, mixed, backend, language });
   const dialog = page.locator("dialog[data-event-chat]");
   const select = async () => {
     await dialog.locator("input[data-chat-file]").setInputFiles({
@@ -175,6 +175,26 @@ async function thread(t, width, delayPhoto = false, mixed = false, pin = null) {
   else if (delayPhoto) await page.waitForFunction(() => !!fixture.resumePhoto);
   else await visible();
   return { page, dialog, select, visible };
+}
+
+for (const [language, refresh, mute] of [
+  ["de", "Aktualisieren", "Chat stummschalten"],
+  ["sk", "Obnoviť", "Stíšiť čet"],
+  ["cs", "Obnovit", "Ztlumit chat"],
+  ["en", "Refresh", "Mute chat"],
+  ["pl", "Odśwież", "Wycisz czat"],
+  ["hu", "Frissítés", "Csevegés némítása"],
+  ["fr", "Actualiser", "Mettre le chat en sourdine"],
+  ["es", "Actualizar", "Silenciar chat"],
+]) {
+  test("chat refresh and mute controls in " + language, async t => {
+    const { dialog } = await thread(t, 390, false, false, "", language);
+    for (const name of [refresh, mute]) {
+      const button = dialog.getByRole("button", { name, exact: true });
+      await button.waitFor({ state: "visible" });
+      assert.ok(await button.isEnabled());
+    }
+  });
 }
 
 for (const pin of ["", "https://other.invalid", "http://event-chat.test"]) {
@@ -267,7 +287,7 @@ for (const failure of ["denied", "missing", "changed bytes", "wrong message", "w
 
 test("hosted photo fallback cancels a stale download, keeps text and draft, then recovers on refresh", async t => {
   const { page, dialog, select, visible } = await thread(t, 390, false, true, origin);
-  const refresh = dialog.getByRole("button", { name: "Aktualisieren", exact: true });
+  const refresh = dialog.getByRole("button", { name: "Obnoviť", exact: true });
   const photo = dialog.locator("img[data-event-chat-photo]"), old = await photo.getAttribute("src");
   const input = dialog.locator("textarea"), preview = dialog.locator("form img");
   const picker = dialog.locator("input[data-chat-file]"), alert = dialog.locator("[data-chat-photo-unavailable]");

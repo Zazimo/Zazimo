@@ -248,7 +248,7 @@ async function main() {
     }
     await desktop.page.waitForFunction(()=>document.querySelectorAll("img[data-event-chat-photo]").length===2);
     assert.equal(chatPosts.length,signed?4:3);
-    await mobile.chat.getByRole("button",{name:"Aktualisieren",exact:true}).click();
+    await mobile.chat.getByRole("button",{name:"Obnoviť",exact:true}).click();
     await mobile.page.waitForFunction(()=>document.querySelectorAll("img[data-event-chat-photo]").length===2);
     await mobile.chat.getByRole("log").evaluate(list=>{list.scrollTop=list.scrollHeight;});
     await mobile.page.waitForFunction(()=>document.querySelector("article:last-child img[data-event-chat-photo]")?.naturalWidth===3);

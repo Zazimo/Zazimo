@@ -10,6 +10,12 @@ The signed run also requires Linux Docker with host networking, OpenSSL and curl
 
 An additional browser view of the same participant saves the organizer's photo and keeps the preview open with polling paused. On the participant's next upload, the disposable fixture withdraws attendance after decoding and before the database write. PostgreSQL must refuse the insert. The test checks that the original two messages remain, the sender still has the draft and the extra view cannot download from the old preview. It also checks that the saved file is intact and the organizer can still download the participant's earlier photo. Each successful download must match the bytes returned by a fresh authenticated read of that exact message. The fixture restores membership before testing the gallery independently.
 
+### Two accounts signing in from the invitation link
+
+Run `bash tests/integration/chat-photo-https.pair.sh` on an isolated Linux runner with the same tools as the workflow's `photo-pair` job. This requires free local ports 54321, 54322, 54988 and 54989 and a fresh Supabase CLI stack. The runner creates two disposable Auth accounts, generates a one-time TLS certificate and starts the signed upload service. It has no hosted credentials. It discards the stack and keys on exit.
+
+The desktop organizer and a participant using touch emulation in Chromium sign in through the form. They each send a different image, open the other's preview and compare the download with both the preview and a fresh database read. The participant mutes the chat, acknowledges the pinned announcement and reopens the chat to check both settings. The test verifies denial from an open preview after retraction. A second event tests the same behavior on leaving. Only the disposable database has the additional self-withdrawal policy from `tests/integration/chat-photo-https.leave-ci.sql`. Never apply this fixture to a hosted project. The original signed job also covers administrator removal.
+
 ### Recipient access test without Docker
 
 Install Playwright 1.51.1 and @electric-sql/pglite 0.3.14 with the matching Chromium build. Run `node --test tests/integration/chat-photo-https.access.cjs` from the repository root. Two browser contexts share an in-memory PostgreSQL database. The test uses the disposable message policies and the photo table, grants and read policies from `install.sql`. It checks the received WebP bytes, denial after withdrawal, a fresh read as coordinator and cascading deletion. It also removes the coordinator role after the browser submits a reply. The test verifies that PostgreSQL rejects the message insert, both tables retain only the original records and the browser clears previously shared content while keeping the local draft. Authentication, HTTP responses and the photo writer use fixtures. The signed Docker test above covers the actual upload service and PostgREST.
@@ -114,7 +120,7 @@ The web build and service each require a matching non-production project origin 
 Only for a new, empty Supabase project dedicated to this feature. Never apply `staging-base.sql` to an existing app or a production database. It creates a limited test schema with a private marker, activity membership, text chat, read receipts and administrator-managed blocks and suspensions. Profiles double as the list of invited testers. Signups without profiles cannot see events, enroll themselves or post. There is no group management, private messaging or full application onboarding here. The staging rate limit counts activity messages only.
 
 1. Check project identity, empty public schema, zero Auth users and pgcrypto in extensions. Apply `staging-base.sql` as one atomic migration. Run `preflight.sql` and review every flag.
-2. Apply `install.sql` once. Run `postflight.sql` with the writer paused. Do not copy data, credentials or signing material from the live project.
+2. Apply `install.sql` once. Then apply `staging-chat.sql` as a single transaction. It supplies the pinned announcements, acknowledgements and mute settings that the activity dialog reads. Run `postflight.sql` with the writer paused. Do not copy data, credentials or signing material from the live project.
 3. Before provisioning a signing key or creating accounts, run `tests/integration/chat-photo-https.staging.sql` as the migration owner. It requires an empty, marked project. It temporarily simulates organizer, participant, outsider and uninvited accounts, checks text and photo delivery, retry, blocking, suspension, coordination, removal and pause, and rolls back all sample records. Recheck that the tables are empty. Never run the separate `staging-ci.sql` bootstrap on Supabase.
 4. For a hosted trial, provision dedicated test Auth accounts and corresponding profiles through the administrator. Create only synthetic events and role assignments. Use the independent host and key provisioning steps below. The automated database check does not exercise login or a real device.
 
@@ -147,6 +153,27 @@ After the staging host starts, use the same source revision, Node 22 or later, a
 The check compares the served application and ten public assets byte for byte with the expected build. It checks HTML and JavaScript MIME types. Only after a match does it send the public key to the configured test project's Auth settings endpoint. Finally it sends a single placeholder byte to the photo route without a user token. The expected response is HTTP 401 with `sign_in_required` and caching disabled. Redirects, invalid TLS, mismatched assets and unexpected replies stop the check. Diagnostics omit response bodies and credentials.
 
 Run `node --test tests/integration/chat-photo-https.deployment.cjs` to exercise this check offline with the packaged service and simulated HTTP responses. The check never creates a session. Actual acceptance still requires delivery, download and membership withdrawal with authenticated test users.
+
+### Optional exchange on a dedicated HTTPS test host
+
+This command writes two temporary photos and retracts them, updates read receipts and leaves the participant's test chat muted. It uses no administrator credentials. Use only a fresh synthetic activity on the isolated project, after enabling the test writer and verifying control of its hostname. The project administrator must create two confirmed Auth users without sending mail. Use unique addresses under `@example.com`, matching profiles and distinct random test passwords. Create a fresh event with a lowercase UUID and title `ZAZIMO test <event-uuid>`, substituting its exact ID. Set the first account as organizer. Enroll only the second account as participant. Leave coordinators, messages, pins and mutes empty.
+
+Use Node 22 or later, Playwright 1.51.1 and Chromium. Provide a JSON object with exactly three fields, `event` (the event UUID), `organizer` and `participant`. Each account object contains only `id`, `email` and `password`. Use lowercase canonical UUIDs and independent 12–128 character printable ASCII passwords without spaces, with letters, nonletters and at least six distinct characters. Pipe this JSON through standard input from a private source. The limit is 4 KiB. Never put passwords in arguments, environment variables, CI logs or the checkout.
+
+```sh
+env -i PATH="$PATH" \
+  ZAZIMO_ALLOW_STAGING_TESTS=true \
+  ZAZIMO_STAGING_PROJECT_REF="$ZAZIMO_STAGING_PROJECT_REF" \
+  ZAZIMO_STAGING_URL="$ZAZIMO_STAGING_URL" \
+  ZAZIMO_STAGING_ANON_KEY="$ZAZIMO_STAGING_ANON_KEY" \
+  ZAZIMO_CHAT_STAGING_ORIGIN="$ZAZIMO_CHAT_STAGING_ORIGIN" \
+  node tests/integration/chat-photo-https.pair-hosted.mjs --exchange-and-retract-test-photos \
+  < /run/secrets/zazimo-disposable-pair.json
+```
+
+The runner checks the complete site before entering credentials. It verifies both identities and each account's view of the empty activity before the exchange. Use a single exclusive test run. Keep the fixture private and dispose of the accounts, sessions, test event and residual preferences after either success or failure. A failed run can leave messages. Inspect it before cleanup. Pause the writer when the trial ends. Hosted removal of the final participant role remains a separate administrator test. A physical phone is still required for final acceptance.
+
+Run `node --test tests/integration/chat-photo-https.pair-guards.cjs` for offline checks of the input, target, order of operations and sanitized diagnostics.
 
 ## Database checks after installation
 

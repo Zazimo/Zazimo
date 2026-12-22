@@ -52,7 +52,7 @@ async function exercisePair({ browser, site, api: backend, key, event, organizer
     const press = locator => mobile ? locator.tap() : locator.click();
     const chat = page.locator("dialog[data-event-chat]");
     const button = name => chat.getByRole("button", { name, exact: true });
-    const refresh = () => press(button("Aktualisieren"));
+    const refresh = () => press(button("Obnoviť"));
     const downloads = [];
     page.on("download", item => downloads.push(item));
     await page.goto(site + "/Zazimo/?event=" + encodeURIComponent(event));
@@ -89,7 +89,7 @@ async function exercisePair({ browser, site, api: backend, key, event, organizer
     assert.ok(empty);
     step(name + " event detail and chat");
     await press(page.locator("#eventDialog[open] #eventChatOpen"));
-    await button("Chat stummschalten").waitFor();
+    await button("Stíšiť čet").waitFor();
     await button("Pridať fotku").waitFor();
     return { page, press, chat, button, name, refresh, downloads, id: account.id };
   }
@@ -158,9 +158,9 @@ async function exercisePair({ browser, site, api: backend, key, event, organizer
     const article = sender.chat.getByRole("article").filter({
       has: sender.page.locator('[data-chat-tile="' + id + '"]'),
     });
-    const remove = article.getByRole("button", { name: "Löschen", exact: true });
+    const remove = article.getByRole("button", { name: "Odstrániť", exact: true });
     sender.page.once("dialog", dialog => dialog.type() === "confirm" &&
-      dialog.message() === "Nachricht wirklich löschen?" ? dialog.accept() : dialog.dismiss());
+      dialog.message() === "Odstrániť túto správu?" ? dialog.accept() : dialog.dismiss());
     const [reply] = await Promise.all([
       sender.page.waitForResponse(r => r.request().method() === "DELETE" &&
         r.url() === backend + "/rest/v1/event_chat_messages?id=eq." + id + "&event_id=eq." + event),
@@ -183,8 +183,8 @@ async function exercisePair({ browser, site, api: backend, key, event, organizer
     const desktop = await open(organizer, false);
     const mobile = await open(participant, true);
     step("mute participant notifications");
-    await mobile.press(mobile.button("Chat stummschalten"));
-    await mobile.button("Benachrichtigungen aktivieren").waitFor();
+    await mobile.press(mobile.button("Stíšiť čet"));
+    await mobile.button("Zapnúť upozornenia").waitFor();
     const caption = "Stretnutie pri jazere o ôsmej.";
     const first = await send(desktop, "png", caption);
     step("pin organizer photo");
@@ -205,10 +205,10 @@ async function exercisePair({ browser, site, api: backend, key, event, organizer
     await expectDenied(desktop, second, stale);
     await desktop.button("✓ Pripnuté").waitFor();
     step("reopen mobile chat and check stored preferences");
-    await mobile.press(mobile.button("Schließen"));
+    await mobile.press(mobile.button("Zavrieť"));
     await mobile.chat.waitFor({ state: "detached" });
     await mobile.press(mobile.page.locator("#eventDialog[open] #eventChatOpen"));
-    await mobile.button("Benachrichtigungen aktivieren").waitFor();
+    await mobile.button("Zapnúť upozornenia").waitFor();
     await mobile.button("✓ Prečítané").waitFor();
     const pinned = await preview(mobile, first);
     if (leave) {

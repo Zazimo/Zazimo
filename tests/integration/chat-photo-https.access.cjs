@@ -214,7 +214,7 @@ test("activity recipient saves once, loses access, then reopens only with a fres
   assert.deepEqual((await db.query("select id from event_chat_messages")).rows, [{ id: message }]);
   assert.deepEqual((await db.query("select message_id from event_chat_photos")).rows, [{ message_id: message }]);
   await db.query("insert into event_coordinators values ($1,$2)", [event, member]);
-  await receiver.chat.getByRole("button", { name: "Aktualisieren", exact: true }).click();
+  await receiver.chat.getByRole("button", { name: "Obnoviť", exact: true }).click();
   await receiver.save.waitFor();
   assert.equal(deniedUploads, 1);
   assert.equal(await composer.inputValue(), replyCaption);
