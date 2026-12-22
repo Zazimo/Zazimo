@@ -1251,3 +1251,61 @@ test('A stale acceptance waiting for token refresh is not sent after reconnect; 
   assert.equal(writes,1);
   assert.equal(run('friendships[0].status'),'accepted');
 });
+
+
+test('Deferred friendship intent cannot survive an observed block and unblock during token refresh', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0,rows=[],blocked=false;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks'))return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){
+      writes++;
+      rows=[{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status:'pending'}];
+      return new Response(null,{status:201});
+    }
+    return friendshipPage(url,rows);
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  fixtures.refresh=refresh;
+  run('session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  const pending=run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  await tick();assert.equal(writes,0);
+  // Simulate a fresh token being available to independent block-list reads
+  // while the first action is still waiting for its earlier refresh.
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  blocked=true;await run('loadBlocks()');
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  blocked=false;await run('loadBlocks()');
+  refresh.resolve();await pending;await tick();
+  assert.equal(writes,0);
+  assert.equal(run('friendshipMutation'),null);
+  await run('friendControls(fixtures.profile(6,"Bravo")).children[0].onclick()');
+  assert.equal(writes,1);
+  assert.equal(run('friendships[0].status'),'pending');
+});
+
+test('A friendship read started before an observed block change cannot publish afterward', async t => {
+  const reply=Promise.withResolvers();
+  let delayed=false,blocked=false;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.includes('/user_blocks'))return Response.json(blocked?[{blocked_id:uid(6)}]:[]);
+    if(!url.includes('/friendships'))return;
+    if(delayed)return reply.promise;
+    return friendshipPage(url,[]);
+  });
+  const {run,tick,byId}=app;
+  byId('peopleClose').click();
+  delayed=true;
+  const pending=run('loadFriendships()');
+  await tick();
+  blocked=true;await run('loadBlocks()');
+  blocked=false;await run('loadBlocks()');
+  delayed=false;
+  reply.resolve(Response.json([{id:uid(88),requester_id:uid(1),recipient_id:uid(6),status:'pending'}]));
+  assert.equal(await pending,false);
+  assert.equal(run('friendshipSnapshotVerified'),false);
+  assert.equal(run('friendships.length'),0);
+  assert.equal(await run('loadFriendships()'),true);
+});
