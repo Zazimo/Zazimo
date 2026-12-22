@@ -330,14 +330,14 @@ grant gps_fixture_replica to anon with inherit false, set true;
 """, {"app_role_boundary"}),
     ("app_replication_replica_mode", "set local session_replication_role='replica';", {"app_role_boundary"}),
     ("app_replication_local_mode", "set local session_replication_role='local';", set()),
-    ("app_bypassrls", "alter role authenticated bypassrls;", {"app_role_boundary"}),
-    ("anon_createrole", "alter role anon createrole;", {"app_role_boundary"}),
+    ("app_bypassrls", "alter role authenticated bypassrls;", {"app_role_boundary", "gps_authority_boundary"}),
+    ("anon_createrole", "alter role anon createrole;", {"app_role_boundary", "gps_authority_boundary"}),
     ("indirect_privileged_membership", """
 create role gps_fixture_privileged nologin bypassrls;
 create role gps_fixture_intermediate nologin noinherit;
 grant gps_fixture_privileged to gps_fixture_intermediate;
 grant gps_fixture_intermediate to authenticated;
-""", {"app_role_boundary"}),
+""", {"app_role_boundary", "gps_authority_boundary"}),
     ("noninherited_gps_table_access", """
 create role gps_fixture_reader nologin;
 grant select on public.live_location_shares to gps_fixture_reader;
