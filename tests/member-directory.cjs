@@ -1695,3 +1695,30 @@ test('Deferred direct message cannot survive an observed block and unblock durin
   submitMessage(app,6,'retain this draft');await tick();
   assert.equal(writes,1);
 });
+
+
+test('Deferred photo message retains its attachment and caption after connection changes', async t => {
+  const refresh=Promise.withResolvers();
+  let writes=0;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.endsWith('/send_chat_photo')&&opts.method==='POST'){writes++;return new Response(null,{status:201});}
+  });
+  const {run,byId,tick,fixtures}=app;
+  byId('peopleClose').click();
+  fixtures.refresh=refresh;
+  byId('messageRecipient').value=uid(6);
+  run('chatPhoto={user:fixtures.uid(1),target:fixtures.uid(6),jpeg:"synthetic",version:42};session.refresh_token="synthetic";session.expires_at=1;sessionRefreshPromise=fixtures.refresh.promise');
+  submitMessage(app,6,'photo caption');await tick();
+  assert.equal(writes,0);
+  network(app,false);network(app,true);await tick();
+  run('session.expires_at=0;sessionRefreshPromise=null');
+  refresh.resolve();await tick();
+  assert.equal(writes,0);
+  assert.equal(byId('messageBody').value,'photo caption');
+  assert.equal(run('chatPhoto?.version'),42);
+  assert.equal(run('photoRemove.disabled'),false);
+  assert.equal(run('photoInput.disabled'),false);
+  assert.equal(run('messageSendPending'),null);
+  assert.equal(run('pendingMessageIds.size'),0);
+  assert.match(byId('messageStatus').textContent,/Nachricht nicht gesendet|Message not sent/);
+});

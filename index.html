@@ -1532,7 +1532,7 @@ invalidateMessageLocation();messageSendPending=attempt;const button=e.currentTar
   if(messageSendPending!==attempt)return;
   if(!attempt.dispatched){
    if(!previousMessageId)pendingMessageIds.delete(draftKey);
-   if(active()&&(!photo||chatPhoto===photo))status.textContent=blockedIds.includes(recipient_id)?sendText(0):!navigator.onLine?sendText(1):!sameSendContext()?memberNotice("friendUnknown"):err.name==="TimeoutError"?sendText(4):err.message;
+   if(active()&&(!photo||chatPhoto===photo))status.textContent=blockedIds.includes(recipient_id)?sendText(0):!navigator.onLine?sendText(1):!sameSendContext()?memberNotice("messageContextChanged"):err.name==="TimeoutError"?sendText(4):err.message;
    return;
   }
   if(session?.user?.id===user&&navigator.onLine){
@@ -2812,6 +2812,7 @@ const memberNotices={
  likes:["Free · 5 Foto-Likes in 24 Stunden erreicht. Entfernen eines Likes gibt keinen Platz frei.","Free · 5 photo likes reached in 24 hours. Removing a like does not restore a slot.","Free · Za 24 hodín si dal 5 lajkov na fotky. Zrušením lajku sa limit neobnoví.","Free · Za 24 hodin jsi dal 5 lajků na fotky. Zrušením lajku se limit neobnoví."],
  checkLike:["Like-Status prüfen","Check like status","Overiť stav lajku","Ověřit stav lajku"],
  writeFailed:["Änderung nicht gespeichert. Bitte erneut versuchen.","Change not saved. Please try again.","Zmena sa neuložila. Skús to znova.","Změna se neuložila. Zkus to znovu."],
+ messageContextChanged:["Nachricht nicht gesendet. Verbindung oder Kontaktstatus hat sich geändert. Entwurf bleibt erhalten.","Message not sent. Connection or contact status changed. Draft retained.","Správa nebola odoslaná. Pripojenie alebo stav kontaktu sa zmenil. Koncept zostal zachovaný.","Zpráva nebyla odeslána. Připojení nebo stav kontaktu se změnil. Koncept zůstal zachován."],
  friendUnknown:["Freundschaftsstatus nicht bestätigt. Bitte aktualisieren und erneut prüfen.","Friendship status not confirmed. Refresh and check again.","Stav priateľstva sa nepotvrdil. Obnov a skontroluj ho znova.","Stav přátelství se nepotvrdil. Obnov a zkontroluj jej znovu."],
  unknownLike:["Like-Status unklar. Bitte erneut prüfen.","Like status unknown. Check again.","Stav lajku sa nepodarilo overiť. Skús ho overiť znova.","Stav lajku se nepodařilo ověřit. Zkus ho ověřit znovu."]
 };
