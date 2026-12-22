@@ -282,7 +282,7 @@ assert sql(catalog) == original and sql(functions) == original_functions
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_helper')") == "t"
 print("PASS: internal GPS writer denies inherited default EXECUTE paths atomically")
 
-for table in ("user_blocks", "live_location_shares"):
+for table in ("user_blocks", "premium_entitlements", "live_location_shares"):
     holder = subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
     try:
@@ -299,7 +299,8 @@ for table in ("user_blocks", "live_location_shares"):
             holder.wait(timeout=5)
     assert holder.returncode == 0
     assert sql(catalog) == original
-print("PASS: precision migration refuses either busy table before DDL")
+    assert sql(authority_catalog) == original_authorities
+print("PASS: precision migration refuses any busy authority or share table before DDL")
 
 opt_out = f"SELECT public.set_live_location_precision('{SHARE}',false,1)"
 legacy_write = f"SELECT public.update_live_location('{SHARE}',{LAT},{LON},5)"
