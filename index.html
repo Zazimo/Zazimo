@@ -3485,6 +3485,19 @@ function resetMessageSend(){
  messageSendPending=null;
  pendingMessageIds.clear();
 }
+// Only request IDs for slots 5 through 20. Fetch the sender's active plan
+// only in the range where it matters. The server still checks every insert.
+async function privatePhotoSlotsFull(user,peer,current){
+ const get=path=>chatDeliveryRequest(path,{cache:"no-store"},current,4500);
+ try{
+  const actor=encodeURIComponent(user);
+  const rows=await get("/rest/v1/chat_photos?select=message_id&author=eq."+actor+"&viewer=eq."+encodeURIComponent(peer)+"&offset=4&limit=16");
+  if(!current()||!Array.isArray(rows)||!rows.length)return false;
+  if(rows.length>=16)return true;
+  const plans=await get("/rest/v1/premium_entitlements?select=user_id&user_id=eq."+actor+"&valid_until=gt.now&limit=1");
+  return Array.isArray(plans)&&plans.length===0;
+ }catch{return false;} // A failed hint must not replace the server decision.
+}
 const pendingMessageIds=new Map();document.getElementById("messageForm").addEventListener("submit",async e=>{e.preventDefault();const user=session?.user?.id,status=document.getElementById("messageStatus"),field=document.getElementById("messageBody"),recipient_id=document.getElementById("messageRecipient").value,draft=field.value,photo=chatPhoto,body=photo?("📷 Foto "+draft.trim()).trim():draft.trim();if(chatPhotoFailed){status.textContent=photoFailureNotice();return;}
 if(preparingChatPhoto){
  status.textContent=privatePhotoBusyNotice();
@@ -3504,6 +3517,21 @@ pendingMessageIds.set(draftKey,messageId);const finishSentDraft=()=>{
 invalidateMessageLocation();messageSendPending=attempt;const button=e.currentTarget.querySelector("button[type=submit]");attempt.button=button;if(button)button.disabled=true;try{
  let recovered=false;
  try{
+  // An uncertain retry may already occupy the last slot. Let the server
+  // recover it with the original ID, even if a new upload would be denied.
+  if(photo&&!previousMessageId){
+   const current=()=>active()&&navigator.onLine&&chatPhoto===photo&&!blockedIds.includes(recipient_id);
+   const full=await privatePhotoSlotsFull(user,recipient_id,current);
+   if(!current()||attempt.edited||full){
+    if(pendingMessageIds.get(draftKey)===messageId)pendingMessageIds.delete(draftKey);
+    if(active()&&chatPhoto===photo){
+     if(!navigator.onLine)status.textContent=sendText(1);
+     else if(blockedIds.includes(recipient_id))status.textContent=sendText(0);
+     else if(full)status.textContent=eventFileLabels().chatLimit;
+    }
+    return;
+   }
+  }
   if(photo)await chatDeliveryRequest("/rest/v1/rpc/send_chat_photo",{method:"POST",body:JSON.stringify({mid:messageId,target:recipient_id,caption:body,picture:photo.jpeg})},()=>{
    if(!navigator.onLine||!active()||chatPhoto!==photo||blockedIds.includes(recipient_id))return false;
    attempt.dispatched=true;
@@ -3532,6 +3560,7 @@ invalidateMessageLocation();messageSendPending=attempt;const button=e.currentTar
   if(!recovered){
    if(messageSendPending!==attempt)return;
    if(photo&&err.message==="chat_photo_limit"){
+    if(pendingMessageIds.get(draftKey)===messageId)pendingMessageIds.delete(draftKey);
     if(active()&&chatPhoto===photo)status.textContent=eventFileLabels().chatLimit;
     return;
    }
