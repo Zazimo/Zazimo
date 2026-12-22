@@ -295,6 +295,14 @@ create materialized view public.gps_fixture_cache as select latitude from public
     ("gps_publication", "create publication gps_fixture_publication for table public.live_location_shares;", {"no_gps_publication"}),
     ("all_tables_publication", "create publication gps_fixture_publication for all tables;", {"no_gps_publication"}),
     ("schema_publication", "create publication gps_fixture_publication for tables in schema public;", {"no_gps_publication"}),
+    ("app_replication_set_direct", "grant set on parameter session_replication_role to authenticated;", {"app_role_boundary"}),
+    ("app_replication_set_indirect", """
+create role gps_fixture_replica nologin;
+grant set on parameter session_replication_role to gps_fixture_replica;
+grant gps_fixture_replica to anon with inherit false, set true;
+""", {"app_role_boundary"}),
+    ("app_replication_replica_mode", "set local session_replication_role='replica';", {"app_role_boundary"}),
+    ("app_replication_local_mode", "set local session_replication_role='local';", set()),
     ("app_bypassrls", "alter role authenticated bypassrls;", {"app_role_boundary"}),
     ("anon_createrole", "alter role anon createrole;", {"app_role_boundary"}),
     ("indirect_privileged_membership", """
@@ -338,7 +346,7 @@ if precision:
     setup += "\nset local zazimo.gps_release_phase='precision';\n"
     cases = [
         ("precision_baseline", "", set()),
-        *[case for case in cases if case[0].startswith("legacy_rpc_") or case[0]=="legacy_wrapper_owner_drift" or case[0] in ("block_trigger_role_path", "block_trigger_extra_binding")],
+        *[case for case in cases if case[0].startswith(("legacy_rpc_", "app_replication_")) or case[0]=="legacy_wrapper_owner_drift" or case[0] in ("block_trigger_role_path", "block_trigger_extra_binding")],
         ("precision_legacy_gate_cannot_pass", "set local zazimo.gps_release_phase='base';", {"gps_rpc_acl", "reviewed_rpc_revision"}),
         ("precision_wrong_phase", "set local zazimo.gps_release_phase='typo';", {"gps_rpc_acl", "reviewed_rpc_revision", "precision_schema"}),
         ("precision_wrong_default", "alter table public.live_location_shares alter column precision_mode set default 'precise';", {"precision_schema"}),
