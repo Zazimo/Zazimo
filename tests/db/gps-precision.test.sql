@@ -406,3 +406,82 @@ begin
  assert public.update_live_location_v2(x,48.137154,11.576124,5,3), 'Supported precise write';
 end $supported$;
 rollback;
+
+-- GPS_ACCOUNT_DELETION_CASCADE: exercise the installed precision RPCs after
+-- actual FK cascades, not only the migration's catalog rejection tests.
+-- Existing synthetic SQL identities only; roll every fixture change back.
+begin;
+set local plpgsql.check_asserts=on;
+update public.live_location_shares set precision_mode='precise',precision_revision=1,
+ latitude=48.137154,longitude=11.576124,accuracy_m=5,updated_at=clock_timestamp(),
+ expires_at=clock_timestamp()+interval '15 minutes',stopped_at=null
+ where id='00000000-0000-4000-8000-000000000010';
+insert into public.live_location_shares
+ (id,sender_id,recipient_id,precision_mode,precision_revision,latitude,longitude,accuracy_m,updated_at,expires_at)
+ values
+ ('00000000-0000-4000-8000-000000000020','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000003','precise',1,48,11,5,clock_timestamp(),clock_timestamp()+interval '15 minutes'),
+ ('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000001','precise',1,49,12,5,clock_timestamp(),clock_timestamp()+interval '15 minutes');
+savepoint before_sender_delete;
+delete from auth.users where id='00000000-0000-4000-8000-000000000001';
+do $cascade$
+begin
+ assert not exists(select 1 from public.live_location_shares
+  where sender_id='00000000-0000-4000-8000-000000000001'
+     or recipient_id='00000000-0000-4000-8000-000000000001'), 'Sender deletion must physically remove both directions of location grants';
+ assert exists(select 1 from public.live_location_shares where id='00000000-0000-4000-8000-000000000020' and latitude=48), 'Unrelated exact grant must survive sender deletion';
+end $cascade$;
+set local role authenticated;
+do $after_delete$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ -- A JWT issued before account deletion can still contain the deleted ID.
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not exists(select 1 from public.read_live_location(x));
+ assert not exists(select 1 from public.read_live_location_v2(x));
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x);
+ assert not public.update_live_location(x,48,11,5);
+ assert not public.update_live_location_v2(x,48,11,5,1);
+ assert not public.set_live_location_precision(x,false,1);
+ assert not public.stop_live_location(x);
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+ assert not exists(select 1 from public.read_live_location(x));
+ assert not exists(select 1 from public.read_live_location_v2(x));
+ assert exists(select 1 from public.read_live_location_v2('00000000-0000-4000-8000-000000000020') where latitude=48);
+end $after_delete$;
+reset role;
+rollback to savepoint before_sender_delete;
+delete from auth.users where id='00000000-0000-4000-8000-000000000002';
+do $cascade$
+begin
+ assert not exists(select 1 from public.live_location_shares
+  where sender_id='00000000-0000-4000-8000-000000000002'
+     or recipient_id='00000000-0000-4000-8000-000000000002'), 'Recipient deletion must physically remove both directions of location grants';
+ assert exists(select 1 from public.live_location_shares where id='00000000-0000-4000-8000-000000000021' and latitude=49), 'Unrelated exact grant must survive recipient deletion';
+end $cascade$;
+set local role authenticated;
+do $after_delete$
+declare x constant uuid:='00000000-0000-4000-8000-000000000010';
+begin
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+ assert not exists(select 1 from public.read_live_location(x));
+ assert not exists(select 1 from public.read_live_location_v2(x));
+ assert not exists(select 1 from public.my_active_live_locations());
+ perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+ assert not exists(select 1 from public.read_live_location(x));
+ assert not exists(select 1 from public.read_live_location_v2(x));
+ assert not exists(select 1 from public.my_active_live_locations() where share_id=x);
+ assert not public.update_live_location(x,48,11,5);
+ assert not public.update_live_location_v2(x,48,11,5,1);
+ assert not public.set_live_location_precision(x,false,1);
+ assert not public.stop_live_location(x);
+ assert exists(select 1 from public.read_live_location_v2('00000000-0000-4000-8000-000000000021') where latitude=49);
+end $after_delete$;
+reset role;
+rollback;
+do $rollback_check$
+begin
+ assert (select count(*) from auth.users)=3;
+ assert not exists(select 1 from public.live_location_shares where id in
+ ('00000000-0000-4000-8000-000000000020','00000000-0000-4000-8000-000000000021'));
+end $rollback_check$;
+\echo PASS: sender and recipient account cascades remove exact grants and deny stale-identity RPCs
