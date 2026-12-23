@@ -174,6 +174,10 @@ def install(permissions_only):
     failed = [r.split("|")[0] for r in evidence if not r.endswith("|t")]
     require(len(evidence) == 15 and not failed, f"Unexpected local permissions: {failed}")
     print("PASS: 15 permission checks including the real Auth table", flush=True)
+    result = sql((HERE / "unified-contact-trusted-writers.sql").read_text())
+    require(result == "trusted_writers_rolled_back", "Trusted writer cleanup not confirmed")
+    print("PASS: service role pending request, member-only acceptance and messages, "
+          "block and suspension checks, quota ownership and rollback", flush=True)
 
 
 def verify_permissions_release():

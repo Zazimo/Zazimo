@@ -324,6 +324,72 @@ test('Requester contact cap preserves pending acceptance and offers explicit ret
   assert.equal(byId('friendStatus').textContent,'');
 });
 
+test('Friendship controls and both limit messages have translations for each supported language', async t => {
+  const {run}=await openDirectory(t);
+  const sendLimit=run('friendshipLimits.send.label'),acceptLimit=run('friendshipLimits.accept.label');
+  const keys=['Freundschaft anfragen','Freund entfernen','Annehmen','Ablehnen','Anfrage zurückziehen',sendLimit,acceptLimit];
+  const languages=run('supportedLanguages');
+  for(const key of keys){
+    const row=run('translations['+JSON.stringify(key)+']');
+    assert.equal(row.length,languages.length-1,key);
+    for(let i=1;i<languages.length;i++){
+      assert.ok(row[i-1]?.trim(),languages[i]+' missing '+key);
+      if(key===sendLimit)assert.match(row[i-1],/30.*24|24.*30/);
+      if(key===acceptLimit)assert.match(row[i-1],/5.*24|24.*5/);
+    }
+  }
+  run('currentLanguage="sk"');
+  const labels=()=>Array.from(run('friendControls(fixtures.profile(6,"Bravo")).children'),b=>b.textContent);
+  assert.deepEqual(labels(),['Poslať žiadosť o priateľstvo']);
+  run('friendships=[{id:fixtures.uid(88),requester_id:fixtures.uid(1),recipient_id:fixtures.uid(6),status:"pending"}]');
+  assert.deepEqual(labels(),['Stiahnuť žiadosť']);
+  run('friendships[0].status="accepted"');
+  assert.deepEqual(labels(),['Odstrániť z priateľov']);
+  run('friendships=[{id:fixtures.uid(88),requester_id:fixtures.uid(6),recipient_id:fixtures.uid(1),status:"pending"}]');
+  assert.deepEqual(labels(),['Prijať','Odmietnuť']);
+});
+
+test('Switching languages during a request preserves its button and distinguishes both limits without replay', async t => {
+  const pending=Promise.withResolvers();
+  const writes=[];
+  const {byId,tick,run}=await openDirectory(t,(url,opts)=>{
+    if(!url.includes('/friendships'))return;
+    if(opts.method==='POST'){writes.push(opts.method);return pending.promise;}
+    if(opts.method==='PATCH'){writes.push(opts.method);return quotaError('new contact');}
+    return friendshipPage(url,[{id:uid(88),requester_id:uid(6),recipient_id:uid(1),status:'pending'}]);
+  });
+  const change=lang=>{
+    const picker=byId('languageSelect');
+    picker.value=lang;
+    picker.onchange();
+  };
+  const button=text=>byId('peopleResults').querySelectorAll('button').find(b=>b.textContent===text);
+  const send=button('Freundschaft anfragen');
+  const request=send.onclick();
+  await tick();
+  assert.deepEqual(writes,['POST']);
+  change('sk');
+  assert.equal(button('Poslať žiadosť o priateľstvo'),send);
+  assert.ok(send.disabled);
+  assert.ok(button('Prijať')&&button('Odmietnuť'));
+  pending.resolve(Response.json({code:'P0001',message:'Friend request daily limit reached'},{status:400}));
+  await request;
+  assert.match(byId('friendStatus').textContent,/24 hodín.*30 žiadostí o priateľstvo/);
+  assert.equal(send.disabled,false);
+  change('en');
+  assert.match(byId('friendStatus').textContent,/30 friend requests.*24 hours/);
+  await tick(400);
+  assert.deepEqual(writes,['POST']);
+  change('sk');
+  await button('Prijať').onclick();
+  assert.match(byId('friendStatus').textContent,/Odosielateľ.*5 nových kontaktov za 24 hodín.*zostáva otvorená/);
+  assert.equal(run('friendships[0].status'),'pending');
+  change('en');
+  assert.match(byId('friendStatus').textContent,/requester.*5 new contacts in 24 hours.*pending/);
+  await tick(400);
+  assert.deepEqual(writes,['POST','PATCH']);
+});
+
 test('Zero-row friendship acceptance is reconciled without replaying the write', async t => {
   let status='pending',writes=0,reads=0;
   const observed=[];

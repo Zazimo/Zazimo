@@ -1,5 +1,13 @@
 # ZAZIMO development status
 
+## Friendship limits and server writes · 23 December 2026
+
+The #55 candidate distinguishes the 30 outgoing requests in a rolling 24-hour window from the Free allowance of five new contacts in that window. All 19 interface languages cover the five friendship actions and both rejection messages. Changing language keeps the current buttons and pending action. If the requester has reached five contacts, the incoming request remains pending until the recipient tries again. No automatic retry or reservation is enabled.
+
+The [local Auth job](../tests/db/unified-contact-local-auth.py) now runs a [rollback test with the existing service role](../tests/db/unified-contact-trusted-writers.sql) before creating its eight temporary users. A maintenance request without a member identity may create a pending invitation only. A block or requester suspension prevents it. The recipient must accept and only the requester is charged. A direct message without a member identity is rejected by #55, a change from the original guard. The [signed-in checks](../tests/db/unified-contact-auth-cases.py) cover photo failure and retry, a location invitation without coordinates, and duplicate charges after acceptance.
+
+The application sends invitations and text with the member session. A catalog review of the public and private schemas found one direct SQL writer for these tables, `public.send_chat_photo`, which uses the caller's permissions and `auth.uid()`. This review cannot exclude dynamic SQL or external clients. Verify any external writers and complete hosted acceptance and the final device checks before release. These changes remain on the development branch.
+
 ## Production client permissions · 23 December 2026
 
 Supabase migration `20261223075309_restrict_message_timestamps_and_client_table_permissions` applied #39 and #15 together with owner approval. The [tested source](https://github.com/Zazimo/Zazimo/commit/c1f8165bcd22b6c6811f686af588ae4c868087b2) and [all five successful checks](https://github.com/Zazimo/Zazimo/actions/runs/51280108115) are on the development branch. To reproduce the body for review, run `python3 db/build-client-permissions.py` at that revision. Its output with the final newline has Git blob ID `072a099bd8a04a7b92ccca546c2f17adec407a7c`. Do not reapply these drafts as pending dependencies.

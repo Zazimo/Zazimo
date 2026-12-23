@@ -34,6 +34,16 @@ def run_cases(ids, request, sql):
         return {"id": mid, "sender_id": ids[sender], "recipient_id": ids[recipient],
                 "body": "Local delivery " + mid}
 
+    def photo(recipient):
+        # Only the disposable JPEG column constraint is exercised here.
+        return {"mid": str(uuid4()), "target": ids[recipient], "caption": "📷 Local fixture",
+                "picture": "/9j/AAAAAAAAAAAA"}
+
+    def invitation(sender, recipient):
+        # A synthetic chat reference. No active GPS grant or coordinates.
+        return {"sender_id": ids[sender], "recipient_id": ids[recipient],
+                "body": "🛰 Live-Standort: " + str(uuid4())}
+
     def deliver(sender, recipient):
         data = message(sender, recipient)
         row = one(request(sender, "/direct_messages", data, prefer=representation),
@@ -109,8 +119,14 @@ def run_cases(ids, request, sql):
     one(request(6, sixth), 200, pending, "Rejected acceptance did not remain pending")
     denied = message(0, 6)
     capped(request(0, "/direct_messages", denied))
-    check(sql(f"select count(*) from public.direct_messages where id='{denied['id']}'") == "0",
-          "Rejected sixth message persisted")
+    rpc = "/rpc/send_chat_photo"
+    attachment = photo(6)
+    capped(request(0, rpc, attachment))
+    capped(request(0, "/direct_messages", invitation(0, 6)))
+    check(sql(f"select count(*) from public.direct_messages where sender_id='{ids[0]}' "
+              f"and recipient_id='{ids[6]}'") == "0", "Rejected sixth message persisted")
+    check(sql(f"select count(*) from public.chat_photos where message_id='{attachment['mid']}'") == "0",
+          "Rejected sixth attachment persisted")
     contacts(0, 1, 2, 3, 4, 5)
     contacts(6)
     print("PASS: five shared contacts, sixth denied, separate recipient allowance")
@@ -169,6 +185,15 @@ def run_cases(ids, request, sql):
     contacts(0, 1, 2, 3, 4, 5, 6)
     contacts(6)
     check(accept(6, sixth) == (200, []), "Accepted request must not be replayed")
+    check(request(0, rpc, attachment)[0] in (200, 204), "Photo retry after acceptance failed")
+    photo_path = "/chat_photos?message_id=eq." + attachment["mid"]
+    one(request(6, photo_path), 200, {"author": ids[0], "viewer": ids[6],
+        "jpeg": attachment["picture"]}, "Retried photo was not attached to the accepted pair")
+    check(request(2, photo_path) == (200, []), "Unrelated member saw the retried photo")
+    check(request(0, rpc, attachment)[0] == 409, "Duplicate photo retry was not rejected")
+    gps = invitation(0, 6)
+    one(request(0, "/direct_messages", gps, prefer=representation), 201, gps,
+        "Established pair cannot send a location invitation at the cap")
     deliver(0, 6)
     deliver(6, 0)
     deliver(0, 1)
@@ -178,5 +203,22 @@ def run_cases(ids, request, sql):
               "and created_at>clock_timestamp()-interval '24 hours'") == "5",
           "Retry and established conversations must not recharge old pairs")
     print("PASS: pending acceptance retries after rolling expiry, no recipient or repeat charge")
+
+    # Exercise the invoker RPC on a fresh pair. An attachment failure after
+    # the message insert must roll back both the DM and its contact charge.
+    initial = photo(3)
+    check(request(4, rpc, {**initial, "picture": "bad"})[0] == 400,
+          "Invalid first attachment was not rejected")
+    contacts(4)
+    check(sql(f"select count(*) from public.direct_messages where id='{initial['mid']}'") == "0",
+          "Failed first attachment left a message")
+    check(request(4, rpc, initial)[0] in (200, 204), "First photo retry failed")
+    contacts(4, 3)
+    reverse, incoming = invite(3, 4)
+    one(accept(4, reverse), 200, {**incoming, "status": "accepted"},
+        "Reverse friendship after first photo failed")
+    contacts(4, 3)
+    contacts(3)
+    print("PASS: photo and invitation cap, photo rollback, retry and reverse acceptance")
     print(f"PASS: {checks} disposable local Auth checks")
     return checks

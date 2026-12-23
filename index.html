@@ -3333,6 +3333,10 @@ async function loadFriendships(){
  }catch(e){if(current())document.getElementById("friendStatus").textContent=e.message;return false;}
 }
 function relation(p){return friendships.find(f=>f.requester_id===p.id||f.recipient_id===p.id);}
+const friendshipLimits={
+ send:{message:"Friend request daily limit reached",label:"Du hast in den letzten 24 Stunden 30 Freundschaftsanfragen gesendet. Bitte versuche es später erneut."},
+ accept:{message:"Free: daily new contact limit reached",label:"Die anfragende Person hat das Kontaktlimit von 5 neuen Kontakten in 24 Stunden erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen."}
+};
 function friendControls(p){
  const box=document.createElement("div"),f=relation(p),viewer=session?.user?.id,epoch=avatarAccountEpoch;
  const incoming=f?.recipient_id===viewer;
@@ -3340,7 +3344,7 @@ function friendControls(p){
  const current=()=>sameAccount()&&!blockedIds.includes(p.id);
  const add=(label,action)=>{
   const b=document.createElement("button");
-  b.type="button";b.className="favorite";b.textContent=label;
+  b.type="button";b.className="favorite";b.dataset.friendLabel=label;b.textContent=uiText(label);
   b.onclick=async()=>{
    if(!current()||b.disabled||friendshipMutation)return;
    const status=document.getElementById("friendStatus");
@@ -3406,10 +3410,14 @@ function friendControls(p){
     // started while it was in flight. A later unblock must not trust them.
     ++friendshipLoadGeneration;friendshipSnapshotVerified=false;
     if(!current())return;
-    // A lost response does not imply failure. Reconcile by reading only;
-    // a known quota rejection remains an explicit retry, never a replay.
-    const quotaRejected=action==="accept"&&writeError?.message==="Free: daily new contact limit reached";
-    if(writeError&&(!navigator.onLine||quotaRejected))throw writeError;
+    // Both limits apply to the requester. Leave the invitation state alone
+    // after a definite refusal. Only a new explicit action may retry it.
+    const limit=friendshipLimits[action];
+    if(limit&&writeError?.message===limit.message){
+     status.textContent=uiText(limit.label);
+     return;
+    }
+    if(writeError&&!navigator.onLine)throw writeError;
     const refreshed=await loadFriendships();
     if(current()&&refreshed){
      scheduleMemberSearch();renderPeople();renderNearbyPage();
@@ -3423,11 +3431,7 @@ function friendControls(p){
      if(!confirmed)status.textContent=(sameContext()?writeError?.message:null)||memberNotice("friendUnknown");
     }
    }catch(e){if(current()){
-    // The quota is charged to the requester on acceptance, not to the
-    // accepting recipient. Do not retry or remove the pending request.
-    status.textContent=action==="accept"&&e?.message==="Free: daily new contact limit reached"
-      ?uiText("Die anfragende Person hat ihr tägliches Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.")
-      :!navigator.onLine?memberNotice(writeAttempted?"friendUnknown":"offlineWrite"):e.message;
+    status.textContent=!navigator.onLine?memberNotice(writeAttempted?"friendUnknown":"offlineWrite"):e.message;
    }}
    finally{if(friendshipMutation===mutation)friendshipMutation=null;b.disabled=false;}
   };
@@ -5117,7 +5121,13 @@ Object.assign(translations, {
   "Standort nicht verfügbar.":["Poloha nie je dostupná.", "Poloha není dostupná.", "Location unavailable."],
   "Warte auf GPS-Signal.":["Čakám na signál GPS.", "Čekám na signál GPS.", "Waiting for GPS signal."],
   "Aktuellen Standort auf Karte öffnen":["Otvoriť aktuálnu polohu na mape", "Otevřít aktuální polohu na mapě", "Open current location on map"],
-  "Die anfragende Person hat ihr tägliches Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.":["Odosielateľ žiadosti dosiahol denný limit kontaktov. Žiadosť zostáva otvorená. Skús to neskôr.","Odesílatel žádosti dosáhl denního limitu kontaktů. Žádost zůstává otevřená. Zkus to později.","The requester has reached their daily contact limit. The request remains pending. Please try again later.","Osoba wysyłająca zaproszenie osiągnęła dzienny limit kontaktów. Zaproszenie pozostaje oczekujące. Spróbuj później.","A kérelmező elérte a napi kapcsolati korlátját. A kérés függőben marad. Próbáld újra később.","La personne qui a envoyé la demande a atteint sa limite quotidienne de contacts. La demande reste en attente. Réessayez plus tard.","La persona que envió la solicitud ha alcanzado su límite diario de contactos. La solicitud sigue pendiente. Inténtalo más tarde."],
+  "Freundschaft anfragen":["Poslať žiadosť o priateľstvo","Poslat žádost o přátelství","Send friend request","Wyślij zaproszenie do znajomych","Ismerősnek jelölés","Envoyer une demande d’amitié","Enviar solicitud de amistad","Enviar pedido de amizade","Invia richiesta di amicizia","Arkadaşlık isteği gönder","Надіслати запит у друзі","Отправить заявку в друзья","إرسال طلب صداقة","दोस्ती का अनुरोध भेजें","发送好友请求","友達申請を送る","친구 요청 보내기","Kirim permintaan pertemanan"],
+  "Freund entfernen":["Odstrániť z priateľov","Odebrat z přátel","Remove friend","Usuń ze znajomych","Ismerős törlése","Retirer de mes amis","Eliminar de mis amigos","Remover dos amigos","Rimuovi dagli amici","Arkadaşlıktan çıkar","Видалити з друзів","Удалить из друзей","إزالة من الأصدقاء","दोस्तों से हटाएँ","删除好友","友達から削除","친구 삭제","Hapus pertemanan"],
+  "Annehmen":["Prijať","Přijmout","Accept","Przyjmij","Elfogadás","Accepter","Aceptar","Aceitar","Accetta","Kabul et","Прийняти","Принять","قبول","स्वीकार करें","接受","承認","수락","Terima"],
+  "Ablehnen":["Odmietnuť","Odmítnout","Decline","Odrzuć","Elutasítás","Refuser","Rechazar","Recusar","Rifiuta","Reddet","Відхилити","Отклонить","رفض","अस्वीकार करें","拒绝","拒否","거절","Tolak"],
+  "Anfrage zurückziehen":["Stiahnuť žiadosť","Zrušit žádost","Cancel request","Anuluj zaproszenie","Jelölés visszavonása","Annuler la demande","Cancelar solicitud","Cancelar pedido","Annulla richiesta","İsteği geri çek","Скасувати запит","Отменить заявку","سحب الطلب","अनुरोध वापस लें","撤回请求","申請を取り消す","요청 취소","Batalkan permintaan"],
+  "Du hast in den letzten 24 Stunden 30 Freundschaftsanfragen gesendet. Bitte versuche es später erneut.":["Za posledných 24 hodín si už odoslal 30 žiadostí o priateľstvo. Skús to neskôr.","Za posledních 24 hodin jsi už poslal 30 žádostí o přátelství. Zkus to později.","You’ve sent 30 friend requests in the past 24 hours. Please try again later.","Limit 30 zaproszeń do znajomych w ciągu ostatnich 24 godzin został osiągnięty. Spróbuj ponownie później.","Az elmúlt 24 órában már 30 ismerősnek jelölést küldtél. Próbáld újra később.","Vous avez envoyé 30 demandes d’amitié au cours des dernières 24 heures. Réessayez plus tard.","Has enviado 30 solicitudes de amistad en las últimas 24 horas. Inténtalo más tarde.","Você enviou 30 pedidos de amizade nas últimas 24 horas. Tente novamente mais tarde.","Hai inviato 30 richieste di amicizia nelle ultime 24 ore. Riprova più tardi.","Son 24 saatte 30 arkadaşlık isteği gönderdin. Lütfen daha sonra tekrar dene.","За останні 24 години ви надіслали 30 запитів у друзі. Спробуйте пізніше.","За последние 24 часа вы отправили 30 заявок в друзья. Попробуйте позже.","أرسلت 30 طلب صداقة خلال آخر 24 ساعة. حاول مرة أخرى لاحقًا.","आपने पिछले 24 घंटों में दोस्ती के 30 अनुरोध भेजे हैं। बाद में फिर कोशिश करें।","过去 24 小时内你已发送 30 个好友请求。请稍后再试。","過去24時間に友達申請を30件送信しました。しばらくしてからもう一度お試しください。","지난 24시간 동안 친구 요청을 30건 보냈습니다. 나중에 다시 시도해 주세요.","Kamu telah mengirim 30 permintaan pertemanan dalam 24 jam terakhir. Coba lagi nanti."],
+  "Die anfragende Person hat das Kontaktlimit von 5 neuen Kontakten in 24 Stunden erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.":["Odosielateľ žiadosti dosiahol limit 5 nových kontaktov za 24 hodín. Žiadosť zostáva otvorená. Skús ju prijať neskôr.","Odesílatel žádosti dosáhl limitu 5 nových kontaktů za 24 hodin. Žádost zůstává otevřená. Zkus ji přijmout později.","The requester has reached their limit of 5 new contacts in 24 hours. The request remains pending. Try accepting it later.","Osoba wysyłająca zaproszenie osiągnęła limit 5 nowych kontaktów w ciągu 24 godzin. Zaproszenie nadal czeka na przyjęcie. Spróbuj później.","A kérelmező elérte a 24 órán belüli 5 új kapcsolat korlátját. A kérés függőben marad. Próbáld újra később.","La personne qui a envoyé la demande a atteint sa limite de 5 nouveaux contacts en 24 heures. La demande reste en attente. Réessayez plus tard.","La persona que envió la solicitud ha alcanzado el límite de 5 contactos nuevos en 24 horas. La solicitud sigue pendiente. Inténtalo más tarde.","Quem enviou o pedido atingiu o limite de 5 novos contatos em 24 horas. O pedido continua pendente. Tente novamente mais tarde.","Chi ha inviato la richiesta ha raggiunto il limite di 5 nuovi contatti in 24 ore. La richiesta rimane in sospeso. Riprova più tardi.","İsteği gönderen kişi 24 saatte 5 yeni kişi sınırına ulaştı. İstek beklemede kalacak. Daha sonra tekrar dene.","Відправник запиту досяг ліміту в 5 нових контактів за 24 години. Запит залишається в очікуванні. Спробуйте прийняти його пізніше.","Отправитель заявки достиг лимита в 5 новых контактов за 24 часа. Заявка остаётся на рассмотрении. Попробуйте принять её позже.","بلغ مُرسِل الطلب حدّ 5 جهات اتصال جديدة خلال 24 ساعة. سيبقى الطلب معلّقًا. حاول قبوله لاحقًا.","अनुरोध भेजने वाला व्यक्ति 24 घंटों में 5 नए संपर्कों की सीमा तक पहुँच गया है। अनुरोध लंबित रहेगा। इसे बाद में स्वीकार करने की कोशिश करें।","请求发送者已达到 24 小时内新增 5 位联系人的上限。请求仍待处理，请稍后再试。","申請者が24時間に追加できる新しい連絡先の上限（5人）に達しました。申請は保留中です。後でもう一度承認してください。","요청자가 24시간 동안 추가할 수 있는 새 연락처 한도인 5명에 도달했습니다. 요청은 대기 상태로 유지됩니다. 나중에 다시 수락해 주세요.","Pengirim permintaan telah mencapai batas 5 kontak baru dalam 24 jam. Permintaan masih tertunda. Coba terima lagi nanti."],
   "Standort veraltet":["Neaktuálna poloha", "Neaktuální poloha", "Outdated location"],
   "Aktualisiert":["Aktualizované", "Aktualizováno", "Updated"],
   "unbekannt":["neznáme", "neznámé", "unknown"],
@@ -5342,7 +5352,14 @@ function translateStatic() {
 }
 
 languageSelect.onchange = () => {
+  const friendStatus=document.getElementById("friendStatus");
+  const shownLimit=Object.values(friendshipLimits).find(limit=>friendStatus.textContent===uiText(limit.label));
   currentLanguage = languageSelect.value;
+  // Keep the current cards, disabled state and in-flight action intact.
+  for(const button of document.getElementById("peopleResults").querySelectorAll("button")){
+    if(button.dataset.friendLabel)button.textContent=uiText(button.dataset.friendLabel);
+  }
+  if(shownLimit)friendStatus.textContent=uiText(shownLimit.label);
   try { localStorage.setItem("zazimo.language", currentLanguage); } catch {}
   translateStatic();
   syncRecommendationLabels();
