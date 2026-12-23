@@ -49,3 +49,42 @@ export async function assertExpiredCoverUnavailable(link){
  try{assert.ok([400,401,403,404].includes(response.status),'Expired signed URL must be denied (HTTP '+response.status+')');}
  finally{await response.body?.cancel();}
 }
+
+
+// Only remove the exact block this test conclusively created. A failed or
+// ambiguous POST (including a lost response) must never delete a block that
+// existed independently. Preserve the server's full timestamp precision.
+export async function withOwnedCoverBlock({call,blocker,blocked,token},exercise){
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+ assert.ok(uuid.test(blocker)&&uuid.test(blocked)&&blocker!==blocked&&typeof token==='string'&&token,'Distinct fixture identities required');
+ const root='/rest/v1/user_blocks';
+ const filter=root+'?blocker_id=eq.'+encodeURIComponent(blocker)+'&blocked_id=eq.'+encodeURIComponent(blocked);
+ const getRows=async(response,label)=>{
+  assert.equal(response.ok,true,label+' (HTTP '+response.status+')');
+  const data=await response.json();
+  assert.ok(Array.isArray(data),label+' must return rows');
+  return data;
+ };
+ const samePair=row=>row?.blocker_id===blocker&&row?.blocked_id===blocked;
+ const validStamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
+ const before=await getRows(await call(filter,token),'Synthetic block preflight');
+ assert.equal(before.length,0,'Pre-existing synthetic block: stop without modifying it');
+ // A lost response can leave a test-owned block, but deleting by pair alone
+ // would be unsafe. Stop with a clear gate failure for manual reconciliation.
+ let inserted;
+ try{
+  inserted=await getRows(await call(root,token,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({blocker_id:blocker,blocked_id:blocked})}),'Create synthetic block');
+  assert.ok(inserted.length===1&&samePair(inserted[0])&&validStamp(inserted[0].created_at));
+ }catch{
+  throw Error('Synthetic block insertion unconfirmed; cleanup withheld, reconcile staging fixture before retry');
+ }
+ const stamp=inserted[0].created_at;
+ try{
+  return await exercise();
+ }finally{
+  const exact=filter+'&created_at=eq.'+encodeURIComponent(stamp);
+  const removed=await getRows(await call(exact,token,{method:'DELETE',headers:{Prefer:'return=representation'}}),'Remove owned synthetic block');
+  assert.ok(removed.length===1&&samePair(removed[0])&&removed[0].created_at===stamp,'Owned block cleanup not confirmed; no broader deletion attempted');
+  assert.equal((await getRows(await call(filter,token),'Verify synthetic unblock')).length,0,'Another block is present; left untouched');
+ }
+}

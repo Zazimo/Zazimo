@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import jpeg from "npm:jpeg-js@0.4.4";
-import {assertCoverFreshness} from "../../../tests/integration/event-cover-fixture.mjs";
+import {assertCoverFreshness,withOwnedCoverBlock} from "../../../tests/integration/event-cover-fixture.mjs";
 import {createHandler,canonicalizeJpeg,inspectJpeg,MAX_BYTES,MAX_SIDE,MAX_UPLOAD_JSON_BYTES} from "./handler.mjs";
 const event='10000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000001',path=event+'/aaaaaaaa-0000-4000-8000-000000000001.jpg';
 const baseUrl='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
@@ -365,4 +365,62 @@ Deno.test('signed-cover gate fails closed on qualified, ambiguous or stale cache
   'no-cache','no-store','max-age=0, stale-if-error=0']){
   assert.doesNotThrow(()=>assertCoverFreshness(headers({'cache-control':cache}),exp));
  }
+});
+
+
+Deno.test('hosted block fixture deletes only its confirmed exact row, even on assertion failure',async()=>{
+ const blocker='10000000-0000-4000-8000-000000000001',blocked='20000000-0000-4000-8000-000000000002',stamp='2026-12-23T12:34:56.123456+00:00';
+ const row={blocker_id:blocker,blocked_id:blocked,created_at:stamp};
+ for(const failExercise of [false,true]){
+  const calls=[];let exercised=0;
+  const call=async(path,token,opt={})=>{
+   assert.equal(token,'fixture-token');
+   const u=new URL(path,'https://fixture.invalid'),method=opt.method||'GET';calls.push(method);
+   if(method==='POST'){assert.deepEqual(JSON.parse(opt.body),{blocker_id:blocker,blocked_id:blocked});return Response.json([row],{status:201});}
+   assert.equal(u.searchParams.get('blocker_id'),'eq.'+blocker);assert.equal(u.searchParams.get('blocked_id'),'eq.'+blocked);
+   if(method==='DELETE'){
+    assert.equal(u.searchParams.get('created_at'),'eq.'+stamp);
+    assert.equal(opt.headers.Prefer,'return=representation');
+    return Response.json([row]);
+   }
+   return Response.json([]);
+  };
+  const pending=withOwnedCoverBlock({call,blocker,blocked,token:'fixture-token'},async()=>{exercised++;if(failExercise)throw Error('fixture assertion failed');return 'ok';});
+  if(failExercise)await assert.rejects(pending,/fixture assertion failed/);else assert.equal(await pending,'ok');
+  assert.equal(exercised,1);assert.deepEqual(calls,['GET','POST','DELETE','GET']);
+ }
+});
+
+Deno.test('hosted block fixture never deletes on pre-existing, rejected, lost or malformed insert response',async()=>{
+ const blocker='10000000-0000-4000-8000-000000000001',blocked='20000000-0000-4000-8000-000000000002',stamp='2026-12-23T12:34:56.123456+00:00';
+ const row={blocker_id:blocker,blocked_id:blocked,created_at:stamp};
+ for(const scenario of ['preexisting','conflict','lost','missing_stamp','wrong_pair']){
+  const calls=[];
+  const call=async(_path,_token,opt={})=>{
+   const method=opt.method||'GET';calls.push(method);
+   if(method==='GET')return Response.json(scenario==='preexisting'?[row]:[]);
+   assert.equal(method,'POST');
+   if(scenario==='conflict')return Response.json({message:'conflict'},{status:409});
+   if(scenario==='lost')throw Error('connection lost after dispatch');
+   return Response.json([{...row,...(scenario==='missing_stamp'?{created_at:null}:{blocker_id:blocked})}],{status:201});
+  };
+  await assert.rejects(withOwnedCoverBlock({call,blocker,blocked,token:'fixture-token'},()=>assert.fail('Unconfirmed insert used')),/Pre-existing synthetic block|cleanup withheld/);
+  assert.deepEqual(calls,scenario==='preexisting'?['GET']:['GET','POST']);
+ }
+});
+
+Deno.test('hosted block fixture does not delete a replacement row after its own block disappears',async()=>{
+ const blocker='10000000-0000-4000-8000-000000000001',blocked='20000000-0000-4000-8000-000000000002',stamp='2026-12-23T12:34:56.123456+00:00';
+ const row={blocker_id:blocker,blocked_id:blocked,created_at:stamp};const calls=[];
+ const call=async(path,_token,opt={})=>{
+  const method=opt.method||'GET';calls.push(method);
+  if(method==='GET')return Response.json([]);
+  if(method==='POST')return Response.json([row],{status:201});
+  assert.equal(method,'DELETE');
+  assert.equal(new URL(path,'https://fixture.invalid').searchParams.get('created_at'),'eq.'+stamp);
+  // A concurrent replacement has a different created_at; exact DELETE matches zero.
+  return Response.json([]);
+ };
+ await assert.rejects(withOwnedCoverBlock({call,blocker,blocked,token:'fixture-token'},async()=>{}),/no broader deletion attempted/);
+ assert.deepEqual(calls,['GET','POST','DELETE']);
 });

@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {stagingConfig} from './staging-config.mjs';
-import {COVER_JPEG_BASE64,assertCoverFreshness,assertExpiredCoverUnavailable} from './event-cover-fixture.mjs';
+import {COVER_JPEG_BASE64,assertCoverFreshness,assertExpiredCoverUnavailable,withOwnedCoverBlock} from './event-cover-fixture.mjs';
 import {inspectJpeg} from '../../supabase/drafts/event-cover-upload/handler.mjs';
 const bucket='event-cover-photos';
 const jpeg=Buffer.from(COVER_JPEG_BASE64,'base64');
@@ -58,23 +58,15 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   assert.equal((await call('/storage/v1/object/authenticated/'+bucket+'/'+first,b.access_token)).ok,false,'Viewer cannot bypass gateway with direct byte read');
   // Actual staging user_blocks policies, not the local synthetic visibility fixture.
   for(const [blocker,blocked] of [[a,b],[b,a]]){
-   const filter='/rest/v1/user_blocks?blocker_id=eq.'+encodeURIComponent(blocker.user.id)+'&blocked_id=eq.'+encodeURIComponent(blocked.user.id);
-   assert.equal((await rows(await call(filter,blocker.access_token),'Synthetic block preflight')).length,0,'Pre-existing synthetic block: stop without modifying it');
    const issuedBeforeBlock=blocker===a?await verifySign(first,b.access_token):null;
-   try{
-    const inserted=await rows(await call('/rest/v1/user_blocks',blocker.access_token,write('POST',{blocker_id:blocker.user.id,blocked_id:blocked.user.id})),'Create synthetic block');
-    assert.equal(inserted.length,1);
+   await withOwnedCoverBlock({call,blocker:blocker.user.id,blocked:blocked.user.id,token:blocker.access_token},async()=>{
     assert.equal((await rows(await call(base,b.access_token),'Blocked viewer cover metadata')).length,0,'Blocked viewer must not read cover metadata');
     const blockedSign=await read(b.access_token);
     assert.ok([400,401,403,404].includes(blockedSign.status),'Blocked viewer cannot obtain a new signed URL (HTTP '+blockedSign.status+')');
     await blockedSign.body?.cancel();
     if(issuedBeforeBlock)await assertExpiredCoverUnavailable(issuedBeforeBlock);
     await verifySign(first,a.access_token);
-   }finally{
-    const removed=await call(filter,blocker.access_token,write('DELETE'));
-    assert.equal(removed.ok,true,'Synthetic block cleanup failed');
-    assert.equal((await rows(await call(filter,blocker.access_token),'Verify synthetic unblock')).length,0);
-   }
+   });
    await verifySign(first,b.access_token);
   }
   const guest=await call(base,null);await denied(guest,'Guest metadata visibility denied');
