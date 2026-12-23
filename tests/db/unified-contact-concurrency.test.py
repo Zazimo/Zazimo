@@ -267,6 +267,14 @@ for ddl, reason in (
     ("grant update(id) on public.direct_messages to public", "message identity or trigger boundary writable"),
     ("grant update(body) on public.direct_messages to authenticated", "message identity or trigger boundary writable"),
     ("grant update(read_at) on public.direct_messages to anon", "message identity or trigger boundary writable"),
+    ("create role quota_authority_fixture; grant quota_authority_fixture to anon with inherit false, set true; "
+     "grant update(read_at) on public.direct_messages to quota_authority_fixture", "message identity or trigger boundary writable"),
+    ("alter table public.premium_entitlements disable row level security", "entitlement or suspension authority writable"),
+    ("alter table private.account_suspensions disable row level security", "entitlement or suspension authority writable"),
+    ("create role quota_authority_fixture; alter table public.premium_entitlements owner to quota_authority_fixture",
+     "entitlement or suspension authority writable"),
+    ("create role quota_authority_fixture; alter table private.account_suspensions owner to quota_authority_fixture",
+     "entitlement or suspension authority writable"),
     ("grant trigger on public.friendships to authenticated", "message identity or trigger boundary writable"),
     ("grant truncate on public.direct_messages to anon", "message identity or trigger boundary writable"),
 ):
@@ -277,6 +285,31 @@ for ddl, reason in (
     assert psql(guard_state_sql).stdout.strip() == original_guard
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
     assert psql("select count(*) from pg_roles where rolname='quota_authority_fixture'").stdout.strip() == "0"
+# The two server-owned authority tables must not silently discard or rewrite
+# trusted changes. Probe both kinds of hook and verify transaction rollback.
+authority_hooks = """
+select (select count(*) from pg_trigger where not tgisinternal
+ and tgrelid in ('public.premium_entitlements'::regclass,'private.account_suspensions'::regclass)),
+ (select count(*) from pg_rewrite where ev_class in
+ ('public.premium_entitlements'::regclass,'private.account_suspensions'::regclass))
+"""
+assert psql(authority_hooks).stdout.strip() == "0|0"
+for relation in ("public.premium_entitlements", "private.account_suspensions"):
+    for ddl in (
+        "create function private.quota_authority_hook() returns trigger language plpgsql "
+        "as $hook$ begin return null; end; $hook$; "
+        f"create trigger quota_authority_hook before insert or update on {relation} "
+        "for each row execute function private.quota_authority_hook()",
+        f"create rule quota_authority_hook as on insert to {relation} do instead nothing",
+    ):
+        refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+        assert refused.returncode != 0 and "authority requires unmodified write paths" in refused.stderr, refused.stderr
+        assert psql(authority_hooks).stdout.strip() == "0|0"
+        assert psql("select to_regprocedure('private.quota_authority_hook()') is null").stdout.strip() == "t"
+        assert psql(authority_acl).stdout.strip() == original_authority_acl
+        assert psql(guard_state_sql).stdout.strip() == original_guard
+        assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: entitlement and suspension write hooks refused atomically")
 # Reading one's entitlement is compatible with server-authoritative writes.
 allowed = install_candidate("-c", "begin; grant select on public.premium_entitlements to authenticated",
                             "-f", str(candidate), "-c", "rollback")

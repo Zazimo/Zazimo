@@ -164,7 +164,9 @@ begin
     from (values ('public.premium_entitlements'), ('private.account_suspensions')) expected(relation)
     left join pg_catalog.pg_class c on c.oid=pg_catalog.to_regclass(expected.relation)
     where not coalesce(
-      c.relkind='r' and not exists (
+      c.relkind='r' and c.relrowsecurity
+      and pg_catalog.pg_get_userbyid(c.relowner)=current_user
+      and not exists (
         select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
         where a.rolname in ('anon','authenticated')
           and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
@@ -174,6 +176,22 @@ begin
       ),false)
   ) then
     raise exception 'Contact quota entitlement or suspension authority writable by application role';
+  end if;
+  -- Entitlement and suspension writes are trusted only through reviewed paths.
+  -- A custom trigger can silently suppress a suspension or extend Premium;
+  -- a rewrite rule can redirect either authority's writes despite intact ACLs.
+  -- Both production tables currently have no custom triggers or rules.
+  if exists (
+    select 1 from pg_catalog.pg_trigger t
+    where t.tgrelid in ('public.premium_entitlements'::pg_catalog.regclass,
+                       'private.account_suspensions'::pg_catalog.regclass)
+      and not t.tgisinternal
+  ) or exists (
+    select 1 from pg_catalog.pg_rewrite r
+    where r.ev_class in ('public.premium_entitlements'::pg_catalog.regclass,
+                         'private.account_suspensions'::pg_catalog.regclass)
+  ) then
+    raise exception 'Contact quota entitlement or suspension authority requires unmodified write paths';
   end if;
   -- The reviewed message_allowed helper trusts the block relation. A
   -- client-reachable TRUNCATE bypasses row policies and can remove a
@@ -254,16 +272,16 @@ begin
   -- friend status grants unchanged; friendship identity is trigger-guarded.
   if exists (
     select 1 from pg_catalog.pg_class c
-    cross join pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+    cross join pg_catalog.pg_roles app_role cross join pg_catalog.pg_roles reachable
     where c.oid in ('public.direct_messages'::pg_catalog.regclass,'public.friendships'::pg_catalog.regclass)
-      and a.rolname in ('anon','authenticated')
-      and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+      and app_role.rolname in ('anon','authenticated')
+      and pg_catalog.pg_has_role(app_role.oid,reachable.oid,'MEMBER')
       and (reachable.oid=c.relowner or reachable.rolsuper or reachable.rolcreaterole
         or pg_catalog.has_table_privilege(reachable.oid,c.oid,'TRUNCATE,TRIGGER')
         or (c.oid='public.direct_messages'::pg_catalog.regclass and (
           exists(select 1 from pg_catalog.pg_attribute a
             where a.attrelid=c.oid and a.attnum>0 and not a.attisdropped
-              and (a.attname<>'read_at' or reachable.rolname='anon')
+              and (a.attname<>'read_at' or app_role.rolname='anon')
               and pg_catalog.has_column_privilege(reachable.oid,c.oid,a.attnum,'UPDATE'))
         )))
   ) then
