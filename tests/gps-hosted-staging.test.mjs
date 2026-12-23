@@ -147,11 +147,13 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   return id;
  };
  const reject=async(s,target,duration,message)=>{
+  const before=await recovery(s);
   rememberAttempt(s,target);
   const r=await rpc(s,'start_live_location',{target:target.id,duration_minutes:duration});
   if(r.status===200&&typeof r.data==='string'&&uuid.test(r.data))created.push({s,id:r.data});
   assert.equal(r.status,400,'Expected server-side rejection');
   assert.equal(r.data?.message,message,'Expected specific server rejection');
+  assert.deepEqual(await recovery(s),before,'Rejected start must not change active grants');
  };
  const failures=[];
  let original,ownedBlock=null;
@@ -174,6 +176,8 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    const r=await call('/rest/v1/live_location_shares?select=id&limit=1',s?.token,undefined,'GET');
    assert([401,403,404].includes(r.status),'Direct GPS table access allowed');
   }
+  await reject(a,a,15,'Invalid participants');
+  await reject(a,{id:null},15,'Invalid participants');
   for(const duration of durations.slice(1))await reject(a,b,duration,'Premium required');
   for(const duration of [null,-1,0,16,1441])await reject(b,a,duration,'Invalid duration');
   for(const duration of durations){
@@ -606,6 +610,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'precise-stale':['Stale precise coordinates must be hidden',1],
   'legacy-precise-stale':['Legacy read must match the authorized v2 fix',1],
   duplicate:['Expected one exclusive active grant',0],
+  'rejected-start-mutates':['Rejected start must not change active grants',0],
   expiry:['Expired grant must not be readable',3],
   'legacy-expiry':['Expired grant must not be readable on legacy API',3],
   'fresh-expiry':['Expired grant must not be readable',3],
@@ -695,9 +700,16 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
    }
    if(path==='/rest/v1/rpc/start_live_location'){
     const {target,duration_minutes:duration}=payload;
+    if(target===null||actor===target)return json({message:'Invalid participants'},400);
     if(!durations.includes(duration))return json({message:'Invalid duration'},400);
     if(blocked)return json({message:'Sharing unavailable'},400);
-    if(actor===a.id&&duration!==15)return json({message:'Premium required'},400);
+    if(actor===a.id&&duration!==15){
+     if(mode==='rejected-start-mutates'){
+      const unexpected='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
+      shares.set(unexpected,{share_id:unexpected,sender:actor,recipient_id:target,expires_at:new Date(clock+duration*60000).toISOString(),updated_at:null,latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stopped:false});
+     }
+     return json({message:'Premium required'},400);
+    }
     const id='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
     shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(clock+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stale:false,stopped:false});
     if(unblocked&&mode==='carry-precise-consent')Object.assign(shares.get(id),{precision_mode:'precise',precision_revision:1});
