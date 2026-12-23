@@ -6,6 +6,8 @@ The `existing-client-permissions` job tests the current contact guard with only 
 
 Three test members and anonymous requests exercise text, retries, read receipts, a location invitation without coordinates, photo attachment permissions, blocks and event comments. The photo fixture checks database access and deletion. It does not decode an image or share a live position.
 
+[The first isolated run](https://github.com/Zazimo/Zazimo/actions/runs/51279838041/job/158404544791) passed 75 API and database checks, verified rollback before commit and removed all three test users. The follow-up also tests rejection of changed column grants and delegation rights and checks that repeating the release preserves the resulting permissions and triggers. Capture the original grants before applying to a hosted instance. A rollback before commit cannot undo a completed release.
+
 `python3 db/build-client-permissions.py` prints a transaction body using reviewed revisions of both drafts. It connects nowhere. Apply only inside a single transaction after successful acceptance, a current client and schema review and production approval. A client supplying either timestamp during message creation will receive a permission error. Check the [catalog report](../tests/db/unified-contact-privileges.sql) after release. Contact accounting and the website require separate releases.
 
 ## Login and permissions · 23 December 2026

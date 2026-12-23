@@ -43,13 +43,17 @@ def local_config(raw):
     return cfg
 
 
-def sql(statement):
+def sql(statement, *, expected_error=None):
     # No external DSN, config file, proxy or credentials. Only the fresh runner's DB.
     result = subprocess.run(
         ["psql", "-X", "-w", "-qAt", "-h", "127.0.0.1", "-p", "54322", "-U", "postgres",
          "-d", "postgres", "-v", "ON_ERROR_STOP=1"], input=statement,
         env={"PATH": os.environ["PATH"], "PGPASSWORD": "postgres", "PGCONNECT_TIMEOUT": "5"},
-        check=True, stdout=subprocess.PIPE, text=True, timeout=40)
+        check=expected_error is None, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE if expected_error else None, text=True, timeout=40)
+    if expected_error is not None:
+        require(result.returncode == 3 and expected_error in result.stderr,
+                "The transaction did not stop at the required permission guard")
     return result.stdout.strip()
 
 
@@ -143,6 +147,12 @@ def verify_permissions_release():
       ) t;
     """
     original = sql(snapshot)
+    for grant in ("GRANT INSERT(body) ON public.direct_messages TO authenticated;",
+                  "GRANT INSERT ON public.direct_messages TO authenticated WITH GRANT OPTION;"):
+        sql("BEGIN;\n" + grant + "\n" + release + "\nROLLBACK;",
+            expected_error="Unexpected client grant layout")
+        require(sql(snapshot) == original, "Rejected permissions persisted")
+    print("PASS: unexpected column and delegable grants stopped the migration")
     sql("BEGIN;\n" + release + "\nROLLBACK;")
     require(sql(snapshot) == original and sql(audit) == before, "Rollback changed the ACL or triggers")
     print("PASS: stand-alone permission rollback restored all original grants and trigger bindings")
@@ -152,6 +162,10 @@ def verify_permissions_release():
             "The four permission differences did not clear independently")
     require(sql("select to_regprocedure('private.record_established_contact(uuid,uuid)') is null") == "t",
             "Unexpected change to contact rules")
+    after = sql(snapshot)
+    sql("BEGIN;\n" + release + "\nCOMMIT;")
+    require(sql(snapshot) == after and sql(audit).splitlines() == evidence, "Repeat changed client permissions")
+    print("PASS: repeat preserved final grants and triggers")
     print("PASS: 14 of 15 local checks, only the deliberately absent #55 helpers remain")
 
 

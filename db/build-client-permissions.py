@@ -21,9 +21,8 @@ def body(path, expected):
     return match[1]
 
 
-# Under the original NOWAIT locks, verify that no existing message or
-# comment function is being granted a new client privilege. Capture only
-# catalog state. No application rows are read or modified by this release.
+# Under NOWAIT locks, require a known message writer and grant layout.
+# Only catalog state is inspected. No application rows are read or modified.
 PREPARE = """
 set local lock_timeout = '3s';
 set local statement_timeout = '15s';
@@ -45,15 +44,15 @@ begin
    select 1 from pg_proc where oid=to_regprocedure('public.send_chat_photo(uuid,uuid,text,text)')
      and not prosecdef and has_function_privilege('authenticated',oid,'EXECUTE')
      and not has_function_privilege('anon',oid,'EXECUTE')
-     and regexp_replace(lower(prosrc),'[[:space:]]','','g')
-       like '%insertintopublic.direct_messages(id,sender_id,recipient_id,body)values(%'
+     and position('insertintopublic.direct_messages(id,sender_id,recipient_id,body)values('
+       in regexp_replace(lower(prosrc),'[[:space:]]','','g')) > 0
  ) then raise exception 'Review message fields in the chat photo function'; end if;
 end $before_permissions$;
 """
 
-# Compare the complete expanded ACL after excluding ONLY the intended
+# Compare the complete expanded ACL after excluding only the intended
 # changes. Preserve service roles, column grants, grantors and grant options.
-STATE = """
+GRANTS = """
 with targets as (
  select oid,relname,relacl from pg_class where oid in
   ('public.user_blocks'::regclass,'public.direct_messages'::regclass,'public.event_comments'::regclass)
@@ -65,9 +64,29 @@ with targets as (
  join pg_attribute a on a.attrelid=t.oid and a.attnum>0 and not a.attisdropped
  cross join lateral aclexplode(a.attacl) x
 )
+"""
+
+# A table-level REVOKE can remove explicit per-column grants. Only allow
+# the reviewed broad INSERT or an exact repeat of the final four columns.
+CHECK_INPUT = """
+do $check_input$
+declare fields text[]; unexpected boolean;
+begin
+""" + GRANTS + """
+select array_agg(col order by col collate "C") filter (
+         where grantee='authenticated'::regrole and relname='direct_messages' and privilege_type='INSERT'),
+       bool_or(is_grantable or grantor<>current_user::regrole)
+  into fields, unexpected from grants where grantee in ('anon'::regrole,'authenticated'::regrole);
+if unexpected or fields is null or fields not in (array[''],array['body','id','recipient_id','sender_id'])
+ then raise exception 'Unexpected client grant layout'; end if;
+end $check_input$;
+"""
+
+STATE = GRANTS + """
 select coalesce(jsonb_agg(to_jsonb(g) order by relname,col,grantor,grantee,privilege_type),'[]'::jsonb)::text
 from grants g
-where not (grantee in ('anon'::regrole,'authenticated'::regrole) and
+where not (grantor=current_user::regrole and not is_grantable
+  and grantee in ('anon'::regrole,'authenticated'::regrole) and
   ((col='' and privilege_type in ('REFERENCES','TRUNCATE','TRIGGER','MAINTAIN'))
    or (relname='direct_messages' and privilege_type='INSERT' and grantee='authenticated'::regrole)))
 """
@@ -83,7 +102,7 @@ begin
 end $verify_acl$;
 notify pgrst, 'reload schema';"""
     # #39 must inspect REFERENCES before any table-level REVOKE in #15.
-    return "\n".join((PREPARE.strip(), capture, acl, timestamps, check))
+    return "\n".join((PREPARE.strip(), CHECK_INPUT, capture, acl, timestamps, check))
 
 
 if __name__ == "__main__":
