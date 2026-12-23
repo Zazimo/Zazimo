@@ -1,4 +1,4 @@
-"""Rehearse #39, #15 and #55 together before the ordinary disposable CI tests."""
+"""Rehearse #39, #15, #54 and #55 before the ordinary disposable CI tests."""
 from pathlib import Path
 import os
 import re
@@ -7,15 +7,15 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DRAFTS = ROOT / "supabase" / "drafts"
-BOUNDARY = re.compile(r"(?im)^[ \t]*(?:begin|commit|rollback|end transaction|start transaction|abort)[ \t]*;[ \t]*$")
+BOUNDARY = re.compile(r"(?im)^[ \t]*(?:begin(?: isolation level read committed)?|commit|rollback|end transaction|start transaction|abort)[ \t]*;[ \t]*$")
 
 
-def inner_sql(path):
-    # #39 and #15 are stand-alone transactions. Keep the statements between
+def inner_sql(path, opening="begin;"):
+    # These migrations are stand-alone transactions. Keep the statements between
     # their outer boundaries, so neither file can commit the rehearsal.
     source = path.read_text()
     boundaries = list(BOUNDARY.finditer(source))
-    if [m.group().strip().lower() for m in boundaries] != ["begin;", "commit;"]:
+    if [m.group().strip().lower() for m in boundaries] != [opening, "commit;"]:
         raise ValueError(f"Review transaction boundaries in {path.name}")
     start, end = boundaries
     if any(line.strip() and not line.lstrip().startswith("--") for line in
@@ -26,6 +26,28 @@ def inner_sql(path):
 
 def between(source, first, last):
     return source[source.index(first):source.index(last, source.index(first) + len(first))]
+
+
+def location_checks():
+    # The quota fixture already supplies blocks, Premium, chat and RLS.
+    # Only reuse the share table definition from the separate GPS schema.
+    db = ROOT / "db"
+    base = (db / "gps-staging-base.sql").read_text()
+    return "\n".join((
+        """CREATE TABLE auth.users(id uuid PRIMARY KEY);
+           CREATE TABLE public.profiles(id uuid PRIMARY KEY);
+           INSERT INTO auth.users SELECT private.fixture_id(n) FROM generate_series(1,8) n;
+           INSERT INTO public.profiles SELECT id FROM auth.users;""",
+        between(base, "create table public.live_location_shares (",
+                "create index live_location_shares_expiry_idx"),
+        "ALTER TABLE public.live_location_shares ENABLE ROW LEVEL SECURITY;",
+        inner_sql(db / "live-location-block-revocation-draft.sql",
+                  "begin isolation level read committed;"),
+        (db / "gps-staging-rpc.sql").read_text(),
+        (DRAFTS / "approximate_location_1km.sql").read_text(),
+        inner_sql(DRAFTS / "enforce_live_location_precision.sql"),
+        (HERE / "unified-contact-gps.sql").read_text(),
+    ))
 
 
 def setup():
@@ -62,7 +84,8 @@ def changes():
               FROM private.new_contact_log WHERE user_id=private.fixture_id(8850)),
          'combined permissions and unconfirmed historical row');
         """,
-        (HERE / "unified-contact-recontact.sql").read_text()
+        (HERE / "unified-contact-recontact.sql").read_text(),
+        location_checks()
     ))
 
 
@@ -82,7 +105,11 @@ def restored():
         FROM private.new_contact_log)
        AND NOT EXISTS (SELECT 1 FROM public.direct_messages)
        AND NOT EXISTS (SELECT 1 FROM public.friendships)
-       AND NOT EXISTS (SELECT 1 FROM private.friend_request_log),
+       AND NOT EXISTS (SELECT 1 FROM private.friend_request_log)
+       AND to_regclass('public.live_location_shares') IS NULL
+       AND to_regprocedure('public.start_live_location(uuid,integer)') IS NULL
+       AND to_regprocedure('public.read_live_location_v2(uuid)') IS NULL
+       AND to_regprocedure('private.revoke_gps_on_block()') IS NULL,
        'combined rollback restores original functions, ACLs, schema and quota history');
     """
 
@@ -91,7 +118,7 @@ def rehearsal():
     parts = [setup(), changes(), restored()]
     if any(BOUNDARY.search(s) or re.search(r"(?m)^\s*\\", s) for s in parts):
         raise ValueError("Unexpected transaction control or psql command in fixture")
-    return "\n".join(("BEGIN;", parts[0], "SAVEPOINT original_state;", parts[1],
+    return "\n".join(("BEGIN ISOLATION LEVEL READ COMMITTED;", parts[0], "SAVEPOINT original_state;", parts[1],
                        "ROLLBACK TO SAVEPOINT original_state;", parts[2], "ROLLBACK;",
                        """DO $$ BEGIN
                         IF to_regnamespace('private') IS NOT NULL OR to_regnamespace('auth') IS NOT NULL
@@ -107,4 +134,4 @@ if __name__ == "__main__":
         raise SystemExit("Only run against the disposable CI database")
     subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1"], input=rehearsal(),
                    check=True, text=True, timeout=60)
-    print("PASS: combined contact migration and rollback before clean fixture setup")
+    print("PASS: combined contacts, GPS invitation, block, purge and rollback before clean fixture setup")
