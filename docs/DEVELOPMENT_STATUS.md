@@ -8,6 +8,8 @@ On isolated staging, a full requester was incorrectly rejected at acceptance bef
 
 The private chat now updates its local read state only for message IDs confirmed by the server in the active conversation. See the offline chat suite and the PostgreSQL 16/17 workflow for the matching HTTP contract. No production migration or release is included.
 
+The disposable HTTP suite first checks the existing message permissions. It then applies the [timestamp draft from #15](https://github.com/Zazimo/Zazimo/commit/ff375d2f07c4ea6f7809dc8f86440af046c042ee) on top of #39 and #55. This second phase covers server timestamps, recipient read receipts, text, photo and location invitation messages using a shared quota. It creates no GPS shares. Production still allows the client to supply timestamps on message creation.
+
 ## Combined web release on 22 December 2026
 
 The starting [Pages revision](https://github.com/Zazimo/Zazimo/commit/a4d4547b1cdcb0dec575c123580ba500664d0bc0) includes member-only avatar reads, profile privacy controls, photo limits and activity chat JPEGs. The [two-account test](https://github.com/Zazimo/Zazimo/actions/runs/51109853860) exercised both the Pages client and the separate private WebP host on a disposable stack.

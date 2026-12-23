@@ -425,6 +425,58 @@ def run_friendship_snapshot_cases():
     require(count(actor) == 0, "snapshot reads never consume contact quota")
 
 
+def run_server_timestamp_cases():
+    # Keep the original API checks on today's INSERT permissions, then run
+    # the exact #15 draft with #39, #55 and the chat triggers already present.
+    # No migration runs outside the guarded, disposable CI fixture in main().
+    migration = Path(__file__).resolve().parents[2] / "db/direct-message-server-timestamps-draft.sql"
+    subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", str(migration)],
+                   check=True, timeout=30)
+    owner, peer, invitee = 8400, 8401, 8402
+    jwt = token(owner)
+    mid = uid(18401)
+    message = {"id": mid, "sender_id": uid(owner), "recipient_id": uid(peer), "body": "Hello"}
+    for fields in ({"created_at": "2000-01-01T00:00:00Z"}, {"created_at": "2099-01-01T00:00:00Z"},
+                   {"read_at": None}, {"read_at": "2026-01-01T00:00:00Z"}):
+        require(request("/direct_messages", {**message, **fields}, jwt)[0] == 403,
+                "message timestamps cannot be supplied on insert")
+    require(count(owner) == 0 and sql(f"select count(*) from public.direct_messages where id='{mid}'") == "0",
+            "denied timestamp writes spend no quota and leave no message")
+    status, rows = request("/direct_messages", message, jwt, prefer="return=representation")
+    require(status == 201 and len(rows) == 1 and rows[0]["id"] == mid and rows[0]["created_at"]
+            and rows[0]["read_at"] is None and count(owner) == 1,
+            "valid retry starts unread with a server timestamp and one charge")
+    mark = (f"/direct_messages?select=id,read_at&read_at=is.null&recipient_id=eq.{uid(peer)}"
+            f"&sender_id=eq.{uid(owner)}&id=in.({mid})")
+    receipt = {"read_at": "2026-12-23T07:00:00Z"}
+    require(request(mark, receipt, jwt, "PATCH", "return=representation") == (200, []),
+            "sender cannot mark an outgoing message read")
+    status, rows = request(mark, receipt, token(peer), "PATCH", "return=representation")
+    require(status == 200 and len(rows) == 1 and rows[0]["id"] == mid and rows[0]["read_at"],
+            "restricted insert permissions preserve recipient confirmation")
+
+    # GPS notification is a plain three-field message. No GPS share or
+    # coordinates are created. The photo call uses the isolated RPC fixture.
+    invite = {"sender_id": uid(owner), "recipient_id": uid(invitee),
+              "body": "🛰 Live-Standort: " + uid(18402)}
+    status, rows = request("/direct_messages", invite, jwt, prefer="return=representation")
+    require(status == 201 and len(rows) == 1 and rows[0]["id"] and rows[0]["created_at"]
+            and rows[0]["read_at"] is None and count(owner) == 2,
+            "three-field invitation receives its ID and counts once")
+    photo = {"mid": uid(18403), "target": uid(8403), "caption": "📷 fixture", "picture": "/9j/AAAAAAAAAAAA"}
+    require(request("/rpc/send_chat_photo", photo, jwt)[0] in (200, 204) and count(owner) == 3,
+            "photo RPC still establishes one contact")
+    require(pending(8403,owner)[0] == 201, "photo recipient can request friendship")
+    status, rows = accept(8403,owner)
+    require(status == 200 and len(rows) == 1 and rows[0]["status"] == "accepted"
+            and count(8403) == 0 and count(owner) == 3,
+            "accepting a reverse request after the photo does not duplicate the charge")
+    require(send(owner,8404,18404)[0] == 201 and send(owner,8405,18405)[0] == 201
+            and count(owner) == 5, "mixed transport contacts share five slots")
+    require(quota_error(send(owner,8406,18406)) and count(owner) == 5,
+            "combined message permissions and contact guards enforce the sixth-contact limit")
+
+
 def main():
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("PGHOST") == "127.0.0.1"
             and os.getenv("PGDATABASE") == "zazimo_unified_contact_test"
@@ -461,6 +513,7 @@ def main():
         run_conditional_withdrawal_cases()
         run_atomic_batch_cases()
         run_friendship_snapshot_cases()
+        run_server_timestamp_cases()
         print(f"Unified contact PostgREST regression: {checks} checks passed")
     except Exception:
         subprocess.run(["docker","logs","--tail","30",CONTAINER],check=False,timeout=10)
