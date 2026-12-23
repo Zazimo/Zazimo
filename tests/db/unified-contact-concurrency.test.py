@@ -132,6 +132,29 @@ for ddl in (
     assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
 print("PASS: incomplete superseded reservations refuse acceptance migration atomically")
 
+# The retired draft itself must fail even when invoked directly, not just
+# when the approved acceptance migration later discovers its objects.
+retired_draft = candidate.with_name("contact_quota_reservations.sql")
+retired_check = candidate.with_name("test_contact_quota_reservation_schema.sql")
+retired = install_candidate("-f", str(retired_draft))
+assert retired.returncode != 0, retired.stdout
+assert "Superseded contact reservation draft: installation prohibited" in retired.stderr, retired.stderr
+assert psql(reservation_absent).stdout.strip() == "t"
+assert psql(guard_state_sql).stdout.strip() == original_guard
+assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+clean_check = install_candidate("-f", str(retired_check))
+assert clean_check.returncode == 0, clean_check.stderr
+# A stray helper, even with an unexpected signature, must fail the check.
+dirty_check = install_candidate(
+    "-c", "begin; create function private.reserve_outbound_friend_contact(integer) returns integer language sql as 'select 1'",
+    "-f", str(retired_check), "-c", "rollback",
+)
+assert dirty_check.returncode != 0, dirty_check.stdout
+assert "Superseded contact reservation objects detected" in dirty_check.stderr, dirty_check.stderr
+assert psql(reservation_absent).stdout.strip() == "t"
+print("PASS: retired reservation draft refuses installation; read-only absence check fails closed")
+
+
 outside = install_candidate("-f", str(candidate))
 assert outside.returncode != 0 and "transaction" in outside.stderr.lower(), outside.stderr
 assert psql(guard_state_sql).stdout.strip() == original_guard
