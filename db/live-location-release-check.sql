@@ -150,7 +150,8 @@ with release_phase as (
  from cron.job_run_details d join gps_job j on j.jobid=d.jobid
  order by d.start_time desc limit 8
 ), run_gaps as (
- select status,start_time,end_time,identity_matches,start_time-lag(start_time) over(order by start_time) as gap
+ select status,start_time,end_time,identity_matches,start_time-lag(start_time) over(order by start_time) as gap,
+  lag(end_time) over(order by start_time) as previous_end
  from latest_runs
 ), checks as (
  select 'table_rls' as check_name,
@@ -321,19 +322,22 @@ with release_phase as (
   and database=current_database()
   -- Purge is invoker-only: successful SQL can otherwise delete zero rows under RLS.
   and exists(select 1 from pg_roles r cross join pg_class c
-   where r.rolname=gps_job.username and c.oid=to_regclass('public.live_location_shares')
+   where r.rolname=gps_job.username and r.rolcanlogin and c.oid=to_regclass('public.live_location_shares')
    and has_schema_privilege(r.oid,'private','USAGE')
    and has_function_privilege(r.oid,to_regprocedure('private.purge_expired_live_locations()'),'EXECUTE')
    and has_table_privilege(r.oid,c.oid,'SELECT') and has_table_privilege(r.oid,c.oid,'DELETE')
    and (r.rolsuper or r.rolbypassrls or (not c.relforcerowsecurity and pg_has_role(r.oid,c.relowner,'USAGE')))
   )),false),
-  'Exactly one expected five-minute purge job in this database with an RLS-capable maintenance role' from gps_job
+  'Exactly one expected five-minute purge job in this database with a login-enabled, RLS-capable maintenance role' from gps_job
  union all select 'cron_recent_runs',count(*)=8 and count(start_time)=8 and coalesce(bool_and(coalesce(status='succeeded' and identity_matches and isfinite(start_time) and isfinite(end_time) and end_time>=start_time and end_time<=now()+interval '1 minute',false)),false)
   and coalesce(max(start_time)>now()-interval '10 minutes',false)
   and coalesce(max(start_time)<=now()+interval '1 minute',false)
   and coalesce(min(start_time)>now()-interval '45 minutes',false)
   -- Reject duplicate/clustered runs that could mask a missed scheduled purge.
   and coalesce(min(gap)>=interval '3 minutes' and max(gap)<interval '10 minutes',false)
+  -- pg_cron serializes instances of the same job; overlapping history is not valid evidence.
+  and count(*) filter(where previous_end>start_time)=0
+  and coalesce(max(end_time-start_time)<interval '5 minutes',false)
   and coalesce(max(start_time)-min(start_time)>=interval '30 minutes',false),
   'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; valid completion times: '||count(*) filter(where isfinite(start_time) and isfinite(end_time) and end_time>=start_time and end_time<=now()+interval '1 minute')||'; matching job identity: '||count(*) filter(where identity_matches)||'; latest: '||coalesce(max(start_time)::text,'none')
   from run_gaps

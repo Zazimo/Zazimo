@@ -273,6 +273,24 @@ where start_time<=now()-interval '15 minutes';
 update cron.job_run_details set start_time=now()+interval '2 minutes'
 where start_time=(select max(start_time) from cron.job_run_details);
 """, {"cron_recent_runs"}),
+    ("cron_overlap", """
+update cron.job_run_details set end_time=start_time+interval '4 minutes 30 seconds'
+where start_time=now()-interval '10 minutes';
+update cron.job_run_details set start_time=now()-interval '6 minutes',end_time=now()-interval '6 minutes'
+where start_time=now()-interval '5 minutes';
+""", {"cron_recent_runs"}),
+    ("cron_purge_too_slow", """
+update cron.job_run_details set end_time=start_time+interval '5 minutes'
+where start_time=now()-interval '5 minutes';
+""", {"cron_recent_runs"}),
+    ("cron_role_cannot_login", """
+create role gps_fixture_purge nologin bypassrls;
+grant usage on schema private to gps_fixture_purge;
+grant execute on function private.purge_expired_live_locations() to gps_fixture_purge;
+grant select,delete on public.live_location_shares to gps_fixture_purge;
+update cron.job set username='gps_fixture_purge';
+update cron.job_run_details set username='gps_fixture_purge';
+""", {"cron_configuration"}),
     ("wrong_cron_database", """
 update cron.job set database='different_database';
 update cron.job_run_details set database='different_database';

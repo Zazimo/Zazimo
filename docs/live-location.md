@@ -25,3 +25,7 @@ Sharing starts only after confirmation, with a roughly 1 km grid by default. A s
 ### Coordinated ACL and GPS migration order
 
 The existing #39 non-DML ACL draft is included unchanged as a GPS release prerequisite. On disposable PostgreSQL only, the base and precision fixtures reproduce the catalog drift, run that exact draft twice, verify the client non-DML privileges are absent and ordinary message/comment grants and RLS remain intact, then run the GPS migrations and tests. The test uses synthetic tables, not hosted accounts. A production rollout still requires isolated hosted acceptance, current catalog checks, coordinated migration review and approval. Do not copy fixture DDL into staging or production. Apply the reviewed ACL migration before the block revocation and precision migrations; keep the versioned client and server release coordinated.
+
+### Cron operational gate
+
+The release check requires the configured maintenance role to retain LOGIN, permission to execute the invoker-only purge, and RLS-capable table access. A green run history alone is insufficient if the role has since lost LOGIN. Eight recent, completed, identity-matched executions must not overlap and each must finish before the next nominal five-minute period; slower purges block release for investigation, not automatic rescheduling. pg_cron documents single-instance execution per job and requires LOGIN for job roles. The disposable fixture tests no-login drift, overlapping logs and a five-minute execution without modifying real cron jobs.
