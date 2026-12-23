@@ -324,6 +324,25 @@ test('Requester contact cap preserves pending acceptance and offers explicit ret
   assert.equal(byId('friendStatus').textContent,'');
 });
 
+test('Shared location labels distinguish precision and freshness in every supported language', async t => {
+  const {run}=await createApp(t);
+  const approximate='Ungefährer Standort (~1 km)', precise='Exakter Standort';
+  const keys=[approximate,precise,'Freigabe abgelaufen oder beendet.','Freigabe wird geprüft…',
+    'Warte auf GPS-Signal.','Standort veraltet','Aktualisiert','Standort nicht verfügbar.',
+    'Karte laden','Aktuellen Standort auf Karte öffnen'];
+  for(const lang of run('supportedLanguages')){
+    run('currentLanguage='+JSON.stringify(lang));
+    const text=key=>run('uiText('+JSON.stringify(key)+')');
+    for(const key of keys){
+      assert.ok(text(key).trim(),lang+' missing '+key);
+      if(lang!=='de')assert.notEqual(text(key),key,lang+' has a German fallback for '+key);
+    }
+    assert.match(text(approximate),/1\s*(km|км|كم|किमी|公里)/u,lang);
+    assert.notEqual(text(approximate),text(precise),lang);
+    assert.notEqual(text('Standort veraltet'),text('Aktualisiert'),lang);
+  }
+});
+
 test('Friendship controls and both limit messages have translations for each supported language', async t => {
   const {run}=await openDirectory(t);
   const sendLimit=run('friendshipLimits.send.label'),acceptLimit=run('friendshipLimits.accept.label');

@@ -22,6 +22,27 @@ Sharing starts only after confirmation, with a roughly 1 km grid by default. A s
 3. On isolated hosted staging, verify a precise-to-approximate change and a stop during an open receiver map. Check that the old point has been cleared in the database, that an older revision cannot restore it, and that blocked or unrelated accounts have no access. Exercise the six durations and verify cleanup.
 4. Before production, verify migration and recovery steps and repeat the two-device test on Android and desktop. Keep the versioned client and server changes together.
 
+### Open receiver maps
+
+The receiver distinguishes waiting for a first fix from a measurement that has aged out. After two minutes the browser removes the marker and link. A server response with hidden coordinates and a retained measurement time shows the stale warning and the last update, including its date across local midnight. A change of precision removes the earlier timestamp. An expired or stopped grant closes the preview.
+
+The [map test](../tests/gps-receiver.browser.mjs) opens the integration page in two Chromium contexts at 390 and 1280 pixels. Both represent the recipient. The test invokes the open-chat refresh function, simulates the invitation and map tiles, and blocks outgoing browser requests. Only the receiver's read for one synthetic grant is connected to the test driver. All login credentials remain outside the page.
+
+With the Playwright and Chromium versions used by the browser workflow, run these checks without a hosted connection.
+
+```sh
+ZAZIMO_RUN_HOSTED_GPS=false ZAZIMO_RUN_HOSTED_GPS_MAP=false ZAZIMO_TEST_OFFLINE_GPS_MAP=true node --test tests/gps-hosted-staging.test.mjs
+node tests/gps-contact-quota.browser.mjs
+```
+
+For hosted verification, use the same three exclusive staging accounts and public client configuration as the GPS acceptance workflow. Finish the main hosted run first and verify zero active grants and blocks. Keep these fixtures exclusive until the map run has logged out. Never supply an administrator key. The run takes a little over two minutes and uses normal server time.
+
+```sh
+ZAZIMO_RUN_HOSTED_GPS=false ZAZIMO_RUN_HOSTED_GPS_MAP=true node --test tests/gps-hosted-staging.test.mjs
+```
+
+Verify that an old precise write fails after the downgrade, both viewers discard the earlier link and timestamp, and the next approximate point requires a new map choice. Stop the grant with both maps open. Verify the scheduled purge before removing any disposable accounts. The checks use synthetic locations. Android permission changes, suspended tabs and real device switching still need a separate device run.
+
 ### Coordinated ACL and GPS migration order
 
 The existing #39 non-DML ACL draft is included unchanged as a GPS release prerequisite. On disposable PostgreSQL only, the base and precision fixtures reproduce the catalog drift, run that exact draft twice, verify the client non-DML privileges are absent and ordinary message/comment grants and RLS remain intact, then run the GPS migrations and tests. The test uses synthetic tables, not hosted accounts. A production rollout still requires isolated hosted acceptance, current catalog checks, coordinated migration review and approval. Do not copy fixture DDL into staging or production. Apply the reviewed ACL migration before the block revocation and precision migrations; keep the versioned client and server release coordinated.

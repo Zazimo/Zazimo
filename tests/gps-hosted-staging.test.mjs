@@ -49,6 +49,17 @@ export function gpsConfig(env){
  return {url,key,fixtures};
 }
 export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ return exerciseFixtures(config,transport,wait,null);
+}
+
+// A separate, explicitly enabled run. The browser receives a read capability for
+// one synthetic grant. Account identifiers, credentials and writes stay in Node.
+export async function runGpsMap(env,visit,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ assert(env.ZAZIMO_RUN_HOSTED_GPS==='false'&&env.ZAZIMO_RUN_HOSTED_GPS_MAP==='true','Run the hosted receiver test separately');
+ assert.equal(typeof visit,'function');
+ return exerciseFixtures(gpsConfig(env),transport,wait,visit);
+}
+async function exerciseFixtures(config,transport,wait,visit){
  const {url,key,fixtures}=config;
  const sessions=[],created=[],attempted=new Map();
  const call=async(path,token,body,method='POST')=>{
@@ -129,6 +140,101 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    const r=await call('/rest/v1/live_location_shares?select=id&limit=1',s?.token,undefined,'GET');
    assert([401,403,404].includes(r.status),'Direct GPS table access allowed');
   }
+  if(visit)await checkMap(a,b,c);
+  else await checkApi(a,b,c);
+ }catch(e){original=e;}
+ finally{
+  // Stop only IDs returned by this invocation, never pre-existing grants.
+  for(const {s,id} of created){
+   try{
+    await stop(s,id);
+    assert.deepEqual(await read(s,id),[],'Grant remains accessible after cleanup');
+   }catch{failures.push('GPS cleanup failed');}
+  }
+  if(blockAttempted){
+   try{
+    await unblock(sessions[1],sessions[0]);
+    // Even if the draft trigger is missing, verify cleanup again after unblock.
+    for(const {s,id} of created){await stop(s,id);assert.deepEqual(await read(s,id),[]);}
+   }catch{failures.push('Fixture block cleanup or post-unblock verification failed');}
+  }
+  // A start may have committed even if the response was lost or malformed.
+  // Only inspect senders for which a start was attempted after the empty-fixture
+  // preflight; never touch a grant to an unexpected recipient. The exclusive
+  // fixtures are a required safety assumption, not shared user accounts.
+  for(const {s,target} of attempted.values()){
+   try{
+    for(let i=0;i<20;i++){
+     const rows=await recovery(s);
+     assert(Array.isArray(rows)&&rows.length<=2,'Unexpected recovery shape');
+     if(!rows.length)break;
+     // Validate the entire page before touching any grant. A second row may
+     // expose a duplicate creation, or a fixture that is not actually exclusive.
+     assert.equal(new Set(rows.map(row=>row.share_id)).size,rows.length,'Duplicate recovery ID');
+     assert(rows.every(row=>uuid.test(row.share_id||'')&&row.recipient_id===target.id),'Unexpected fixture grant; not stopped');
+     for(const row of rows){
+      assert.equal(await stop(s,row.share_id),true,'Recovered grant stop failed');
+      assert.deepEqual(await read(s,row.share_id),[],'Recovered grant still readable');
+     }
+    }
+    assert.deepEqual(await recovery(s),[],'Fixture still has an active grant');
+   }catch{failures.push('Ambiguous start cleanup failed; inspect exclusive fixture');}
+  }
+  for(const s of sessions){
+   try{const r=await call('/auth/v1/logout?scope=local',s.token,{});assert([200,204].includes(r.status));}
+   catch{failures.push('Fixture logout failed');}
+  }
+ }
+ if(original||failures.length)throw new AggregateError([...(original?[original]:[]),...failures.map(x=>Error(x))],'Hosted GPS acceptance failed');
+
+ async function checkMap(a,b,c){
+  const id=await start(a,b,15);
+  assert.equal(await precision(a,id,true,0),true);
+  assert.equal(await fixV2(a,id,12.345,67.89,1),true);
+  assert.deepEqual(await read(c,id),[]);
+  let phase='precise';
+  await visit({
+   read:()=>read(b,id),
+   async age(){
+    assert.equal(phase,'precise');
+    const [before]=await read(b,id);
+    await wait(125000);
+    const [row]=await read(b,id);
+    assert.deepEqual([row.latitude,row.longitude,row.accuracy_m,row.updated_at],[null,null,null,before.updated_at]);
+    phase='stale';
+   },
+   async renewFix(){
+    assert.equal(phase,'stale');
+    assert.equal(await fixV2(a,id,12.345,67.89,1),true);
+    phase='refreshed';
+   },
+   async downgrade(){
+    assert.equal(phase,'refreshed');
+    assert.equal(await precision(a,id,false,1),true);
+    assert.equal(await fixV2(a,id,12.345,67.89,1),false,'Delayed precise write after downgrade');
+    const [row]=await read(b,id);
+    assert.deepEqual([row.precision_mode,row.precision_revision,row.latitude,row.longitude,row.accuracy_m,row.updated_at],
+     ['approximate',2,null,null,null,null]);
+    await checkLegacy(b,id,row);
+    phase='empty';
+   },
+   async update(){
+    assert.equal(phase,'empty');
+    await checkGridWrite(a,b,id,2,12.345,67.89);
+    assert.deepEqual(await read(c,id),[]);
+    phase='grid';
+   },
+   async end(){
+    assert.equal(phase,'grid');
+    assert.equal(await stop(a,id),true);
+    assert.deepEqual(await read(b,id),[]);
+    assert.deepEqual(await recovery(a),[]);
+    phase='stopped';
+   }
+  });
+  assert.equal(phase,'stopped','Incomplete receiver scenario');
+ }
+ async function checkApi(a,b,c){
   for(const duration of durations.slice(1))await reject(a,b,duration,'Premium required');
   for(const duration of [null,-1,0,16,1441])await reject(b,a,duration,'Invalid duration');
   for(const duration of durations){
@@ -355,50 +461,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   // Its boolean describes the row mutation, not access to the expired grant.
   assert.equal(typeof await stop(a,expiring),'boolean','Expired grant cleanup response');
   assert.deepEqual(await read(b,expiring),[],'Cleanup cannot restore an expired grant');
- }catch(e){original=e;}
- finally{
-  // Stop only IDs returned by this invocation, never pre-existing grants.
-  for(const {s,id} of created){
-   try{
-    await stop(s,id);
-    assert.deepEqual(await read(s,id),[],'Grant remains accessible after cleanup');
-   }catch{failures.push('GPS cleanup failed');}
-  }
-  if(blockAttempted){
-   try{
-    await unblock(sessions[1],sessions[0]);
-    // Even if the draft trigger is missing, verify cleanup again after unblock.
-    for(const {s,id} of created){await stop(s,id);assert.deepEqual(await read(s,id),[]);}
-   }catch{failures.push('Fixture block cleanup or post-unblock verification failed');}
-  }
-  // A start may have committed even if the response was lost or malformed.
-  // Only inspect senders for which a start was attempted after the empty-fixture
-  // preflight; never touch a grant to an unexpected recipient. The exclusive
-  // fixtures are a required safety assumption, not shared user accounts.
-  for(const {s,target} of attempted.values()){
-   try{
-    for(let i=0;i<20;i++){
-     const rows=await recovery(s);
-     assert(Array.isArray(rows)&&rows.length<=2,'Unexpected recovery shape');
-     if(!rows.length)break;
-     // Validate the entire page before touching any grant. A second row may
-     // expose a duplicate creation, or a fixture that is not actually exclusive.
-     assert.equal(new Set(rows.map(row=>row.share_id)).size,rows.length,'Duplicate recovery ID');
-     assert(rows.every(row=>uuid.test(row.share_id||'')&&row.recipient_id===target.id),'Unexpected fixture grant; not stopped');
-     for(const row of rows){
-      assert.equal(await stop(s,row.share_id),true,'Recovered grant stop failed');
-      assert.deepEqual(await read(s,row.share_id),[],'Recovered grant still readable');
-     }
-    }
-    assert.deepEqual(await recovery(s),[],'Fixture still has an active grant');
-   }catch{failures.push('Ambiguous start cleanup failed; inspect exclusive fixture');}
-  }
-  for(const s of sessions){
-   try{const r=await call('/auth/v1/logout?scope=local',s.token,{});assert([200,204].includes(r.status));}
-   catch{failures.push('Fixture logout failed');}
-  }
  }
- if(original||failures.length)throw new AggregateError([...(original?[original]:[]),...failures.map(x=>Error(x))],'Hosted GPS acceptance failed');
 }
 
 const envFixture=()=>{
@@ -522,7 +585,9 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'late-precise-write':['Revoked grant cannot accept a delayed precise fix',1],
   'carry-precise-consent':['Fresh grant after unblock must reset consent',1]
  };
- for(const mode of ['normal',...Object.keys(faults)]){
+ const modes=['normal',...Object.keys(faults),'receiver-guard','receiver-abort'];
+ if(process.env.ZAZIMO_TEST_OFFLINE_GPS_MAP==='true')modes.push('receiver-browser');
+ for(const mode of modes){
   const leakStale=mode==='stale',duplicateGrant=mode==='duplicate',leakExpiry=mode==='expiry',allowAnonymous=mode==='anonymous',allowAnonymousStart=mode==='anonymous-start';
   const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
   const shares=new Map();let blocked=false,unblocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
@@ -647,6 +712,26 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
    if(waited===1){assert.equal(ms,125000);for(const row of shares.values())row.stale=true;}
    else{assert(ms>0&&ms<=16*60000);if(!leakExpiry)for(const row of shares.values())if(!row.stopped)row.expired=true;}
   };
+  if(mode.startsWith('receiver-')){
+   const env={...envFixture(),ZAZIMO_RUN_HOSTED_GPS:'false',ZAZIMO_RUN_HOSTED_GPS_MAP:'true'};
+   if(mode==='receiver-guard'){
+    for(const patch of [{ZAZIMO_RUN_HOSTED_GPS_MAP:''},{ZAZIMO_RUN_HOSTED_GPS:'true'},{ZAZIMO_ALLOW_STAGING_TESTS:'false'},{ZAZIMO_GPS_FIXTURES_EXCLUSIVE:'false'}]){
+     await assert.rejects(runGpsMap({...env,...patch},async()=>{},transport));
+    }
+    assert.equal(login,0);continue;
+   }
+   if(mode==='receiver-abort'){
+    await assert.rejects(runGpsMap(env,async({age,renewFix,downgrade})=>{
+     await age();await renewFix();await downgrade();throw Error('Receiver closed');
+    },transport,wait),e=>e.errors?.length===1&&e.errors[0].message==='Receiver closed');
+   }else{
+    const {checkReceiver}=await import('./gps-receiver.browser.mjs');
+    await runGpsMap(env,checkReceiver,transport,wait);
+   }
+   assert.equal(logout,3);assert.equal(shares.size,1);
+   assert([...shares.values()].every(row=>row.stopped),'Receiver grant not stopped');
+   continue;
+  }
   const run=runGps(config,transport,wait);
   if(mode==='normal')await run;
   else await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes(faults[mode][0]),mode);
@@ -656,4 +741,12 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   assert([...shares.values()].every(row=>row.stopped||row.expired),'Every test grant stopped or expired');
  }
 });
-test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>runGps(gpsConfig(process.env)));
+test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>{
+ assert.notEqual(process.env.ZAZIMO_RUN_HOSTED_GPS_MAP,'true','Run the hosted receiver test separately');
+ await runGps(gpsConfig(process.env));
+});
+
+test('hosted open receiver maps (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS_MAP!=='true'},async()=>{
+ const {checkReceiver}=await import('./gps-receiver.browser.mjs');
+ await runGpsMap(process.env,checkReceiver);
+});

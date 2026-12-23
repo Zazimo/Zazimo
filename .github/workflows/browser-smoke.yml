@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -85,3 +85,13 @@ jobs:
 
       - name: Check GPS logout and account switching with simulated responses in Chrome
         run: node tests/gps-logout.browser.mjs
+      - name: Check location invitations at the Free contact limit
+        run: node tests/gps-contact-quota.browser.mjs
+      - name: Check receiver map consent and stale fixes without external services
+        env:
+          ZAZIMO_RUN_HOSTED_GPS: 'false'
+          ZAZIMO_RUN_HOSTED_GPS_MAP: 'false'
+          ZAZIMO_TEST_OFFLINE_GPS_MAP: 'true'
+        run: |
+          node tests/gps-sender-release.test.mjs
+          node --test tests/gps-hosted-staging.test.mjs

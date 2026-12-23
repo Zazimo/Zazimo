@@ -1149,12 +1149,28 @@ async function runGpsReceiverTests(html){
   check(h.hooks.state().children.length===3,"Fresh coordinates remain visible");
   h.advance(120000);h.fire(120000);
   check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.hooks.state().opened,"Stale timer removes map and link without closing opt-in refresh");
+  check(h.hooks.state().text.includes("Standort veraltet")&&h.hooks.state().text.includes("Aktualisiert"),"Local timeout keeps the stale status and last measurement time");
   check([...h.timers.values()].some(t=>t.ms===300000),"Stale timer preserves grant expiry");
   h.respond(async()=>h.row({expires_at,updated_at:"2026-01-01T00:00:00Z"}));await h.hooks.read();
   check(!h.hooks.state().map&&!h.hooks.state().children.length,"Server returning same stale fix cannot restore coordinates");
   h.respond(async()=>h.row({expires_at}));await h.hooks.read();
   check(h.hooks.state().children.length===3,"New fresh fix restores map");
   h.hooks.close();check(!h.timers.size,"Closing clears freshness and expiry timers");
+ }
+ for(const precision_mode of ["approximate","precise"]){
+  const h=harness(),expires_at="2026-01-01T00:15:00Z";
+  const row={precision_mode,precision_revision:1,expires_at,latitude:null,longitude:null,accuracy_m:null};
+  h.respond(async()=>h.row({...row,updated_at:null}));await h.hooks.read();
+  check(h.hooks.state().text.includes("Warte auf GPS-Signal.")&&!h.hooks.state().text.includes("Standort veraltet"),"First fix is pending rather than stale");
+  const updated_at="2025-12-31T23:57:00Z";
+  h.respond(async()=>h.row({...row,updated_at}));await h.hooks.read();
+  const masked=h.hooks.state();
+  check(masked.text.includes("Standort veraltet")&&masked.text.includes("Aktualisiert")&&masked.text.includes(new Date(updated_at).toLocaleTimeString()),"Server-masked fix retains the last update, including across midnight");
+  check(!masked.map&&!masked.children.length&&masked.opened,"A masked stale fix cannot offer a map or link");
+  h.respond(async()=>h.row({...row,precision_mode:"approximate",precision_revision:2,updated_at:null}));await h.hooks.read();
+  check(!h.hooks.state().text.includes("Aktualisiert")&&!h.hooks.state().text.includes("Standort veraltet"),"Downgrade forgets the previous measurement time");
+  h.respond(async()=>[]);await h.hooks.read();
+  check(!h.hooks.state().opened&&!h.hooks.state().text.includes("Aktualisiert"),"Closed grant no longer exposes timing information");
  }
  for(const updated_at of [null,"invalid","2026-01-01T00:02:00Z","2025-12-31T23:57:59Z"]){
   const h=harness();await h.hooks.read();h.respond(async()=>h.row({updated_at}));await h.hooks.read();

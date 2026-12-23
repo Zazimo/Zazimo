@@ -2843,7 +2843,11 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   const owned=()=>liveShare?.id?.toLowerCase()===shareKey?liveShare:null;
   let mapAssetsReady=false;
   const expired=()=>uiText("Freigabe abgelaufen oder beendet.");
-  const staleNotice=()=>uiText("Standort veraltet")+" · "+uiText("Warte auf GPS-Signal.");
+  const updatedLabel=updated=>{
+    const time=new Date(updated);
+    const date=time.toDateString()===new Date(Date.now()).toDateString()?"":time.toLocaleDateString()+" ";
+    return uiText("Aktualisiert")+": "+date+time.toLocaleTimeString();
+  };
   const visible=()=>open.isConnected && !document.hidden && navigator.onLine!==false &&
     !logoutInProgress && liveSessionEpoch===epoch &&
     !owned()?.precisionChanging && !owned()?.stopRequested && !recoveredLiveStops.has(shareKey) &&
@@ -2899,7 +2903,11 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     hideLocation.hidden=false;
     open.dataset.liveOpened="yes";
     open.disabled=true;
-    const showStale=()=>{removeCoordinates();body.textContent=staleNotice();};
+    const showStale=updated=>{
+      removeCoordinates();
+      const last=Number.isFinite(updated)&&updated<=Date.now()?" · "+updatedLabel(updated):"";
+      body.textContent=uiText("Standort veraltet")+last+" · "+uiText("Warte auf GPS-Signal.");
+    };
     async function readFix(){
       controller=new AbortController();
       const rows=await boundedLiveRequest("/rest/v1/rpc/read_live_location_v2",{share},active,controller);
@@ -2929,7 +2937,14 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(expiry<=Date.now()){closeLocation(expired());return;}
       if(expiryTimer!==null)clearTimeout(expiryTimer);
       expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,expiry-Date.now())));
+      const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       if(loc.latitude==null||loc.longitude==null){
+        // The server masks stale coordinates, but preserves the measurement
+        // time. A new grant or precision change clears that time as well.
+        if(loc.latitude===null&&loc.longitude===null&&Number.isFinite(updated)){
+          showStale(updated);
+          return;
+        }
         removeCoordinates();
         body.textContent=precisionLabel+" · "+uiText("Warte auf GPS-Signal.");
         return;
@@ -2941,9 +2956,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       // point into a rendered link, map marker or third-party tile request.
       // The server still has to quantize before persistence and HTTP reads.
       const {lat,lon}=mode==="approximate"?approximateLiveFix(rawLat,rawLon):{lat:rawLat,lon:rawLon};
-      const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       const isFresh=()=>Number.isFinite(updated)&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
-      if(!isFresh()){showStale();return;}
+      if(!isFresh()){showStale(updated);return;}
       return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh};
     }
     try {
@@ -2956,13 +2970,13 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         catch{if(active())mapOptIn=false;}
         if(!active())return;
         if(fix.expiry<=Date.now()){closeLocation(expired());return;}
-        if(!fix.isFresh()){showStale();return;}
+        if(!fix.isFresh()){showStale(fix.updated);return;}
         fix=await readFix();
         if(!fix||!active())return;
       }
       const {lat,lon,updated,expiry,precisionLabel,zoom,isFresh}=fix;
       if(expiry<=Date.now()){closeLocation(expired());return;}
-      if(!isFresh()){showStale();return;}
+      if(!isFresh()){showStale(updated);return;}
       retireLocationLink();
       const link=document.createElement("a");
       activeLink=link;
@@ -2977,13 +2991,13 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         if(activeLink!==link){event.preventDefault();return;}
         if(!visible()){event.preventDefault();closeLocation();return;}
         if(expiry<=Date.now()){event.preventDefault();closeLocation(expired());return;}
-        if(!isFresh()){event.preventDefault();showStale();return;}
+        if(!isFresh()){event.preventDefault();showStale(updated);return;}
         // No navigation from the old snapshot while authorization refreshes.
         if(!active())event.preventDefault();
       };
       link.onclick=link.onauxclick=link.oncontextmenu=guardLink;
       const info=document.createElement("span");
-      info.textContent=" · "+precisionLabel+" · "+uiText("Aktualisiert")+": "+new Date(updated).toLocaleTimeString();
+      info.textContent=" · "+precisionLabel+" · "+updatedLabel(updated);
       if(mapOptIn){
         const mapDiv=open._liveMapDiv=document.createElement("div");
         mapDiv.style.cssText="height:220px;width:100%;margin:8px 0;border-radius:12px";
@@ -3007,7 +3021,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         body.replaceChildren(link,info,loadMap);
       }
       if(freshnessTimer!==null)clearTimeout(freshnessTimer);
-      freshnessTimer=setTimeout(showStale,Math.max(0,120000-Math.max(0,Date.now()-updated)));
+      freshnessTimer=setTimeout(()=>showStale(updated),Math.max(0,120000-Math.max(0,Date.now()-updated)));
     }catch{
       if(current===request){
         if(!active())closeLocation();
@@ -5649,13 +5663,13 @@ Object.assign(translations, {
   "Karte laden":["Načítať mapu", "Načíst mapu", "Load map", "Wczytaj mapę", "Térkép betöltése", "Charger la carte", "Cargar mapa", "Carregar mapa", "Carica mappa", "Haritayı yükle", "Завантажити карту", "Загрузить карту", "تحميل الخريطة", "मानचित्र लोड करें", "加载地图", "地図を読み込む", "지도 불러오기", "Muat peta"],
   "Beim Laden der Karte werden deine IP-Adresse und Kartenausschnitte an externe Kartendienste übermittelt. Koordinaten kannst du auch ohne Karte eingeben.":["Pri načítaní mapy sa externým mapovým službám odošle tvoja IP adresa a zobrazené oblasti mapy. Súradnice môžeš zadať aj bez mapy.", "Při načtení mapy se externím mapovým službám odešle tvá IP adresa a zobrazené oblasti mapy. Souřadnice můžeš zadat i bez mapy.", "Loading the map sends your IP address and requested map areas to external map services. You can also enter coordinates without the map.", "Wczytanie mapy przesyła Twój adres IP i wyświetlane obszary mapy do zewnętrznych usług mapowych. Możesz też wpisać współrzędne bez mapy.", "A térkép betöltésekor az IP-címed és a kért térképterületek külső térképszolgáltatókhoz kerülnek. A koordinátákat térkép nélkül is megadhatod.", "Le chargement de la carte transmet ton adresse IP et les zones demandées à des services cartographiques externes. Tu peux aussi saisir les coordonnées sans carte.", "Al cargar el mapa se envían tu dirección IP y las zonas solicitadas a servicios cartográficos externos. También puedes introducir coordenadas sin el mapa.", "Ao carregar o mapa, o teu endereço IP e as áreas pedidas são enviados a serviços externos de mapas. Também podes inserir coordenadas sem o mapa.", "Caricare la mappa invia il tuo indirizzo IP e le aree richieste a servizi cartografici esterni. Puoi anche inserire le coordinate senza la mappa.", "Harita yüklenirken IP adresin ve istenen harita alanları harici harita hizmetlerine gönderilir. Koordinatları harita olmadan da girebilirsin.", "Під час завантаження карти твоя IP-адреса та запитані ділянки карти передаються зовнішнім картографічним сервісам. Координати можна ввести і без карти.", "При загрузке карты твой IP-адрес и запрошенные области карты передаются внешним картографическим сервисам. Координаты можно ввести и без карты.", "عند تحميل الخريطة، يتم إرسال عنوان IP ومناطق الخريطة المطلوبة إلى خدمات خرائط خارجية. يمكنك إدخال الإحداثيات دون خريطة أيضًا.", "मानचित्र लोड करने पर आपका IP पता और अनुरोधित क्षेत्र बाहरी मानचित्र सेवाओं को भेजे जाते हैं। आप बिना मानचित्र के भी निर्देशांक दर्ज कर सकते हैं।", "加载地图会将你的 IP 地址和请求的地图区域发送给外部地图服务。也可以不加载地图直接输入坐标。", "地図を読み込むと、IPアドレスと要求した地図領域が外部地図サービスに送信されます。地図なしでも座標を入力できます。", "지도를 불러오면 IP 주소와 요청한 지도 영역이 외부 지도 서비스에 전송됩니다. 지도 없이 좌표를 입력할 수도 있습니다.", "Memuat peta mengirim alamat IP dan area peta yang diminta ke layanan peta eksternal. Kamu juga dapat memasukkan koordinat tanpa peta."],
   "Karte wird geladen…":["Načítavam mapu…", "Načítám mapu…", "Loading map…"],
-  "Freigabe wird geprüft…":["Overujem zdieľanie polohy…","Ověřuji sdílení polohy…","Checking location sharing…","Sprawdzanie udostępniania lokalizacji…","Helyzetmegosztás ellenőrzése…","Vérification du partage de position…","Comprobando la ubicación compartida…"],
+  "Freigabe wird geprüft…":["Overujem zdieľanie polohy…","Ověřuji sdílení polohy…","Checking location sharing…","Sprawdzanie udostępniania lokalizacji…","Helyzetmegosztás ellenőrzése…","Vérification du partage de position…","Comprobando la ubicación compartida…","A verificar a partilha de localização…","Verifica della condivisione della posizione…","Konum paylaşımı kontrol ediliyor…","Перевіряємо доступ до геопозиції…","Проверяем доступ к геопозиции…","جارٍ التحقق من مشاركة الموقع…","लोकेशन शेयरिंग की जाँच हो रही है…","正在检查位置共享状态…","位置情報の共有を確認中…","위치 공유 확인 중…","Memeriksa status berbagi lokasi…"],
   "Standort anzeigen":["Zobraziť polohu", "Zobrazit polohu", "Show location"],
   "Standort ausblenden":["Skryť polohu", "Skrýt polohu", "Hide location"],
-  "Freigabe abgelaufen oder beendet.":["Zdieľanie vypršalo alebo bolo ukončené.", "Sdílení vypršelo nebo bylo ukončeno.", "Sharing expired or stopped."],
-  "Standort nicht verfügbar.":["Poloha nie je dostupná.", "Poloha není dostupná.", "Location unavailable."],
-  "Warte auf GPS-Signal.":["Čakám na signál GPS.", "Čekám na signál GPS.", "Waiting for GPS signal."],
-  "Aktuellen Standort auf Karte öffnen":["Otvoriť aktuálnu polohu na mape", "Otevřít aktuální polohu na mapě", "Open current location on map"],
+  "Freigabe abgelaufen oder beendet.":["Zdieľanie vypršalo alebo bolo ukončené.", "Sdílení vypršelo nebo bylo ukončeno.", "Sharing expired or stopped.","Udostępnianie wygasło lub zostało zakończone.","A megosztás lejárt vagy befejeződött.","Le partage a expiré ou a été arrêté.","La ubicación compartida ha caducado o se ha dejado de compartir.","A partilha expirou ou foi interrompida.","La condivisione è scaduta o è stata interrotta.","Paylaşımın süresi doldu veya paylaşım sonlandırıldı.","Термін дії спільного доступу минув або доступ припинено.","Срок действия общего доступа истёк или доступ прекращён.","انتهت صلاحية المشاركة أو تم إيقافها.","लोकेशन शेयर करने की अवधि समाप्त हो गई है या शेयर करना बंद कर दिया गया है।","位置共享已过期或已停止。","位置情報の共有期限が切れたか、共有が停止されました。","위치 공유 기간이 만료되었거나 공유가 중단되었습니다.","Berbagi lokasi telah kedaluwarsa atau dihentikan."],
+  "Standort nicht verfügbar.":["Poloha nie je dostupná.", "Poloha není dostupná.", "Location unavailable.","Lokalizacja niedostępna.","A helyadatok nem érhetők el.","Position indisponible.","Ubicación no disponible.","Localização indisponível.","Posizione non disponibile.","Konum kullanılamıyor.","Геопозиція недоступна.","Геопозиция недоступна.","الموقع غير متاح.","लोकेशन उपलब्ध नहीं है।","位置信息不可用。","位置情報を取得できません。","위치 정보를 사용할 수 없습니다.","Lokasi tidak tersedia."],
+  "Warte auf GPS-Signal.":["Čakám na signál GPS.", "Čekám na signál GPS.", "Waiting for GPS signal.","Oczekiwanie na sygnał GPS.","Várakozás GPS-jelre.","En attente du signal GPS.","Esperando la señal GPS.","A aguardar o sinal de GPS.","In attesa del segnale GPS.","GPS sinyali bekleniyor.","Очікуємо на сигнал GPS.","Ожидание сигнала GPS.","بانتظار إشارة GPS.","GPS सिग्नल का इंतज़ार है।","正在等待 GPS 信号。","GPS信号を待っています。","GPS 신호를 기다리는 중입니다.","Menunggu sinyal GPS."],
+  "Aktuellen Standort auf Karte öffnen":["Otvoriť aktuálnu polohu na mape", "Otevřít aktuální polohu na mapě", "Open current location on map","Otwórz bieżącą lokalizację na mapie","Jelenlegi hely megnyitása a térképen","Ouvrir la position actuelle sur la carte","Abrir la ubicación actual en el mapa","Abrir localização atual no mapa","Apri la posizione attuale sulla mappa","Mevcut konumu haritada aç","Відкрити поточну геопозицію на карті","Открыть текущее местоположение на карте","فتح الموقع الحالي على الخريطة","मौजूदा लोकेशन मानचित्र पर खोलें","在地图上打开当前位置","地図で現在地を開く","지도에서 현재 위치 열기","Buka lokasi saat ini di peta"],
   "Freundschaft anfragen":["Poslať žiadosť o priateľstvo","Poslat žádost o přátelství","Send friend request","Wyślij zaproszenie do znajomych","Ismerősnek jelölés","Envoyer une demande d’amitié","Enviar solicitud de amistad","Enviar pedido de amizade","Invia richiesta di amicizia","Arkadaşlık isteği gönder","Надіслати запит у друзі","Отправить заявку в друзья","إرسال طلب صداقة","दोस्ती का अनुरोध भेजें","发送好友请求","友達申請を送る","친구 요청 보내기","Kirim permintaan pertemanan"],
   "Freund entfernen":["Odstrániť z priateľov","Odebrat z přátel","Remove friend","Usuń ze znajomych","Ismerős törlése","Retirer de mes amis","Eliminar de mis amigos","Remover dos amigos","Rimuovi dagli amici","Arkadaşlıktan çıkar","Видалити з друзів","Удалить из друзей","إزالة من الأصدقاء","दोस्तों से हटाएँ","删除好友","友達から削除","친구 삭제","Hapus pertemanan"],
   "Annehmen":["Prijať","Přijmout","Accept","Przyjmij","Elfogadás","Accepter","Aceptar","Aceitar","Accetta","Kabul et","Прийняти","Принять","قبول","स्वीकार करें","接受","承認","수락","Terima"],
@@ -5663,10 +5677,10 @@ Object.assign(translations, {
   "Anfrage zurückziehen":["Stiahnuť žiadosť","Zrušit žádost","Cancel request","Anuluj zaproszenie","Jelölés visszavonása","Annuler la demande","Cancelar solicitud","Cancelar pedido","Annulla richiesta","İsteği geri çek","Скасувати запит","Отменить заявку","سحب الطلب","अनुरोध वापस लें","撤回请求","申請を取り消す","요청 취소","Batalkan permintaan"],
   "Du hast in den letzten 24 Stunden 30 Freundschaftsanfragen gesendet. Bitte versuche es später erneut.":["Za posledných 24 hodín si už odoslal 30 žiadostí o priateľstvo. Skús to neskôr.","Za posledních 24 hodin jsi už poslal 30 žádostí o přátelství. Zkus to později.","You’ve sent 30 friend requests in the past 24 hours. Please try again later.","Limit 30 zaproszeń do znajomych w ciągu ostatnich 24 godzin został osiągnięty. Spróbuj ponownie później.","Az elmúlt 24 órában már 30 ismerősnek jelölést küldtél. Próbáld újra később.","Vous avez envoyé 30 demandes d’amitié au cours des dernières 24 heures. Réessayez plus tard.","Has enviado 30 solicitudes de amistad en las últimas 24 horas. Inténtalo más tarde.","Você enviou 30 pedidos de amizade nas últimas 24 horas. Tente novamente mais tarde.","Hai inviato 30 richieste di amicizia nelle ultime 24 ore. Riprova più tardi.","Son 24 saatte 30 arkadaşlık isteği gönderdin. Lütfen daha sonra tekrar dene.","За останні 24 години ви надіслали 30 запитів у друзі. Спробуйте пізніше.","За последние 24 часа вы отправили 30 заявок в друзья. Попробуйте позже.","أرسلت 30 طلب صداقة خلال آخر 24 ساعة. حاول مرة أخرى لاحقًا.","आपने पिछले 24 घंटों में दोस्ती के 30 अनुरोध भेजे हैं। बाद में फिर कोशिश करें।","过去 24 小时内你已发送 30 个好友请求。请稍后再试。","過去24時間に友達申請を30件送信しました。しばらくしてからもう一度お試しください。","지난 24시간 동안 친구 요청을 30건 보냈습니다. 나중에 다시 시도해 주세요.","Kamu telah mengirim 30 permintaan pertemanan dalam 24 jam terakhir. Coba lagi nanti."],
   "Die anfragende Person hat das Kontaktlimit von 5 neuen Kontakten in 24 Stunden erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.":["Odosielateľ žiadosti dosiahol limit 5 nových kontaktov za 24 hodín. Žiadosť zostáva otvorená. Skús ju prijať neskôr.","Odesílatel žádosti dosáhl limitu 5 nových kontaktů za 24 hodin. Žádost zůstává otevřená. Zkus ji přijmout později.","The requester has reached their limit of 5 new contacts in 24 hours. The request remains pending. Try accepting it later.","Osoba wysyłająca zaproszenie osiągnęła limit 5 nowych kontaktów w ciągu 24 godzin. Zaproszenie nadal czeka na przyjęcie. Spróbuj później.","A kérelmező elérte a 24 órán belüli 5 új kapcsolat korlátját. A kérés függőben marad. Próbáld újra később.","La personne qui a envoyé la demande a atteint sa limite de 5 nouveaux contacts en 24 heures. La demande reste en attente. Réessayez plus tard.","La persona que envió la solicitud ha alcanzado el límite de 5 contactos nuevos en 24 horas. La solicitud sigue pendiente. Inténtalo más tarde.","Quem enviou o pedido atingiu o limite de 5 novos contatos em 24 horas. O pedido continua pendente. Tente novamente mais tarde.","Chi ha inviato la richiesta ha raggiunto il limite di 5 nuovi contatti in 24 ore. La richiesta rimane in sospeso. Riprova più tardi.","İsteği gönderen kişi 24 saatte 5 yeni kişi sınırına ulaştı. İstek beklemede kalacak. Daha sonra tekrar dene.","Відправник запиту досяг ліміту в 5 нових контактів за 24 години. Запит залишається в очікуванні. Спробуйте прийняти його пізніше.","Отправитель заявки достиг лимита в 5 новых контактов за 24 часа. Заявка остаётся на рассмотрении. Попробуйте принять её позже.","بلغ مُرسِل الطلب حدّ 5 جهات اتصال جديدة خلال 24 ساعة. سيبقى الطلب معلّقًا. حاول قبوله لاحقًا.","अनुरोध भेजने वाला व्यक्ति 24 घंटों में 5 नए संपर्कों की सीमा तक पहुँच गया है। अनुरोध लंबित रहेगा। इसे बाद में स्वीकार करने की कोशिश करें।","请求发送者已达到 24 小时内新增 5 位联系人的上限。请求仍待处理，请稍后再试。","申請者が24時間に追加できる新しい連絡先の上限（5人）に達しました。申請は保留中です。後でもう一度承認してください。","요청자가 24시간 동안 추가할 수 있는 새 연락처 한도인 5명에 도달했습니다. 요청은 대기 상태로 유지됩니다. 나중에 다시 수락해 주세요.","Pengirim permintaan telah mencapai batas 5 kontak baru dalam 24 jam. Permintaan masih tertunda. Coba terima lagi nanti."],
-  "Ungefährer Standort (~1 km)":["Približná poloha (~1 km)","Přibližná poloha (~1 km)","Approximate location (~1 km)","Przybliżona lokalizacja (~1 km)","Hozzávetőleges hely (~1 km)","Position approximative (~1 km)","Ubicación aproximada (~1 km)"],
-  "Exakter Standort":["Presná poloha","Přesná poloha","Precise location","Dokładna lokalizacja","Pontos hely","Position précise","Ubicación precisa"],
-  "Standort veraltet":["Neaktuálna poloha", "Neaktuální poloha", "Outdated location"],
-  "Aktualisiert":["Aktualizované", "Aktualizováno", "Updated"],
+  "Ungefährer Standort (~1 km)":["Približná poloha (~1 km)","Přibližná poloha (~1 km)","Approximate location (~1 km)","Przybliżona lokalizacja (~1 km)","Hozzávetőleges hely (~1 km)","Position approximative (~1 km)","Ubicación aproximada (~1 km)","Localização aproximada (~1 km)","Posizione approssimativa (~1 km)","Yaklaşık konum (~1 km)","Приблизна геопозиція (~1 км)","Примерная геопозиция (~1 км)","موقع تقريبي (حوالي 1 كم)","अनुमानित लोकेशन (लगभग 1 किमी)","大致位置（约 1 公里）","おおよその位置（約1 km）","대략적인 위치(약 1km)","Perkiraan lokasi (~1 km)"],
+  "Exakter Standort":["Presná poloha","Přesná poloha","Precise location","Dokładna lokalizacja","Pontos hely","Position précise","Ubicación precisa","Localização exata","Posizione esatta","Tam konum","Точна геопозиція","Точная геопозиция","الموقع الدقيق","सटीक लोकेशन","精确位置","正確な位置","정확한 위치","Lokasi persis"],
+  "Standort veraltet":["Neaktuálna poloha", "Neaktuální poloha", "Outdated location","Nieaktualna lokalizacja","Elavult helyadatok","Position obsolète","Ubicación desactualizada","Localização desatualizada","Posizione non aggiornata","Konum güncel değil","Геопозиція застаріла","Геопозиция устарела","بيانات الموقع قديمة","लोकेशन पुरानी है","位置信息已过时","位置情報が古くなっています","오래된 위치 정보","Lokasi sudah tidak terkini"],
+  "Aktualisiert":["Aktualizované", "Aktualizováno", "Updated","Zaktualizowano","Frissítve","Mise à jour","Actualización","Atualização","Aggiornamento","Son güncelleme","Оновлено","Обновлено","آخر تحديث","अंतिम अपडेट","更新时间","更新時刻","업데이트 시간","Terakhir diperbarui"],
   "unbekannt":["neznáme", "neznámé", "unknown"],
   "Ort auf Karte wählen":["Vybrať miesto na mape","Vybrat místo na mapě","Choose on map","Wybierz na mapie","Kiválasztás a térképen","Choisir sur la carte","Elegir en el mapa","Escolher no mapa","Scegli sulla mappa","Haritadan seç","Вибрати на карті","Выбрать на карте","اختر على الخريطة","मैप पर चुनें","在地图上选择","地図で選択","지도에서 선택","Pilih di peta"],
   "Karte zur Treffpunktauswahl":["Mapa na výber miesta stretnutia","Mapa pro výběr místa setkání","Meeting point map"],
