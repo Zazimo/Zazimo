@@ -21,6 +21,37 @@ function assertApprox(row,lat,lon,revision=0){
  assert(Number.isFinite(row.latitude)&&Number.isFinite(row.longitude)&&Math.abs(row.latitude-expected[0])<1e-8&&Math.abs(row.longitude-expected[1])<1e-8&&row.accuracy_m===1000,'Approximate location must use canonical grid');
 }
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const blockStamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
+const blockFilter=(s,target)=>'/rest/v1/user_blocks?blocker_id=eq.'+encodeURIComponent(s.id)+'&blocked_id=eq.'+encodeURIComponent(target.id);
+const sameBlock=(row,s,target)=>row?.blocker_id===s.id&&row?.blocked_id===target.id;
+
+// An exclusive fixture is necessary but does not prove that a concurrent block
+// belongs to this invocation. Only remove the exact server-confirmed row.
+export async function createOwnedGpsBlock(call,s,target){
+ assert(uuid.test(s?.id||'')&&uuid.test(target?.id||'')&&s.id!==target.id&&typeof s.token==='string'&&s.token,'Distinct authenticated fixtures required');
+ const before=await call(blockFilter(s,target),s.token,undefined,'GET');
+ assert.equal(before.status,200,'Block preflight');
+ assert.deepEqual(before.data,[],'Pre-existing block: no writes permitted');
+ try{
+  const result=await call('/rest/v1/user_blocks',s.token,{blocker_id:s.id,blocked_id:target.id},'POST',{Prefer:'return=representation'});
+  assert.equal(result.status,201,'Block creation');
+  assert(Array.isArray(result.data)&&result.data.length===1&&sameBlock(result.data[0],s,target)&&blockStamp(result.data[0].created_at));
+  return result.data[0].created_at;
+ }catch{
+  throw Error('GPS block insertion unconfirmed; cleanup withheld, reconcile staging fixture before retry');
+ }
+}
+export async function removeOwnedGpsBlock(call,s,target,stamp){
+ assert(blockStamp(stamp),'Confirmed block timestamp required');
+ const filter=blockFilter(s,target);
+ // Do not truncate PostgreSQL microseconds through Date.toISOString().
+ const result=await call(filter+'&created_at=eq.'+encodeURIComponent(stamp),s.token,undefined,'DELETE',{Prefer:'return=representation'});
+ assert.equal(result.status,200,'Owned block deletion');
+ assert(Array.isArray(result.data)&&result.data.length===1&&sameBlock(result.data[0],s,target)&&result.data[0].created_at===stamp,'Owned block cleanup not confirmed; no broader deletion attempted');
+ const after=await call(filter,s.token,undefined,'GET');
+ assert.equal(after.status,200,'Verify unblock');
+ assert.deepEqual(after.data,[],'Another block is present; left untouched');
+}
 
 // Restrict this acceptance runner to client keys, never elevated credentials.
 // Legacy JWT claims are a fail-closed format/ref check, not signature verification.
@@ -51,8 +82,8 @@ export function gpsConfig(env){
 export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
  const {url,key,fixtures}=config;
  const sessions=[],created=[],attempted=new Map();
- const call=async(path,token,body,method='POST')=>{
-  const response=await transport(url+path,{method,headers:{apikey:key,Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(10000)});
+ const call=async(path,token,body,method='POST',extraHeaders={})=>{
+  const response=await transport(url+path,{method,headers:{apikey:key,Accept:'application/json','Content-Type':'application/json',...extraHeaders,...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(10000)});
   const raw=await response.text();
   let data=null;
   try{if(raw)data=JSON.parse(raw);}catch{throw Error('Non-JSON response from staging');}
@@ -107,10 +138,8 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.equal(r.data?.message,message,'Expected specific server rejection');
  };
  const failures=[];
- let original,blockAttempted=false;
- const blockPath=(s,target)=>'/rest/v1/user_blocks?blocker_id=eq.'+s.id+'&blocked_id=eq.'+target.id;
- const blocks=async(s,target)=>success(call(blockPath(s,target)+'&select=blocker_id',s.token,undefined,'GET'),'Block lookup');
- const unblock=async(s,target)=>{const r=await call(blockPath(s,target),s.token,undefined,'DELETE');assert.equal(r.status,204,'Unblock');assert.deepEqual(await blocks(s,target),[]);};
+ let original,ownedBlock=null;
+ const blocks=async(s,target)=>success(call(blockFilter(s,target),s.token,undefined,'GET'),'Block lookup');
  try{
   for(const f of fixtures){
    const login=await success(call('/auth/v1/token?grant_type=password',null,{email:f.email,password:f.password}),'Fixture login');
@@ -299,12 +328,13 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.equal(await fixV2(b,reverse,-33.925,18.424,1),false,'Revoked reverse grant cannot accept a delayed precise fix');
    assert.equal(await precision(b,reverse,true,1),false,'Revoked reverse grant cannot renew consent');
   };
-  blockAttempted=true;
-  const blocked=await call('/rest/v1/user_blocks',b.token,{blocker_id:b.id,blocked_id:a.id});
-  assert.equal(blocked.status,201,'Block creation');
+  ownedBlock=await createOwnedGpsBlock(call,b,a);
   await checkRevocation();
   await reject(a,b,15,'Sharing unavailable');await reject(b,a,15,'Sharing unavailable');
-  await unblock(b,a);blockAttempted=false;
+  // Consume the cleanup token before attempting deletion: a lost DELETE
+  // response must not trigger a second mutation or broader cleanup.
+  const stamp=ownedBlock;ownedBlock=null;
+  await removeOwnedGpsBlock(call,b,a,stamp);
   await checkRevocation();
   assert.equal(await fix(a,forward),false);assert.equal(await fix(b,reverse),false);
   const renewed=await start(a,b,15);
@@ -364,9 +394,10 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
     assert.deepEqual(await read(s,id),[],'Grant remains accessible after cleanup');
    }catch{failures.push('GPS cleanup failed');}
   }
-  if(blockAttempted){
+  if(ownedBlock!==null){
    try{
-    await unblock(sessions[1],sessions[0]);
+    const stamp=ownedBlock;ownedBlock=null;
+    await removeOwnedGpsBlock(call,sessions[1],sessions[0],stamp);
     // Even if the draft trigger is missing, verify cleanup again after unblock.
     for(const {s,id} of created){await stop(s,id);assert.deepEqual(await read(s,id),[]);}
    }catch{failures.push('Fixture block cleanup or post-unblock verification failed');}
@@ -526,6 +557,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   const leakStale=mode==='stale',duplicateGrant=mode==='duplicate',leakExpiry=mode==='expiry',allowAnonymous=mode==='anonymous',allowAnonymousStart=mode==='anonymous-start';
   const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
   const shares=new Map();let blocked=false,unblocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
+  const blockRow={blocker_id:b.id,blocked_id:a.id,created_at:'2026-12-23T12:34:56.123456+00:00'};
   const timestamp=()=>new Date(lastTime=Math.max(Date.now(),lastTime+1)).toISOString();
   const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
   const transport=async(url,options)=>{
@@ -548,14 +580,15 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
      for(const row of shares.values())if(!row.stopped&&((row.sender===a.id&&row.recipient_id===b.id)||(row.sender===b.id&&row.recipient_id===a.id))){
       row.stopped=true;row.revoked=true;
      }
-     return new Response(null,{status:201});
+     assert.equal(options.headers.Prefer,'return=representation');return json([blockRow],201);
     }
     if(options.method==='DELETE'){
-     assert.equal(actor,b.id);blocked=false;unblocked=true;
+     assert.equal(actor,b.id);assert.equal(options.headers.Prefer,'return=representation');
+     assert.equal(new URL(url).searchParams.get('created_at'),'eq.'+blockRow.created_at);blocked=false;unblocked=true;
      if(mode==='revive-on-unblock')for(const row of shares.values())if(row.revoked&&row.precision_mode==='precise')row.stopped=false;
-     return new Response(null,{status:204});
+     return json([blockRow]);
     }
-    return json(blocked&&actor===b.id?[{blocker_id:b.id}]:[]);
+    return json(blocked&&actor===b.id?[blockRow]:[]);
    }
    if(path.startsWith('/rest/v1/rpc/')&&!actor){return json({},allowAnonymous||(allowAnonymousStart&&path.endsWith('/start_live_location'))?200:401);}
    if(path==='/rest/v1/rpc/my_daily_quotas')return json({premium:actor===b.id});
@@ -654,6 +687,37 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   assert.equal(logout,3);
   assert.equal(blocked,false);
   assert([...shares.values()].every(row=>row.stopped||row.expired),'Every test grant stopped or expired');
+ }
+});
+test('GPS block fixture refuses ambiguous insertion and preserves replacement rows',async()=>{
+ const [a,b]=gpsConfig(envFixture()).fixtures;
+ const s={id:a.id,token:'fixture-token'},target={id:b.id};
+ const stamp='2026-12-23T12:34:56.123456+00:00',row={blocker_id:s.id,blocked_id:target.id,created_at:stamp};
+ for(const scenario of ['normal','preexisting','conflict','lost','missing_stamp','wrong_pair','replacement']){
+  const methods=[];
+  const call=async(path,token,body,method,headers)=>{
+   assert.equal(token,s.token);methods.push(method);
+   if(method==='GET')return {status:200,data:scenario==='preexisting'?[row]:[]};
+   if(method==='POST'){
+    assert.deepEqual(body,{blocker_id:s.id,blocked_id:target.id});assert.equal(headers.Prefer,'return=representation');
+    if(scenario==='conflict')return {status:409,data:{}};
+    if(scenario==='lost')throw Error('response lost');
+    return {status:201,data:[{...row,...(scenario==='missing_stamp'?{created_at:null}:scenario==='wrong_pair'?{blocked_id:s.id}:{})}]};
+   }
+   assert.equal(method,'DELETE');assert.equal(headers.Prefer,'return=representation');
+   const q=new URL(path,'https://fixture.invalid').searchParams;
+   assert.equal(q.get('blocker_id'),'eq.'+s.id);assert.equal(q.get('blocked_id'),'eq.'+target.id);assert.equal(q.get('created_at'),'eq.'+stamp);
+   return {status:200,data:scenario==='replacement'?[]:[row]};
+  };
+  if(scenario==='normal'||scenario==='replacement'){
+   const owned=await createOwnedGpsBlock(call,s,target);assert.equal(owned,stamp);
+   if(scenario==='replacement')await assert.rejects(removeOwnedGpsBlock(call,s,target,owned),/no broader deletion attempted/);
+   else await removeOwnedGpsBlock(call,s,target,owned);
+   assert.deepEqual(methods,scenario==='normal'?['GET','POST','DELETE','GET']:['GET','POST','DELETE']);
+  }else{
+   await assert.rejects(createOwnedGpsBlock(call,s,target),/Pre-existing block|cleanup withheld/);
+   assert.deepEqual(methods,scenario==='preexisting'?['GET']:['GET','POST']);
+  }
  }
 });
 test('hosted GPS acceptance (manual, existing exclusive fixtures)',{skip:process.env.ZAZIMO_RUN_HOSTED_GPS!=='true'},async()=>runGps(gpsConfig(process.env)));
