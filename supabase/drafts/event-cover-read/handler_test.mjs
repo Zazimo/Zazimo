@@ -271,3 +271,12 @@ Deno.test('noncooperative read transport and response stream settle on caller ab
   }
  }
 });
+
+Deno.test('imported read factory refuses production before any upstream operation',()=>{
+ let calls=0;
+ const request=async()=>{calls++;throw Error('unexpected network');};
+ for(const baseUrl of ['https://yurqbwylqbzuvpgdcyvv.supabase.co','https://yurqbwylqbzuvpgdcyvv.supabase.co/','https://aaaaaaaaaaaaaaaaaaaa.supabase.co@evil.invalid']){
+  assert.throws(()=>createReadHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],request}),/Independent event cover staging project required/);
+ }
+ assert.equal(calls,0);
+});

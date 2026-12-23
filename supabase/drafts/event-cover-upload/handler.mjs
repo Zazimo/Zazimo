@@ -1,4 +1,4 @@
-import {waitForCoverOperation} from '../_shared/event-cover-staging.mjs';
+import {requireIndependentCoverUrl,waitForCoverOperation} from '../_shared/event-cover-staging.mjs';
 // Portable, dependency-injected handler for a staging-only Edge Function draft.
 export const MAX_BYTES=2*1024*1024;
 export const MAX_SIDE=1024;
@@ -106,7 +106,7 @@ async function boundedBody(req,timeoutMs,signal,now,requestDeadline){
  }
 }
 export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS,requestTimeoutMs=REQUEST_TIMEOUT_MS,now=()=>performance.now()}){
- if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
+ requireIndependentCoverUrl(baseUrl);
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
  if(!Number.isInteger(bodyTimeoutMs)||bodyTimeoutMs<1||bodyTimeoutMs>BODY_TIMEOUT_MS)throw Error('Invalid upload timeout');

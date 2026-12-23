@@ -1,4 +1,4 @@
-import {waitForCoverOperation} from '../_shared/event-cover-staging.mjs';
+import {requireIndependentCoverUrl,waitForCoverOperation} from '../_shared/event-cover-staging.mjs';
 // Staging-only read gateway: viewers cannot choose the path or URL lifetime.
 export const COVER_TTL_SECONDS=60;
 export const READ_TIMEOUT_MS=10000;
@@ -12,7 +12,7 @@ function discardResponse(response){
  void response.body?.cancel().catch(()=>{});
 }
 export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fetch,now=()=>performance.now()}){
- if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(baseUrl))throw Error('Hosted project URL required');
+ requireIndependentCoverUrl(baseUrl);
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
  const allowed=new Set(origins);

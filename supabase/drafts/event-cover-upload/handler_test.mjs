@@ -327,3 +327,12 @@ Deno.test('noncooperative upload upstream fetch and JSON streams settle on calle
   }finally{clearTimeout(timer);}
  }
 });
+
+Deno.test('imported upload factory refuses production before any upstream operation',()=>{
+ let calls=0;
+ const request=async()=>{calls++;throw Error('unexpected network');};
+ for(const baseUrl of ['https://yurqbwylqbzuvpgdcyvv.supabase.co','https://yurqbwylqbzuvpgdcyvv.supabase.co/','https://aaaaaaaaaaaaaaaaaaaa.supabase.co@evil.invalid']){
+  assert.throws(()=>createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec:jpeg,request}),/Independent event cover staging project required/);
+ }
+ assert.equal(calls,0);
+});
