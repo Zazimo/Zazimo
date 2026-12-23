@@ -330,14 +330,14 @@ const processStart=html.indexOf('const COVER_PROCESS_TIMEOUT=');
 const processEnd=html.indexOf('// Bound each cover request',processStart);
 assert(processStart>=0&&processEnd>processStart);
 function localPhotoFixture({preflight=()=>Promise.resolve(),decode,encode,active=()=>true}={}){
- let closeCount=0,drawCount=0,decodeCount=0,timer=null;
+ let closeCount=0,drawCount=0,decodeCount=0,timer=null,elapsed=0;
  const bitmap={width:8,height:4,close(){closeCount++;}};
- const convert=new Function('coverText','inspectActivityPhoto','createImageBitmap','document','activityPhotoMaxSide','activityPhotoMaxPixels','setTimeout','clearTimeout',html.slice(processStart,processEnd)+';return coverJpeg;')(
+ const convert=new Function('coverText','inspectActivityPhoto','createImageBitmap','document','activityPhotoMaxSide','activityPhotoMaxPixels','setTimeout','clearTimeout','performance',html.slice(processStart,processEnd)+';return coverJpeg;')(
   (sk,de,en)=>en,preflight,()=>{decodeCount++;return decode?decode(bitmap):Promise.resolve(bitmap);},
   {createElement:()=>({getContext:()=>({fillRect(){},drawImage(){drawCount++;}}),toBlob:cb=>encode?encode(cb):cb({type:'image/jpeg',size:5})})},
-  10000,40000000,(callback,ms)=>{assert.equal(ms,20000);timer=callback;return 1;},()=>{timer=null;}
+  10000,40000000,(callback,ms)=>{assert.equal(ms,20000);timer=callback;return 1;},()=>{timer=null;},{now:()=>elapsed}
  );
- return {run:()=>convert({type:'image/png',size:10},active),expire:()=>{assert(timer);timer();},stats:()=>({closeCount,drawCount,decodeCount}),hasTimer:()=>Boolean(timer)};
+ return {run:()=>convert({type:'image/png',size:10},active),expire:()=>{assert(timer);timer();},stats:()=>({closeCount,drawCount,decodeCount}),advance:()=>{elapsed=20000;},hasTimer:()=>Boolean(timer)};
 }
 test('local cover conversion succeeds and releases bitmap and timer',async()=>{
  const f=localPhotoFixture();assert.equal((await f.run()).size,5);
@@ -358,6 +358,19 @@ test('stalled canvas encoding releases bitmap before timeout and ignores late re
  const promise=f.run();await tick();assert.equal(f.stats().closeCount,1);f.expire();
  await assert.rejects(promise,/processing timed out/);callback({type:'image/jpeg',size:5});await tick();assert.equal(f.hasTimer(),false);
 });
+test('elapsed conversion budget rejects late preflight, decode and encode before timer delivery',async()=>{
+ for(const phase of ['preflight','decode','encode']){
+  let release;
+  const f=localPhotoFixture(phase==='preflight'?{preflight:()=>new Promise(r=>release=r)}:
+   phase==='decode'?{decode:b=>new Promise(r=>release=()=>r(b))}:
+   {encode:cb=>release=()=>cb({type:'image/jpeg',size:5})});
+  const pending=f.run();await tick();assert(release);f.advance();release();
+  await assert.rejects(pending,/processing timed out/);
+  assert.deepEqual(f.stats(),phase==='preflight'?{closeCount:0,drawCount:0,decodeCount:0}:
+   phase==='decode'?{closeCount:1,drawCount:0,decodeCount:1}:{closeCount:1,drawCount:1,decodeCount:1});
+  assert.equal(f.hasTimer(),false);
+ }
+});
 test('account switch during decode cannot draw or return a JPEG',async()=>{
  let active=true,release;const f=localPhotoFixture({active:()=>active,decode:b=>new Promise(r=>release=()=>r(b))});
  const promise=f.run();await tick();active=false;release();await assert.rejects(promise,/processing canceled/);
@@ -374,7 +387,7 @@ test('inactive account never starts local processing',async()=>{
  function previewLifecycleFixture({fallback=false,objectUrlFailure=false}={}){
   const handlers={},formHandlers={},windowHandlers={},imageHandlers=new Map();
   const inspections=[],decodes=[],revoked=[];
-  let timer=null,created=0;
+  let timer=null,created=0,elapsed=0;
   const input={files:[],disabled:false,addEventListener:(k,fn)=>handlers[k]=fn,form:{addEventListener:(k,fn)=>formHandlers[k]=fn},set value(v){if(v==='')this.files=[];}};
   const preview={hidden:true,naturalWidth:8,naturalHeight:4,src:'',removeAttribute(k){if(k==='src')this.src='';},addEventListener(k,fn){imageHandlers.set(k,fn);},removeEventListener(k,fn){if(imageHandlers.get(k)===fn)imageHandlers.delete(k);}};
   if(!fallback)preview.decode=()=>new Promise((resolve,reject)=>decodes.push({resolve,reject}));
@@ -382,12 +395,12 @@ test('inactive account never starts local processing',async()=>{
   const inspect=()=>new Promise((resolve,reject)=>inspections.push({resolve,reject}));
   const url={createObjectURL:()=>{if(objectUrlFailure)throw Error('URL unavailable');return 'blob:'+ ++created;},revokeObjectURL:x=>revoked.push(x)};
   const source=photoPreview.slice(photoPreview.indexOf('const activityPhotoPreviewTimeout='));
-  const attach=new Function('document','window','URL','setTimeout','clearTimeout','inspectActivityPhoto','activityPhotoMaxSide','activityPhotoMaxPixels',source+';return attachActivityPhotoPreview;')(
+  const attach=new Function('document','window','URL','setTimeout','clearTimeout','inspectActivityPhoto','activityPhotoMaxSide','activityPhotoMaxPixels','performance',source+';return attachActivityPhotoPreview;')(
    {addEventListener(){}},{addEventListener:(k,fn)=>windowHandlers[k]=fn},url,
-   (fn,ms)=>{assert.equal(ms,15000);timer=fn;return fn;},fn=>{if(timer===fn)timer=null;},inspect,16384,40000000
+   (fn,ms)=>{assert.equal(ms,15000);timer=fn;return fn;},fn=>{if(timer===fn)timer=null;},inspect,16384,40000000,{now:()=>elapsed}
   );
   attach(input,preview,status);
-  return {input,preview,status,revoked,inspections,decodes,imageHandlers,select(){input.files=[{}];return handlers.change();},expire:()=>{assert(timer);timer();},reset:()=>formHandlers.reset(),hide:()=>windowHandlers.pagehide(),created:()=>created,hasTimer:()=>Boolean(timer)};
+  return {input,preview,status,revoked,inspections,decodes,imageHandlers,select(){input.files=[{}];return handlers.change();},expire:()=>{assert(timer);timer();},reset:()=>formHandlers.reset(),hide:()=>windowHandlers.pagehide(),created:()=>created,advance:()=>{elapsed=15000;},hasTimer:()=>Boolean(timer)};
  }
  test('preview stays hidden until successful decode and revokes URL on reset',async()=>{
   const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
@@ -403,6 +416,20 @@ test('inactive account never starts local processing',async()=>{
   const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
   f.expire();await pending;f.decodes[0].resolve();await tick();
   assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
+ });
+ test('elapsed preview budget rejects late inspection and decode before timer delivery',async()=>{
+  for(const phase of ['inspect','decode','fallback']){
+   const f=previewLifecycleFixture({fallback:phase==='fallback'});const pending=f.select();
+   if(phase==='inspect'){f.advance();f.inspections[0].resolve();}
+   else{
+    f.inspections[0].resolve();await tick();f.advance();
+    if(phase==='fallback')f.imageHandlers.get('load')();else f.decodes[0].resolve();
+   }
+   await pending;assert(f.preview.hidden);assert.equal(f.input.files.length,0);
+   assert.match(f.status.textContent,/timed out/);assert.equal(f.hasTimer(),false);
+   assert.deepEqual(f.revoked,phase==='inspect'?[]:['blob:1']);
+   assert.equal(f.imageHandlers.size,0);
+  }
  });
  test('new selection is not cleared or made visible by a stale decode failure',async()=>{
   const f=previewLifecycleFixture();const old=f.select();f.inspections[0].resolve();await tick();

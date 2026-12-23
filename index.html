@@ -1952,8 +1952,12 @@ const COVER_PROCESS_TIMEOUT=20000;
 async function coverJpeg(file,active=()=>true){
  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size<1||file.size>5242880)throw Error(coverText("Vyber JPG, PNG alebo WebP do 5 MB.","Bitte JPG, PNG oder WebP bis 5 MB auswählen.","Choose a JPG, PNG or WebP image up to 5 MB."));
  let expired=false,timer;
- const current=()=>!expired&&active();
- const ensureCurrent=()=>{if(!current())throw Error("Cover processing canceled");};
+ const expiresAt=performance.now()+COVER_PROCESS_TIMEOUT;
+ const ensureCurrent=()=>{
+  if(!active())throw Error("Cover processing canceled");
+  // Enforce elapsed time even if a busy browser delays the timer callback.
+  if(expired||performance.now()>=expiresAt){expired=true;throw Error("Cover processing timed out");}
+ };
  try{
   ensureCurrent();
   const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(Error("Cover processing timed out"));},COVER_PROCESS_TIMEOUT);});
