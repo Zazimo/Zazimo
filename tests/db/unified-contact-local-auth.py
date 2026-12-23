@@ -24,6 +24,56 @@ def require(condition, label):
         raise RuntimeError(label)
 
 
+
+def cli_failure_category(result):
+    # CLI output may include local signing keys, connection strings or
+    # credentials. Never print it, even on a disposable runner.
+    output = (result.stdout + "\n" + result.stderr).lower()
+    categories = (
+        ("registry rate limit", ("toomanyrequests", "pull rate limit", "429 too many requests")),
+        ("image download/network", ("failed to pull", "error pulling", "i/o timeout",
+                                    "tls handshake timeout", "connection reset by peer",
+                                    "temporary failure in name resolution")),
+        ("port conflict", ("port is already allocated", "address already in use")),
+        ("docker unavailable", ("cannot connect to the docker daemon", "docker daemon is not running")),
+        ("container health", ("unhealthy", "health check failed", "healthcheck failed")),
+        ("disk capacity", ("no space left on device",)),
+        ("configuration", ("failed to parse config", "invalid config", "unknown flag")),
+    )
+    for category, markers in categories:
+        if any(marker in output for marker in markers):
+            return category
+    return "unclassified"
+
+
+def checked_cli_result(result, label):
+    if result.returncode:
+        raise RuntimeError(f"{label} (exit {result.returncode}; category: {cli_failure_category(result)})")
+    return result
+
+
+def verify_cli_diagnostics():
+    # Keep the classifier executable even when stack startup fails. Verify
+    # that an arbitrary secret is not interpolated into the exception.
+    for raw, expected in (
+        ("error: toomanyrequests: pull rate limit", "registry rate limit"),
+        ("failed to pull image", "image download/network"),
+        ("port is already allocated", "port conflict"),
+        ("container is unhealthy", "container health"),
+        ("no space left on device", "disk capacity"),
+        ("unexpected output containing synthetic-secret", "unclassified"),
+    ):
+        result = subprocess.CompletedProcess([], 1, raw, "")
+        require(cli_failure_category(result) == expected, "CLI diagnostic classification mismatch")
+        try:
+            checked_cli_result(result, "Test failure")
+        except RuntimeError as err:
+            require(str(err) == f"Test failure (exit 1; category: {expected})",
+                    "CLI diagnostic disclosed raw output")
+        else:
+            raise RuntimeError("CLI failure incorrectly accepted")
+
+
 def local_config(raw):
     candidates = []
     for m in re.finditer(r"(?m)^[ \t]*\{", raw):
@@ -250,17 +300,17 @@ def main():
         def cli(*args):
             return subprocess.run(["supabase", *args], cwd=work, capture_output=True, text=True,
                                   env={k:os.environ[k] for k in ("PATH","HOME","CI") if k in os.environ})
-        require(cli("init").returncode == 0, "Local Supabase initialization failed")
+        verify_cli_diagnostics()
+        checked_cli_result(cli("init"), "Local Supabase initialization failed")
         try:
-            require(cli("start", "-x", "studio,postgres-meta,edge-runtime,realtime,logflare,vector,supavisor").returncode == 0,
-                    "Local Supabase startup failed")
-            status = cli("status", "-o", "json")
-            require(status.returncode == 0, "Local status unavailable")
+            checked_cli_result(cli("start", "-x", "studio,postgres-meta,edge-runtime,realtime,logflare,vector,supavisor"),
+                               "Local Supabase startup failed")
+            status = checked_cli_result(cli("status", "-o", "json"), "Local status unavailable")
             cfg = local_config(status.stdout)
             install(args.permissions_only)
             exercise(cfg, args.permissions_only)
         finally:
-            require(cli("stop", "--no-backup").returncode == 0, "Could not discard local stack")
+            checked_cli_result(cli("stop", "--no-backup"), "Could not discard local stack")
             print("PASS: disposable Supabase stack stopped without backup", flush=True)
 
 
