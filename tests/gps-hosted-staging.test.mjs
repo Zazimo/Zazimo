@@ -484,6 +484,20 @@ test('GPS key guard accepts only publishable or matching legacy anon keys',()=>{
   jwt({role:'anon'}),jwt(null),'a.invalid.b','garbage',' '+env.ZAZIMO_STAGING_ANON_KEY
  ])assert.throws(()=>key(value),/Staging/);
 });
+test('local expiry hook fails closed before transport',async()=>{
+ const calls=[];
+ const transport=async()=>{calls.push('transport');throw Error('Unexpected transport');};
+ const wait=async()=>{calls.push('wait');};
+ const hook=()=>{calls.push('expiry hook');};
+ // The privileged fixture-aging path must never be enabled against a
+ // hosted API, even when a caller bypasses the normal environment parser.
+ for(const url of ['https://wlzidtlbeodhzljlikna.supabase.co','https://yurqbwylqbzuvpgdcyvv.supabase.co','http://localhost:54321','http://127.0.0.1:54321/']){
+  await assert.rejects(runGps({url},transport,wait,Date.now,hook),/Expiry preparation is local-only/);
+ }
+ await assert.rejects(runGps({url:'http://127.0.0.1:54321'},transport,wait,Date.now,true),{name:'AssertionError'});
+ assert.deepEqual(calls,[],'An invalid privileged hook must fail before any external operation');
+});
+
 test('wrong authenticated identity fails before GPS writes and logs out',async()=>{
  const paths=[];
  await assert.rejects(runGps(gpsConfig(envFixture()),async(url,options)=>{
