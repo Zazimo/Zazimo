@@ -635,7 +635,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     // Inject legacy-only leaks for revoked or expired grants. Leave cleanup
     // reads by the sender unaffected in the stopped-grant scenario.
     const stoppedLeak=legacy&&mode==='legacy-stop'&&row?.stopped&&row.recipient_id===actor;
-    const expiryLeak=row?.expired&&((legacy&&mode==='legacy-expiry')||(!row.stale&&mode===(legacy?'legacy-fresh-expiry':'fresh-expiry')));
+    const expiryLeak=row?.expired&&((legacy&&mode==='legacy-expiry')||(!row.stale&&row.recipient_id===actor&&mode===(legacy?'legacy-fresh-expiry':'fresh-expiry')));
     const preciseStopLeak=legacy&&mode==='precise-stop-leak'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.recipient_id===actor;
     const freshPrecise=row?.precision_mode==='precise'&&row.latitude!==null&&!row.stale;
     const observerLeak=row&&!row.stopped&&!row.expired&&actor===config.fixtures[2].id&&(
