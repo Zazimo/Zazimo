@@ -73,6 +73,26 @@ for ddl in (
     assert psql("select count(*) from pg_trigger where tgname in ('unified_contact_on_accept','unified_contact_after_insert','unified_contact_pending_insert','unified_contact_pending_recheck')").stdout.strip() == "4"
 print("PASS: missing, disabled, replica-only, misbound and conditional request-rate guards refuse migration")
 
+# Conversation rewrite rules can bypass the reviewed trigger event contract.
+# Use rollback-only DDL; do not execute any rewritten application writes.
+for table, operation in (
+    ("public.direct_messages", "insert"),
+    ("public.direct_messages", "update"),
+    ("public.friendships", "insert"),
+    ("public.friendships", "update"),
+):
+    ddl = f"create rule fixture_conversation_rewrite as on {operation} to {table} do instead nothing"
+    refused = subprocess.run(
+        ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+         "-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit"],
+        text=True, capture_output=True, timeout=15,
+    )
+    assert refused.returncode != 0 and "requires unmodified conversation rewrite paths" in refused.stderr, refused.stderr
+    assert psql("select count(*) from pg_rewrite where rulename='fixture_conversation_rewrite'").stdout.strip() == "0"
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: conversation rewrite rules refuse quota installation atomically")
+
 # Verify the preflight cannot race a concurrent writer/trigger DDL and
 # cannot be run as individually autocommitted statements. Capture the guard
 # state after every refusal; no partial candidate replacement is allowed.

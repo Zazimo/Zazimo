@@ -18,6 +18,17 @@ lock table public.direct_messages, public.friendships,
 set local lock_timeout = '2s';
 do $quota_preflight$
 begin
+  -- Rewrite rules run before row/statement triggers. A rule can discard
+  -- a pending acceptance or redirect a conversation write, outside the
+  -- reviewed transition-table and receipt contract. Neither production
+  -- conversation table has rewrite rules; reject drift before installation.
+  if exists (
+    select 1 from pg_catalog.pg_rewrite r
+    where r.ev_class in ('public.direct_messages'::pg_catalog.regclass,
+                         'public.friendships'::pg_catalog.regclass)
+  ) then
+    raise exception 'Contact quota requires unmodified conversation rewrite paths';
+  end if;
   -- RLS protects reads, deletes and other operations outside the quota
   -- triggers. Reject a drifted table or a client-reachable BYPASSRLS role;
   -- installing contact accounting cannot repair either privacy boundary.
