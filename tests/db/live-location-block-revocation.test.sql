@@ -15,14 +15,16 @@ create role authenticated nologin;
 create function auth.uid() returns uuid language sql stable as $$
  select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
 $$;
+create table auth.users(id uuid primary key);
 create table public.profiles(id uuid primary key);
 create table public.premium_entitlements(user_id uuid primary key references public.profiles, valid_until timestamptz not null);
 create table public.user_blocks(blocker_id uuid references public.profiles,blocked_id uuid references public.profiles,created_at timestamptz default now(),primary key(blocker_id,blocked_id));
 create table public.live_location_shares(
- id uuid primary key default gen_random_uuid(),sender_id uuid not null references public.profiles,recipient_id uuid not null references public.profiles,
+ id uuid primary key default gen_random_uuid(),sender_id uuid not null references auth.users(id) on delete cascade,recipient_id uuid not null references auth.users(id) on delete cascade,
  latitude double precision,longitude double precision,accuracy_m double precision,started_at timestamptz not null default now(),expires_at timestamptz not null,
  updated_at timestamptz,stopped_at timestamptz);
 insert into public.profiles values ('00000000-0000-4000-8000-000000000001'),('00000000-0000-4000-8000-000000000002'),('00000000-0000-4000-8000-000000000003');
+insert into auth.users select id from public.profiles;
 insert into public.premium_entitlements values ('00000000-0000-4000-8000-000000000002',now()+interval '2 days');
 -- A historical block and grants created before the migration.
 insert into public.user_blocks(blocker_id,blocked_id) values ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002');

@@ -161,6 +161,36 @@ begin
  ) then
   raise exception 'GPS share triggers and rewrite rules must be reviewed first';
  end if;
+ -- The release gate already checks both account cascades. Require the same
+ -- contract before migrating: a disabled internal trigger or missing FK
+ -- could retain location records after account deletion or allow orphan fixes.
+ -- This is a catalog check; never modify managed auth.users here.
+ if exists (
+  select 1 from (values ('sender_id'),('recipient_id')) expected(column_name)
+  where not exists (
+   select 1 from pg_catalog.pg_constraint c
+   join pg_catalog.pg_attribute a on a.attrelid=c.conrelid
+     and a.attname=expected.column_name and not a.attisdropped
+   join pg_catalog.pg_attribute u on u.attrelid=c.confrelid
+     and u.attname='id' and not u.attisdropped
+   where c.conrelid='public.live_location_shares'::pg_catalog.regclass
+     and c.confrelid=pg_catalog.to_regclass('auth.users') and c.contype='f'
+     and c.conkey=array[a.attnum] and c.confkey=array[u.attnum]
+     and c.confdeltype='c' and c.convalidated and not c.condeferrable
+     and not exists (
+      select 1 from (values (c.confrelid,9),(c.confrelid,17),
+                            (c.conrelid,5),(c.conrelid,17)) required_event(relid,trigger_type)
+      where not exists (
+       select 1 from pg_catalog.pg_trigger t
+       where t.tgconstraint=c.oid and t.tgrelid=required_event.relid
+         and t.tgisinternal and t.tgtype=required_event.trigger_type
+         and t.tgenabled in ('O','A')
+      )
+     )
+  )
+ ) then
+  raise exception 'GPS reviewed account foreign keys and cascade triggers required';
+ end if;
  -- A same-named disabled, conditional, INSERT-only or misbound trigger
  -- cannot guarantee permanent revocation after block/unblock.
  if not exists(

@@ -105,6 +105,15 @@ authority_catalog = """SELECT jsonb_build_object(
   FROM pg_rewrite r WHERE r.ev_class IN ('public.user_blocks'::regclass,'public.premium_entitlements'::regclass)),
  'replication_acl',(SELECT paracl::text FROM pg_parameter_acl WHERE parname='session_replication_role'))"""
 original_authorities = sql(authority_catalog)
+# Capture the account FK definitions and both sides of their internal triggers
+# so the rollback checks cannot pass while a cascade is left disabled.
+account_catalog = """SELECT jsonb_agg(jsonb_build_array(c.oid,pg_get_constraintdef(c.oid),
+ c.convalidated,c.condeferrable,(SELECT jsonb_agg(jsonb_build_array(t.oid,t.tgenabled,pg_get_triggerdef(t.oid))
+ ORDER BY t.oid) FROM pg_trigger t WHERE t.tgconstraint=c.oid)) ORDER BY c.oid)
+ FROM pg_constraint c WHERE c.conrelid='public.live_location_shares'::regclass
+ AND c.contype='f'"""
+original_accounts = sql(account_catalog)
+assert original_accounts and original_accounts != "null"
 for ddl, reason in (
     ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER TABLE public.live_location_shares OWNER TO fixture_gps_owner", "GPS precision migration must run as share table owner"),
     ("CREATE ROLE fixture_gps_owner NOLOGIN; ALTER FUNCTION private.update_live_location(uuid,double precision,double precision,double precision) OWNER TO fixture_gps_owner", "GPS legacy update owner must match share table owner"),
@@ -174,6 +183,12 @@ for ddl, reason in (
     ("CREATE FUNCTION private.fixture_gps_shadow() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN OLD; END;$fixture$; CREATE TRIGGER fixture_gps_shadow BEFORE UPDATE ON public.live_location_shares FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_shadow(); ALTER TABLE public.live_location_shares DISABLE TRIGGER fixture_gps_shadow", "GPS share triggers and rewrite rules must be reviewed first"),
     ("CREATE RULE fixture_gps_keep AS ON UPDATE TO public.live_location_shares DO INSTEAD NOTHING", "GPS share triggers and rewrite rules must be reviewed first"),
     ("CREATE RULE fixture_gps_keep AS ON DELETE TO public.live_location_shares DO INSTEAD NOTHING", "GPS share triggers and rewrite rules must be reviewed first"),
+    ("ALTER TABLE public.live_location_shares DROP CONSTRAINT live_location_shares_sender_id_fkey", "GPS reviewed account foreign keys and cascade triggers required"),
+    ("ALTER TABLE public.live_location_shares DROP CONSTRAINT live_location_shares_recipient_id_fkey, ADD CONSTRAINT live_location_shares_recipient_id_fkey FOREIGN KEY(recipient_id) REFERENCES auth.users(id)", "GPS reviewed account foreign keys and cascade triggers required"),
+    ("ALTER TABLE public.live_location_shares DROP CONSTRAINT live_location_shares_recipient_id_fkey, ADD CONSTRAINT live_location_shares_recipient_id_fkey FOREIGN KEY(recipient_id) REFERENCES auth.users(id) ON DELETE CASCADE NOT VALID", "GPS reviewed account foreign keys and cascade triggers required"),
+    ("ALTER TABLE public.live_location_shares DROP CONSTRAINT live_location_shares_sender_id_fkey, ADD CONSTRAINT live_location_shares_sender_id_fkey FOREIGN KEY(sender_id) REFERENCES auth.users(id) ON DELETE CASCADE DEFERRABLE", "GPS reviewed account foreign keys and cascade triggers required"),
+    ("ALTER TABLE auth.users DISABLE TRIGGER ALL", "GPS reviewed account foreign keys and cascade triggers required"),
+    ("DO $fixture$DECLARE hook name; BEGIN SELECT t.tgname INTO STRICT hook FROM pg_trigger t JOIN pg_constraint c ON c.oid=t.tgconstraint WHERE c.conrelid='public.live_location_shares'::regclass AND c.conname='live_location_shares_sender_id_fkey' AND t.tgrelid=c.conrelid AND t.tgtype=5; EXECUTE format('ALTER TABLE public.live_location_shares DISABLE TRIGGER %I',hook); END;$fixture$", "GPS reviewed account foreign keys and cascade triggers required"),
     ("ALTER TABLE public.live_location_shares DISABLE ROW LEVEL SECURITY", "GPS RLS required"),
     ("GRANT SELECT(latitude) ON public.live_location_shares TO authenticated", "GPS direct ACL must be repaired first"),
     ("CREATE ROLE fixture_gps_reader NOLOGIN; GRANT SELECT(latitude) ON public.live_location_shares TO fixture_gps_reader; GRANT fixture_gps_reader TO authenticated WITH INHERIT FALSE", "GPS elevated app role membership must be removed first"),
@@ -185,6 +200,7 @@ for ddl, reason in (
     assert sql(catalog) == original
     assert sql(functions) == original_functions
     assert sql(authority_catalog) == original_authorities
+    assert sql(account_catalog) == original_accounts
     assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='fixture_gps_authority')") == "t"
     assert sql("SELECT relrowsecurity FROM pg_class WHERE oid='public.live_location_shares'::regclass") == "t"
     assert sql("SELECT has_any_column_privilege('authenticated','public.live_location_shares','SELECT')") == "f"
@@ -205,6 +221,7 @@ assert sql("SELECT to_regclass('public.fixture_gps_export') IS NULL") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_publication WHERE pubname='fixture_gps_export')") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('fixture_gps_reader','fixture_gps_bypass'))") == "t"
 print("PASS: precision migration rejects drifted guard/RPC/ACL/RLS/export/quantizer and elevated role membership/share trigger/rewrite configurations atomically")
+print("PASS: precision migration rejects missing, non-cascading, unvalidated, deferrable or disabled account FK enforcement atomically")
 
 # A partial old installation or unexpected overload must be rejected before
 # column DDL, not silently adopted with old ownership or execute grants.

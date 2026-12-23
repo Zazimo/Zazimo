@@ -23,16 +23,7 @@ end $$;
 -- Historical fixture coordinates predate the timestamp audit; use a valid fix time.
 update public.live_location_shares set updated_at=started_at
 where latitude is not null and stopped_at is null;
--- Model the reviewed production auth.users ON DELETE CASCADE contract here.
--- Only this transactional release-check fixture needs an auth identity table;
--- other offline RPC tests continue to use their existing synthetic profiles.
-create table auth.users(id uuid primary key);
-insert into auth.users select id from public.profiles;
-alter table public.live_location_shares
- drop constraint live_location_shares_sender_id_fkey,
- drop constraint live_location_shares_recipient_id_fkey,
- add constraint live_location_shares_sender_id_fkey foreign key(sender_id) references auth.users(id) on delete cascade,
- add constraint live_location_shares_recipient_id_fkey foreign key(recipient_id) references auth.users(id) on delete cascade;
+-- The shared disposable GPS fixture already models auth.users ON DELETE CASCADE.
 -- Model the reviewed block/entitlement authority contracts in this
 -- rollback-only fixture. Other RPC/concurrency fixtures remain unchanged.
 alter table public.user_blocks enable row level security;

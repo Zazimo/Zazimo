@@ -12,9 +12,15 @@ create schema private;
 create function auth.uid() returns uuid language sql stable as $$
  select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
 $$;
+-- Match the deployed identity boundary using only disposable SQL identities.
+create table auth.users(id uuid primary key);
+insert into auth.users values ('00000000-0000-4000-8000-000000000001'),
+ ('00000000-0000-4000-8000-000000000002'),('00000000-0000-4000-8000-000000000003');
 create table public.user_blocks(blocker_id uuid,blocked_id uuid);
 create table public.live_location_shares(
- id uuid primary key default gen_random_uuid(), sender_id uuid not null, recipient_id uuid not null,
+ id uuid primary key default gen_random_uuid(),
+ sender_id uuid not null references auth.users(id) on delete cascade,
+ recipient_id uuid not null references auth.users(id) on delete cascade,
  latitude double precision, longitude double precision, accuracy_m double precision,
  updated_at timestamptz, started_at timestamptz not null default now(), expires_at timestamptz not null, stopped_at timestamptz);
 alter table public.live_location_shares enable row level security;
