@@ -589,7 +589,12 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
    if(path==='/rest/v1/user_blocks')return json([]);
    if(path==='/rest/v1/rpc/my_daily_quotas')return json({premium:auth==='Bearer '+b.id});
    if(path==='/rest/v1/live_location_shares')return json({},403);
-   if(path==='/rest/v1/rpc/start_live_location'){active=true;throw Error('Response lost after commit');}
+   if(path==='/rest/v1/rpc/start_live_location'){
+    const {target}=JSON.parse(options.body);
+    if(target===null||auth==='Bearer '+target)return json({message:'Invalid participants'},400);
+    assert.equal(target,b.id,'Lost response must target the intended exclusive pair');
+    active=true;throw Error('Response lost after commit');
+   }
    if(path==='/rest/v1/rpc/stop_live_location'){
     assert.equal(auth,'Bearer '+a.id);assert.equal(JSON.parse(options.body).share,id);
     stops++;active=false;return json(true);
