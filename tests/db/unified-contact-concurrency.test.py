@@ -241,7 +241,7 @@ print("PASS: six charge-suppressing or backdating ledger hook variants refused a
 # DM identity can bypass the shared quota even with private ledgers intact.
 # Check the actual grants in the disposable DB and roll back all ACL probes.
 authority_acl = """
-select string_agg(c.oid::text||':'||c.relowner::text||':'||coalesce(c.relacl::text,''),',' order by c.oid)
+select string_agg(c.oid::text||':'||c.relowner::text||':'||c.relrowsecurity::text||':'||coalesce(c.relacl::text,''),',' order by c.oid)
 from pg_class c where c.oid in ('public.premium_entitlements'::regclass,
  'private.account_suspensions'::regclass,'public.direct_messages'::regclass,
  'public.friendships'::regclass)
