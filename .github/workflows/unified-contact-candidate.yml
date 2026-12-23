@@ -8,6 +8,18 @@ on:
 permissions:
   contents: read
 jobs:
+  signed-in-contacts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Verify contacts with eight separate sign-ins on disposable Supabase
+        run: python3 -u tests/db/unified-contact-local-auth.py
   quota:
     runs-on: ubuntu-latest
     timeout-minutes: 8

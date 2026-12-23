@@ -1,5 +1,13 @@
 # ZAZIMO development status
 
+## Login and permissions · 23 December 2026
+
+The #55 workflow now checks contact accounting with eight independent password logins on a temporary Supabase instance. It uses real Auth identities, PostgREST and the contact test schema. Only local account creation and cleanup use the local administrator key. Application requests carry the member's session or the anonymous key. No hosted credentials or live messages are needed.
+
+The [read-only permissions query](../tests/db/unified-contact-privileges.sql) inspects role grants and database metadata. It checks 14 baseline conditions plus Auth and profiles when present. Production met 11 of 16 at review. The pending differences concern message timestamps on insert, non-DML rights on messages, event comments and blocks, and the missing #55 helpers. These differences describe rollout prerequisites. They do not establish that a member accessed someone else's data.
+
+The separate hosted project has already passed a rollback rehearsal with transient schemas. The login workflow runs on a disposable local stack. Full hosted API acceptance and a physical-device check remain separate.
+
 ## Reconnecting after deletion · 23 December 2026
 
 The #55 development branch treats a confirmed pair as one contact for the life of its private quota record. Removing a friendship or deleting the last message leaves the original initiator and time unchanged. Either member can reconnect without another charge, including at the five-contact cap. Blocks, suspensions, recipient consent and the independent pending-request limit still apply. This is a proposed rule for review before release.

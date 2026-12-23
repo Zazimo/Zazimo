@@ -432,6 +432,11 @@ def run_server_timestamp_cases():
     migration = Path(__file__).resolve().parents[2] / "db/direct-message-server-timestamps-draft.sql"
     subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", str(migration)],
                    check=True, timeout=30)
+    audit = Path(__file__).with_name("unified-contact-privileges.sql").read_text()
+    checks = sql(audit).splitlines()
+    require(len(checks) == 14 and all(r.endswith("|t") for r in checks),
+            "combined permission checks failed: " + str([r for r in checks if not r.endswith("|t")]))
+    print("PASS: 14 checks on the contact, message and quota permissions")
     owner, peer, invitee = 8400, 8401, 8402
     jwt = token(owner)
     mid = uid(18401)
