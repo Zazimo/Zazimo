@@ -107,6 +107,25 @@ begin
  then
   raise exception 'GPS reviewed block and entitlement authority required';
  end if;
+ -- Reject additional authority hooks before modifying the GPS schema.
+ -- A BEFORE INSERT hook or rewrite rule could discard the block before
+ -- revocation. An entitlement hook could change the duration authority.
+ -- The sole reviewed revocation binding is validated in detail below.
+ if exists (
+  select 1 from pg_catalog.pg_trigger t
+  where not t.tgisinternal
+    and t.tgrelid in ('public.user_blocks'::pg_catalog.regclass,
+                      'public.premium_entitlements'::pg_catalog.regclass)
+    and not (t.tgrelid='public.user_blocks'::pg_catalog.regclass
+      and t.tgname='revoke_gps_on_block'
+      and t.tgfoid=pg_catalog.to_regprocedure('private.revoke_gps_on_block()'))
+ ) or exists (
+  select 1 from pg_catalog.pg_rewrite r
+  where r.ev_class in ('public.user_blocks'::pg_catalog.regclass,
+                       'public.premium_entitlements'::pg_catalog.regclass)
+ ) then
+  raise exception 'GPS authority triggers and rewrite rules must be reviewed first';
+ end if;
  -- Precision is RPC-only. Direct table ACL alone does not detect a
  -- definer-owned view or a logical replication publication exporting fixes.
  -- Refuse the migration instead of silently changing those dependencies.
@@ -152,6 +171,8 @@ begin
     and t.tgenabled in ('O','A') and t.tgtype=21
     and not t.tgisinternal and t.tgqual is null and t.tgnargs=0
     and t.tgconstraint=0
+    and not exists(select 1 from pg_catalog.pg_trigger other
+      where other.tgfoid=t.tgfoid and other.oid<>t.oid)
     and pg_catalog.cardinality(t.tgattr::smallint[])=2
     and (select count(*) from pg_catalog.pg_attribute a
          where a.attrelid=t.tgrelid and not a.attisdropped

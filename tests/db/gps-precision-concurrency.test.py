@@ -99,6 +99,10 @@ authority_catalog = """SELECT jsonb_build_object(
   FROM pg_class WHERE oid IN ('public.user_blocks'::regclass,'public.premium_entitlements'::regclass)),
  'policies',(SELECT jsonb_agg(to_jsonb(p) ORDER BY tablename,policyname)
   FROM pg_policies p WHERE schemaname='public' AND tablename IN ('user_blocks','premium_entitlements')),
+ 'hooks',(SELECT jsonb_agg(jsonb_build_array(t.oid,pg_get_triggerdef(t.oid),t.tgenabled) ORDER BY t.oid)
+  FROM pg_trigger t WHERE t.tgrelid IN ('public.user_blocks'::regclass,'public.premium_entitlements'::regclass) AND NOT t.tgisinternal),
+ 'rules',(SELECT jsonb_agg(jsonb_build_array(r.oid,pg_get_ruledef(r.oid),r.ev_enabled) ORDER BY r.oid)
+  FROM pg_rewrite r WHERE r.ev_class IN ('public.user_blocks'::regclass,'public.premium_entitlements'::regclass)),
  'replication_acl',(SELECT paracl::text FROM pg_parameter_acl WHERE parname='session_replication_role'))"""
 original_authorities = sql(authority_catalog)
 for ddl, reason in (
@@ -119,6 +123,12 @@ for ddl, reason in (
     ("GRANT SET ON PARAMETER session_replication_role TO authenticated", "GPS elevated app role membership must be removed first"),
     ("CREATE ROLE fixture_gps_authority NOLOGIN; GRANT SET ON PARAMETER session_replication_role TO fixture_gps_authority; GRANT fixture_gps_authority TO anon WITH INHERIT FALSE, SET TRUE", "GPS elevated app role membership must be removed first"),
     ("SET LOCAL session_replication_role='replica'", "GPS precision migration requires origin/local trigger semantics"),
+    ("CREATE FUNCTION private.fixture_gps_authority_hook() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN NULL; END;$fixture$; CREATE TRIGGER fixture_gps_authority_hook BEFORE INSERT ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_authority_hook()", "GPS authority triggers and rewrite rules must be reviewed first"),
+    ("CREATE FUNCTION private.fixture_gps_authority_hook() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN NULL; END;$fixture$; CREATE TRIGGER fixture_gps_authority_hook BEFORE INSERT ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_authority_hook(); ALTER TABLE public.user_blocks DISABLE TRIGGER fixture_gps_authority_hook", "GPS authority triggers and rewrite rules must be reviewed first"),
+    ("CREATE RULE fixture_gps_authority_rule AS ON INSERT TO public.user_blocks DO INSTEAD NOTHING", "GPS authority triggers and rewrite rules must be reviewed first"),
+    ("CREATE FUNCTION private.fixture_gps_authority_hook() RETURNS trigger LANGUAGE plpgsql AS $fixture$BEGIN RETURN NEW; END;$fixture$; CREATE TRIGGER fixture_gps_authority_hook BEFORE UPDATE ON public.premium_entitlements FOR EACH ROW EXECUTE FUNCTION private.fixture_gps_authority_hook()", "GPS authority triggers and rewrite rules must be reviewed first"),
+    ("CREATE RULE fixture_gps_authority_rule AS ON INSERT TO public.premium_entitlements DO INSTEAD NOTHING", "GPS authority triggers and rewrite rules must be reviewed first"),
+    ("CREATE TABLE public.fixture_gps_extra_binding(blocker_id uuid,blocked_id uuid); CREATE TRIGGER fixture_gps_extra_binding AFTER INSERT ON public.fixture_gps_extra_binding FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block(); ALTER TABLE public.fixture_gps_extra_binding DISABLE TRIGGER fixture_gps_extra_binding", "GPS block revocation required"),
     ("ALTER TABLE public.user_blocks DISABLE TRIGGER revoke_gps_on_block", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks", "GPS block revocation required"),
     ("DROP TRIGGER revoke_gps_on_block ON public.user_blocks; CREATE TRIGGER revoke_gps_on_block AFTER INSERT ON public.user_blocks FOR EACH ROW EXECUTE FUNCTION private.revoke_gps_on_block()", "GPS block revocation required"),
@@ -185,6 +195,8 @@ assert sql("SELECT to_regprocedure('private.fixture_gps_shadow()') IS NULL") == 
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.live_location_shares'::regclass AND NOT tgisinternal)") == "t"
 assert sql("SELECT NOT EXISTS(SELECT 1 FROM pg_rewrite WHERE ev_class='public.live_location_shares'::regclass)") == "t"
 assert sql("SELECT to_regprocedure('private.fixture_noop_block()') IS NULL") == "t"
+assert sql("SELECT to_regprocedure('private.fixture_gps_authority_hook()') IS NULL") == "t"
+assert sql("SELECT to_regclass('public.fixture_gps_extra_binding') IS NULL") == "t"
 assert sql("SELECT to_regprocedure('public.stop_live_location(text)') IS NULL") == "t"
 assert sql("SELECT to_regprocedure('private.update_live_location(text)') IS NULL AND to_regprocedure('private.read_live_location(text)') IS NULL") == "t"
 assert sql("SELECT has_schema_privilege('authenticated','private','USAGE')") == "t"
