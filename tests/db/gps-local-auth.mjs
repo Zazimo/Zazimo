@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomBytes, randomUUID} from 'node:crypto';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {stagingBody} from '../../db/build-gps-staging.mjs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -19,14 +20,32 @@ const api = 'http://127.0.0.1:54321';
 const {PATH, HOME, CI} = process.env;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-function sql(input, file = false) {
+function sql(input, file = false, setup = false) {
   const args = ['-X','-w','-qAt','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
                 '-v','ON_ERROR_STOP=1'];
   if (file) args.push('-f','tests/db/gps-local-auth.sql');
   const r = spawnSync('psql', args, {encoding:'utf8', input, timeout:40000,
     env:{PATH, PGPASSWORD:'postgres', PGCONNECT_TIMEOUT:'5', PGOPTIONS:'-c zazimo.gps_fixture=local-only'}});
-  if (r.status !== 0) throw Error(file ? 'Local fixture installation failed: '+r.stderr : 'Local SQL check failed');
+  if (r.status !== 0) throw Error(file || setup ? 'Local staging rehearsal failed: '+r.stderr : 'Local SQL check failed');
   return r.stdout.trim();
+}
+
+function rehearseStaging() {
+  const body = stagingBody();
+  const open = "begin isolation level read committed; set local zazimo.gps_target='isolated-staging';\n";
+  const absent = "select to_regclass('public.live_location_shares') is null and to_regclass('public.user_blocks') is null "+
+    "and to_regclass('public.premium_entitlements') is null and to_regprocedure('private.revoke_gps_on_block()') is null";
+  assert.equal(sql(absent),'t');
+  sql(open+body+'rollback;',false,true);
+  assert.equal(sql(absent),'t','GPS installation did not roll back');
+  sql(open+body+'commit;',false,true);
+  const check = readFileSync(new URL('./gps-staging-check.sql',import.meta.url),'utf8');
+  assert.equal(sql("set zazimo.gps_test='isolated-staging';\n"+check,false,true),'gps_staging_checks_passed');
+  for (const table of ['auth.users','public.profiles','public.premium_entitlements','public.user_blocks',
+    'public.live_location_shares','private.chat_blocks','private.event_chat_photo_writer']) {
+    assert.equal(sql('select count(*) from '+table),'0','Staging test leaked rows in '+table);
+  }
+  console.log('PASS: staging installation rollback, photo quotas 5/20/5, GPS scenario and identity rollback');
 }
 
 function localKeys(stdout) {
@@ -151,6 +170,7 @@ test('GPS through local Supabase Auth and PostgREST', async () => {
       cli('start','-x','studio,postgres-meta,edge-runtime,realtime,logflare,vector,supavisor');
       const {key,admin} = localKeys(cli('status','-o','json'));
       sql(undefined,true);
+      rehearseStaging();
       console.log('PASS: GPS drafts installed against the local Auth schema');
       const fixtures=[];
       try {
