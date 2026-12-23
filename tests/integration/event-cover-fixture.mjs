@@ -8,7 +8,7 @@ export function assertCoverFreshness(headers,expiresAt){
   // Signed response expiry, rather than upload metadata alone, governs a
   // delivered URL. Reject an advertised positive freshness beyond its token.
   const expiry=headers.get('expires');
-  if(expiry!==null){const expiresAt=Date.parse(expiry);assert.ok(Number.isFinite(expiresAt)&&expiresAt<=expiresAt*1000+1000,'HTTP expiry cannot outlive signed token');}
+  if(expiry!==null){const httpExpiresAt=Date.parse(expiry);assert.ok(Number.isFinite(httpExpiresAt)&&httpExpiresAt<=expiresAt*1000+1000,'HTTP expiry cannot outlive signed token');}
   const cache=headers.get('cache-control')||'';
   if(!/\b(?:no-cache|no-store)\b/i.test(cache)){
    const date=Date.parse(headers.get('date')||'');

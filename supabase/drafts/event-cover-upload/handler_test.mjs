@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import jpeg from "npm:jpeg-js@0.4.4";
+import {assertCoverFreshness} from "../../../tests/integration/event-cover-fixture.mjs";
 import {createHandler,canonicalizeJpeg,inspectJpeg,MAX_BYTES,MAX_SIDE,MAX_UPLOAD_JSON_BYTES} from "./handler.mjs";
 const event='10000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000001',path=event+'/aaaaaaaa-0000-4000-8000-000000000001.jpg';
 const baseUrl='https://aaaaaaaaaaaaaaaaaaaa.supabase.co',origin='https://beta.example.invalid';
@@ -335,4 +336,17 @@ Deno.test('imported upload factory refuses production before any upstream operat
   assert.throws(()=>createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec:jpeg,request}),/Independent event cover staging project required/);
  }
  assert.equal(calls,0);
+});
+
+Deno.test('shared local and hosted signed-cover cache gate rejects freshness beyond token',()=>{
+ const at=Date.UTC(2030,0,1),exp=at/1000+60;
+ const headers=values=>new Headers({date:new Date(at).toUTCString(),...values});
+ assert.doesNotThrow(()=>assertCoverFreshness(headers({expires:new Date(at+60000).toUTCString()}),exp));
+ assert.doesNotThrow(()=>assertCoverFreshness(headers({'cache-control':'max-age=60'}),exp));
+ assert.doesNotThrow(()=>assertCoverFreshness(headers({'cache-control':'private, no-store'}),exp));
+ assert.throws(()=>assertCoverFreshness(headers({expires:new Date(at+86400000).toUTCString()}),exp),/HTTP expiry/);
+ assert.throws(()=>assertCoverFreshness(headers({expires:'not-a-date'}),exp),/HTTP expiry/);
+ assert.throws(()=>assertCoverFreshness(headers({'cache-control':'max-age=86400'}),exp),/cache freshness/);
+ assert.throws(()=>assertCoverFreshness(headers({'cache-control':'max-age=60, s-maxage=86400'}),exp),/cache freshness/);
+ assert.throws(()=>assertCoverFreshness(headers({}),exp),/explicit cache freshness/);
 });
