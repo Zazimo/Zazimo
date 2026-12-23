@@ -240,6 +240,19 @@ with release_phase as (
      has_table_privilege(reachable.oid,c.oid,'INSERT,DELETE')
      or has_any_column_privilege(reachable.oid,c.oid,'INSERT'))))
  )
+ -- Unknown write hooks can silently discard a block or change its identity
+ -- before the reviewed revocation trigger runs. A rule can bypass triggers
+ -- altogether. Entitlement writes also need reviewed server-side semantics.
+ -- Permit only the expected GPS block trigger here; its full definition
+ -- and executable role boundary are checked separately by block_trigger.
+ and not exists(select 1 from pg_trigger t
+  where not t.tgisinternal
+   and t.tgrelid in (to_regclass('public.user_blocks'),to_regclass('public.premium_entitlements'))
+   and not (t.tgrelid=to_regclass('public.user_blocks')
+    and t.tgname='revoke_gps_on_block'
+    and t.tgfoid=to_regprocedure('private.revoke_gps_on_block()')))
+ and not exists(select 1 from pg_rewrite r
+  where r.ev_class in (to_regclass('public.user_blocks'),to_regclass('public.premium_entitlements')))
  -- Even ordinary DELETE on blocks is only safe with the reviewed
  -- owner-scoped RLS. Check the full policy set, including ALL policies.
  and (select count(*) from pg_policies where schemaname='public' and tablename='user_blocks')=3
@@ -252,7 +265,7 @@ with release_phase as (
     or (cmd='INSERT' and qual is null
       and regexp_replace(with_check,'[[:space:]]','','g')='(blocker_id=(SELECTauth.uid()ASuid))')
    ))=3,
- 'Reviewed block owner policies, no app-reachable block UPDATE/TRUNCATE/TRIGGER or Premium entitlement writes'
+ 'Reviewed block owner policies and write paths; no app-reachable block UPDATE/TRUNCATE/TRIGGER or Premium entitlement writes'
  -- Direct table ACL alone does not detect owner-executed views or WAL exports.
  union all select 'no_gps_views',not exists(
   select 1 from pg_depend d join pg_rewrite r on r.oid=d.objid

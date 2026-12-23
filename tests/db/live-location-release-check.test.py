@@ -311,6 +311,24 @@ create materialized view public.gps_fixture_cache as select latitude from public
     ("gps_publication", "create publication gps_fixture_publication for table public.live_location_shares;", {"no_gps_publication"}),
     ("all_tables_publication", "create publication gps_fixture_publication for all tables;", {"no_gps_publication"}),
     ("schema_publication", "create publication gps_fixture_publication for tables in schema public;", {"no_gps_publication"}),
+    ("authority_block_suppressed_insert", """
+create function public.gps_fixture_skip_block() returns trigger language plpgsql as 'begin return null; end;';
+create trigger gps_fixture_skip_block before insert on public.user_blocks
+for each row execute function public.gps_fixture_skip_block();
+""", {"gps_authority_boundary"}),
+    ("authority_block_disabled_extra_hook", """
+create function public.gps_fixture_skip_block() returns trigger language plpgsql as 'begin return null; end;';
+create trigger gps_fixture_skip_block before insert on public.user_blocks
+for each row execute function public.gps_fixture_skip_block();
+alter table public.user_blocks disable trigger gps_fixture_skip_block;
+""", {"gps_authority_boundary"}),
+    ("authority_block_rewrite", "create rule gps_fixture_no_block as on insert to public.user_blocks do instead nothing;", {"gps_authority_boundary"}),
+    ("authority_premium_extra_hook", """
+create function public.gps_fixture_entitlement_hook() returns trigger language plpgsql as 'begin return new; end;';
+create trigger gps_fixture_entitlement_hook before update on public.premium_entitlements
+for each row execute function public.gps_fixture_entitlement_hook();
+""", {"gps_authority_boundary"}),
+    ("authority_premium_rewrite", "create rule gps_fixture_no_entitlement as on insert to public.premium_entitlements do instead nothing;", {"gps_authority_boundary"}),
     ("authority_block_truncate", "grant truncate on public.user_blocks to authenticated;", {"gps_authority_boundary"}),
     ("authority_block_trigger_indirect", """
 create role gps_fixture_block_admin nologin;
