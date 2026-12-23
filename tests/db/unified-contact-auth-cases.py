@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 
 def run_cases(ids, request, sql):
-    """Use only the runner's eight fresh sessions and its read-only SQL assertions."""
+    """Use only the runner's eight fresh sessions and its SQL assertions and isolated fixture clock adjustment."""
     ids = [str(UUID(value)) for value in ids]
     if len(ids) != 8 or len(set(ids)) != 8:
         raise ValueError("Expected eight distinct fixture members")
@@ -151,5 +151,32 @@ def run_cases(ids, request, sql):
     contacts(0, 1, 2, 3, 4, 5)
     capped(accept(6, sixth))
     print("PASS: recontact after removal, block and unblock, no extra charge")
+    # Advance only one fixture ledger timestamp, never wall-clock time or
+    # a hosted database. A pending acceptance must become retryable after
+    # the rolling window frees capacity, without refunding the old pair.
+    sixth_pending = one(request(6, sixth), 200, {"status": "pending"},
+                        "Repeated quota denial must leave the request pending")
+    check(sql("update private.new_contact_log "
+              "set created_at=clock_timestamp()-interval '25 hours' "
+              f"where user_id='{ids[0]}' and recipient_id='{ids[1]}' "
+              "and confirmed_pair returning recipient_id::text") == ids[1],
+          "Exactly one disposable charge must age out")
+    check(sql(f"select count(*) from private.new_contact_log where user_id='{ids[0]}' "
+              "and created_at>clock_timestamp()-interval '24 hours'") == "4",
+          "Expected four recent charges before retry")
+    one(accept(6, sixth), 200, {**sixth_pending, "status": "accepted"},
+        "Pending sixth acceptance must succeed when capacity returns")
+    contacts(0, 1, 2, 3, 4, 5, 6)
+    contacts(6)
+    check(accept(6, sixth) == (200, []), "Accepted request must not be replayed")
+    deliver(0, 6)
+    deliver(6, 0)
+    deliver(0, 1)
+    contacts(0, 1, 2, 3, 4, 5, 6)
+    contacts(6)
+    check(sql(f"select count(*) from private.new_contact_log where user_id='{ids[0]}' "
+              "and created_at>clock_timestamp()-interval '24 hours'") == "5",
+          "Retry and established conversations must not recharge old pairs")
+    print("PASS: pending acceptance retries after rolling expiry, no recipient or repeat charge")
     print(f"PASS: {checks} disposable local Auth checks")
     return checks
