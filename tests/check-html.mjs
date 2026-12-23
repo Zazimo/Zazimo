@@ -29,7 +29,7 @@ const loaderEnd=html.indexOf('function prepareLocationMap()',loaderStart);
 assert.ok(loaderStart>=0 && loaderEnd>loaderStart);
 const assets=[],win={};let expire;
 const doc={createElement(tag){return {tag,remove(){this.removed=true;}};},head:{append(el){assets.push(el);}}};
-const loadMap=new Script(html.slice(loaderStart,loaderEnd)+';loadLocationMapAssets').runInNewContext({document:doc,window:win,setTimeout(fn){expire=fn;return 1;},clearTimeout(){}});
+const loadMap=new Script(html.slice(loaderStart,loaderEnd)+';loadLocationMapAssets').runInNewContext({document:doc,window:win,mapPreloaded:false,setTimeout(fn){expire=fn;return 1;},clearTimeout(){}});
 assert.equal(assets.length,0);
 const first=loadMap();assert.equal(assets.length,2);assert.equal(loadMap(),first);
 assert.ok(assets.find(el=>el.tag==='script').integrity);
@@ -75,46 +75,73 @@ const body={children:[],set textContent(value){this.text=value;this.children=[];
 let readCount=0,fetchMap=0,renderCount=0,removed=0,resolveRead,resolveMap;
 const timers=new Set();
 const mock={
- document:{hidden:false,createElement:()=>({style:{}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
- navigator:{onLine:true},session:{user:{id:'viewer'},access_token:'token'},blockedIds:[],
- lastRenderedConversation:'viewer:friend',AbortController,uiText:t=>t,
+ document:{hidden:false,createElement:()=>({style:{},removeAttribute(name){delete this[name];}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
+ navigator:{onLine:true},session:{user:{id:'viewer'},access_token:'token'},blockedIds:[],pendingLocationBlock:null,
+ lastRenderedConversation:'viewer:friend',liveShare:null,recoveredLiveStops:new Map(),liveSessionEpoch:0,logoutInProgress:false,AbortController,uiText:t=>t,
  setTimeout(cb){timers.add(cb);return cb;},clearTimeout(cb){timers.delete(cb);},
  requestAnimationFrame:cb=>cb(),
  api(path,options,canSend){
-  assert.equal(path,'/rest/v1/rpc/read_live_location');assert.ok(canSend());readCount++;
+  assert.equal(path,'/rest/v1/rpc/read_live_location_v2');assert.ok(canSend());readCount++;
   return new Promise(resolve=>{resolveRead=resolve;});
  },
  loadLocationMapAssets(){fetchMap++;return new Promise(resolve=>{resolveMap=resolve;});},
  L:{map(){renderCount++;return {setView(){return this;},invalidateSize(){},remove(){removed++;}};},
   marker:()=>({addTo(){}}),tileLayer:()=>({addTo(){}})}
 };
-const attach=new Script(html.slice(startViewer,endViewer)+';attachLiveLocationViewer').runInNewContext(mock);
+const requestStart=html.indexOf('async function boundedLiveRequest('),requestEnd=html.indexOf('async function revokeOwnedLiveShare(',requestStart);
+assert.ok(requestStart>=0&&requestEnd>requestStart);
+const attach=new Script(html.slice(requestStart,requestEnd)+html.slice(startViewer,endViewer)+';attachLiveLocationViewer').runInNewContext(mock);
 attach(open,hide,body,'test','viewer','friend');
 assert.equal(readCount,0);
-const sample={latitude:48,longitude:11,expires_at:new Date(Date.now()+60000).toISOString()};
+const sample={latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date().toISOString(),expires_at:new Date(Date.now()+60000).toISOString()};
 const view=async(data=sample)=>{const request=open.onclick();resolveRead([data]);await request;};
 mock.document.hidden=true;await open.onclick();assert.equal(readCount,0);
 mock.document.hidden=false;await view();
 assert.ok(body.children[0].href.includes('mlat=48'));assert.equal(fetchMap,0);
+const retiredLink=body.children[0];
 const choosing=body.children.at(-1).onclick();resolveRead([sample]);await new Promise(setImmediate);
 hide.onclick();resolveMap();await choosing;
 assert.equal(renderCount,0,'Hide cancels a late map render');assert.equal(body.children.length,0);
+assert.equal(retiredLink.href,undefined,'Hide removes the old external map href');
 assert.equal(timers.size,0);
 await view();const showing=body.children.at(-1).onclick();resolveRead([sample]);await new Promise(setImmediate);
-resolveMap();await showing;
-assert.equal(renderCount,1);assert.equal(timers.size,1);
+resolveMap();await new Promise(setImmediate);
+assert.equal(renderCount,0,'Map must wait for current consent after asset load');
+resolveRead([sample]);await showing;
+assert.equal(renderCount,1);assert.equal(timers.size,2);
 [...timers][0]();
 assert.equal(removed,1);assert.equal(body.children.length,0);assert.ok(hide.hidden);
 assert.equal(open.dataset.liveOpened,undefined,'An expired share cannot be auto-refreshed');
+for(const updated_at of [undefined,'invalid',new Date(0).toISOString(),new Date(Date.now()+120000).toISOString()]){
+ await view({...sample,updated_at});assert.equal(body.children.length,0);assert.equal(fetchMap,2);
+}
 for(const expires_at of [undefined,'invalid',new Date(0).toISOString()]){
  await view({...sample,expires_at});assert.equal(body.children.length,0);
 }
-for(const invalidate of [()=>{contact.value='other';},()=>{mock.session.access_token='new';},
-  ()=>{mock.document.hidden=true;},()=>{mock.navigator.onLine=false;},()=>{mock.blockedIds.push('friend');}]){
+// The previous scenario deliberately expired its immutable grant. Use a new
+// share for the separate token-rotation and account-lifecycle scenarios.
+attach(open,hide,body,'test-new-grant','viewer','friend');
+// Same-account credential rotation is deliberately not a viewer invalidation.
+// Keep the epoch-based account-switch checks separate from token changes.
+const rotating=open.onclick();
+mock.session.access_token='new';
+resolveRead([sample]);await rotating;
+assert.ok(body.children[0].href.includes('mlat=48'),'Same-account token renewal preserves an authorized read');
+hide.onclick();assert.equal(timers.size,0);
+for(const invalidate of [()=>{contact.value='other';},()=>{mock.session.user.id='other';},
+  ()=>{mock.logoutInProgress=true;},()=>{mock.document.hidden=true;},
+  ()=>{mock.navigator.onLine=false;},()=>{mock.blockedIds.push('friend');}]){
  const request=open.onclick();invalidate();resolveRead([sample]);await request;
  assert.equal(body.children.length,0);assert.equal(open.dataset.liveOpened,undefined);
- contact.value='friend';mock.document.hidden=false;mock.navigator.onLine=true;mock.blockedIds.length=0;
+ contact.value='friend';mock.session.user.id='viewer';mock.logoutInProgress=false;mock.document.hidden=false;mock.navigator.onLine=true;mock.blockedIds.length=0;
 }
+// A-B-A account replacement must reject the old request even if the user ID
+// is identical again when the response arrives.
+const replacedAccount=open.onclick();
+mock.session.user.id='other';mock.liveSessionEpoch++;
+mock.session.user.id='viewer';mock.liveSessionEpoch++;
+resolveRead([sample]);await replacedAccount;
+assert.equal(body.children.length,0);assert.equal(open.dataset.liveOpened,undefined);
 assert.equal(timers.size,0);
 console.log('Private live-location consent, expiration and late-response checks passed');
 

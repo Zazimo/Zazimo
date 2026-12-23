@@ -1,0 +1,70 @@
+name: GPS database regression
+on:
+  push:
+    branches:
+      - 'fix/gps-release-integration-20261213'
+      - 'fix/gps-db-release-20261214'
+      # Run the base regression on the precision candidate even while its
+      # draft PR cannot merge against an advancing main.
+      - 'feature/gps-approximate-privacy-53'
+    paths:
+      - 'supabase/drafts/revoke_client_non_dml_grants.sql'
+      - 'tests/db/gps-client-acl-dependency.sql'
+      - 'db/live-location-*.sql'
+      - 'tests/db/live-location-*'
+      - '.github/workflows/gps-db-regression.yml'
+  pull_request:
+    paths:
+      - 'supabase/drafts/revoke_client_non_dml_grants.sql'
+      - 'tests/db/gps-client-acl-dependency.sql'
+      - 'db/live-location-block-revocation-draft.sql'
+      - 'db/live-location-release-check.sql'
+      - 'db/live-location-restore-rpc-only-access.sql'
+      - 'tests/db/live-location-release-check.test.py'
+      - 'tests/db/live-location-block-revocation.test.sql'
+      - 'tests/db/live-location-concurrency.test.py'
+      - 'tests/db/live-location-http.test.py'
+      - '.github/workflows/gps-db-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    name: PostgreSQL ${{ matrix.pg }} GPS regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_gps_test
+          POSTGRES_PASSWORD: local-gps-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_gps_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run actual draft migration in disposable database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-gps-fixture-only
+          PGDATABASE: zazimo_gps_test
+          EXPECTED_PG_MAJOR: ${{ matrix.pg }}
+        run: |
+          actual_major=$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")
+          test "$actual_major" = "$EXPECTED_PG_MAJOR"
+          echo "Testing PostgreSQL $actual_major"
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
+          python3 tests/db/live-location-release-check.test.py
+          python3 tests/db/live-location-concurrency.test.py
+          python3 tests/db/live-location-http.test.py

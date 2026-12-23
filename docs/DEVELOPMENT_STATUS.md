@@ -1,5 +1,15 @@
 # ZAZIMO development status
 
+## Combined location and contact checks · 23 December 2026
+
+This integration candidate combines [GPS #54](https://github.com/Zazimo/Zazimo/commit/036be8ce5e7ed224a482dd0d9f17018c5c763dc9) and [contacts #55](https://github.com/Zazimo/Zazimo/commit/a6a4d84ef0446312c2c1f067d4a8f88f96f8af1e). The contact branch passed [all five quota jobs](https://github.com/Zazimo/Zazimo/actions/runs/51313249403), including 99 checks with eight disposable sign-ins and the service role rollback.
+
+Blocking a contact immediately stops the local GPS watch for that person, clears the precise choice and removes open location links. A pending block prevents restarting or reopening that person's location. The client reconciles the server's block result separately. Even a failed block leaves sharing stopped locally. If revocation cannot reach the server, keep the existing stop retry. A previously shared point on a different device may remain until that device rechecks access or the grant expires.
+
+The browser regression holds the block response and tries a late GPS update, a new start and a link refresh before both success and failure. It uses synthetic data at 360, 390 and 1280 pixels. Run `node tests/gps-sender-release.test.mjs`, `node --test tests/member-directory.cjs` and `node tests/gps-logout.browser.mjs` together. The tests retain the paginated block list, session replacement checks and explicit contact retry.
+
+The separate staging database passed all 21 precision checks, including eight scheduled purges. Its Auth service responded and anonymous table reads were rejected. Authenticated hosted GPS still needs three dedicated QA accounts, natural expiry and cleanup verification. Use two physical devices including Android during final acceptance. The production database and live client have not been updated by this integration.
+
 ## Friendship limits and server writes · 23 December 2026
 
 The #55 candidate distinguishes the 30 outgoing requests in a rolling 24-hour window from the Free allowance of five new contacts in that window. All 19 interface languages cover the five friendship actions and both rejection messages. Changing language keeps the current buttons and pending action. If the requester has reached five contacts, the incoming request remains pending until the recipient tries again. No automatic retry or reservation is enabled.
