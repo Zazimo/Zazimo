@@ -200,9 +200,19 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.equal(await fix(a,id,12.345,67.89),false,'Legacy writer cannot send precise fixes');
   assert.equal(await fixV2(a,id,12.345,67.89,0),false,'Stale consent epoch cannot write');
   assert.equal(await fixV2(a,id,12.345,67.89,1),true);
+  // Exercise an actual fresh precise fix. An empty or stale grant can hide
+  // authorization errors that affect only the latest precise sample.
+  assert.deepEqual(await read(c,id),[],'Observer cannot read a fresh precise fix on v2');
+  assert.deepEqual(await readLegacy(c,id),[],'Observer cannot read a fresh precise fix on legacy API');
+  for(const s of [b,c]){
+   assert.equal(await fixV2(s,id,1,2,1),false,'Only the sender can replace a fresh precise fix');
+   assert.equal(await precision(s,id,false,1),false,'Only the sender can change active precise consent');
+   assert.equal(await stop(s,id),false,'Only the sender can stop a precise grant');
+  }
   for(const s of [a,b]){
    const exact=(await read(s,id))[0];
    assert.deepEqual([exact.precision_mode,exact.precision_revision,exact.latitude,exact.longitude,exact.accuracy_m],['precise',1,12.345,67.89,3]);
+   await checkLegacy(s,id,exact);
   }
   assert.equal(await precision(a,id,false,1),true);
   const downgraded=(await read(b,id))[0];
@@ -215,7 +225,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assertApprox((await read(b,id))[0],12.345,67.89,2);
   await checkGridWrite(a,b,id,2,-33.925,18.424);
   // Wait past the 120-second server freshness window, not the 15-minute grant.
-  // This is executed only in the manual, exclusive hosted acceptance job.
+  // Both the disposable and hosted Supabase runs use real time here.
   const lastFix=(await read(b,id))[0];
   // Use the same freshness wait for a precise grant in the other direction.
   // This detects exact-coordinate leakage without lengthening the hosted run.
@@ -482,6 +492,11 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'legacy-expiry':['Expired grant must not be readable on legacy API',2],
   'legacy-stop':['Stopped grant must not be readable on legacy API',0],
   'legacy-observer':['Observer cannot read an active grant on legacy API',0],
+  'observer-fresh-precise':['Observer cannot read a fresh precise fix on v2',0],
+  'legacy-observer-fresh-precise':['Observer cannot read a fresh precise fix on legacy API',0],
+  'observer-precise-write':['Only the sender can replace a fresh precise fix',0],
+  'recipient-precise-consent':['Only the sender can change active precise consent',0],
+  'recipient-precise-stop':['Only the sender can stop a precise grant',0],
   'precise-stop-leak':['Stopped precise grant must not be readable on legacy API',1],
   'precise-stop-write':['Stopped precise grant must reject delayed versioned writes',1],
   'precise-expiry-write':['Expired grant cannot accept a delayed versioned fix',2],
@@ -574,7 +589,10 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     const stoppedLeak=legacy&&mode==='legacy-stop'&&row?.stopped&&row.recipient_id===actor;
     const expiryLeak=legacy&&mode==='legacy-expiry'&&row?.expired;
     const preciseStopLeak=legacy&&mode==='precise-stop-leak'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.recipient_id===actor;
-    const observerLeak=legacy&&mode==='legacy-observer'&&row&&!row.stopped&&!row.expired&&actor===config.fixtures[2].id;
+    const freshPrecise=row?.precision_mode==='precise'&&row.latitude!==null&&!row.stale;
+    const observerLeak=row&&!row.stopped&&!row.expired&&actor===config.fixtures[2].id&&(
+     (legacy&&mode==='legacy-observer')||
+     (freshPrecise&&mode===(legacy?'legacy-observer-fresh-precise':'observer-fresh-precise')));
     if(!row||(row.stopped&&!reveal&&!stoppedLeak&&!preciseStopLeak)||(row.expired&&!expiryLeak)||(![row.sender,row.recipient_id].includes(actor)&&!observerLeak))return json([]);
     if(legacy&&mode==='legacy-downgrade-leak'&&row.precision_revision===2&&row.updated_at===null){
      return json([{latitude:12.345,longitude:67.89,accuracy_m:3,updated_at:timestamp(),expires_at:row.expires_at}]);
@@ -585,6 +603,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     return json([{latitude:mask?null:latitude,longitude:mask?null:longitude,accuracy_m:mask?null:accuracy_m,updated_at,expires_at,...(path.endsWith('_v2')?{precision_mode:row.precision_mode,precision_revision:row.precision_revision}:{})}]);
    }
    if(path==='/rest/v1/rpc/set_live_location_precision'){
+    if(mode==='recipient-precise-consent'&&row?.precision_mode==='precise'&&row.recipient_id===actor)return json(true);
     if(mode==='precise-expiry-consent'&&row?.expired&&row.sender===actor)return json(true);
     if(mode==='reverse-block-consent'&&row?.revoked&&blocked&&row.sender===b.id&&actor===b.id)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(mode==='recipient-precision'&&row?.recipient_id===actor);
@@ -599,6 +618,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     const {lat,lon,accuracy}=payload;
     if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
     const v2=path.endsWith('_v2');
+    if(v2&&mode==='observer-precise-write'&&row?.precision_mode==='precise'&&actor===config.fixtures[2].id)return json(true);
     if(v2&&mode==='late-precise-write'&&row?.revoked&&unblocked)return json(true);
     if(v2&&mode==='reverse-block-write'&&row?.revoked&&blocked&&row.sender===b.id&&actor===b.id)return json(true);
     if(v2&&mode==='precise-stop-write'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.sender===actor)return json(true);
@@ -616,6 +636,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     return json(true);
    }
    if(path==='/rest/v1/rpc/stop_live_location'){
+    if(mode==='recipient-precise-stop'&&row?.precision_mode==='precise'&&row.recipient_id===actor)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
     row.stopped=true;return json(true);
    }

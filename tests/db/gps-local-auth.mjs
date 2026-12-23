@@ -65,6 +65,7 @@ async function setupUsers(admin, fixtures) {
 
 async function exercise(key, fixtures) {
   let phase=0, downgrades=0, blocks=0, logouts=0, logins=0;
+  let firstRecovery=true;
   const table = 'public.live_location_shares';
   const empty = 'latitude is null and longitude is null and accuracy_m is null';
   const transport = async (url, options) => {
@@ -75,7 +76,17 @@ async function exercise(key, fixtures) {
       assert.equal(sql(`select count(*) from ${table} where stopped_at is null
         and precision_mode='precise' and latitude is not null and longitude is not null`),'2');
     }
-    const result = await fetch(url,options);
+    let result = await fetch(url,options);
+    // NOTIFY reload is asynchronous. Retry only the initial read if
+    // PostgREST has not yet loaded the new RPC. Never replay a mutation.
+    if (firstRecovery && url.startsWith(api+'/rest/v1/rpc/my_active_live_locations?')) {
+      firstRecovery=false;
+      for (let n=0; n<12 && result.status===404; n++) {
+        if ((await result.clone().json()).code !== 'PGRST202') break;
+        await delay(250);
+        result = await fetch(url,options);
+      }
+    }
     if (!result.ok) return result;
     if (url.includes('/auth/v1/token?')) logins++;
     if (url.includes('/auth/v1/logout?')) logouts++;
@@ -96,7 +107,7 @@ async function exercise(key, fixtures) {
   const wait = async ms => {
     if (++phase === 1) {
       assert.equal(ms,125000);
-      console.log('PASS: Free and all six Premium durations, outsider denial, both read APIs and delayed writes');
+      console.log('PASS: Free and six Premium durations, fresh precise access restricted on both APIs and delayed writes rejected');
       // Keep the 120s freshness test on the real server clock.
       await delay(ms);
     } else {
