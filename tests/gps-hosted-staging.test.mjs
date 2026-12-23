@@ -79,7 +79,7 @@ export function gpsConfig(env){
  assert.equal(new Set(fixtures.map(x=>x.email.toLowerCase())).size,3);
  return {url,key,fixtures};
 }
-export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now){
  const {url,key,fixtures}=config;
  const sessions=[],created=[],attempted=new Map();
  const call=async(path,token,body,method='POST',extraHeaders={})=>{
@@ -116,7 +116,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
  const fix=(s,id,lat=0,lon=0)=>success(rpc(s,'update_live_location',{share:id,lat,lon,accuracy:3}),'Update');
  const rememberAttempt=(s,target)=>{attempted.set(s.id,{s,target});};
  const start=async(s,target,duration)=>{
-  const before=Date.now();
+  const before=now();
   rememberAttempt(s,target);
   const id=await success(rpc(s,'start_live_location',{target:target.id,duration_minutes:duration}),'Start');
   assert.equal(typeof id,'string');assert(uuid.test(id),'Expected scalar share UUID');
@@ -127,7 +127,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.equal(row.share_id,id);assert.equal(row.recipient_id,target.id);
   assert.deepEqual(Object.keys(row).sort(),['expires_at','recipient_id','share_id','updated_at']);
   const expires=Date.parse(row.expires_at);
-  assert(expires>=before+duration*60000-10000&&expires<=Date.now()+duration*60000+10000,'Incorrect duration');
+  assert(expires>=before+duration*60000-10000&&expires<=now()+duration*60000+10000,'Incorrect duration');
   return id;
  };
  const reject=async(s,target,duration,message)=>{
@@ -370,8 +370,21 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   assert.deepEqual([beforeExpiry.precision_mode,beforeExpiry.precision_revision,beforeExpiry.latitude,beforeExpiry.longitude],['precise',1,12.345,67.89]);
   await checkLegacy(b,expiring,beforeExpiry);
   const expiry=Date.parse(beforeExpiry.expires_at);
-  const untilExpired=Math.max(0,expiry-Date.now()+2000);
-  assert(Number.isFinite(untilExpired)&&untilExpired<=16*60000,'Invalid expiry wait');
+  // Refresh inside the last minute. Otherwise the 120-second freshness
+  // window masks exact coordinates long before expiry, and an expiry leak
+  // that affects only fresh fixes could escape this acceptance check.
+  const beforeRefresh=expiry-now()-60000;
+  assert(Number.isFinite(beforeRefresh)&&beforeRefresh>0&&beforeRefresh<=16*60000,'Invalid pre-expiry refresh wait');
+  await wait(beforeRefresh);
+  assert.equal(await fixV2(a,expiring,23.456,78.9,1),true,'Pre-expiry precise refresh must succeed');
+  for(const participant of [a,b]){
+   const [fresh]=await read(participant,expiring);
+   assert.deepEqual([fresh.precision_mode,fresh.precision_revision,fresh.latitude,fresh.longitude,fresh.accuracy_m,fresh.expires_at],['precise',1,23.456,78.9,3,beforeExpiry.expires_at],'Fresh precise fix must be visible immediately before expiry');
+   assert(Date.parse(fresh.updated_at)>Date.parse(beforeExpiry.updated_at)&&expiry-Date.parse(fresh.updated_at)>0&&expiry-Date.parse(fresh.updated_at)<120000,'Last precise fix must still be fresh at expiry');
+   await checkLegacy(participant,expiring,fresh);
+  }
+  const untilExpired=expiry-now()+2000;
+  assert(Number.isFinite(untilExpired)&&untilExpired>0&&untilExpired<=120000,'Invalid final expiry wait');
   await wait(untilExpired);
   for(const participant of [a,b,c]){
    assert.deepEqual(await read(participant,expiring),[],'Expired grant must not be readable');
@@ -519,8 +532,10 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'precise-stale':['Stale precise coordinates must be hidden',1],
   'legacy-precise-stale':['Legacy read must match the authorized v2 fix',1],
   duplicate:['Expected one exclusive active grant',0],
-  expiry:['Expired grant must not be readable',2],
-  'legacy-expiry':['Expired grant must not be readable on legacy API',2],
+  expiry:['Expired grant must not be readable',3],
+  'legacy-expiry':['Expired grant must not be readable on legacy API',3],
+  'fresh-expiry':['Expired grant must not be readable',3],
+  'legacy-fresh-expiry':['Expired grant must not be readable on legacy API',3],
   'legacy-stop':['Stopped grant must not be readable on legacy API',0],
   'legacy-observer':['Observer cannot read an active grant on legacy API',0],
   'observer-fresh-precise':['Observer cannot read a fresh precise fix on v2',0],
@@ -530,8 +545,8 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'recipient-precise-stop':['Only the sender can stop a precise grant',0],
   'precise-stop-leak':['Stopped precise grant must not be readable on legacy API',1],
   'precise-stop-write':['Stopped precise grant must reject delayed versioned writes',1],
-  'precise-expiry-write':['Expired grant cannot accept a delayed versioned fix',2],
-  'precise-expiry-consent':['Expired grant cannot renew consent',2],
+  'precise-expiry-write':['Expired grant cannot accept a delayed versioned fix',3],
+  'precise-expiry-consent':['Expired grant cannot renew consent',3],
   anonymous:['Anonymous GPS RPC allowed: start_live_location',0],
   'anonymous-start':['Anonymous GPS RPC allowed: start_live_location',0],
   'direct-patch':['Direct GPS table',0],
@@ -556,9 +571,9 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
  for(const mode of ['normal',...Object.keys(faults)]){
   const leakStale=mode==='stale',duplicateGrant=mode==='duplicate',leakExpiry=mode==='expiry',allowAnonymous=mode==='anonymous',allowAnonymousStart=mode==='anonymous-start';
   const config=gpsConfig(envFixture()),[a,b]=config.fixtures;
-  const shares=new Map();let blocked=false,unblocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0;
+  const shares=new Map();let blocked=false,unblocked=false,login=0,logout=0,serial=100,lastTime=0,waited=0,clock=Date.now();
   const blockRow={blocker_id:b.id,blocked_id:a.id,created_at:'2026-12-23T12:34:56.123456+00:00'};
-  const timestamp=()=>new Date(lastTime=Math.max(Date.now(),lastTime+1)).toISOString();
+  const timestamp=()=>new Date(lastTime=Math.max(clock,lastTime+1)).toISOString();
   const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
   const transport=async(url,options)=>{
    const path=new URL(url).pathname,actor=options.headers.Authorization?.slice(7);
@@ -604,7 +619,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     if(blocked)return json({message:'Sharing unavailable'},400);
     if(actor===a.id&&duration!==15)return json({message:'Premium required'},400);
     const id='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
-    shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(Date.now()+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stale:false,stopped:false});
+    shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(clock+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stale:false,stopped:false});
     if(unblocked&&mode==='carry-precise-consent')Object.assign(shares.get(id),{precision_mode:'precise',precision_revision:1});
     if(duplicateGrant&&shares.size===1){
      const duplicate='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
@@ -620,7 +635,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     // Inject legacy-only leaks for revoked or expired grants. Leave cleanup
     // reads by the sender unaffected in the stopped-grant scenario.
     const stoppedLeak=legacy&&mode==='legacy-stop'&&row?.stopped&&row.recipient_id===actor;
-    const expiryLeak=legacy&&mode==='legacy-expiry'&&row?.expired;
+    const expiryLeak=row?.expired&&((legacy&&mode==='legacy-expiry')||(!row.stale&&mode===(legacy?'legacy-fresh-expiry':'fresh-expiry')));
     const preciseStopLeak=legacy&&mode==='precise-stop-leak'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.recipient_id===actor;
     const freshPrecise=row?.precision_mode==='precise'&&row.latitude!==null&&!row.stale;
     const observerLeak=row&&!row.stopped&&!row.expired&&actor===config.fixtures[2].id&&(
@@ -677,13 +692,20 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   };
   const wait=async ms=>{
    waited++;
+   clock+=ms;
    if(waited===1){assert.equal(ms,125000);for(const row of shares.values())row.stale=true;}
-   else{assert(ms>0&&ms<=16*60000);if(!leakExpiry)for(const row of shares.values())if(!row.stopped)row.expired=true;}
+   else if(waited===2){
+    assert(ms>0&&ms<=16*60000);
+    for(const row of shares.values())if(!row.stopped)row.stale=true;
+   }else{
+    assert(ms>0&&ms<=120000);
+    if(!leakExpiry)for(const row of shares.values())if(!row.stopped)row.expired=true;
+   }
   };
-  const run=runGps(config,transport,wait);
+  const run=runGps(config,transport,wait,()=>clock);
   if(mode==='normal')await run;
   else await assert.rejects(run,e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes(faults[mode][0]),mode);
-  assert.equal(waited,mode==='normal'?2:faults[mode][1],mode);
+  assert.equal(waited,mode==='normal'?3:faults[mode][1],mode);
   assert.equal(logout,3);
   assert.equal(blocked,false);
   assert([...shares.values()].every(row=>row.stopped||row.expired),'Every test grant stopped or expired');
