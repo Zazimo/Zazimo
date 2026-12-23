@@ -283,6 +283,14 @@ where start_time=now()-interval '5 minutes';
 update cron.job_run_details set end_time=start_time+interval '5 minutes'
 where start_time=now()-interval '5 minutes';
 """, {"cron_recent_runs"}),
+    ("cron_role_with_permissions", """
+create role gps_fixture_purge login bypassrls;
+grant usage on schema private to gps_fixture_purge;
+grant execute on function private.purge_expired_live_locations() to gps_fixture_purge;
+grant select,delete on public.live_location_shares to gps_fixture_purge;
+update cron.job set username='gps_fixture_purge';
+update cron.job_run_details set username='gps_fixture_purge';
+""", set()),
     ("cron_role_cannot_login", """
 create role gps_fixture_purge nologin bypassrls;
 grant usage on schema private to gps_fixture_purge;
@@ -296,11 +304,12 @@ update cron.job set database='different_database';
 update cron.job_run_details set database='different_database';
 """, {"cron_configuration"}),
     ("cron_role_without_permissions", """
-update cron.job set username='authenticated';
-update cron.job_run_details set username='authenticated';
+create role gps_fixture_purge login;
+update cron.job set username='gps_fixture_purge';
+update cron.job_run_details set username='gps_fixture_purge';
 """, {"cron_configuration"}),
     ("cron_role_filtered_by_rls", """
-create role gps_fixture_purge nologin;
+create role gps_fixture_purge login;
 grant usage on schema private to gps_fixture_purge;
 grant execute on function private.purge_expired_live_locations() to gps_fixture_purge;
 grant select,delete on public.live_location_shares to gps_fixture_purge;
