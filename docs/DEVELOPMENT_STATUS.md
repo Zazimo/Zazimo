@@ -1,5 +1,13 @@
 # ZAZIMO development status
 
+## Production client permissions · 23 December 2026
+
+Supabase migration `20261223075309_restrict_message_timestamps_and_client_table_permissions` applied #39 and #15 together with owner approval. The [tested source](https://github.com/Zazimo/Zazimo/commit/c1f8165bcd22b6c6811f686af588ae4c868087b2) and [all five successful checks](https://github.com/Zazimo/Zazimo/actions/runs/51280108115) are on the development branch. To reproduce the body for review, run `python3 db/build-client-permissions.py` at that revision. Its output with the final newline has Git blob ID `072a099bd8a04a7b92ccca546c2f17adec407a7c`. Do not reapply these drafts as pending dependencies.
+
+The hosted catalog report improved from 11/16 to 15/16. The complete grants on messages, event comments and blocks matched the expected result. The authenticated role can supply only id, sender_id, recipient_id and body on message creation. Recipient updates to read_at remain subject to row policies. Photo execution, comment access and block management retained their application grants. The policy and trigger names matched the pre-release snapshot. No message contents were inspected or modified. Functional requests used only the disposable test environment.
+
+The remaining check is `quota_helpers_private`. The #55 contact changes and the client-side receipt change are still on the development branch. The website remains at [939578e](https://github.com/Zazimo/Zazimo/commit/939578ebb7c39cee1e1f898c60229b804d43ab97). Final device verification is pending.
+
 ## Separate client permissions rehearsal · 23 December 2026
 
 The `existing-client-permissions` job tests the current contact guard with only #39 and #15. On a disposable Supabase instance it starts with the five known permission differences, rolls the transaction back and compares grants and triggers. It then commits on that instance and expects only the missing #55 helpers to remain. The local schema omits profiles, so it has 15 catalog checks compared with 16 on the hosted database.
