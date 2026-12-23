@@ -345,6 +345,67 @@ for ddl in (
     assert psql("select count(*) from pg_roles where rolname='quota_block_fixture'").stdout.strip() == "0"
 print("PASS: block source RLS, ownership and direct/indirect destructive or UPDATE grant drift refused atomically")
 
+# A block may be discarded by a BEFORE hook or rewrite despite owner RLS.
+# Allow only the reviewed optional GPS revocation hook, not a same-name
+# imitation. The exact GPS draft function below is a catalog-only fixture:
+# it is never called and no location table or real account is created.
+block_hooks = """
+select (select count(*) from pg_trigger where not tgisinternal
+  and tgrelid='public.user_blocks'::regclass),
+ (select count(*) from pg_rewrite where ev_class='public.user_blocks'::regclass)
+"""
+assert psql(block_hooks).stdout.strip() == "0|0"
+gps_hook = """
+create or replace function private.revoke_gps_on_block()
+returns trigger language plpgsql security definer set search_path = '' as $function$
+begin
+ if pg_catalog.current_setting('transaction_isolation') not in ('read committed','read uncommitted') then
+  raise exception 'GPS pair changes require READ COMMITTED semantics' using errcode='0A000';
+ end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+   'zazimo:gps:' || least(new.blocker_id,new.blocked_id)::text || ':' || greatest(new.blocker_id,new.blocked_id)::text,0));
+ update public.live_location_shares s
+ set stopped_at=now(),latitude=null,longitude=null,accuracy_m=null
+ where s.stopped_at is null and
+ ((s.sender_id=new.blocker_id and s.recipient_id=new.blocked_id) or
+  (s.sender_id=new.blocked_id and s.recipient_id=new.blocker_id));
+ return new;
+end $function$;
+
+revoke all on function private.revoke_gps_on_block() from public, anon, authenticated;
+drop trigger if exists revoke_gps_on_block on public.user_blocks;
+create trigger revoke_gps_on_block after insert or update of blocker_id,blocked_id
+on public.user_blocks for each row execute function private.revoke_gps_on_block();
+"""
+allowed = install_candidate("-c", "begin; " + gps_hook, "-f", str(candidate), "-c", "rollback")
+assert allowed.returncode == 0, allowed.stderr
+assert psql(block_hooks).stdout.strip() == "0|0"
+for ddl in (
+    "create function private.quota_block_hook() returns trigger language plpgsql "
+    "as $hook$ begin return null; end; $hook$; "
+    "create trigger quota_block_hook before insert on public.user_blocks "
+    "for each row execute function private.quota_block_hook()",
+    "create function private.quota_block_hook() returns trigger language plpgsql "
+    "as $hook$ begin return null; end; $hook$; "
+    "create trigger quota_block_hook before insert on public.user_blocks "
+    "for each row execute function private.quota_block_hook(); "
+    "alter table public.user_blocks disable trigger quota_block_hook",
+    "create rule quota_block_hook as on insert to public.user_blocks do instead nothing",
+    gps_hook + "alter table public.user_blocks disable trigger revoke_gps_on_block",
+    gps_hook + "grant execute on function private.revoke_gps_on_block() to authenticated",
+    gps_hook + "create or replace function private.revoke_gps_on_block() returns trigger "
+    "language plpgsql security definer set search_path='' as $hook$ begin return new; end; $hook$;",
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0 and "requires reviewed block authority write paths" in refused.stderr, refused.stderr
+    assert psql(block_hooks).stdout.strip() == "0|0"
+    assert psql(block_acl_sql).stdout.strip() == original_block_acl
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+    assert psql("select to_regprocedure('private.quota_block_hook()') is null and "
+                "to_regprocedure('private.revoke_gps_on_block()') is null").stdout.strip() == "t"
+print("PASS: optional reviewed GPS hook compatible; unreviewed block writes refused atomically")
+
 # RLS can remain enabled while a permissive policy allows a blocked peer
 # to delete a block or forge another user's block. Reject policy drift.
 block_policies_sql = """

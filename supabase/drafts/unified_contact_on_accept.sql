@@ -213,6 +213,43 @@ begin
   ) then
     raise exception 'Contact quota block authority owner, RLS or effective ACL mismatch';
   end if;
+  -- A custom hook or rule can suppress a block before the reviewed
+  -- message_allowed helper sees it. Permit the separately reviewed GPS
+  -- revocation hook only, so #55 can be installed before OR after #53.
+  -- No GPS function or table is required on a pre-GPS deployment.
+  if exists (
+    select 1 from pg_catalog.pg_trigger t
+    join pg_catalog.pg_proc p on p.oid=t.tgfoid
+    where t.tgrelid='public.user_blocks'::pg_catalog.regclass
+      and not t.tgisinternal
+      and not coalesce((
+        t.tgname='revoke_gps_on_block'
+        and p.oid=pg_catalog.to_regprocedure('private.revoke_gps_on_block()')
+        and t.tgtype=21 and t.tgenabled in ('O','A')
+        and t.tgqual is null and t.tgnargs=0 and t.tgconstraint=0
+        and (select array_agg(a.attname::text order by a.attname)
+             from pg_catalog.pg_attribute a where a.attrelid=t.tgrelid
+               and not a.attisdropped and a.attnum=any(t.tgattr))
+          =array['blocked_id','blocker_id']::text[]
+        and p.prosecdef and p.provolatile='v' and not p.proisstrict
+        and p.proparallel='u' and not p.proretset
+        and p.prolang=(select oid from pg_catalog.pg_language where lanname='plpgsql')
+        and p.proconfig=array['search_path=""']
+        and pg_catalog.pg_get_userbyid(p.proowner)=current_user
+        and pg_catalog.md5(p.prosrc)='cda899517472e48d9766cccf2e651b40'
+        and not exists(select 1 from pg_catalog.pg_trigger other
+          where other.tgfoid=p.oid and other.oid<>t.oid)
+        and not exists(select 1 from pg_catalog.pg_roles a cross join pg_catalog.pg_roles reachable
+          where a.rolname in ('anon','authenticated')
+            and pg_catalog.pg_has_role(a.oid,reachable.oid,'MEMBER')
+            and pg_catalog.has_function_privilege(reachable.oid,p.oid,'EXECUTE'))
+      ),false)
+  ) or exists (
+    select 1 from pg_catalog.pg_rewrite r
+    where r.ev_class='public.user_blocks'::pg_catalog.regclass
+  ) then
+    raise exception 'Contact quota requires reviewed block authority write paths';
+  end if;
   -- RLS enabled alone is not enough: a permissive DELETE/ALL policy can
   -- let a blocked peer remove another person's block. Require the exact
   -- reviewed owner-scoped policy set (names are not security-relevant).
