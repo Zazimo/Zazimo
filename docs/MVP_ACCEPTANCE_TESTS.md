@@ -29,6 +29,8 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] Duplicate clicks do not create duplicate joins or posts.
 
 ## Messaging and free tier
+- [ ] With A already at five new contacts, have B write to A before accepting A's invitation. Confirm acceptance succeeds, the exchange costs one slot to B only and a genuinely new sixth contact stays pending. Repeat with the message sent before A's request.
+- [ ] Open the same private chat on two devices. Read a message on one while the other is refreshing. Verify the unread count after refresh, switching chats and signing out. Confirm that a deleted message cannot mark another message as read.
 - [ ] A free account can initiate contact with at most 5 distinct new members per day.
 - [ ] A free account can like at most 5 distinct profile photos per day.
 - [ ] Repeated likes/contact attempts do not consume extra quota.

@@ -2219,9 +2219,18 @@ function watchChatReads(thread,conversation,viewer,other,token,allowed=()=>true)
   if(!ids.length)return;
   const readAt=new Date().toISOString();
   try{
-   await api("/rest/v1/direct_messages?read_at=is.null&recipient_id=eq."+encodeURIComponent(viewer)+"&id=in.("+ids.map(encodeURIComponent).join(",")+")",{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({read_at:readAt})},active);
+   const path="/rest/v1/direct_messages?select=id,read_at&read_at=is.null&recipient_id=eq."+encodeURIComponent(viewer)+
+    "&sender_id=eq."+encodeURIComponent(other)+"&id=in.("+ids.map(encodeURIComponent).join(",")+")";
+   const rows=await api(path,{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({read_at:readAt})},active);
    if(!active())return;
-   for(const m of messageCache)if(ids.includes(m.id))m.read_at=readAt;
+   // A successful PATCH can affect fewer rows than requested, including none.
+   const confirmed=new Map();
+   if(Array.isArray(rows))for(const row of rows){
+    if(ids.includes(row?.id)&&typeof row.read_at==="string"&&Number.isFinite(Date.parse(row.read_at)))confirmed.set(row.id,row.read_at);
+   }
+   for(const m of messageCache){
+    if(m.recipient_id===viewer&&m.sender_id===other&&!m.read_at&&confirmed.has(m.id))m.read_at=confirmed.get(m.id);
+   }
    await refreshUnreadBadge();
   }catch{/* The next chat refresh retries unread messages. */}
   finally{for(const id of ids)pendingChatReads.delete(receiptKey(id));}

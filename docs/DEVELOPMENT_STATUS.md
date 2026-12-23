@@ -1,5 +1,13 @@
 # ZAZIMO development status
 
+## Contact and message candidate on 23 December 2026
+
+Branch `feature/unified-contact-quota-55` builds on [the previous candidate](https://github.com/Zazimo/Zazimo/commit/da6adae8a49bf399294a1daf9d0026029c04657f). If the invitee started a conversation, accepting the invitation now preserves the requester's remaining slots. This requires a recorded reverse contact and a surviving message between the pair. Block and suspension checks still run first. The rolling 24-hour window limits new contacts only. Pending invitations still count toward the separate 30-request limit.
+
+On isolated staging, a full requester was incorrectly rejected at acceptance before the change. The revised trigger functions passed the same test with synthetic identities, a block and unblock, an aged first charge, a genuine sixth contact and a combined message and acceptance. The transaction used temporary test schemas with the normal authenticated role. Rollback and cleanup were verified. This exercised the accounting logic only. Hosted HTTP, complete migration rehearsal, #39 permissions, trusted writers, deleted or unlogged conversations and the strict sixth-contact retry decision remain release checks.
+
+The private chat now updates its local read state only for message IDs confirmed by the server in the active conversation. See the offline chat suite and the PostgreSQL 16/17 workflow for the matching HTTP contract. No production migration or release is included.
+
 ## Combined web release on 22 December 2026
 
 The starting [Pages revision](https://github.com/Zazimo/Zazimo/commit/a4d4547b1cdcb0dec575c123580ba500664d0bc0) includes member-only avatar reads, profile privacy controls, photo limits and activity chat JPEGs. The [two-account test](https://github.com/Zazimo/Zazimo/actions/runs/51109853860) exercised both the Pages client and the separate private WebP host on a disposable stack.

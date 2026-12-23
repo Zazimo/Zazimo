@@ -580,8 +580,19 @@ begin
       where s.user_id in (new.requester_id,new.recipient_id)
         and s.revoked_at is null and s.expires_at>pg_catalog.clock_timestamp())
     then raise exception 'Contact not permitted'; end if;
-  -- Directional accounting: previous inbound-only DM does not spend the
-  -- requester's own quota; same requester's prior log is always idempotent.
+  -- The peer may have sent the first DM, even after this request was sent.
+  -- Check after authorization and both locks. Require a recorded initiation
+  -- AND a surviving conversation in either direction. A historical reverse
+  -- log alone may reflect a deleted thread or a legacy conflict-skipped DM.
+  -- A message alone may belong to a sibling CTE in this very statement:
+  -- both AFTER triggers must never exempt each other. Identity has no 24h
+  -- cutoff. The requester's own prior charge is handled by the ledger helper.
+  if exists(select 1 from private.new_contact_log l
+      where l.user_id=new.recipient_id and l.recipient_id=new.requester_id)
+    and exists(select 1 from public.direct_messages m where
+      (m.sender_id=new.recipient_id and m.recipient_id=new.requester_id) or
+      (m.sender_id=new.requester_id and m.recipient_id=new.recipient_id))
+    then return new; end if;
   -- A pre-existing reverse accepted friendship is already established.
   if exists(select 1 from public.friendships f where f.id<>new.id and f.status='accepted' and
     ((f.requester_id=new.requester_id and f.recipient_id=new.recipient_id) or

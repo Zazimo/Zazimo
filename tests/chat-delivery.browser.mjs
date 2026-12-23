@@ -58,16 +58,20 @@ async function handle(route,user){
  }
  if(method==='PATCH'){
   assert.equal(q.get('recipient_id'),'eq.'+user.id);
+  assert.equal(q.get('sender_id'),'eq.'+(user===alice?bob.id:alice.id));
   assert.equal(q.get('read_at'),'is.null');
+  assert.equal(q.get('select'),'id,read_at');
+  assert.equal(req.headers().prefer,'return=representation');
+  const updated=[];
   const ids=q.get('id').slice(4,-1).split(',');
   const read=req.postDataJSON().read_at;
   assert.ok(Number.isFinite(Date.parse(read)));
   for(const id of ids){
    const msg=rows.get(id);
    assert.equal(msg.recipient_id,user.id);
-   if(!msg.read_at){msg.read_at=read;receipts.push(id);}
+   if(!msg.read_at){msg.read_at=read;receipts.push(id);updated.push({id,read_at:read});}
   }
-  return reply(null);
+  return reply(updated);
  }
  assert.equal(method,'GET');
  if(q.get('id')?.startsWith('eq.')){

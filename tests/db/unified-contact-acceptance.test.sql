@@ -145,6 +145,8 @@ BEGIN
  PERFORM private.assert_ok((SELECT count(*)=0 FROM private.new_contact_log WHERE user_id=private.fixture_id(1010)),'30 pending requests and cancellation spend no established-contact quota');
 END $$;
 
+\ir unified-contact-reverse.sql
+
 -- A suspension prevents initiating friend requests, just like sending DMs.
 -- This fixture exercises the authenticated role and the server trigger,
 -- even when the deployed-style friendship RLS does not check suspension.

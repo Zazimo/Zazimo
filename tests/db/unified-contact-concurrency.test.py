@@ -587,6 +587,15 @@ success(concurrent(transaction(200,dm(200,201)),transaction(201,accept(200,201))
 assert count(200)==1 and count(201)==0
 print("PASS: same-pair DM and acceptance charge requester exactly once")
 
+# The recipient can also send the first DM while accepting the invitation.
+# Whichever path wins the same pair lock establishes the contact.
+psql("begin;" + actor(210) + pending(210,211) + "commit;")
+success(concurrent(transaction(211,dm(211,210)),transaction(211,accept(210,211))))
+assert count(210)+count(211)==1
+assert psql(f"select status from public.friendships where requester_id='{uid(210)}' and recipient_id='{uid(211)}'").stdout.strip()=="accepted"
+assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(211)}' and recipient_id='{uid(210)}'").stdout.strip()=="1"
+print("PASS: recipient's concurrent first DM and acceptance establish one contact")
+
 # Reciprocal first DMs share a pair lock; only the initiating sender is charged.
 success(concurrent(transaction(300,dm(300,301)),transaction(301,dm(301,300))))
 assert count(300)+count(301)==1

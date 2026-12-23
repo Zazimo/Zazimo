@@ -180,6 +180,24 @@ def run_cases():
             "real HTTP concurrent DM and acceptance compete for the last slot: " + repr(results))
     require(count(actor) == 5 and count(4305) == 0, "HTTP race preserves the cap and recipient exemption")
 
+    # A conversation already initiated by the invitee is an existing contact.
+    # Check both orderings around the pending request and an otherwise full cap.
+    owner, peer, other = 8300, 8301, 8302
+    require(send(peer,owner,18301)[0] == 201 and pending(owner,peer)[0] == 201,
+            "inbound DM before pending request")
+    status, rows = accept(owner,peer)
+    require(status == 200 and len(rows) == 1 and rows[0]["status"] == "accepted"
+            and count(owner) == 0 and count(peer) == 1, "prior inbound DM is not billed again")
+    for i in range(5):
+        require(send(owner,8310+i,18310+i)[0] == 201, "five unrelated contacts still available")
+    require(pending(owner,other)[0] == 201 and send(other,owner,18302)[0] == 201,
+            "recipient initiates conversation after pending request")
+    status, rows = accept(owner,other)
+    require(status == 200 and len(rows) == 1 and rows[0]["status"] == "accepted"
+            and count(owner) == 5 and count(other) == 1, "existing pair accepts at the cap")
+    require(pending(owner,8303)[0] == 201 and quota_error(accept(owner,8303)),
+            "sixth new contact remains subject to quota")
+
 
 
 def install_catalog_acl_fixture():
@@ -212,9 +230,16 @@ def run_catalog_acl_cases():
     require(sql(f"select read_at is null from public.direct_messages where id='{uid(mid)}'") == "t",
             "denied updates preserve unread state")
     sql(f"delete from private.account_suspensions where user_id='{uid(b)}'")
-    status, rows = request(path, receipt, token(b), "PATCH", "return=representation")
-    require(status == 200 and len(rows) == 1 and rows[0]["read_at"] is not None,
-            "authorized recipient marks message read")
+    # Match the browser's conditional receipt. One requested ID is absent.
+    # Confirm the response is limited to the changed row and safe projection.
+    mark = (f"/direct_messages?select=id,read_at&read_at=is.null&recipient_id=eq.{uid(b)}"
+            f"&sender_id=eq.{uid(a)}&id=in.({uid(mid)},{uid(15199)})")
+    status, rows = request(mark, receipt, token(b), "PATCH", "return=representation")
+    require(status == 200 and len(rows) == 1 and set(rows[0]) == {"id", "read_at"}
+            and rows[0]["id"] == uid(mid) and rows[0]["read_at"] is not None,
+            "receipt confirms only the matching incoming message")
+    require(request(mark, receipt, token(b), "PATCH", "return=representation") == (200, []),
+            "already-read message produces no new confirmation")
     for patch in ({"body": "rewritten"}, {"sender_id": uid(outsider)},
                   {"recipient_id": uid(outsider)}, {"id": uid(5188)},
                   {"created_at": "2000-01-01T00:00:00Z"},
