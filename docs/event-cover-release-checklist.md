@@ -286,3 +286,16 @@ caching and actual baseline JPEG dimensions/metadata. New CI must pass before
 promotion; hosted tests remain unexecuted without dedicated staging.
 
 First follow-up head `bca304f`: CI confirmed both new upload quota races passed, but the independent-account test incorrectly referenced the event intentionally deleted by the earlier orphan fixture. Corrected to create a fresh synthetic event; rerun required. No application or migration change.
+
+## Private cover cache policy (2026-12-23)
+
+The upload gateway explicitly requests `Cache-Control: private, no-store` on new
+canonical objects rather than relying on Storage defaults or caller headers.
+The disposable Storage integration inspects the object's persisted cache metadata
+and the actual signed GET's advertised freshness against its token expiration.
+This does not retroactively rewrite existing objects, withdraw downloaded bytes,
+or guarantee hosted CDN/browser behavior. Verify both authenticated and signed
+GET responses (including after a block and expiry) on the approved isolated
+hosted project before enabling uploads. A signed response may use `Expires`
+instead of object cache metadata; see [Supabase Storage signed URL cache semantics](https://github.com/supabase/storage/issues/1186)
+and [private object cache guidance](https://supabase.com/kb/troubleshooting/storage-private-bucket-files-still-accessible-after-remove-access-or-logout).

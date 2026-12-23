@@ -41,13 +41,13 @@ Deno.test('strict invalid, excessive dimensions and trailing data rejection',()=
  }
 });
 Deno.test('real gateway success only stores canonical bytes under reserved path',async()=>{
- const {calls,send}=fixture();const r=await send();assert.equal(r.status,201);assert.deepEqual(await r.json(),{object_path:path});
+ const {calls,send}=fixture();const r=await send(valid,{'cache-control':'public, max-age=86400'});assert.equal(r.status,201);assert.deepEqual(await r.json(),{object_path:path});
  assert.equal(calls.length,3);assert.equal(calls[0].opt.headers.Authorization,'Bearer synthetic-user');
  assert.equal(calls[0].opt.headers.apikey,'synthetic-anon');assert.equal(calls[0].opt.headers['Cache-Control'],'no-cache, no-store');
  assert.deepEqual(JSON.parse(calls[1].opt.body),{p_user_id:user,p_event_id:event});
  assert.equal(calls[1].opt.headers.Authorization,'Bearer synthetic-service');
  assert.equal(calls[2].url,baseUrl+'/storage/v1/object/event-cover-photos/'+path);
- assert.equal(calls[2].opt.headers['x-upsert'],'false');assert.equal(inspectJpeg(calls[2].opt.body).metadata,false);
+ assert.equal(calls[2].opt.headers['x-upsert'],'false');assert.equal(calls[2].opt.headers['Cache-Control'],'private, no-store');assert.equal(inspectJpeg(calls[2].opt.body).metadata,false);
  assert.equal(r.headers.get('access-control-allow-origin'),origin);assert.equal(r.headers.get('cache-control'),'no-store');
 });
 Deno.test('anonymous, invalid token, foreign origin and wrong media cannot reserve or upload',async()=>{

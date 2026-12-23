@@ -49,6 +49,12 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  const upload=async()=>{
   const r=await send(event,a.token);assert.equal(r.status,201,'Gateway upload');
   const {object_path}=await r.json();assert.ok(object_path.startsWith(event+'/'));
+  // Check real Storage metadata, not just the mocked upstream header. Only
+  // the disposable fixture's own object is inspected with the local service role.
+  const filename=object_path.slice(event.length+1);
+  const objects=await json(await privileged('/storage/v1/object/list/'+bucket,write('POST',{prefix:event,search:filename,limit:10})),'Inspect local cover cache metadata');
+  const stored=objects.find(item=>item.name===filename);
+  assert.equal(stored?.metadata?.cacheControl,'private, no-store','Private cover cache policy persisted');
   return object_path;
  };
  const verifyImage=async(path,token)=>{
@@ -62,6 +68,18 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
   assert.ok(claims.exp>Math.floor(Date.now()/1000)&&claims.exp<=Math.floor(Date.now()/1000)+65,'Server-bounded signed URL lifetime');
   const r=await fetch(url+'/storage/v1'+suffix,{redirect:'error',signal:AbortSignal.timeout(15000)});
   assert.equal(r.ok,true,'Download actual bytes');
+  // Signed response expiry, rather than upload metadata alone, governs a
+  // delivered URL. Reject an advertised positive freshness beyond its token.
+  const expiry=r.headers.get('expires');
+  if(expiry!==null){const expiresAt=Date.parse(expiry);assert.ok(Number.isFinite(expiresAt)&&expiresAt<=claims.exp*1000+1000,'HTTP expiry cannot outlive signed token');}
+  const cache=r.headers.get('cache-control')||'';
+  if(!/\b(?:no-cache|no-store)\b/i.test(cache)){
+   const date=Date.parse(r.headers.get('date')||'');
+   const reference=Number.isFinite(date)?date:Date.now();
+   const maxAges=[...cache.matchAll(/\b(?:s-maxage|max-age)\s*=\s*"?(\d+)"?/gi)];
+   for(const age of maxAges)assert.ok(reference+Number(age[1])*1000<=claims.exp*1000+2000,'HTTP cache freshness cannot outlive signed token');
+   assert.ok(expiry!==null||maxAges.length>0,'Signed object must have an explicit cache freshness bound');
+  }
   assert.deepEqual(inspectJpeg(new Uint8Array(await r.arrayBuffer())),{width:8,height:4,metadata:false});
  };
  const foreign=event+'/'+crypto.randomUUID()+'.jpg';

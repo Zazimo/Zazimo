@@ -191,7 +191,10 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    try{canonical=canonicalizeJpeg(bytes,codec);}catch{ensureActive();return reply(422,'invalid_jpeg');}
    ensureActive();
    // No client Storage write rights, no upsert, no public bucket, no metadata.
-   const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','x-upsert':'false'},body:canonical},true);
+   // Explicitly request no retention by HTTP caches for the stored object;
+   // do not forward caller cache directives. Signed GET expiry is governed
+   // separately by Storage and must be verified in the target environment.
+   const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','Cache-Control':'private, no-store','x-upsert':'false'},body:canonical},true);
    if(!saved.ok)return reply(503,'upload_unavailable');
    // Publication remains a separate owner-checked compare-and-set operation;
    // an account/ownership change or lost response leaves only a private orphan.
