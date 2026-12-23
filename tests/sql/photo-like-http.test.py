@@ -146,6 +146,31 @@ def run_cases():
             "concurrent HTTP requests cannot overspend last slot")
     require(count(19)==5 and rows(19)==5,"concurrent ledger and like rows agree")
 
+    # Two retries for the same final slot must agree on one committed row.
+    # A conflict at four likes must not prevent the fifth distinct like.
+    owner=28
+    for target in range(20,24):
+        require(like(owner,target)[0]==201,"prepare four likes for a same-target retry")
+
+    def retry_like(target):
+        return request(path,{"user_id":uid(owner),"profile_id":uid(target)},token(owner),
+                       prefer="resolution=ignore-duplicates,return=representation")
+
+    status,payload=retry_like(20)
+    require(status in (200,201) and payload==[] and count(owner)==4 and rows(owner)==4,
+            "a duplicate used the fifth slot")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(retry_like,(24,24)))
+    require(all(status in (200,201) and isinstance(payload,list) for status,payload in results),
+            "concurrent idempotent retries must both succeed")
+    require(sorted(len(payload) for _,payload in results)==[0,1],
+            "expected one new like and one no-op")
+    inserted=next(payload[0] for _,payload in results if payload)
+    require(inserted["user_id"]==uid(owner) and inserted["profile_id"]==uid(24),
+            "retry returned a different like")
+    require(quota_error(like(owner,25)) and count(owner)==5 and rows(owner)==5,
+            "same-target retries must charge exactly once and deny a sixth distinct like")
+
 
 def main():
     require(os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("PGHOST")=="127.0.0.1"
