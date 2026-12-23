@@ -78,6 +78,7 @@ def install():
         # separate drift tests deliberately use a permissive fixture.
         """GRANT USAGE ON SCHEMA private TO authenticated;
         GRANT INSERT ON public.direct_messages TO authenticated;
+        GRANT SELECT,DELETE ON public.friendships TO authenticated;
         GRANT INSERT(requester_id,recipient_id),UPDATE(status) ON public.friendships TO authenticated;
         ALTER TABLE public.event_comments ENABLE ROW LEVEL SECURITY;
         CREATE POLICY dm_insert ON public.direct_messages FOR INSERT TO authenticated
