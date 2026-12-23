@@ -1,5 +1,13 @@
 # ZAZIMO development status
 
+## Separate client permissions rehearsal · 23 December 2026
+
+The `existing-client-permissions` job tests the current contact guard with only #39 and #15. On a disposable Supabase instance it starts with the five known permission differences, rolls the transaction back and compares grants and triggers. It then commits on that instance and expects only the missing #55 helpers to remain. The local schema omits profiles, so it has 15 catalog checks compared with 16 on the hosted database.
+
+Three test members and anonymous requests exercise text, retries, read receipts, a location invitation without coordinates, photo attachment permissions, blocks and event comments. The photo fixture checks database access and deletion. It does not decode an image or share a live position.
+
+`python3 db/build-client-permissions.py` prints a transaction body using reviewed revisions of both drafts. It connects nowhere. Apply only inside a single transaction after successful acceptance, a current client and schema review and production approval. A client supplying either timestamp during message creation will receive a permission error. Check the [catalog report](../tests/db/unified-contact-privileges.sql) after release. Contact accounting and the website require separate releases.
+
 ## Login and permissions · 23 December 2026
 
 The #55 workflow now checks contact accounting with eight independent password logins on a temporary Supabase instance. It uses real Auth identities, PostgREST and the contact test schema. Only local account creation and cleanup use the local administrator key. Application requests carry the member's session or the anonymous key. No hosted credentials or live messages are needed.

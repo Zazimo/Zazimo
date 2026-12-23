@@ -2,12 +2,24 @@ name: Unified contact acceptance candidate
 on:
   push:
     branches: ['feature/unified-contact-quota-55']
-    paths: ['db/direct-message-server-timestamps-draft.sql','supabase/drafts/revoke_client_non_dml_grants.sql','supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','index.html','tests/member-directory.cjs','.github/workflows/unified-contact-candidate.yml']
+    paths: ['db/build-client-permissions.py','db/direct-message-server-timestamps-draft.sql','supabase/drafts/revoke_client_non_dml_grants.sql','supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','index.html','tests/member-directory.cjs','.github/workflows/unified-contact-candidate.yml']
   pull_request:
-    paths: ['db/direct-message-server-timestamps-draft.sql','supabase/drafts/revoke_client_non_dml_grants.sql','supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','index.html','tests/member-directory.cjs','.github/workflows/unified-contact-candidate.yml']
+    paths: ['db/build-client-permissions.py','db/direct-message-server-timestamps-draft.sql','supabase/drafts/revoke_client_non_dml_grants.sql','supabase/drafts/unified_contact_on_accept.sql','supabase/drafts/contact_quota_reservations.sql','supabase/drafts/test_contact_quota_reservation_schema.sql','supabase/drafts/test_unified_contact_on_accept.sql','tests/db/unified-contact-*','index.html','tests/member-directory.cjs','.github/workflows/unified-contact-candidate.yml']
 permissions:
   contents: read
 jobs:
+  existing-client-permissions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Test current message and comment permissions without changing the quota rules
+        run: python3 -u tests/db/unified-contact-local-auth.py --permissions-only
   signed-in-contacts:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

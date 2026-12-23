@@ -1,4 +1,5 @@
 """Login and contact checks against a disposable Supabase stack on the CI runner."""
+import argparse
 import http.client
 import json
 import os
@@ -52,7 +53,7 @@ def sql(statement):
     return result.stdout.strip()
 
 
-def install():
+def install(permissions_only):
     # Keep real Supabase roles and auth.uid(). Model only the application
     # tables under test. Never load the fake CI identity helper or any users.
     fixture = (HERE / "unified-contact-fixture.sql").read_text()
@@ -98,19 +99,60 @@ def install():
           WITH CHECK(recipient_id=(SELECT auth.uid()) AND status='accepted');
         """,
         chat[chat.index("ALTER TABLE public.direct_messages ADD COLUMN"):],
-        inner(DRAFTS / "revoke_client_non_dml_grants.sql"),
-        inner(ROOT / "db" / "direct-message-server-timestamps-draft.sql"),
-        (DRAFTS / "unified_contact_on_accept.sql").read_text(),
-        "NOTIFY pgrst, 'reload schema';",
     ]
+    if permissions_only:
+        parts.append((HERE / "unified-contact-permission-fixture.sql").read_text())
+    else:
+        parts.extend([
+            inner(DRAFTS / "revoke_client_non_dml_grants.sql"),
+            inner(ROOT / "db" / "direct-message-server-timestamps-draft.sql"),
+            (DRAFTS / "unified_contact_on_accept.sql").read_text(),
+        ])
+    parts.append("NOTIFY pgrst, 'reload schema';")
     require(not any(REHEARSAL["BOUNDARY"].search(p) or re.search(r"(?m)^\s*\\",p) for p in parts),
             "No embedded transaction boundaries or meta commands")
     sql("BEGIN;\n" + "\n".join(parts) + "\nCOMMIT;")
+    if permissions_only:
+        verify_permissions_release()
+        return
     print("PASS: applied #39, #15 and #55 together with real Supabase roles", flush=True)
     evidence = sql((HERE / "unified-contact-privileges.sql").read_text()).splitlines()
     failed = [r.split("|")[0] for r in evidence if not r.endswith("|t")]
     require(len(evidence) == 15 and not failed, f"Unexpected local permissions: {failed}")
     print("PASS: 15 permission checks including the real Auth table", flush=True)
+
+
+def verify_permissions_release():
+    release = runpy.run_path(str(ROOT / "db" / "build-client-permissions.py"))["render"]()
+    require(not REHEARSAL["BOUNDARY"].search(release), "Expected one transaction body")
+    audit = (HERE / "unified-contact-privileges.sql").read_text()
+    before = sql(audit)
+    require(len(before.splitlines()) == 15 and {row for row in before.splitlines() if not row.endswith("|t")} == {
+        "non_dml_public.direct_messages|f", "non_dml_public.event_comments|f",
+        "non_dml_public.user_blocks|f", "dm_insert_only_message_fields|f",
+        "quota_helpers_private|f"}, "Unexpected original privilege conditions")
+    snapshot = """
+      SELECT jsonb_agg(to_jsonb(t) ORDER BY t.relname) FROM (
+        SELECT c.relname,c.relacl,
+        (SELECT jsonb_agg(a.attacl ORDER BY a.attnum) FROM pg_attribute a
+         WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS cols,
+        (SELECT jsonb_agg(pg_get_triggerdef(p.oid) ORDER BY p.oid) FROM pg_trigger p
+         WHERE p.tgrelid=c.oid) AS triggers
+        FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+        AND c.relname IN ('direct_messages','user_blocks','event_comments','friendships')
+      ) t;
+    """
+    original = sql(snapshot)
+    sql("BEGIN;\n" + release + "\nROLLBACK;")
+    require(sql(snapshot) == original and sql(audit) == before, "Rollback changed the ACL or triggers")
+    print("PASS: stand-alone permission rollback restored all original grants and trigger bindings")
+    sql("BEGIN;\n" + release + "\nCOMMIT;")
+    evidence = sql(audit).splitlines()
+    require(len(evidence) == 15 and [r for r in evidence if not r.endswith("|t")] == ["quota_helpers_private|f"],
+            "The four permission differences did not clear independently")
+    require(sql("select to_regprocedure('private.record_established_contact(uuid,uuid)') is null") == "t",
+            "Unexpected change to contact rules")
+    print("PASS: 14 of 15 local checks, only the deliberately absent #55 helpers remain")
 
 
 def call(path, key, token, body=None, method=None, prefer=None):
@@ -137,11 +179,12 @@ def call(path, key, token, body=None, method=None, prefer=None):
         conn.close()
 
 
-def exercise(cfg):
+def exercise(cfg, permissions_only):
     anon, admin = cfg["ANON_KEY"], cfg["SERVICE_ROLE_KEY"]
     ids, sessions = [], []
     try:
-        for i in range(8):
+        size = 3 if permissions_only else 8
+        for i in range(size):
             credentials = {"email": f"member-{uuid.uuid4().hex}@example.test",
                            "password": secrets.token_urlsafe(27) + "Aa1!"}
             status, new = call("/auth/v1/admin/users", admin, admin, {**credentials, "email_confirm": True})
@@ -154,8 +197,8 @@ def exercise(cfg):
             status, who = call("/auth/v1/user", anon, token)
             require(status == 200 and who["id"] == uid, "Session identity mismatch")
             sessions.append(token)
-        require(len(set(ids)) == len(set(sessions)) == 8, "Distinct Auth sessions required")
-        print("PASS: eight disposable users signed in through Auth and verified their own identities", flush=True)
+        require(len(set(ids)) == len(set(sessions)) == size, "Distinct Auth sessions required")
+        print(f"PASS: {size} disposable users signed in through Auth and verified their own identities", flush=True)
 
         def request(actor_index, path, body=None, method=None, prefer=None):
             require(path.startswith("/") and not path.startswith("//"), "Invalid REST route")
@@ -169,7 +212,11 @@ def exercise(cfg):
             time.sleep(0.5)
         else:
             raise RuntimeError(f"Fresh PostgREST schema unavailable, HTTP {status}")
-        runpy.run_path(str(HERE / "unified-contact-auth-cases.py"))["run_cases"](ids, request, sql)
+        cases = "unified-contact-auth-cases.py"
+        if permissions_only:
+            sql(f"insert into public.events(id,organizer_id) values('{ids[0]}','{ids[0]}')")
+            cases = "unified-contact-permission-cases.py"
+        runpy.run_path(str(HERE / cases))["run_cases"](ids, request, sql)
     finally:
         for uid in ids:
             status, _ = call("/auth/v1/admin/users/" + uid, admin, admin, method="DELETE")
@@ -179,6 +226,9 @@ def exercise(cfg):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--permissions-only", action="store_true")
+    args = parser.parse_args()
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
             "Only run on an isolated GitHub-hosted runner")
     os.umask(0o077)
@@ -193,8 +243,8 @@ def main():
             status = cli("status", "-o", "json")
             require(status.returncode == 0, "Local status unavailable")
             cfg = local_config(status.stdout)
-            install()
-            exercise(cfg)
+            install(args.permissions_only)
+            exercise(cfg, args.permissions_only)
         finally:
             require(cli("stop", "--no-backup").returncode == 0, "Could not discard local stack")
             print("PASS: disposable Supabase stack stopped without backup", flush=True)
