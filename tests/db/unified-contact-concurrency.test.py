@@ -102,6 +102,36 @@ def install_candidate(*args):
         text=True, capture_output=True, timeout=15,
     )
 
+# The previous experiment charged pending requests at initiation instead of
+# acceptance. Refuse both a stray reservation table and each standalone
+# helper; the failed preflight must not drop objects or change the guards.
+reservation_helpers = (
+    "reserve_outbound_friend_contact",
+    "record_pending_friend_reservation",
+    "release_accepted_friend_reservation",
+    "release_rejected_friend_reservation",
+)
+reservation_absent = """
+select to_regclass('private.pending_contact_reservations') is null
+ and not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='private' and p.proname in ('reserve_outbound_friend_contact',
+ 'record_pending_friend_reservation','release_accepted_friend_reservation',
+ 'release_rejected_friend_reservation'))
+"""
+assert psql(reservation_absent).stdout.strip() == "t"
+for ddl in (
+    "create table private.pending_contact_reservations (fixture_id integer)",
+    *(f"create function private.{name}() returns integer language sql as 'select 1'"
+      for name in reservation_helpers),
+):
+    refused = install_candidate("-c", "begin; " + ddl, "-f", str(candidate), "-c", "commit")
+    assert refused.returncode != 0, refused.stdout
+    assert "requires absence of superseded initiation reservations" in refused.stderr, refused.stderr
+    assert psql(reservation_absent).stdout.strip() == "t"
+    assert psql(guard_state_sql).stdout.strip() == original_guard
+    assert psql(friend_guard_state_sql).stdout.strip() == original_friend_guard
+print("PASS: incomplete superseded reservations refuse acceptance migration atomically")
+
 outside = install_candidate("-f", str(candidate))
 assert outside.returncode != 0 and "transaction" in outside.stderr.lower(), outside.stderr
 assert psql(guard_state_sql).stdout.strip() == original_guard
