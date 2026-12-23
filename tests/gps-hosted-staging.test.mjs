@@ -79,7 +79,13 @@ export function gpsConfig(env){
  assert.equal(new Set(fixtures.map(x=>x.email.toLowerCase())).size,3);
  return {url,key,fixtures};
 }
-export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now){
+export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now,prepareLocalExpiry=null){
+ // Only the disposable loopback stack may age an exclusive fixture. Hosted
+ // acceptance always waits for the full natural lifetime without a DB hook.
+ if(prepareLocalExpiry!==null){
+  assert.equal(config.url,'http://127.0.0.1:54321','Expiry preparation is local-only');
+  assert.equal(typeof prepareLocalExpiry,'function');
+ }
  const {url,key,fixtures}=config;
  const sessions=[],created=[],attempted=new Map();
  const call=async(path,token,body,method='POST',extraHeaders={})=>{
@@ -364,6 +370,9 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   // Natural expiry is a separate hosted acceptance case, not a forced DB
   // timestamp update. Keep the fixture exclusive and the wait bounded.
   const expiring=await start(a,b,15);
+  // The actual 15-minute server duration was verified by start() above.
+  // Local CI may age this exact row before the first fix, not after it.
+  if(prepareLocalExpiry)await prepareLocalExpiry(expiring,a.id,b.id);
   assert.equal(await precision(a,expiring,true,0),true);
   assert.equal(await fixV2(a,expiring,12.345,67.89,1),true);
   const [beforeExpiry]=await read(b,expiring);
