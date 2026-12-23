@@ -1,5 +1,13 @@
 # ZAZIMO development status
 
+## Reconnecting after deletion · 23 December 2026
+
+The #55 development branch treats a confirmed pair as one contact for the life of its private quota record. Removing a friendship or deleting the last message leaves the original initiator and time unchanged. Either member can reconnect without another charge, including at the five-contact cap. Blocks, suspensions, recipient consent and the independent pending-request limit still apply. This is a proposed rule for review before release.
+
+The new `confirmed_pair` flag stores no message contents. Existing records start unconfirmed because the old guard could record a skipped insert. A historic charge still counts for its owner. On its own it grants no exemption to the other member. A later successful message or acceptance can confirm a pair without resetting the original time. No bulk backfill or new charge is created for unlogged conversations.
+
+The disposable CI rehearsal installs the bodies of #39, #15 and #55 together under a savepoint. It checks recontact behavior, rolls back and compares the original permissions, trigger functions, schema and quota history. This verifies recovery **before commit**. It does not roll back a live release. Keep the existing hosted API, trusted-writer, strict sixth-contact and final device checks open.
+
 ## Contact and message candidate on 23 December 2026
 
 Branch `feature/unified-contact-quota-55` builds on [the previous candidate](https://github.com/Zazimo/Zazimo/commit/da6adae8a49bf399294a1daf9d0026029c04657f). If the invitee started a conversation, accepting the invitation now preserves the requester's remaining slots. This requires a recorded reverse contact and a surviving message between the pair. Block and suspension checks still run first. The rolling 24-hour window limits new contacts only. Pending invitations still count toward the separate 30-request limit.

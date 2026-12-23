@@ -477,6 +477,49 @@ def run_server_timestamp_cases():
             "combined message permissions and contact guards enforce the sixth-contact limit")
 
 
+def run_recontact_cases():
+    # The other member initiated this pair. Only their original charge
+    # should identify it once the conversation or friendship has gone.
+    for kind, actor in (("message", 8700), ("friendship", 8720)):
+        peer, sixth, mid = actor + 1, actor + 7, actor + 10000
+        for i in range(2, 7):
+            require(send(actor, actor + i, mid + i)[0] == 201, f"{kind}: fill unrelated slots")
+        if kind == "message":
+            status, rows = send(peer, actor, mid, prefer="return=representation")
+            require(status == 201 and len(rows) == 1 and rows[0]["id"] == uid(mid),
+                    "inbound message committed at recipient cap")
+            original = "/direct_messages?id=eq." + uid(mid)
+        else:
+            require(pending(peer, actor)[0] == 201, "inbound request at recipient cap")
+            status, rows = accept(peer, actor)
+            require(status == 200 and len(rows) == 1 and rows[0]["status"] == "accepted",
+                    "inbound friendship accepted at recipient cap")
+            original = friendship(peer, actor) + "&status=eq.accepted"
+        original_id = rows[0]["id"]
+        require(count(actor) == 5 and count(peer) == 1, f"{kind}: only initiator charged")
+
+        for phase, reply in (("before", mid + 8), ("after", mid + 9)):
+            status, rows = send(actor, peer, reply, prefer="return=representation")
+            require(status == 201 and len(rows) == 1 and rows[0]["id"] == uid(reply)
+                    and rows[0]["sender_id"] == uid(actor) and rows[0]["recipient_id"] == uid(peer)
+                    and count(actor) == 5 and count(peer) == 1,
+                    f"{kind}: reverse reply at cap {phase} removal spends no slot")
+            if phase == "before":
+                # Remove the probe too so it cannot make the next reply look free.
+                for sender, path, row_id in ((actor, "/direct_messages?id=eq." + uid(reply), uid(reply)),
+                                             (peer, original, original_id)):
+                    status, deleted = request(path, jwt=token(sender), method="DELETE",
+                                              prefer="return=representation")
+                    require(status == 200 and len(deleted) == 1 and deleted[0]["id"] == row_id,
+                            f"{kind}: removed the intended committed row")
+                require(count(actor) == 5 and count(peer) == 1,
+                        f"{kind}: removing both rows preserves both quotas")
+
+        require(quota_error(send(actor, sixth, mid + 7)) and count(actor) == 5 and count(peer) == 1
+                and sql(f"select count(*) from public.direct_messages where id='{uid(mid + 7)}'") == "0",
+                f"{kind}: a genuinely new sixth contact is still rejected without a write")
+
+
 def main():
     require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("PGHOST") == "127.0.0.1"
             and os.getenv("PGDATABASE") == "zazimo_unified_contact_test"
@@ -514,6 +557,7 @@ def main():
         run_atomic_batch_cases()
         run_friendship_snapshot_cases()
         run_server_timestamp_cases()
+        run_recontact_cases()
         print(f"Unified contact PostgREST regression: {checks} checks passed")
     except Exception:
         subprocess.run(["docker","logs","--tail","30",CONTAINER],check=False,timeout=10)

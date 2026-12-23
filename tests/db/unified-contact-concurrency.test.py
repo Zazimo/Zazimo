@@ -183,6 +183,10 @@ original_ledger = psql(ledger_state).stdout.strip()
 original_key = psql(pair_key).stdout.strip()
 for ddl, reason in (
     ("grant delete on private.new_contact_log to authenticated", "ledger owner, RLS or effective ACL mismatch"),
+    ("grant update(confirmed_pair) on private.new_contact_log to authenticated", "ledger owner, RLS or effective ACL mismatch"),
+    ("alter table private.new_contact_log alter column confirmed_pair set default true", "reviewed pair confirmation column"),
+    ("alter table private.new_contact_log alter column confirmed_pair drop not null", "reviewed pair confirmation column"),
+    ("comment on column private.new_contact_log.confirmed_pair is null", "reviewed pair confirmation column"),
     ("grant truncate on private.friend_request_log to anon", "ledger owner, RLS or effective ACL mismatch"),
     ("grant update(created_at) on private.new_contact_log to authenticated", "ledger owner, RLS or effective ACL mismatch"),
     ("create role quota_ledger_fixture; grant quota_ledger_fixture to anon with inherit false, set true; "
@@ -595,6 +599,19 @@ assert count(210)+count(211)==1
 assert psql(f"select status from public.friendships where requester_id='{uid(210)}' and recipient_id='{uid(211)}'").stdout.strip()=="accepted"
 assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(211)}' and recipient_id='{uid(210)}'").stdout.strip()=="1"
 print("PASS: recipient's concurrent first DM and acceptance establish one contact")
+
+# After both messages and the relationship are gone, either member can
+# start again. The original charge and timestamp survive concurrent retries.
+psql("begin;" + actor(220) + dm(220,221) + "commit;")
+original_pair = f"select user_id,recipient_id,created_at,confirmed_pair from private.new_contact_log where user_id in ('{uid(220)}','{uid(221)}')"
+first_charge = psql(original_pair).stdout.strip()
+assert first_charge.startswith(uid(220)+"|"+uid(221)+"|") and first_charge.endswith("|t")
+psql(transaction(220,"set local role authenticated;"+f"delete from public.direct_messages where sender_id='{uid(220)}';"))
+assert psql(f"select count(*) from public.direct_messages where sender_id='{uid(220)}'").stdout.strip()=="0"
+success(concurrent(transaction(221,"set local role authenticated;"+dm(221,220)),
+                   transaction(220,"set local role authenticated;"+dm(220,221))))
+assert psql(original_pair).stdout.strip() == first_charge
+print("PASS: concurrent reverse recontact after last-message deletion keeps the original charge")
 
 # Reciprocal first DMs share a pair lock; only the initiating sender is charged.
 success(concurrent(transaction(300,dm(300,301)),transaction(301,dm(301,300))))

@@ -146,6 +146,7 @@ BEGIN
 END $$;
 
 \ir unified-contact-reverse.sql
+\ir unified-contact-recontact.sql
 
 -- A suspension prevents initiating friend requests, just like sending DMs.
 -- This fixture exercises the authenticated role and the server trigger,

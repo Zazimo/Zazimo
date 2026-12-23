@@ -337,6 +337,29 @@ begin
   end if;
 end $quota_preflight$;
 
+-- A legacy BEFORE trigger could log an attempted insert that never produced
+-- a message. Keep those directional charges intact. Only successful contact
+-- events in this candidate can establish a durable two-way exemption.
+-- Reuse the private ledger and its FK lifetime. No message content is kept.
+do $pair_proof$
+begin
+  if not exists (select 1 from pg_catalog.pg_attribute
+      where attrelid='private.new_contact_log'::pg_catalog.regclass
+        and attname='confirmed_pair' and not attisdropped) then
+    alter table private.new_contact_log add column confirmed_pair boolean not null default false;
+    comment on column private.new_contact_log.confirmed_pair is 'ZAZIMO #55 confirmed contact pair v1';
+  end if;
+  if not exists (
+    select 1 from pg_catalog.pg_attribute a join pg_catalog.pg_attrdef d
+      on d.adrelid=a.attrelid and d.adnum=a.attnum
+    where a.attrelid='private.new_contact_log'::pg_catalog.regclass
+      and a.attname='confirmed_pair' and not a.attisdropped
+      and a.atttypid='boolean'::pg_catalog.regtype and a.attnotnull
+      and a.attgenerated='' and pg_catalog.pg_get_expr(d.adbin,d.adrelid)='false'
+      and pg_catalog.col_description(a.attrelid,a.attnum)='ZAZIMO #55 confirmed contact pair v1'
+  ) then raise exception 'Contact quota requires reviewed pair confirmation column'; end if;
+end $pair_proof$;
+
 -- Retain the original BEFORE trigger binding and serialize pending requests
 -- before insertion. Charge only actual inserts in the AFTER recheck below:
 -- ON CONFLICT DO NOTHING fires BEFORE triggers even when no request is sent.
@@ -390,15 +413,25 @@ begin
   -- Use the actual decision instant after waiting for the owner lock.
   -- Transaction-start time can retain expired Premium or backdate a charge.
   decision_at := pg_catalog.clock_timestamp();
+  -- The callers have checked blocks and suspensions under the pair lock.
+  -- The rolling window limits new pairs only. Deleting a message or ending
+  -- friendship never refunds the initiator or charges the other party.
   if exists(select 1 from private.new_contact_log l
-    where l.user_id=owner_id and l.recipient_id=peer_id) then return; end if;
+    where l.user_id=peer_id and l.recipient_id=owner_id and l.confirmed_pair)
+    then return; end if;
+  if exists(select 1 from private.new_contact_log l
+    where l.user_id=owner_id and l.recipient_id=peer_id) then
+    update private.new_contact_log set confirmed_pair=true
+      where user_id=owner_id and recipient_id=peer_id and not confirmed_pair;
+    return;
+  end if;
   if not exists(select 1 from public.premium_entitlements e
     where e.user_id=owner_id and e.valid_until>decision_at)
     and (select count(*) from private.new_contact_log l
       where l.user_id=owner_id and l.created_at>decision_at-interval '24 hours')>=5
   then raise exception 'Free: daily new contact limit reached'; end if;
-  insert into private.new_contact_log(user_id,recipient_id,created_at)
-    values(owner_id,peer_id,decision_at)
+  insert into private.new_contact_log(user_id,recipient_id,created_at,confirmed_pair)
+    values(owner_id,peer_id,decision_at,true)
     on conflict (user_id,recipient_id) do nothing;
 end $record_contact$;
 
@@ -475,7 +508,15 @@ begin
       or exists(select 1 from public.friendships f where f.status='accepted' and
         ((f.requester_id=uid and f.recipient_id=pair.recipient_id) or
          (f.requester_id=pair.recipient_id and f.recipient_id=uid)))
-      then continue; end if;
+    then
+      -- A real new message now corroborates a historical charge. Preserve
+      -- the old timestamp and never synthesize a missing billing record.
+      update private.new_contact_log l set confirmed_pair=true
+        where not l.confirmed_pair and
+          ((l.user_id=uid and l.recipient_id=pair.recipient_id) or
+           (l.user_id=pair.recipient_id and l.recipient_id=uid));
+      continue;
+    end if;
     perform private.record_established_contact(uid,pair.recipient_id);
   end loop;
   return null;
@@ -581,18 +622,23 @@ begin
         and s.revoked_at is null and s.expires_at>pg_catalog.clock_timestamp())
     then raise exception 'Contact not permitted'; end if;
   -- The peer may have sent the first DM, even after this request was sent.
-  -- Check after authorization and both locks. Require a recorded initiation
-  -- AND a surviving conversation in either direction. A historical reverse
+  -- Confirmed pairs are already handled by the ledger helper. For legacy
+  -- records require a surviving conversation as well. A historical reverse
   -- log alone may reflect a deleted thread or a legacy conflict-skipped DM.
   -- A message alone may belong to a sibling CTE in this very statement:
   -- both AFTER triggers must never exempt each other. Identity has no 24h
   -- cutoff. The requester's own prior charge is handled by the ledger helper.
   if exists(select 1 from private.new_contact_log l
-      where l.user_id=new.recipient_id and l.recipient_id=new.requester_id)
+      where l.user_id=new.recipient_id and l.recipient_id=new.requester_id
+        and not l.confirmed_pair)
     and exists(select 1 from public.direct_messages m where
       (m.sender_id=new.recipient_id and m.recipient_id=new.requester_id) or
       (m.sender_id=new.requester_id and m.recipient_id=new.recipient_id))
-    then return new; end if;
+    then
+      update private.new_contact_log set confirmed_pair=true
+        where user_id=new.recipient_id and recipient_id=new.requester_id and not confirmed_pair;
+      return new;
+    end if;
   -- A pre-existing reverse accepted friendship is already established.
   if exists(select 1 from public.friendships f where f.id<>new.id and f.status='accepted' and
     ((f.requester_id=new.requester_id and f.recipient_id=new.recipient_id) or

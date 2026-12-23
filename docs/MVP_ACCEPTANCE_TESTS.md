@@ -29,6 +29,7 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] Duplicate clicks do not create duplicate joins or posts.
 
 ## Messaging and free tier
+- [ ] After B initiates, delete the last message or remove the accepted friendship. At five other contacts A can still write to B and re-establish friendship. Confirm the original contact time is unchanged, a block still prevents contact and a genuinely new sixth contact is denied.
 - [ ] With A already at five new contacts, have B write to A before accepting A's invitation. Confirm acceptance succeeds, the exchange costs one slot to B only and a genuinely new sixth contact stays pending. Repeat with the message sent before A's request.
 - [ ] Open the same private chat on two devices. Read a message on one while the other is refreshing. Verify the unread count after refresh, switching chats and signing out. Confirm that a deleted message cannot mark another message as read.
 - [ ] A free account can initiate contact with at most 5 distinct new members per day.
