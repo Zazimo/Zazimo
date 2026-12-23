@@ -259,6 +259,18 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.deepEqual([exact.precision_mode,exact.precision_revision,exact.latitude,exact.longitude,exact.accuracy_m],['precise',1,12.345,67.89,3]);
    await checkLegacy(s,id,exact);
   }
+  // A missing, negative or future consent revision must not mutate a fresh
+  // precise fix; null consent is not permission to change precision.
+  const beforeInvalidConsent=await read(b,id);
+  for(const invalidRevision of [null,-1,2]){
+   assert.equal(await precision(a,id,false,invalidRevision),false,'Invalid consent revision must be rejected');
+   assert.equal(await fixV2(a,id,1,2,invalidRevision),false,'Invalid fix revision must be rejected');
+  }
+  assert.equal(await precision(a,id,null,1),false,'Null consent must be rejected');
+  for(const participant of [a,b]){
+   assert.deepEqual(await read(participant,id),beforeInvalidConsent,'Invalid consent or fix must leave precise state unchanged');
+   await checkLegacy(participant,id,beforeInvalidConsent[0]);
+  }
   assert.equal(await precision(a,id,false,1),true);
   const downgraded=(await read(b,id))[0];
   assert.deepEqual([downgraded.precision_mode,downgraded.precision_revision,downgraded.latitude,downgraded.longitude,downgraded.accuracy_m],['approximate',2,null,null,null],'Downgrade must erase the precise fix');
@@ -607,6 +619,10 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'raw-approx':['Approximate location must use canonical grid',0],
   'recipient-precision':['Recipient or observer cannot change precision',0],
   'stale-precision':['Stale consent epoch cannot write',0],
+  'null-consent':['Null consent must be rejected',0],
+  'null-consent-revision':['Invalid consent revision must be rejected',0],
+  'negative-fix-revision':['Invalid fix revision must be rejected',0],
+  'invalid-consent-mutates':['Invalid consent or fix must leave precise state unchanged',0],
   'downgrade-keeps-fix':['Downgrade must erase the precise fix',0],
   'initial-grid-rejected':['Versioned grid write must succeed',0],
   'downgraded-grid-no-op':['Approximate location must use canonical grid',0],
@@ -706,7 +722,10 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     if(mode==='precise-expiry-consent'&&row?.expired&&row.sender===actor)return json(true);
     if(mode==='reverse-block-consent'&&row?.revoked&&blocked&&row.sender===b.id&&actor===b.id)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(mode==='recipient-precision'&&row?.recipient_id===actor);
-    if(payload.expected_revision!==row.precision_revision)return json(false);
+    if(mode==='null-consent'&&payload.precise===null)return json(true);
+    if(mode==='null-consent-revision'&&payload.expected_revision===null)return json(true);
+    if(mode==='invalid-consent-mutates'&&payload.expected_revision===null&&row.precision_mode==='precise')row.latitude=0;
+    if(typeof payload.precise!=='boolean'||payload.expected_revision!==row.precision_revision)return json(false);
     const next=payload.precise?'precise':'approximate';
     if(row.precision_mode!==next&&!(mode==='downgrade-keeps-fix'&&next==='approximate')){
      Object.assign(row,{latitude:null,longitude:null,accuracy_m:null,updated_at:null});
@@ -723,6 +742,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     if(v2&&mode==='precise-stop-write'&&row?.stopped&&!row.revoked&&row.precision_mode==='precise'&&row.sender===actor)return json(true);
     if(v2&&mode==='precise-expiry-write'&&row?.expired&&row.sender===actor)return json(true);
     if(!row||row.stopped||row.expired||row.sender!==actor)return json(false);
+    if(v2&&mode==='negative-fix-revision'&&payload.expected_revision===-1)return json(true);
     if(v2&&payload.expected_revision!==row.precision_revision&&mode!=='stale-precision')return json(false);
     if(!v2&&row.precision_mode==='precise')return json(false);
     if(v2&&row.precision_mode==='approximate'){
