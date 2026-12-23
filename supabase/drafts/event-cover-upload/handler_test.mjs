@@ -350,3 +350,19 @@ Deno.test('shared local and hosted signed-cover cache gate rejects freshness bey
  assert.throws(()=>assertCoverFreshness(headers({'cache-control':'max-age=60, s-maxage=86400'}),exp),/cache freshness/);
  assert.throws(()=>assertCoverFreshness(headers({}),exp),/explicit cache freshness/);
 });
+
+Deno.test('signed-cover gate fails closed on qualified, ambiguous or stale cache reuse',()=>{
+ const at=Date.UTC(2030,0,1),exp=at/1000+60;
+ const headers=values=>new Headers({date:new Date(at).toUTCString(),...values});
+ for(const cache of ['no-cache="Set-Cookie", max-age=86400','x-note="no-store", max-age=86400',
+  'max-age=0, stale-if-error=86400','max-age=60, stale-while-revalidate=30',
+  'max-age=1, max-age=86400','max-age=60oops','max-age=-1','private, public, max-age=0',
+  'no-cache=1','max-age=9007199254740992']){
+  assert.throws(()=>assertCoverFreshness(headers({'cache-control':cache}),exp),/cache|Cache/);
+ }
+ assert.throws(()=>assertCoverFreshness(headers({'cache-control':'max-age=0',date:'invalid'}),exp),/HTTP Date/);
+ for(const cache of ['private, max-age=0, must-revalidate','MAX-AGE="60", s-maxage=0',
+  'no-cache','no-store','max-age=0, stale-if-error=0']){
+  assert.doesNotThrow(()=>assertCoverFreshness(headers({'cache-control':cache}),exp));
+ }
+});

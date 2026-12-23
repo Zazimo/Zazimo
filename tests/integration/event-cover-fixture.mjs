@@ -10,11 +10,32 @@ export function assertCoverFreshness(headers,expiresAt){
   const expiry=headers.get('expires');
   if(expiry!==null){const httpExpiresAt=Date.parse(expiry);assert.ok(Number.isFinite(httpExpiresAt)&&httpExpiresAt<=expiresAt*1000+1000,'HTTP expiry cannot outlive signed token');}
   const cache=headers.get('cache-control')||'';
-  if(!/\b(?:no-cache|no-store)\b/i.test(cache)){
+  // This is a conservative release gate, not a general HTTP cache parser.
+  // Never mistake field-qualified no-cache or a quoted extension value for
+  // a prohibition on reuse of the entire image. Reject ambiguous directives.
+  const directives=new Map();
+  for(const raw of cache.split(',')){
+   const part=raw.trim();
+   if(!part)continue;
+   const match=/^([a-z][a-z0-9-]*)(?:\s*=\s*(?:"([0-9]+)"|([0-9]+)))?$/i.exec(part);
+   assert.ok(match,'Ambiguous cache directive');
+   const name=match[1].toLowerCase(),value=match[2]??match[3];
+   assert.ok(!directives.has(name),'Duplicate cache directive');
+   const seconds=['max-age','s-maxage','stale-while-revalidate','stale-if-error'].includes(name);
+   assert.ok(seconds ? value!==undefined&&Number.isSafeInteger(Number(value)) :
+    ['private','public','no-cache','no-store','must-revalidate','proxy-revalidate','immutable','no-transform'].includes(name)&&value===undefined,
+    'Unsupported cache directive');
+   directives.set(name,value===undefined?null:Number(value));
+  }
+  assert.ok(!(directives.has('private')&&directives.has('public')),'Conflicting cache directives');
+  for(const name of ['stale-while-revalidate','stale-if-error']){
+   assert.ok((directives.get(name)??0)===0,'Stale cache reuse cannot outlive signed token');
+  }
+  if(!directives.has('no-cache')&&!directives.has('no-store')){
    const date=Date.parse(headers.get('date')||'');
-   const reference=Number.isFinite(date)?date:Date.now();
-   const maxAges=[...cache.matchAll(/\b(?:s-maxage|max-age)\s*=\s*"?(\d+)"?/gi)];
-   for(const age of maxAges)assert.ok(reference+Number(age[1])*1000<=expiresAt*1000+2000,'HTTP cache freshness cannot outlive signed token');
+   const maxAges=['max-age','s-maxage'].filter(name=>directives.has(name)).map(name=>directives.get(name));
+   if(maxAges.length)assert.ok(Number.isFinite(date),'Valid HTTP Date required for cache freshness');
+   for(const age of maxAges)assert.ok(date+age*1000<=expiresAt*1000+2000,'HTTP cache freshness cannot outlive signed token');
    assert.ok(expiry!==null||maxAges.length>0,'Signed object must have an explicit cache freshness bound');
   }
  }
