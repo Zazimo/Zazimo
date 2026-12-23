@@ -65,6 +65,9 @@ export function assertPublicGpsKey(key,projectRef){
  if(claims?.role!=='anon'||claims?.ref!==projectRef)throw Error('Staging anon key for this project required');
 }
 
+// Hosted execution must use the exact, immutable config returned by the
+// opt-in parser. A direct import must not bypass the production/key guards.
+const approvedHostedConfigs=new WeakSet();
 export function gpsConfig(env){
  const {url,key}=stagingConfig(env);
  assertPublicGpsKey(key,env.ZAZIMO_STAGING_PROJECT_REF);
@@ -77,7 +80,9 @@ export function gpsConfig(env){
  });
  assert.equal(new Set(fixtures.map(x=>x.id)).size,3);
  assert.equal(new Set(fixtures.map(x=>x.email.toLowerCase())).size,3);
- return {url,key,fixtures};
+ const config=Object.freeze({url,key,fixtures:Object.freeze(fixtures.map(f=>Object.freeze(f)))});
+ approvedHostedConfigs.add(config);
+ return config;
 }
 export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now,prepareLocalExpiry=null){
  // Only the disposable loopback stack may age an exclusive fixture. Hosted
@@ -85,6 +90,11 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
  if(prepareLocalExpiry!==null){
   assert.equal(config.url,'http://127.0.0.1:54321','Expiry preparation is local-only');
   assert.equal(typeof prepareLocalExpiry,'function');
+ }
+ if(config.url==='http://127.0.0.1:54321'){
+  assert.equal(typeof prepareLocalExpiry,'function','Disposable local runner requires the explicit local expiry adapter');
+ }else{
+  assert(approvedHostedConfigs.has(config),'Hosted GPS requires the validated, opted-in staging configuration');
  }
  const {url,key,fixtures}=config;
  const sessions=[],created=[],attempted=new Map();
@@ -496,6 +506,24 @@ test('local expiry hook fails closed before transport',async()=>{
  }
  await assert.rejects(runGps({url:'http://127.0.0.1:54321'},transport,wait,Date.now,true),{name:'AssertionError'});
  assert.deepEqual(calls,[],'An invalid privileged hook must fail before any external operation');
+});
+
+test('direct GPS runner cannot bypass the staging opt-in, key or target guard',async()=>{
+ const config=gpsConfig(envFixture()),calls=[];
+ const transport=async()=>{calls.push('transport');throw Error('Unexpected transport');};
+ const wait=async()=>{calls.push('wait');};
+ for(const unsafe of [
+  {...config,url:'https://yurqbwylqbzuvpgdcyvv.supabase.co'},
+  {...config,key:'sb_secret_not_a_real_key'},
+  {...config,url:'https://wlzidtlbeodhzljlikna.supabase.co'},
+  {...config},
+  {...config,url:'http://localhost:54321'},
+  {...config,url:'http://127.0.0.1:54321'}
+ ])await assert.rejects(runGps(unsafe,transport,wait),/validated, opted-in staging configuration|explicit local expiry adapter/);
+ assert(Object.isFrozen(config)&&Object.isFrozen(config.fixtures)&&config.fixtures.every(Object.isFrozen));
+ assert.throws(()=>{config.url='https://yurqbwylqbzuvpgdcyvv.supabase.co';},TypeError);
+ assert.throws(()=>{config.fixtures[0].id=config.fixtures[1].id;},TypeError);
+ assert.deepEqual(calls,[],'Unsafe direct configs must fail before any external operation');
 });
 
 test('wrong authenticated identity fails before GPS writes and logs out',async()=>{
