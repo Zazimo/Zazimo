@@ -262,6 +262,17 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   // A missing, negative or future consent revision must not mutate a fresh
   // precise fix; null consent is not permission to change precision.
   const beforeInvalidConsent=await read(b,id);
+  // The versioned precise write must independently reject out-of-range and
+  // missing coordinates, including when a fresh exact fix already exists.
+  for(const [lat,lon,accuracy] of [[91,0,3],[-91,0,3],[0,181,3],[0,-181,3],[0,0,-1],[0,0,100001],[null,0,3],[0,null,3]]){
+   const invalid=await rpc(a,'update_live_location_v2',{share:id,lat,lon,accuracy,expected_revision:1});
+   assert.equal(invalid.status,400,'Invalid precise coordinate must be rejected');
+   assert.equal(invalid.data?.message,'Invalid location');
+   for(const participant of [a,b]){
+    assert.deepEqual(await read(participant,id),beforeInvalidConsent,'Rejected precise coordinate must leave the fix unchanged');
+    await checkLegacy(participant,id,beforeInvalidConsent[0]);
+   }
+  }
   for(const invalidRevision of [null,-1,2]){
    assert.equal(await precision(a,id,false,invalidRevision),false,'Invalid consent revision must be rejected');
    assert.equal(await fixV2(a,id,1,2,invalidRevision),false,'Invalid fix revision must be rejected');
@@ -623,6 +634,8 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'null-consent-revision':['Invalid consent revision must be rejected',0],
   'negative-fix-revision':['Invalid fix revision must be rejected',0],
   'invalid-consent-mutates':['Invalid consent or fix must leave precise state unchanged',0],
+  'invalid-precise-coordinate':['Invalid precise coordinate must be rejected',0],
+  'invalid-precise-mutates':['Rejected precise coordinate must leave the fix unchanged',0],
   'downgrade-keeps-fix':['Downgrade must erase the precise fix',0],
   'initial-grid-rejected':['Versioned grid write must succeed',0],
   'downgraded-grid-no-op':['Approximate location must use canonical grid',0],
@@ -734,8 +747,14 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
    }
    if(path==='/rest/v1/rpc/update_live_location'||path==='/rest/v1/rpc/update_live_location_v2'){
     const {lat,lon,accuracy}=payload;
-    if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000)return json({message:'Invalid location'},400);
     const v2=path.endsWith('_v2');
+    if(typeof lat!=='number'||typeof lon!=='number'||lat< -90||lat>90||lon< -180||lon>180||accuracy<0||accuracy>100000){
+     if(v2&&row?.precision_mode==='precise'&&actor===row.sender){
+      if(mode==='invalid-precise-coordinate')return json(true);
+      if(mode==='invalid-precise-mutates')row.latitude=0;
+     }
+     return json({message:'Invalid location'},400);
+    }
     if(v2&&mode==='observer-precise-write'&&row?.precision_mode==='precise'&&actor===config.fixtures[2].id)return json(true);
     if(v2&&mode==='late-precise-write'&&row?.revoked&&unblocked)return json(true);
     if(v2&&mode==='reverse-block-write'&&row?.revoked&&blocked&&row.sender===b.id&&actor===b.id)return json(true);
