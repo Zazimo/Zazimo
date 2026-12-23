@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import jpeg from "npm:jpeg-js@0.4.4";
 import {createHandler,inspectJpeg} from "../../supabase/drafts/event-cover-upload/handler.mjs";
 import {createReadHandler} from "../../supabase/drafts/event-cover-read/handler.mjs";
-import {COVER_JPEG_BASE64} from "./event-cover-fixture.mjs";
+import {COVER_JPEG_BASE64,assertCoverFreshness,assertExpiredCoverUnavailable} from "./event-cover-fixture.mjs";
 
 Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  const statusPath=Deno.env.get('ZAZIMO_LOCAL_COVER_STATUS');
@@ -68,19 +68,9 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
   assert.ok(claims.exp>Math.floor(Date.now()/1000)&&claims.exp<=Math.floor(Date.now()/1000)+65,'Server-bounded signed URL lifetime');
   const r=await fetch(url+'/storage/v1'+suffix,{redirect:'error',signal:AbortSignal.timeout(15000)});
   assert.equal(r.ok,true,'Download actual bytes');
-  // Signed response expiry, rather than upload metadata alone, governs a
-  // delivered URL. Reject an advertised positive freshness beyond its token.
-  const expiry=r.headers.get('expires');
-  if(expiry!==null){const expiresAt=Date.parse(expiry);assert.ok(Number.isFinite(expiresAt)&&expiresAt<=claims.exp*1000+1000,'HTTP expiry cannot outlive signed token');}
-  const cache=r.headers.get('cache-control')||'';
-  if(!/\b(?:no-cache|no-store)\b/i.test(cache)){
-   const date=Date.parse(r.headers.get('date')||'');
-   const reference=Number.isFinite(date)?date:Date.now();
-   const maxAges=[...cache.matchAll(/\b(?:s-maxage|max-age)\s*=\s*"?(\d+)"?/gi)];
-   for(const age of maxAges)assert.ok(reference+Number(age[1])*1000<=claims.exp*1000+2000,'HTTP cache freshness cannot outlive signed token');
-   assert.ok(expiry!==null||maxAges.length>0,'Signed object must have an explicit cache freshness bound');
-  }
+  assertCoverFreshness(r.headers,claims.exp);
   assert.deepEqual(inspectJpeg(new Uint8Array(await r.arrayBuffer())),{width:8,height:4,metadata:false});
+  return {url:url+'/storage/v1'+suffix,expiresAt:claims.exp};
  };
  const foreign=event+'/'+crypto.randomUUID()+'.jpg';
  await reject(await call(object(foreign),a.token,{method:'POST',headers:{'Content-Type':'image/jpeg'},body:bytes}),'Direct upload bypass');
@@ -104,11 +94,12 @@ Deno.test('disposable local Supabase cover lifecycle and isolation',async()=>{
  assert.equal(await retire(first,b.token),false);
  assert.equal(await retire(first,a.token),false,'Linked cover cannot be retired');
  await (await remove(first,a.token)).body?.cancel();
- await verifyImage(first,b.token);
+ const issuedBeforeBlock=await verifyImage(first,b.token);
  await json(await privileged('/rest/v1/cover_fixture_blocks',write('POST',{viewer_id:b.id,organizer_id:a.id})),'Block viewer');
  await emptyOrDenied(await call(row,b.token),'Blocked viewer metadata hidden');
  await reject(await sign(first,b.token),'Blocked viewer cannot obtain new signed URL');
  await reject(await read(event,b.token),'Blocked viewer denied by read gateway');
+ await assertExpiredCoverUnavailable(issuedBeforeBlock);
  await json(await privileged('/rest/v1/cover_fixture_blocks?viewer_id=eq.'+b.id,write('DELETE')),'Unblock viewer');
  await verifyImage(first,b.token);
  const second=await upload();

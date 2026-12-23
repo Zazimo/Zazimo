@@ -1,2 +1,30 @@
+import assert from 'node:assert/strict';
 // Synthetic 8x4 baseline JPEG; no user photos or metadata.
 export const COVER_JPEG_BASE64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAEAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDMooor7M+MP//Z';
+
+// Shared by real local Storage and manual hosted acceptance. Do not log bearer links.
+export function assertCoverFreshness(headers,expiresAt){
+ assert.ok(Number.isFinite(expiresAt),'Finite signed token expiry required');
+  // Signed response expiry, rather than upload metadata alone, governs a
+  // delivered URL. Reject an advertised positive freshness beyond its token.
+  const expiry=headers.get('expires');
+  if(expiry!==null){const expiresAt=Date.parse(expiry);assert.ok(Number.isFinite(expiresAt)&&expiresAt<=expiresAt*1000+1000,'HTTP expiry cannot outlive signed token');}
+  const cache=headers.get('cache-control')||'';
+  if(!/\b(?:no-cache|no-store)\b/i.test(cache)){
+   const date=Date.parse(headers.get('date')||'');
+   const reference=Number.isFinite(date)?date:Date.now();
+   const maxAges=[...cache.matchAll(/\b(?:s-maxage|max-age)\s*=\s*"?(\d+)"?/gi)];
+   for(const age of maxAges)assert.ok(reference+Number(age[1])*1000<=expiresAt*1000+2000,'HTTP cache freshness cannot outlive signed token');
+   assert.ok(expiry!==null||maxAges.length>0,'Signed object must have an explicit cache freshness bound');
+  }
+ }
+
+export async function assertExpiredCoverUnavailable(link){
+ const delay=Math.max(0,link.expiresAt*1000-Date.now()+3000);
+ assert.ok(delay<=70000,'Expiry verification wait must stay bounded');
+ await new Promise(resolve=>setTimeout(resolve,delay));
+ // Reuse the exact URL; no cache-busting query parameter or special request header.
+ const response=await fetch(link.url,{redirect:'error',signal:AbortSignal.timeout(15000)});
+ try{assert.ok([400,401,403,404].includes(response.status),'Expired signed URL must be denied (HTTP '+response.status+')');}
+ finally{await response.body?.cancel();}
+}

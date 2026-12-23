@@ -299,3 +299,11 @@ GET responses (including after a block and expiry) on the approved isolated
 hosted project before enabling uploads. A signed response may use `Expires`
 instead of object cache metadata; see [Supabase Storage signed URL cache semantics](https://github.com/supabase/storage/issues/1186)
 and [private object cache guidance](https://supabase.com/kb/troubleshooting/storage-private-bucket-files-still-accessible-after-remove-access-or-logout).
+
+The local and manual hosted cover acceptance now use the same signed-response
+freshness check. Each obtains a viewer URL immediately before a block, confirms
+that new viewer signing is denied, and reuses the exact prior URL after the
+embedded expiry plus a small clock allowance while the block remains in place.
+It must return a denial, not an outage or cached image. The test deliberately
+does not claim immediate invalidation of already-issued URLs and does not use a
+cache-busting query. The bounded wait adds up to 70 seconds once per run.

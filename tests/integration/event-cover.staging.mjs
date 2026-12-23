@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {stagingConfig} from './staging-config.mjs';
-import {COVER_JPEG_BASE64} from './event-cover-fixture.mjs';
+import {COVER_JPEG_BASE64,assertCoverFreshness,assertExpiredCoverUnavailable} from './event-cover-fixture.mjs';
 import {inspectJpeg} from '../../supabase/drafts/event-cover-upload/handler.mjs';
 const bucket='event-cover-photos';
 const jpeg=Buffer.from(COVER_JPEG_BASE64,'base64');
@@ -34,7 +34,7 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   const read=(token,origin)=>call('/functions/v1/event-cover-read',token,{method:'POST',headers:{'x-event-id':eventId,...(origin?{Origin:origin}:{})},body:'{}'});
   const retire=async(path,token)=>{const r=await call('/rest/v1/rpc/retire_event_cover',token,{method:'POST',body:JSON.stringify({p_path:path})});assert.equal(r.ok,true,'Retirement RPC failed');return r.json();};
   const remove=(path,token)=>call('/storage/v1/object/'+bucket,token,{method:'DELETE',body:JSON.stringify({prefixes:[path]})});
-  const verifySign=async(path,token)=>{const r=await read(token);assert.equal(r.ok,true,'Eligible viewer must get gateway signed cover');assert.match(r.headers.get('cache-control')||'',/\bno-store\b/i,'Signed response must not be cached');const {signedURL,object_path}=await r.json();assert.equal(object_path,path);assert.ok(signedURL?.startsWith('/object/sign/'+bucket+'/'+path+'?token='));const jwt=new URL(url+'/storage/v1'+signedURL).searchParams.get('token');const claims=JSON.parse(Buffer.from(jwt.split('.')[1],'base64url').toString('utf8'));assert.ok(claims.exp>Math.floor(Date.now()/1000)-5&&claims.exp<=Math.floor(Date.now()/1000)+65,'Server-bounded signed URL lifetime');const image=await fetch(url+'/storage/v1'+signedURL,{signal:AbortSignal.timeout(15000),redirect:'error'});assert.equal(image.ok,true);const bytes=new Uint8Array(await image.arrayBuffer());assert.deepEqual(inspectJpeg(bytes),{width:8,height:4,metadata:false},'Gateway delivers bounded baseline JPEG without APP1–APP15/comment metadata');};
+  const verifySign=async(path,token)=>{const r=await read(token);assert.equal(r.ok,true,'Eligible viewer must get gateway signed cover');assert.match(r.headers.get('cache-control')||'',/\bno-store\b/i,'Signed response must not be cached');const {signedURL,object_path}=await r.json();assert.equal(object_path,path);assert.ok(signedURL?.startsWith('/object/sign/'+bucket+'/'+path+'?token='));const jwt=new URL(url+'/storage/v1'+signedURL).searchParams.get('token');const claims=JSON.parse(Buffer.from(jwt.split('.')[1],'base64url').toString('utf8'));assert.ok(claims.exp>Math.floor(Date.now()/1000)&&claims.exp<=Math.floor(Date.now()/1000)+65,'Server-bounded signed URL lifetime');const image=await fetch(url+'/storage/v1'+signedURL,{signal:AbortSignal.timeout(15000),redirect:'error'});assert.equal(image.ok,true);assertCoverFreshness(image.headers,claims.exp);const bytes=new Uint8Array(await image.arrayBuffer());assert.deepEqual(inspectJpeg(bytes),{width:8,height:4,metadata:false},'Gateway delivers bounded baseline JPEG without APP1–APP15/comment metadata');return {url:url+'/storage/v1'+signedURL,expiresAt:claims.exp};};
   assert.equal((await directUpload(foreign,a.access_token)).ok,false,'Owner cannot bypass gateway');
   assert.equal((await gateway(b.access_token)).status,403,'Non-owner gateway upload denied, not an outage');
   assert.ok([401,403].includes((await gateway(null)).status),'Guest gateway upload denied, not an outage');
@@ -60,6 +60,7 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   for(const [blocker,blocked] of [[a,b],[b,a]]){
    const filter='/rest/v1/user_blocks?blocker_id=eq.'+encodeURIComponent(blocker.user.id)+'&blocked_id=eq.'+encodeURIComponent(blocked.user.id);
    assert.equal((await rows(await call(filter,blocker.access_token),'Synthetic block preflight')).length,0,'Pre-existing synthetic block: stop without modifying it');
+   const issuedBeforeBlock=blocker===a?await verifySign(first,b.access_token):null;
    try{
     const inserted=await rows(await call('/rest/v1/user_blocks',blocker.access_token,write('POST',{blocker_id:blocker.user.id,blocked_id:blocked.user.id})),'Create synthetic block');
     assert.equal(inserted.length,1);
@@ -67,6 +68,7 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
     const blockedSign=await read(b.access_token);
     assert.ok([400,401,403,404].includes(blockedSign.status),'Blocked viewer cannot obtain a new signed URL (HTTP '+blockedSign.status+')');
     await blockedSign.body?.cancel();
+    if(issuedBeforeBlock)await assertExpiredCoverUnavailable(issuedBeforeBlock);
     await verifySign(first,a.access_token);
    }finally{
     const removed=await call(filter,blocker.access_token,write('DELETE'));
