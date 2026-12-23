@@ -265,6 +265,12 @@ update cron.job_run_details set end_time=now()+interval '2 minutes' where start_
     ("infinite_cron_end", """
 update cron.job_run_details set end_time='infinity' where start_time=(select max(start_time) from cron.job_run_details);
 """, {"cron_recent_runs"}),
+    ("infinite_cron_start", """
+update cron.job_run_details set start_time='infinity' where start_time=(select max(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
+    ("negative_infinite_cron_start", """
+update cron.job_run_details set start_time='-infinity' where start_time=(select min(start_time) from cron.job_run_details);
+""", {"cron_recent_runs"}),
     ("missing_cron_interval", """
 update cron.job_run_details set start_time=start_time-interval '5 minutes'
 where start_time<=now()-interval '15 minutes';

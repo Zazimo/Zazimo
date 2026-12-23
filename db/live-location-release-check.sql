@@ -150,7 +150,9 @@ with release_phase as (
  from cron.job_run_details d join gps_job j on j.jobid=d.jobid
  order by d.start_time desc limit 8
 ), run_gaps as (
- select status,start_time,end_time,identity_matches,start_time-lag(start_time) over(order by start_time) as gap,
+ select status,start_time,end_time,identity_matches,
+  case when isfinite(start_time) and isfinite(lag(start_time) over(order by start_time))
+   then start_time-lag(start_time) over(order by start_time) end as gap,
   lag(end_time) over(order by start_time) as previous_end
  from latest_runs
 ), checks as (
@@ -337,8 +339,8 @@ with release_phase as (
   and coalesce(min(gap)>=interval '3 minutes' and max(gap)<interval '10 minutes',false)
   -- pg_cron serializes instances of the same job; overlapping history is not valid evidence.
   and count(*) filter(where previous_end>start_time)=0
-  and coalesce(max(end_time-start_time)<interval '5 minutes',false)
-  and coalesce(max(start_time)-min(start_time)>=interval '30 minutes',false),
+  and coalesce(max(case when isfinite(start_time) and isfinite(end_time) then end_time-start_time end)<interval '5 minutes',false)
+  and coalesce(case when isfinite(max(start_time)) and isfinite(min(start_time)) then max(start_time)-min(start_time)>=interval '30 minutes' end,false),
   'Last eight runs: '||count(*)||' observed, '||count(*) filter(where status='succeeded')||' succeeded; valid completion times: '||count(*) filter(where isfinite(start_time) and isfinite(end_time) and end_time>=start_time and end_time<=now()+interval '1 minute')||'; matching job identity: '||count(*) filter(where identity_matches)||'; latest: '||coalesce(max(start_time)::text,'none')
   from run_gaps
  union all select 'cleanup_backlog',count(*)=0,
