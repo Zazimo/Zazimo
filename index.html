@@ -1896,7 +1896,8 @@ function drainCoverReads(){
  while(coverReadRunning<COVER_READ_CONCURRENCY&&coverReadQueue.length){
   const entry=coverReadQueue.shift();coverReadRunning++;
   const controller=entry.controller=new AbortController();
-  const current=()=>!eventCoverPageSuspended&&eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted&&entry.consumers.some(f=>f());
+  const expiresAt=performance.now()+COVER_READ_CLIENT_TIMEOUT;
+  const current=()=>performance.now()<expiresAt&&!eventCoverPageSuspended&&eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted&&entry.consumers.some(f=>f());
   void(async()=>{
    let timer;
    try{
@@ -1905,13 +1906,14 @@ function drainCoverReads(){
      if(!current())throw Error("Cover request canceled");
      return api("/functions/v1/event-cover-read",{method:"POST",headers:{"x-event-id":entry.eventId},body:"{}",signal:controller.signal},current);
     })]);
+    if(performance.now()>=expiresAt)throw Error("Cover request timed out");
     if(!current())throw Error("Cover request canceled");
     // Delete before resolving: never retain a completed signed URL.
     eventCoverReads.delete(entry.key);entry.resolve(result);
    }catch(error){
     if(eventCoverReads.get(entry.key)===entry)eventCoverReads.delete(entry.key);
     entry.reject(error);
-   }finally{clearTimeout(timer);coverReadRunning--;drainCoverReads();}
+   }finally{clearTimeout(timer);controller.abort();coverReadRunning--;drainCoverReads();}
   })();
  }
 }
@@ -1989,7 +1991,8 @@ async function coverJpeg(file,active=()=>true){
 // until a fresh metadata snapshot has established the outcome.
 async function coverRequest(path,options,active,timeout=15000){
  const controller=new AbortController();
- const current=()=>active()&&!controller.signal.aborted;
+ const expiresAt=performance.now()+timeout;
+ const current=()=>performance.now()<expiresAt&&active()&&!controller.signal.aborted;
  let timer,timedOut=false;
  try{
   if(!current())throw Error("Request context changed");
@@ -1997,7 +2000,7 @@ async function coverRequest(path,options,active,timeout=15000){
   const result=await Promise.race([deadline,Promise.resolve().then(()=>{if(!current())throw Error("Request context changed");return api(path,{...options,signal:controller.signal},current);})]);
   if(!current())throw Error("Request context changed");
   return result;
- }catch(error){if(timedOut)throw Error("Cover request timed out; refresh and retry");throw error;}
+ }catch(error){if(timedOut||performance.now()>=expiresAt)throw Error("Cover request timed out; refresh and retry");throw error;}
  finally{clearTimeout(timer);controller.abort();}
 }
 async function coverMetadata(eventId,active){
@@ -2046,7 +2049,9 @@ async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch
 // for the privileged worker, and never start deletion after this deadline.
 async function coverCleanup(path,active){
  const controller=new AbortController();
- const current=()=>active()&&!controller.signal.aborted;
+ // A late retirement reply must not start deletion even if the timer is queued.
+ const expiresAt=performance.now()+5000;
+ const current=()=>performance.now()<expiresAt&&active()&&!controller.signal.aborted;
  let timer;
  try{
   const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Cover cleanup timed out"));},5000);});
@@ -2070,10 +2075,11 @@ function createCoverImageLifecycle(img,attached){
  const show=source=>{
   if(started||!active())return;
   started=true;loading=true;
+  const expiresAt=performance.now()+COVER_IMAGE_TIMEOUT;
   const fail=()=>{if(loading)clear();};
   img.onload=()=>{
    if(!loading)return;
-   if(!active()||!img.naturalWidth){clear();return;}
+   if(!active()||!img.naturalWidth||performance.now()>=expiresAt){clear();return;}
    stop();img.hidden=false;
   };
   img.onerror=fail;

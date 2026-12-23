@@ -8,9 +8,9 @@ const start=html.indexOf('async function coverRequest(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false,stallRequest=null,hideAt=null}={}){
- const calls=[];let releaseClaim,releaseDelete,releaseRequest;
- const transition=stage=>{if(hideAt===stage){page.suspend();page.resume();}};
+function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false,stallRequest=null,hideAt=null,expireAt=null}={}){
+ const calls=[];let releaseClaim,releaseDelete,releaseRequest,elapsed=0;
+ const transition=stage=>{if(hideAt===stage){page.suspend();page.resume();}if(expireAt===stage)elapsed+=stage==='retire'?5000:stage==='upload'?45000:15000;};
  const api=async(path,opt={},guard=()=>true)=>{
   if(!guard())throw Error('context');
   calls.push({path,method:opt.method||'GET',body:opt.body,signal:opt.signal});
@@ -28,9 +28,9 @@ function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetad
   }
   return [];
  };
- const page=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads','setTimeout',
+ const page=new Function('api','coverContext','coverJpeg','crypto','eventCoverBucket','coverObjectPath','invalidateCoverReads','setTimeout','performance',
   'let eventCoverPageSuspended=false,eventCoverPageEpoch=0;'+fn+';return {save:coverSave,suspend(){++eventCoverPageEpoch;eventCoverPageSuspended=true;},resume(){eventCoverPageSuspended=false;}};'
- )(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{},(fn,ms)=>setTimeout(fn,stallClaim||stallDelete||stallRequest?10:ms));
+ )(api,()=>active,async()=>({size:10}),{randomUUID:()=> 'new'},'event-cover-photos',s=>s,()=>{},(fn,ms)=>setTimeout(fn,stallClaim||stallDelete||stallRequest?10:ms),{now:()=>elapsed});
  return {calls,...page,releaseClaim:()=>releaseClaim?.(true),releaseDelete:()=>releaseDelete?.([]),releaseRequest:value=>releaseRequest?.(value)};
 }
 test('inline classic scripts parse',()=>{
@@ -124,6 +124,19 @@ test('failed claim leaves old bytes for privileged cleanup',async()=>{
  const {calls,save}=fixture({failClaim:true});await save('event',{},'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST']);
 });
+test('elapsed network budget rejects responses before delayed timeout callbacks',async()=>{
+ for(const [expireAt,expected] of [['read',['GET']],['upload',['GET','POST']],['publish',['GET','POST','PATCH']]]){
+  const {calls,save}=fixture({expireAt});
+  await assert.rejects(save('event',{},'user',1),/timed out/);
+  assert.deepEqual(calls.map(c=>c.method),expected);
+  assert(calls.every(c=>c.signal.aborted));
+ }
+});
+test('elapsed cleanup budget preserves published cover and never dispatches late deletion',async()=>{
+ const {calls,save}=fixture({expireAt:'retire'});await save('event',{},'user',1);
+ assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST']);
+ assert(calls.at(-1).signal.aborted);
+});
 test('account switch after retirement does not send storage deletion',async()=>{
  const {calls,save}=fixture({switchAfterClaim:true});await save('event',{},'user',1);
  assert.deepEqual(calls.map(c=>c.method),['GET','POST','PATCH','POST']);
@@ -140,15 +153,15 @@ const queueStart=html.indexOf('var eventCoverReads=new Map()');
 const queueEnd=html.indexOf('async function coverJpeg(',queueStart);
 assert(queueStart>=0&&queueEnd>queueStart);
 function queueFixture(){
- const calls=[];
+ const calls=[];let elapsed=0;
  const api=(path,options,active)=>new Promise((resolve,reject)=>{
   assert(active());const call={id:options.headers['x-event-id'],signal:options.signal,active,resolve,reject};calls.push(call);
   options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
  });
- const make=new Function('api','AbortController','setTimeout','clearTimeout',
+ const make=new Function('api','AbortController','setTimeout','clearTimeout','performance',
   'let session={user:{id:"owner"}},avatarAccountEpoch=1;'+html.slice(queueStart,queueEnd)+
   ';return {read:coverRead,invalidate:invalidateCoverReads,suspend(){eventCoverPageSuspended=true;invalidateCoverReads();},resume(){eventCoverPageSuspended=false;},switchAccount(){avatarAccountEpoch++;invalidateCoverReads();session={user:{id:"viewer"}};},state:()=>({running:coverReadRunning,pending:coverReadQueue.length,entries:eventCoverReads.size})};');
- return {...make(api,AbortController,setTimeout,clearTimeout),calls};
+ return {...make(api,AbortController,setTimeout,clearTimeout,{now:()=>elapsed}),calls,advance:ms=>{elapsed+=ms;}};
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 test('cover reads cap parallel gateway work, coalesce concurrent cards and do not cache completed links',async()=>{
@@ -160,6 +173,13 @@ test('cover reads cap parallel gateway work, coalesce concurrent cards and do no
  assert.deepEqual(await Promise.all(pending),Array.from({length:12},(_,i)=>'event-'+i));
  assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
  const next=q.read('event-0','owner',1);await tick();assert.equal(q.calls.length,13);q.calls.at(-1).resolve('fresh');assert.equal(await next,'fresh');
+});
+test('gateway response after elapsed budget is discarded before timeout callback and fresh read works',async()=>{
+ const q=queueFixture();const pending=q.read('event','owner',1);await tick();
+ const rejected=assert.rejects(pending,/timed out/);
+ q.advance(15000);assert.equal(q.calls[0].active(),false);q.calls[0].resolve('late');
+ await rejected;assert(q.calls[0].signal.aborted);assert.equal(q.state().entries,0);
+ const fresh=q.read('event','owner',1);await tick();q.calls.at(-1).resolve('fresh');assert.equal(await fresh,'fresh');
 });
 test('detached queued cards are discarded before making gateway requests',async()=>{
  const q=queueFixture();let attached=true;
@@ -489,14 +509,14 @@ test('new attached coalesced consumer keeps a pending cover request valid',async
 });
 
 function coverImageFixture(){
- let attached=true,timer=null,ms=null;const removed=[];
+ let attached=true,timer=null,ms=null,elapsed=0;const removed=[];
  const img={hidden:true,naturalWidth:8,src:'',onload:null,onerror:null,removeAttribute(k){removed.push(k);if(k==='src')this.src='';}};
  const start=html.indexOf('const COVER_IMAGE_TIMEOUT='),end=html.indexOf('function clearRenderedEventCovers(',start);
  assert(start>=0&&end>start);
- const create=new Function('setTimeout','clearTimeout',html.slice(start,end)+';return createCoverImageLifecycle;')(
-  (fn,delay)=>{timer=fn;ms=delay;return fn;},id=>{if(timer===id)timer=null;});
+ const create=new Function('setTimeout','clearTimeout','performance',html.slice(start,end)+';return createCoverImageLifecycle;')(
+  (fn,delay)=>{timer=fn;ms=delay;return fn;},id=>{if(timer===id)timer=null;},{now:()=>elapsed});
  const lifecycle=create(img,()=>attached);
- return {img,removed,...lifecycle,detach:()=>{attached=false;},expire:()=>{assert(timer);timer();},hasTimer:()=>Boolean(timer),delay:()=>ms};
+ return {img,removed,...lifecycle,detach:()=>{attached=false;},expire:()=>{assert(timer);timer();},hasTimer:()=>Boolean(timer),delay:()=>ms,advance:ms=>{elapsed+=ms;}};
 }
 test('cover image is hidden until a successful load and disposed on rerender',()=>{
  const f=coverImageFixture();f.show('signed');
@@ -508,6 +528,10 @@ test('stalled image drops signed source and ignores stale load callback',()=>{
  const f=coverImageFixture();f.show('signed');const late=f.img.onload;
  f.expire();late();assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.hasTimer());
  f.show('second');assert.equal(f.img.src,'');
+});
+test('image load arriving after elapsed budget is discarded before queued timeout',()=>{
+ const f=coverImageFixture();f.show('signed');f.advance(15000);f.img.onload();
+ assert(f.img.hidden);assert.equal(f.img.src,'');assert(!f.hasTimer());
 });
 test('detached or failed image never becomes visible',()=>{
  for(const mode of ['detach','error','empty']){
