@@ -29,3 +29,9 @@ The existing #39 non-DML ACL draft is included unchanged as a GPS release prereq
 ### Cron operational gate
 
 The release check requires the configured maintenance role to retain LOGIN, permission to execute the invoker-only purge, and RLS-capable table access. A green run history alone is insufficient if the role has since lost LOGIN. Eight recent, completed, identity-matched executions must not overlap and each must finish before the next nominal five-minute period; slower purges block release for investigation, not automatic rescheduling. pg_cron documents single-instance execution per job and requires LOGIN for job roles. The disposable fixture tests no-login drift, overlapping logs and a five-minute execution without modifying real cron jobs.
+
+### Disposable Supabase sign-in test
+
+The precision PR workflow starts a fresh local Supabase stack and runs the same HTTP scenario as the hosted test. It signs in three temporary accounts through Auth and sends GPS requests with the ordinary client key. Only the local setup and cleanup use the local administrator key. The SQL fixture retains Supabase Auth and models the GPS tables and the Premium field of the quota lookup. It has no chat data or scheduled jobs.
+
+The test checks stored coordinates immediately after a precision downgrade and a block in both directions. It waits 125 seconds for actual server-side freshness checks. For the final expiry case it shifts the disposable grant timestamps back 16 minutes and invokes the purge directly. It removes the temporary users and discards the stack without a backup. Hosted acceptance still requires its own dedicated fixtures, natural expiry, scheduled cleanup and the two-device check. Never install the local fixture on a hosted project.

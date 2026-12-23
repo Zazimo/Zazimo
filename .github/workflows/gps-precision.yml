@@ -10,6 +10,10 @@ on:
       - 'supabase/drafts/test_approximate_location_1km.sql'
       - 'db/live-location-block-revocation-draft.sql'
       - 'tests/db/gps-precision.test.sql'
+      - 'tests/db/gps-local-auth.mjs'
+      - 'tests/db/gps-local-auth.sql'
+      - 'tests/gps-hosted-staging.test.mjs'
+      - 'tests/integration/staging-config.mjs'
       - 'tests/db/gps-precision-concurrency.test.py'
       - 'tests/db/live-location-http.test.py'
       - 'db/live-location-release-check.sql'
@@ -25,6 +29,10 @@ on:
       - 'supabase/drafts/*approximate_location*.sql'
       - 'db/live-location-block-revocation-draft.sql'
       - 'tests/db/gps-precision.test.sql'
+      - 'tests/db/gps-local-auth.mjs'
+      - 'tests/db/gps-local-auth.sql'
+      - 'tests/gps-hosted-staging.test.mjs'
+      - 'tests/integration/staging-config.mjs'
       - 'tests/db/gps-precision-concurrency.test.py'
       - 'tests/db/live-location-http.test.py'
       - 'db/live-location-release-check.sql'
@@ -103,3 +111,22 @@ jobs:
           test "$actual_major" = "$EXPECTED_PG_MAJOR"
           psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
           python3 tests/db/live-location-http.test.py --precision
+  signed-in-gps:
+    name: GPS with three disposable Supabase logins
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Check both GPS APIs and stored fixes on the runner
+        env:
+          ZAZIMO_RUN_HOSTED_GPS: 'false'
+        run: node --test tests/db/gps-local-auth.mjs
