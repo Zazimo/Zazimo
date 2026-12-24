@@ -2718,12 +2718,16 @@ let liveRecoveryRequest=0;async function reconcileRecoveredLiveShare(rows,expect
   if(row&&row.recipient_id===expected.recipient){
    // Recovery must never extend the original consent deadline. A server
    // deadline that has already passed stops the local watch immediately.
-   const deadline=Math.min(expected.expires,Date.parse(row.expires_at));
-   if(deadline<=Date.now())return await endLiveShare();
-   if(deadline<expected.expires){
-    expected.expires=deadline;
+   const now=Date.now(),elapsed=performance.now();
+   const expires=Math.min(expected.expires,Date.parse(row.expires_at));
+   // Preserve the shorter deadline even if wall time is adjusted or the
+   // expiry timer is delayed. Neither clock may extend observed consent.
+   const deadline=Math.min(expected.deadline,elapsed+Math.max(0,expires-now));
+   if(expires<=now||deadline<=elapsed)return await endLiveShare();
+   if(expires<expected.expires||deadline<expected.deadline){
+    expected.expires=expires;expected.deadline=deadline;
     if(liveExpiryTimer!==null)clearTimeout(liveExpiryTimer);
-    liveExpiryTimer=setTimeout(()=>{if(liveShare===expected&&session?.user?.id===expected.user)void endLiveShare();},Math.max(0,deadline-Date.now()));
+    liveExpiryTimer=setTimeout(()=>{if(liveShare===expected&&session?.user?.id===expected.user)void endLiveShare();},Math.max(0,Math.min(expires-now,deadline-elapsed)));
    }
    return false;
   }

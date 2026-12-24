@@ -680,6 +680,32 @@ async function runGpsSenderTests(html){
   await lateFix(h.pos());
   check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Shortened deadline stops GPS and rejects late fixes");
  }
+ // A shorter server deadline remains binding if the wall clock rolls back
+ // and the browser has not yet delivered its expiry timer.
+ for(const precise of [false,true]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();h.advance(10000);h.elapse(10000);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(160000).toISOString()}]);
+  await h.api.recover();
+  h.advance(-5000);h.elapse(49999);
+  await h.watch().success(h.pos());
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Valid fix before recovered elapsed expiry is allowed");
+  h.elapse(1);
+  // No expiry timer delivery; a subsequent recovery cannot revive the grant.
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(900000).toISOString()}]);
+  const late=h.watch().success;
+  await h.api.recover();await flush();await late(h.pos());
+  check(!h.watch()&&h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Recovery cannot extend elapsed shorter expiry after a clock rollback");
+  check(h.calls.some(c=>c.key==="stop_live_location"),"Expired recovered consent is revoked");
+ }
+ {
+  const h=harness();await h.api.start();
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(160000).toISOString()}]);
+  await h.api.recover();h.elapse(60000);
+  await h.watch().success(h.pos());await flush();
+  check(!h.watch()&&!h.calls.some(c=>c.key==="update_live_location_v2"),"Delayed expiry timer cannot allow a fix after shortened elapsed consent");
+ }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   await h.api.start();
