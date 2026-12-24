@@ -1330,7 +1330,9 @@ async function runGpsReceiverTests(html){
  if(gridStart<0||gridEnd<=gridStart)throw Error("GPS approximation helper missing");
  const grid=html.slice(gridStart,gridEnd);
  const approximate=new Function(grid+"\nreturn approximateLiveFix;")();
- const source=grid+html.slice(hs,he)+html.slice(start,end)+";\n"+html.slice(eventStart,eventEnd);
+ const reattachLine=html.split("\n").find(line=>line.includes('card.querySelector("button[data-live-share]")?.')&&line.includes("Size")||line.includes('card.querySelector("button[data-live-share]")?._resizeLocationMap'));
+ if(!reattachLine)throw Error("GPS retained-card layout call missing");
+ const source=grid+html.slice(hs,he)+html.slice(start,end)+";\n"+html.slice(eventStart,eventEnd)+"\nfunction reattachLocationCard(card){"+reattachLine+"}";
  let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
@@ -1348,7 +1350,7 @@ async function runGpsReceiverTests(html){
   const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,performance:{now:()=>monotonic},uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>deferFrames?frames.push(fn):fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
-  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),pendingStop(id){recoveredLiveStops.set(id,{});},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),reattach:()=>reattachLocationCard({querySelector:()=>open}),close:()=>open._closeLocation(),pendingStop(id){recoveredLiveStops.set(id,{});},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
   return {hooks,document,navigator,handlers,recipient,calls,timers,mapped,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,failMapView(value){failMapView=value;},deferFrames(){deferFrames=true;},failFrame(){failFrame=true;},invalidations:()=>invalidations,runFrame(){const fn=frames.shift();if(!fn)throw Error("Missing frame");fn();},respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},elapse(ms){monotonic+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
@@ -1382,6 +1384,32 @@ async function runGpsReceiverTests(html){
   const h=harness();h.deferFrames();await h.hooks.read();await h.hooks.chooseMap();h.failFrame();h.runFrame();
   check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().disabled,"Asynchronous map layout error retires coordinates");
   await h.hooks.read();check(!h.hooks.state().map&&h.hooks.state().children.length===3,"Layout failure requires renewed map consent");
+ }
+ {
+  const h=harness();await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),before=h.invalidations();
+  h.elapse(60000);h.hooks.reattach();
+  check(h.invalidations()===before&&!h.hooks.state().map&&!link.href&&!h.hooks.state().opened,"Retained card cannot refresh expired grant during chat redraw");
+ }
+ {
+  const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));
+  await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),before=h.invalidations();
+  h.elapse(120000);h.hooks.reattach();
+  check(h.invalidations()===before&&!h.hooks.state().map&&!link.href&&h.hooks.state().opened,"Retained card cannot refresh stale fix during chat redraw");
+ }
+ {
+  const h=harness();await h.hooks.read();await h.hooks.chooseMap();
+  const before=h.invalidations();h.hooks.reattach();
+  check(h.invalidations()===before+1&&h.hooks.state().map,"Retained authorized fresh map can resize");
+  h.failFrame();h.hooks.reattach();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Retained-card map layout exception fails closed");
+  await h.hooks.read();check(!h.hooks.state().map&&h.hooks.state().children.length===3,"Retained-card layout failure requires renewed consent");
+ }
+ {
+  const h=harness();await h.hooks.read();await h.hooks.chooseMap();
+  const before=h.invalidations();h.document.hidden=true;h.hooks.reattach();
+  check(h.invalidations()===before&&!h.hooks.state().map&&!h.hooks.state().opened,"Retained card cannot resize in hidden context");
  }
  {
   const h=harness();await h.hooks.read();const oldLink=h.hooks.state().children[0];
