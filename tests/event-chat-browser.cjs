@@ -74,6 +74,8 @@ async function check(browser, width) {
   console.log('Event chat scroll and recovery passed at ' + width + 'px');
 }
 
+const smallJpeg = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ADf/Z';
+
 async function checkPhotos(browser, organizer = false) {
   const page = await browser.newPage({viewport:{width:390,height:844}, locale:'sk-SK', serviceWorkers:'block'});
   page.setDefaultTimeout(7500);
@@ -83,7 +85,7 @@ async function checkPhotos(browser, organizer = false) {
   const author = '99fc2138-3d5d-4c0c-ba98-3c31307bb330';
   const id = 'a4d6ff57-f7f2-4cbd-961f-9f69760853dc';
   const sent = 'd40cedbc-38df-4dc9-b390-2413dad29acb';
-  const jpeg = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ADf/Z';
+  const jpeg = smallJpeg;
   const caption = 'Večer pri jazere 🌄';
   const row = {id,author_id:author,body:'Lake',created_at:'2026-01-01T10:00:00Z'};
   const errors = [], uploads = [];
@@ -264,11 +266,113 @@ async function checkPhotos(browser, organizer = false) {
   console.log('Event chat metadata fallback, previews, download, quota, retry, deletion and blocking passed');
 }
 
+// A committed upload may have consumed the last slot even if the receipt
+// never arrived. Only an explicit retry of that exact send may reuse its ID.
+async function checkReopenedPhoto(browser, width) {
+  const page = await browser.newPage({viewport:{width,height:844},locale:'sk-SK',serviceWorkers:'block'});
+  page.setDefaultTimeout(7500);
+  const user = '44af9ae4-e03c-4903-b4df-0d7cb61e19a8';
+  const event = '076d7d1d-c2a8-47f4-a4a6-dd44bcd93ca5';
+  const other = '33e2ecda-c6e9-4add-ac89-0862ae4b55f5';
+  const caption = 'Na vrchole 🥾';
+  const attempts = [], checks = [], errors = [];
+  let full = false;
+  page.on('pageerror', e => errors.push(e.message));
+  await page.context().route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.href === 'https://zazimo.test/') return route.fulfill({path:path.join(__dirname,'..','index.html')});
+    const headers = {'access-control-allow-origin':'https://zazimo.test',
+      'access-control-allow-methods':'GET,POST,PATCH',
+      'access-control-allow-headers':'apikey,authorization,content-type,prefer,x-zazimo-caption,x-zazimo-event-id,x-zazimo-request-id'};
+    if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
+    if (url.pathname === '/rest/v1/rpc/my_event_chat_photo_quota') {
+      checks.push(req.postDataJSON().p_event_id);
+      return route.fulfill({headers,json:{used:full ? 5 : 4,max_photos:5}});
+    }
+    if (url.pathname === '/functions/v1/activity-chat-photo') {
+      const h = req.headers();
+      attempts.push({id:h['x-zazimo-request-id'],event:h['x-zazimo-event-id'],
+        caption:decodeURIComponent(h['x-zazimo-caption']),bytes:req.postDataBuffer()});
+      full = true;
+      if (attempts.length === 2) return route.fulfill({headers,status:429,json:{error:'chat_rate_limit'}});
+      if (attempts.length === 3) return route.fulfill({headers,status:201,json:{
+        id:'d40cedbc-38df-4dc9-b390-2413dad29acb',event_id:event,author_id:user}});
+      return route.abort();
+    }
+    return url.pathname.startsWith('/rest/v1/') ? route.fulfill({headers,json:[]}) : route.abort();
+  });
+  await page.goto('https://zazimo.test/');
+  await page.locator('#languageSelect').selectOption('sk');
+  const different = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3; canvas.height = 2;
+    canvas.getContext('2d').fillRect(0,0,3,2);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  const chat = page.locator('dialog[data-event-chat]');
+  const editor = chat.locator('textarea'), preview = chat.locator('form img[src^="blob:"]');
+  async function open(id = event) {
+    if (await chat.count()) {
+      await chat.getByRole('button',{name:'Zavrieť',exact:true}).click();
+      await chat.waitFor({state:'detached'});
+    }
+    await page.evaluate(({user,id}) => {
+      session ??= {user:{id:user},access_token:'synthetic'};
+      openEventChat({id,organizer_id:user,name:'Výlet'});
+    },{user,id});
+    assert.equal(await editor.inputValue(),'');
+    assert.equal(await preview.count(),0);
+  }
+  async function select(bytes = smallJpeg) {
+    await editor.fill('  '+caption+'  ');
+    await chat.locator('[data-event-photo="input"]').setInputFiles({
+      name:'Trip.jpg',mimeType:'image/jpeg',buffer:Buffer.from(bytes,'base64')
+    });
+    await preview.waitFor();
+  }
+  const send = () => chat.locator('form').evaluate(form => form.onsubmit({preventDefault(){}}));
+  await open(); await select(); await send();
+  assert.equal(attempts.length,1);
+  await open(); await select();
+  assert.equal(attempts.length,1, 'reopening must not submit automatically');
+  await send();
+  assert.equal(attempts.length,2,'retry at the limit must reach the original receipt');
+  assert.deepEqual(attempts[1],attempts[0]);
+  assert.deepEqual(checks,[event]);
+  await editor.fill(caption+'!');
+  await send();
+  await select(different); await send();
+  await open(other); await select(); await send();
+  assert.deepEqual(checks,[event,event,event,other]);
+  assert.equal(attempts.length,2);
+  await open(); await select(); await send();
+  assert.equal(attempts.length,3);
+  assert.deepEqual(attempts[2],attempts[0]);
+  assert.equal(await editor.inputValue(),'');
+  assert.equal(await preview.count(),0);
+  full = false;
+  await select(); await send();
+  assert.equal(attempts.length,4);
+  assert.notEqual(attempts[3].id,attempts[0].id,'confirmed sends must leave no retry ID');
+  await select(); await send();
+  assert.equal(attempts.length,5);
+  assert.deepEqual(attempts[4],attempts[3],'same selection after a lost response');
+  await page.evaluate(()=>setSession(null));
+  await chat.waitFor({state:'detached'});
+  await open(); await select(); await send();
+  assert.deepEqual(checks,[event,event,event,other,event,event]);
+  assert.equal(attempts.length,5,'signing back in must not revive the old retry');
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('Reopened photo retry, last slot and session isolation passed at '+width+'px');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for (const width of [390, 1280]) await check(browser, width);
     await checkPhotos(browser);
     await checkPhotos(browser, true);
+    for (const width of [390, 1280]) await checkReopenedPhoto(browser, width);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
