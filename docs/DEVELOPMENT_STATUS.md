@@ -1,5 +1,15 @@
 # ZAZIMO development status
 
+## Activity chat photos and GPS follow-up · 24 December 2026
+
+[Client change 12b3907](https://github.com/Zazimo/Zazimo/commit/12b3907ab76d5c35ef15fb2ea478d662d1b59201) keeps the 45-second photo deadline in effect while a shared sign-in renewal is pending. Cancelling one caller leaves the renewal available to other requests. The [Chromium checks](https://github.com/Zazimo/Zazimo/actions/runs/51602028488/job/159492887665) held the renewal beyond the deadline for the first photo in an empty activity chat. The organizer retained the preview and caption. Resuming the renewal sent nothing automatically. One explicit retry performed one quota check and sent one photo. These browser checks use simulated services. All eight push workflows passed, including the [five contact jobs](https://github.com/Zazimo/Zazimo/actions/runs/51602028286).
+
+The [photo quota test](../tests/db/event-chat-photo-quota-staging.sql) passed on empty, isolated staging with the photo writer paused. It checked the organizer and a participant in two activities, rejected the sixth Free and twenty-first Premium photo, recovered a slot after deletion and denied a non-member's quota lookup. It seeds and removes synthetic rows as the database administrator and queries quotas as the authenticated member. The transaction rolled back. A separate count found no accounts, sessions, events, messages, photos or retractions. An authenticated deletion and moderation check remains open, along with a full JPEG upload through the service using this client revision.
+
+To repeat the SQL test, confirm that the target is the empty, dedicated chat staging project. In a single connection, set `zazimo.chat_quota_test` to `isolated-staging` and run the complete script. Check for `event_chat_photo_quota_checks_passed` and confirm empty tables after rollback. Never enable the writer for this check.
+
+The [24 December GPS push](https://github.com/Zazimo/Zazimo/actions/runs/51544792586) passed the offline job and skipped the manual hosted job. On staging, the precision check passed 21/21, including eight scheduled purges. The second set of three disposable GPS accounts and their sessions was removed after confirming the run marker and empty location tables. The [database scenario](../tests/db/gps-staging-check.sql) then passed and rolled back. No shares, blocks or fixture identities remained. Full signed-in hosted HTTP and open-map acceptance still need fresh exclusive fixtures. Keep physical devices, including Android, for the final pre-beta check. No production deployment.
+
 ## Location and contact integration · 24 December 2026
 
 [Integration 623e2df](https://github.com/Zazimo/Zazimo/commit/623e2df13456a87a32a2733fb3be63ac8062cafc) combines [GPS #54](https://github.com/Zazimo/Zazimo/commit/256d6ea20e80eb8ba56ad7506d39614776198576) and [contacts #55](https://github.com/Zazimo/Zazimo/commit/76f519707c259d45f4aeb550238e2c2c2c53393b). A clock correction cannot extend a running sender or viewer deadline while the monotonic clock advances. Real device sleep still needs verification.
