@@ -2749,7 +2749,10 @@ async function recoverLiveShares(){
 function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other) {
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // The grant is immutable: a later response must not extend previously observed consent.
-  let observedExpiry=Infinity,observedRevision=-1,observedMode=null;
+  let observedExpiry=Infinity,observedExpiryDeadline=Infinity,observedRevision=-1,observedMode=null;
+   let observedFixTime=-Infinity,observedFixDeadline=Infinity;
+   const grantExpired=()=>Date.now()>=observedExpiry||performance.now()>=observedExpiryDeadline;
+   const grantRemaining=()=>Math.min(observedExpiry-Date.now(),observedExpiryDeadline-performance.now());
   const epoch=liveSessionEpoch,shareKey=share.toLowerCase();
   const owned=()=>liveShare?.id?.toLowerCase()===shareKey?liveShare:null;
   let mapAssetsReady=false;
@@ -2837,9 +2840,11 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");
       const zoom=mode==="approximate"?12:16;
       const expiry=observedExpiry=Math.min(observedExpiry,reportedExpiry);
-      if(expiry<=Date.now()){closeLocation(expired());return;}
+      // A wall-clock rollback must not extend previously observed authorization.
+      observedExpiryDeadline=Math.min(observedExpiryDeadline,performance.now()+Math.max(0,expiry-Date.now()));
+      if(grantExpired()){closeLocation(expired());return;}
       if(expiryTimer!==null)clearTimeout(expiryTimer);
-      expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,expiry-Date.now())));
+      expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,grantRemaining())));
       if(loc.latitude==null||loc.longitude==null){
         removeCoordinates();
         body.textContent=precisionLabel+" · "+uiText("Warte auf GPS-Signal.");
@@ -2853,9 +2858,16 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       // The server still has to quantize before persistence and HTTP reads.
       const {lat,lon}=mode==="approximate"?approximateLiveFix(rawLat,rawLon):{lat:rawLat,lon:rawLon};
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
-      const isFresh=()=>Number.isFinite(updated)&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
+      const sampleAge=Date.now()-updated;
+      if(!Number.isFinite(updated)||sampleAge>=120000||sampleAge< -60000||updated<observedFixTime){showStale();return;}
+      const candidateDeadline=performance.now()+Math.max(0,120000-Math.max(0,sampleAge));
+      // Re-reading the same cached fix must not renew its freshness budget.
+      if(updated>observedFixTime){observedFixTime=updated;observedFixDeadline=candidateDeadline;}
+      else observedFixDeadline=Math.min(observedFixDeadline,candidateDeadline);
+      const fixDeadline=observedFixDeadline;
+      const isFresh=()=>performance.now()<fixDeadline&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
       if(!isFresh()){showStale();return;}
-      return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh};
+      return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh,fixDeadline};
     }
     try {
       let fix=await readFix();
@@ -2866,13 +2878,13 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         try{await loadLocationMapAssets();if(active())mapAssetsReady=true;}
         catch{if(active())mapOptIn=false;}
         if(!active())return;
-        if(fix.expiry<=Date.now()){closeLocation(expired());return;}
+        if(grantExpired()){closeLocation(expired());return;}
         if(!fix.isFresh()){showStale();return;}
         fix=await readFix();
         if(!fix||!active())return;
       }
-      const {lat,lon,updated,expiry,precisionLabel,zoom,isFresh}=fix;
-      if(expiry<=Date.now()){closeLocation(expired());return;}
+      const {lat,lon,updated,precisionLabel,zoom,isFresh,fixDeadline}=fix;
+      if(grantExpired()){closeLocation(expired());return;}
       if(!isFresh()){showStale();return;}
       retireLocationLink();
       const link=document.createElement("a");
@@ -2887,7 +2899,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const guardLink=event=>{
         if(activeLink!==link){event.preventDefault();return;}
         if(!visible()){event.preventDefault();closeLocation();return;}
-        if(expiry<=Date.now()){event.preventDefault();closeLocation(expired());return;}
+        if(grantExpired()){event.preventDefault();closeLocation(expired());return;}
         if(!isFresh()){event.preventDefault();showStale();return;}
         // No navigation from the old snapshot while authorization refreshes.
         if(!active())event.preventDefault();
@@ -2911,14 +2923,16 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         loadMap.className="favorite";
         loadMap.textContent=uiText("Karte laden");
         loadMap.onclick=()=>{
-          if(open.disabled||!active()||!isFresh()||expiry<=Date.now())return;
+          if(open.disabled||!active())return;
+          if(grantExpired()){closeLocation(expired());return;}
+          if(!isFresh()){showStale();return;}
           mapOptIn=true;
           return open.onclick();
         };
         body.replaceChildren(link,info,loadMap);
       }
       if(freshnessTimer!==null)clearTimeout(freshnessTimer);
-      freshnessTimer=setTimeout(showStale,Math.max(0,120000-Math.max(0,Date.now()-updated)));
+      freshnessTimer=setTimeout(showStale,Math.max(0,Math.min(fixDeadline-performance.now(),120000-Math.max(0,Date.now()-updated))));
     }catch{
       if(current===request){
         if(!active())closeLocation();

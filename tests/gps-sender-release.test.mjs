@@ -1403,6 +1403,28 @@ async function runGpsReceiverTests(html){
   check(!activateLink(link),"Expired link cannot navigate before timer fires");
   check(!link.href&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Expired activation retires link and viewer");
  }
+ {
+  const h=harness();await h.hooks.read();const link=h.hooks.state().children[0];
+  h.elapse(60000); // Wall clock and timer delivery deliberately frozen.
+  check(!activateLink(link)&&!link.href&&!h.hooks.state().opened,"Monotonic grant expiry blocks late external navigation");
+  await h.hooks.read();
+  check(!h.hooks.state().opened&&!h.hooks.state().children.length,"Re-reading the same grant cannot renew elapsed consent");
+ }
+ {
+  const h=harness(),assets=deferred();await h.hooks.read();h.mapRespond(()=>assets.promise);
+  const pending=h.hooks.chooseMap();await flush();h.elapse(60000);assets.resolve();await pending;
+  check(!h.mapped.length&&!h.hooks.state().opened,"Elapsed grant during delayed map load cannot reach tiles");
+ }
+ {
+  const h=harness(),row=h.row({expires_at:"2026-01-01T00:05:00Z"});
+  h.respond(async()=>row);await h.hooks.read();h.elapse(120000);
+  const link=h.hooks.state().children[0];
+  check(!activateLink(link)&&!link.href&&h.hooks.state().opened,"Monotonic freshness blocks a cached exact fix");
+  await h.hooks.read();
+  check(!h.hooks.state().children.length,"Repeated cached response cannot renew elapsed freshness");
+  h.advance(1000);h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));await h.hooks.read();
+  check(h.hooks.state().children[0]?.href,"A newer fresh fix remains usable before the grant expires");
+ }
  for(const handler of ["onclick","onauxclick","oncontextmenu"]){
   const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));
   await h.hooks.read();const link=h.hooks.state().children[0];
