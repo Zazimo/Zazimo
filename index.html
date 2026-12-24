@@ -3066,6 +3066,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(expiryTimer!==null)clearTimeout(expiryTimer);
       expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
+      // A fix cannot be measured at or beyond the immutable authorization deadline.
+      if(Number.isFinite(updated)&&updated>=expiry)throw Error("Fix outside grant");
       if(loc.latitude==null||loc.longitude==null){
         // A server-masked fix with a timestamp has failed its freshness check.
         // Never allow that cached sample to return after a local clock change.
