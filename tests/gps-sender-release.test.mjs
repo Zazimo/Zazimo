@@ -1337,24 +1337,51 @@ async function runGpsReceiverTests(html){
  const uuid="12345678-1234-1234-1234-123456789abc";
  const Controller=globalThis.AbortController||class{signal={aborted:false};abort(){this.signal.aborted=true;}};
  function harness(){
-  let now=Date.parse("2026-01-01T00:00:00Z"),nextTimer=0,removed=0,mapLoads=0,monotonic=0;let mapResponse=async()=>{},failMapView=false;const mapped=[];
+  let now=Date.parse("2026-01-01T00:00:00Z"),nextTimer=0,removed=0,mapLoads=0,monotonic=0;let mapResponse=async()=>{},failMapView=false,deferFrames=false,failFrame=false,invalidations=0;const mapped=[],frames=[];
   const timers=new Map(),calls=[];
   function el(){return {disabled:false,hidden:false,isConnected:true,dataset:{},style:{},children:[],_text:"",get textContent(){return this._text;},set textContent(v){this._text=v;this.children=[];},replaceChildren(...a){this.children=a;this._text="";},removeAttribute(name){delete this[name];}};}
   const open=el(),body=el(),hideLocation=el(),recipient={value:"bob"},panel={classList:{contains:()=>false}};
   const handlers={},navigator={onLine:true};
   const document={hidden:false,getElementById(id){return id==="messageRecipient"?recipient:panel;},createElement:el,querySelectorAll(){return [open];}};
-  const L={map(){return {setView(point){mapped.push(point);if(failMapView)throw Error("Map view failed");return this;},remove(){removed++;},panTo(point){mapped.push(point);},invalidateSize(){}};},tileLayer(){return {addTo(){}};},marker(point){mapped.push(point);return {addTo(){return this;},setLatLng(next){mapped.push(next);}};}};
+  const L={map(){return {setView(point){mapped.push(point);if(failMapView)throw Error("Map view failed");return this;},remove(){removed++;},panTo(point){mapped.push(point);},invalidateSize(){invalidations++;if(failFrame)throw Error("Map frame failed");}};},tileLayer(){return {addTo(){}};},marker(point){mapped.push(point);return {addTo(){return this;},setLatLng(next){mapped.push(next);}};}};
   let respond=async()=>[{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString()}];
   const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){handlers[name]=fn;}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,performance:{now:()=>monotonic},uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
-   setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>fn(),
+   setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>deferFrames?frames.push(fn):fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
   const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),close:()=>open._closeLocation(),pendingStop(id){recoveredLiveStops.set(id,{});},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
-  return {hooks,document,navigator,handlers,recipient,calls,timers,mapped,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,failMapView(value){failMapView=value;},respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},elapse(ms){monotonic+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
+  return {hooks,document,navigator,handlers,recipient,calls,timers,mapped,removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,failMapView(value){failMapView=value;},deferFrames(){deferFrames=true;},failFrame(){failFrame=true;},invalidations:()=>invalidations,runFrame(){const fn=frames.shift();if(!fn)throw Error("Missing frame");fn();},respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},elapse(ms){monotonic+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
   const h=harness();await h.hooks.read();check(!h.hooks.state().map&&h.hooks.state().children.length===3,"Authorized GPS response renders link, not third-party map");check(h.mapLoads()===0,"No external map assets before consent");await h.hooks.chooseMap();check(h.hooks.state().map&&h.mapLoads()===1,"Explicit map consent renders map");
   h.advance(60000);h.fire(60000);check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().opened,"Expiry removes map and link without network");
   check(h.removed()===1,"Expired map destroyed");
+ }
+ {
+  const h=harness();h.deferFrames();await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href);
+  h.elapse(60000);h.runFrame();
+  check(h.invalidations()===0&&!h.hooks.state().map&&!link.href&&!h.hooks.state().opened,"Delayed frame cannot refresh tiles after grant expiry");
+ }
+ {
+  const h=harness();h.deferFrames();h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));
+  await h.hooks.read();await h.hooks.chooseMap();h.elapse(120000);h.runFrame();
+  check(h.invalidations()===0&&!h.hooks.state().map&&!h.hooks.state().children.length&&h.hooks.state().opened,"Delayed frame retires stale coordinates without ending the grant");
+ }
+ {
+  const h=harness();h.deferFrames();await h.hooks.read();await h.hooks.chooseMap();
+  h.document.hidden=true;h.runFrame();
+  check(h.invalidations()===0&&!h.hooks.state().map&&!h.hooks.state().opened,"Delayed hidden frame retires the map before lifecycle delivery");
+ }
+ {
+  const h=harness();h.deferFrames();await h.hooks.read();await h.hooks.chooseMap();await h.hooks.read();
+  const latest=h.hooks.state().map;h.runFrame();
+  check(h.invalidations()===0&&h.hooks.state().map===latest,"Old frame cannot refresh or retire replacement map");
+  h.runFrame();check(h.invalidations()===1,"Current fresh frame may update layout");
+ }
+ {
+  const h=harness();h.deferFrames();await h.hooks.read();await h.hooks.chooseMap();h.failFrame();h.runFrame();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().disabled,"Asynchronous map layout error retires coordinates");
+  await h.hooks.read();check(!h.hooks.state().map&&h.hooks.state().children.length===3,"Layout failure requires renewed map consent");
  }
  {
   const h=harness();await h.hooks.read();const oldLink=h.hooks.state().children[0];
