@@ -108,6 +108,12 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
  const rpc=(s,name,body={},query='')=>call('/rest/v1/rpc/'+name+query,s?.token,body);
  const success=async(p,label)=>{const r=await p;assert.equal(r.status,200,label);return r.data;};
  const recovery=s=>success(rpc(s,'my_active_live_locations',{},'?order=share_id.asc&limit=2'),'Recovery');
+ // Recovery is the restart path for senders, not a coordinate or consent API.
+ const assertRecovery=async(s,id,target,row)=>{
+  assert.deepEqual(await recovery(s),[{share_id:id,recipient_id:target.id,
+   expires_at:row.expires_at,updated_at:row.updated_at}],
+   'Sender recovery must return only the current grant metadata');
+ };
  const read=(s,id)=>success(rpc(s,'read_live_location_v2',{share:id}),'Read');
  const readLegacy=(s,id)=>success(rpc(s,'read_live_location',{share:id}),'Legacy read');
  const checkLegacy=async(s,id,row)=>{
@@ -190,7 +196,8 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   const unreadFix=await read(b,id);
   assert.equal(unreadFix.length,1,'New grant metadata must be visible to recipient');
   assert.equal(unreadFix[0].precision_mode,'approximate');assert.equal(unreadFix[0].precision_revision,0);
-  assert.deepEqual([unreadFix[0].latitude,unreadFix[0].longitude,unreadFix[0].accuracy_m],[null,null,null],'No coordinates before first fix');
+  assert.deepEqual([unreadFix[0].latitude,unreadFix[0].longitude,unreadFix[0].accuracy_m,unreadFix[0].updated_at],[null,null,null,null],'No coordinates or fix timestamp before first fix');
+  await assertRecovery(a,id,b,unreadFix[0]);
   for(const [lat,lon,accuracy] of [[91,0,3],[-91,0,3],[0,181,3],[0,-181,3],[0,0,-1],[0,0,100001],[null,0,3]]){
    const invalid=await rpc(a,'update_live_location',{share:id,lat,lon,accuracy});
    assert.equal(invalid.status,400,'Invalid coordinate rejected');
@@ -263,6 +270,10 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.deepEqual([exact.precision_mode,exact.precision_revision,exact.latitude,exact.longitude,exact.accuracy_m],['precise',1,12.345,67.89,3]);
    await checkLegacy(s,id,exact);
   }
+  // Reopening the sender's app while a precise fix is live must recover
+  // only routing metadata, never the exact position or consent epoch.
+  await assertRecovery(a,id,b,(await read(a,id))[0]);
+  for(const s of [b,c])assert.deepEqual(await recovery(s),[],'Recipient or observer cannot recover a fresh precise grant');
   // A missing, negative or future consent revision must not mutate a fresh
   // precise fix; null consent is not permission to change precision.
   const beforeInvalidConsent=await read(b,id);
@@ -290,6 +301,7 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   const downgraded=(await read(b,id))[0];
   assert.deepEqual([downgraded.precision_mode,downgraded.precision_revision,downgraded.latitude,downgraded.longitude,downgraded.accuracy_m],['approximate',2,null,null,null],'Downgrade must erase the precise fix');
   assert.equal(downgraded.updated_at,null,'Downgrade must clear the fix timestamp');
+  await assertRecovery(a,id,b,downgraded);
   await checkLegacy(b,id,downgraded);
   assert.equal(await precision(a,id,true,0),false,'Delayed opt-in cannot undo downgrade');
   assert.equal(await fixV2(a,id,12.345,67.89,1),false,'Delayed precise sample cannot repopulate downgrade');
@@ -307,6 +319,10 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
   const [lastPrecise]=await read(a,preciseStale);
   assert.deepEqual([lastPrecise.precision_mode,lastPrecise.precision_revision,lastPrecise.latitude,lastPrecise.longitude,lastPrecise.accuracy_m],['precise',1,-33.925,18.424,3]);
   await checkLegacy(a,preciseStale,lastPrecise);
+  // A bidirectional conversation still has distinct sender-only recovery.
+  await assertRecovery(a,id,b,lastFix);
+  await assertRecovery(b,preciseStale,a,lastPrecise);
+  assert.deepEqual(await recovery(c),[]);
   await wait(125000);
   for(const s of [a,b]){
    const stale=await read(s,id);
@@ -323,6 +339,9 @@ export async function runGps(config,transport=fetch,wait=ms=>new Promise(resolve
    assert.deepEqual([stale[0].precision_mode,stale[0].precision_revision,stale[0].updated_at,stale[0].expires_at],['precise',1,lastPrecise.updated_at,lastPrecise.expires_at]);
    await checkLegacy(s,preciseStale,stale[0]);
   }
+  await assertRecovery(a,id,b,lastFix);
+  await assertRecovery(b,preciseStale,a,lastPrecise);
+  assert.deepEqual(await recovery(c),[]);
   assert.deepEqual(await read(c,preciseStale),[]);
   assert.deepEqual(await readLegacy(c,preciseStale),[]);
   assert.equal(await fixV2(b,preciseStale,12.345,67.89,0),false,'Stale revision cannot refresh a precise fix');
@@ -627,6 +646,9 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   'observer-precise-write':['Only the sender can replace a fresh precise fix',0],
   'recipient-precise-consent':['Only the sender can change active precise consent',0],
   'recipient-precise-stop':['Only the sender can stop a precise grant',0],
+  'recovery-precise-coordinate':['Sender recovery must return only the current grant metadata',0],
+  'recovery-precise-timestamp':['Sender recovery must return only the current grant metadata',0],
+  'recovery-precise-recipient':['Recipient or observer cannot recover a fresh precise grant',0],
   'precise-stop-leak':['Stopped precise grant must not be readable on legacy API',1],
   'precise-stop-write':['Stopped precise grant must reject delayed versioned writes',1],
   'precise-expiry-write':['Expired grant cannot accept a delayed versioned fix',3],
@@ -698,7 +720,17 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
    if(path.startsWith('/rest/v1/rpc/')&&!actor){return json({},allowAnonymous||(allowAnonymousStart&&path.endsWith('/start_live_location'))?200:401);}
    if(path==='/rest/v1/rpc/my_daily_quotas')return json({premium:actor===b.id});
    if(path==='/rest/v1/rpc/my_active_live_locations'){
-    const rows=[...shares.values()].filter(r=>r.sender===actor&&!r.stopped&&!r.expired).map(({share_id,recipient_id,expires_at,updated_at})=>({share_id,recipient_id,expires_at,updated_at}));
+    const rows=[...shares.values()].filter(r=>!r.stopped&&!r.expired&&(
+     r.sender===actor||(mode==='recovery-precise-recipient'&&r.recipient_id===actor&&r.precision_mode==='precise'&&r.latitude!==null)
+    )).map(r=>{
+     const {share_id,recipient_id,expires_at,updated_at}=r;
+     const metadata={share_id,recipient_id,expires_at,updated_at};
+     if(r.precision_mode==='precise'&&r.latitude!==null){
+      if(mode==='recovery-precise-coordinate')metadata.latitude=r.latitude;
+      if(mode==='recovery-precise-timestamp')metadata.updated_at=null;
+     }
+     return metadata;
+    });
     const limit=Number(new URL(url).searchParams.get('limit'));
     assert.equal(limit,2,'Recovery must expose a second active grant');
     return json(rows.slice(0,limit));
@@ -716,7 +748,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
      return json({message:'Premium required'},400);
     }
     const id='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
-    shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(clock+duration*60000).toISOString(),updated_at:timestamp(),latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stale:false,stopped:false});
+    shares.set(id,{share_id:id,sender:actor,recipient_id:target,expires_at:new Date(clock+duration*60000).toISOString(),updated_at:null,latitude:null,longitude:null,accuracy_m:null,precision_mode:'approximate',precision_revision:0,stale:false,stopped:false});
     if(unblocked&&mode==='carry-precise-consent')Object.assign(shares.get(id),{precision_mode:'precise',precision_revision:1});
     if(duplicateGrant&&shares.size===1){
      const duplicate='00000000-0000-4000-8000-'+String(++serial).padStart(12,'0');
