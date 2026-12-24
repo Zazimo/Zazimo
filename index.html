@@ -3056,6 +3056,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         mapOptIn=false;
         removeCoordinates();
       }
+      const sameRevision=revision===observedRevision;
       observedRevision=revision;observedMode=mode;
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");
       const zoom=mode==="approximate"?12:16;
@@ -3082,6 +3083,12 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         if(loc.latitude===null&&loc.longitude===null&&Number.isFinite(updated)){
           showStale(updated);
           return;
+        }
+        // A reset within the same consent revision cannot authorize a replay
+        // of a previously observed timestamp, even while locally fresh.
+        if(sameRevision&&Number.isFinite(observedFixTime)){
+          observedFixDeadline=Math.min(observedFixDeadline,performance.now());
+          mapOptIn=false;
         }
         removeCoordinates();
         body.textContent=precisionLabel+" · "+uiText("Warte auf GPS-Signal.");
