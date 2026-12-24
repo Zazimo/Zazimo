@@ -2511,9 +2511,13 @@ function approximateLiveFix(lat,lon){
  const cell=Math.abs(lat)===90?0:Math.min(cells-1,Math.floor((normal+180)*cells/360));
  return {lat:center,lon:-180+(cell+0.5)*360/cells,accuracy:1000};
 }
+// A wall-clock correction must not extend local consent. The server still
+// independently enforces its own authoritative expiry on every request.
+const liveDeadlineExpired=share=>Date.now()>=share.expires||performance.now()>=share.deadline;
 async function downgradeLivePrecision(){
  const share=liveShare;
  if(!share||share.precision!=="precise"||share.precisionChanging||share.stopRequested||liveStopPending||liveWatch===null||session?.user?.id!==share.user)return false;
+ if(liveDeadlineExpired(share)){await endLiveShare();return false;}
  share.precisionChanging=true;
  syncLivePrecisionControls();
  const epoch=liveNetworkEpoch,revision=share.revision;
@@ -2530,7 +2534,7 @@ async function downgradeLivePrecision(){
   share.precision="approximate";share.revision=revision+1;
   // Consent changed while awaiting the RPC. Resume only this still-active
   // grant, with a new low-accuracy watch and no cached pre-downgrade samples.
-  if(Date.now()>=share.expires||document.hidden||!navigator.onLine){await endLiveShare();return false;}
+  if(liveDeadlineExpired(share)||document.hidden||!navigator.onLine){await endLiveShare();return false;}
   share.resumeSampling();
   liveStatus.textContent=livePrecisionText(4);
   return true;
@@ -2543,18 +2547,25 @@ async function downgradeLivePrecision(){
 livePrecisionDowngrade.onclick=downgradeLivePrecision;
 // Initial label sync runs after currentLanguage has been initialized.
 const liveStopMessages={"de":["Freigabe wird beendet…","Live-Standort beendet.","Beenden nicht bestätigt. Bitte erneut versuchen."],"en":["Stopping sharing…","Live location sharing stopped.","Stop not confirmed. Please try again."],"sk":["Ukončujem zdieľanie…","Živé zdieľanie polohy ukončené.","Ukončenie nepotvrdené. Skús znova."],"cs":["Ukončuji sdílení…","Živé sdílení polohy ukončeno.","Ukončení nepotvrzeno. Zkus to znovu."],"pl":["Kończenie udostępniania…","Udostępnianie lokalizacji zakończone.","Zakończenie niepotwierdzone. Spróbuj ponownie."],"hu":["Megosztás leállítása…","Élő helymegosztás leállítva.","A leállítás nincs megerősítve. Próbáld újra."],"fr":["Arrêt du partage…","Partage de position en direct arrêté.","Arrêt non confirmé. Réessayez."],"es":["Deteniendo el uso compartido…","Ubicación en directo desactivada.","Detención sin confirmar. Inténtalo de nuevo."],"pt":["A terminar a partilha…","Partilha de localização em tempo real terminada.","Fim não confirmado. Tente novamente."],"it":["Interruzione della condivisione…","Condivisione della posizione in tempo reale terminata.","Interruzione non confermata. Riprova."],"tr":["Paylaşım durduruluyor…","Canlı konum paylaşımı durduruldu.","Durdurma doğrulanmadı. Tekrar deneyin."],"uk":["Припинення поширення…","Поширення геолокації наживо припинено.","Припинення не підтверджено. Спробуйте ще раз."],"ru":["Остановка передачи…","Передача геолокации остановлена.","Остановка не подтверждена. Повторите попытку."],"ar":["جارٍ إيقاف المشاركة…","تم إيقاف مشاركة الموقع المباشر.","لم يتم تأكيد الإيقاف. حاول مرة أخرى."],"hi":["साझा करना बंद किया जा रहा है…","लाइव स्थान साझा करना बंद हो गया।","बंद होने की पुष्टि नहीं हुई। फिर प्रयास करें।"],"zh":["正在停止共享…","实时位置共享已停止。","尚未确认停止。请重试。"],"ja":["共有を停止しています…","現在地のリアルタイム共有を停止しました。","停止を確認できませんでした。再試行してください。"],"ko":["공유 중지 중…","실시간 위치 공유가 중지되었습니다.","중지가 확인되지 않았습니다. 다시 시도하세요."],"id":["Menghentikan berbagi…","Berbagi lokasi langsung dihentikan.","Penghentian belum dikonfirmasi. Coba lagi."]};function liveStopText(i){return (liveStopMessages[currentLanguage]||liveStopMessages.en)[i];}
-async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortController(),canDispatch=()=>true){
+async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortController(),canDispatch=()=>true,timeoutMs=15000){
  let timer;
+ const deadline=performance.now()+timeoutMs;
+ const elapsed=()=>performance.now()>=deadline;
+ const timeoutError=()=>{const error=Error("GPS request timeout");error.name="TimeoutError";return error;};
  const active=()=>!controller.signal.aborted&&isCurrent();
  try{
   // Dispatch may be cancelled during token renewal without discarding the ID
-  // of a grant that was already sent and must still be revoked on response.
-  const dispatchActive=()=>active()&&canDispatch();
+  // of a grant already sent before the deadline. Reject late acknowledgements
+  // even when a suspended or busy event loop has not delivered the timer.
+  const dispatchActive=()=>!elapsed()&&active()&&canDispatch();
   if(!dispatchActive())throw Error("GPS request context changed");
-  const result=await Promise.race([api(path,{method:"POST",body:JSON.stringify(payload),signal:controller.signal},dispatchActive),new Promise((_,reject)=>{timer=setTimeout(()=>{const error=Error("GPS request timeout");error.name="TimeoutError";reject(error);controller.abort();},15000);})]);
+  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(timeoutError());controller.abort();},timeoutMs);});
+  const result=await Promise.race([api(path,{method:"POST",body:JSON.stringify(payload),signal:controller.signal},dispatchActive),timeout]);
+  if(elapsed())throw timeoutError();
   if(!active())throw Error("GPS request context changed");
   return result;
- }finally{clearTimeout(timer);controller.abort();}
+ }catch(error){if(elapsed()&&error?.name!=="TimeoutError")throw timeoutError();throw error;}
+ finally{clearTimeout(timer);controller.abort();}
 }
 async function revokeOwnedLiveShare(id,user){
  const epoch=liveSessionEpoch;
@@ -2575,14 +2586,20 @@ const gpsErrorMessages={"de":["GPS-Berechtigung verweigert. Freigabe wird beende
 // existing watchPosition permission callback.
 async function readLivePermission(start){
  let timer;
+ const deadline=performance.now()+3000;
+ const elapsed=()=>performance.now()>=deadline;
  try{
   if(typeof navigator.permissions?.query!=="function")return null;
   const cancelled=new Promise(resolve=>{
    start.cancelProbe=()=>resolve(null);
    timer=setTimeout(()=>resolve({state:"timeout"}),3000);
   });
-  return await Promise.race([navigator.permissions.query({name:"geolocation"}),cancelled]);
+  const result=await Promise.race([navigator.permissions.query({name:"geolocation"}),cancelled]);
+  // Timer delivery can be delayed by a busy or suspended event loop.
+  // Never authorize a grant using a permission response after the preflight budget.
+  return elapsed()?{state:"timeout"}:result;
  }catch(error){
+  if(elapsed())return {state:"timeout"};
   if(error?.name==="NotAllowedError"||error?.name==="SecurityError")return {state:"denied"};
   return null;
  }finally{
@@ -2601,11 +2618,11 @@ function livePermissionNotice(){
  };
  return messages[currentLanguage]||messages.en;
 }
-liveStart.onclick=async()=>{const user=session?.user?.id,recipient=document.getElementById("messageRecipient").value,duration=Number(document.getElementById("liveLocationDuration").value);if(!user||!recipient||liveShare||liveStartPending||liveStopPending||logoutInProgress||![15,60,240,480,720,1440].includes(duration))return;if(!navigator.onLine){liveStatus.textContent=liveActiveText(3);return;}if(!navigator.geolocation){liveStatus.textContent=liveActiveText(0);return;}if(pendingLocationBlock?.id===recipient||blockedIds.includes(recipient)){clearLivePrecisionChoice();liveStatus.textContent=liveActiveText(1);return;}const precise=livePrecisionChoice.checked===true&&livePrecisionSelection?.user===user&&livePrecisionSelection?.recipient===recipient&&livePrecisionSelection?.epoch===liveSessionEpoch;clearLivePrecisionChoice();if(!confirm((({"de":"Live-Standort mit diesem Kontakt für {n} Minuten teilen?","en":"Share live location with this contact for {n} minutes?","sk":"Zdieľať živú polohu s týmto kontaktom na {n} min?","cs":"Sdílet živou polohu s tímto kontaktem na {n} min?","pl":"Udostępnić lokalizację na żywo temu kontaktowi przez {n} min?","hu":"Megosztod az élő helyzeted ezzel a kapcsolattal {n} percig?","fr":"Partager votre position en direct avec ce contact pendant {n} min ?","es":"¿Compartir tu ubicación en directo con este contacto durante {n} min?","pt":"Partilhar a localização em tempo real com este contacto durante {n} min?","it":"Condividere la posizione in tempo reale con questo contatto per {n} min?","tr":"Bu kişiyle {n} dakika boyunca canlı konum paylaşılsın mı?","uk":"Поділитися геолокацією наживо з цим контактом на {n} хв?","ru":"Поделиться геолокацией в реальном времени с этим контактом на {n} мин?","ar":"هل تريد مشاركة موقعك المباشر مع جهة الاتصال هذه لمدة {n} دقيقة؟","hi":"इस संपर्क के साथ {n} मिनट के लिए लाइव स्थान साझा करें?","zh":"与此联系人共享实时位置 {n} 分钟？","ja":"この連絡先と現在地を {n} 分間共有しますか？","ko":"이 연락처와 {n}분 동안 실시간 위치를 공유할까요?","id":"Bagikan lokasi langsung dengan kontak ini selama {n} menit?"})[currentLanguage]||"Share live location with this contact for {n} minutes?").replace("{n}",String(duration))+"\n\n"+livePrecisionText(precise?2:3)))return;const start={user,recipient,precise,blocked:false,cancelled:false,expires:Date.now()+duration*60000,networkEpoch:liveNetworkEpoch};liveStartPending=start;syncLivePrecisionControls();++liveDurationRequest;const current=()=>liveStartPending===start&&session?.user?.id===user;liveStart.disabled=true;liveStop.disabled=false;liveStatus.textContent=liveActiveText(2);let id=null;
+liveStart.onclick=async()=>{const user=session?.user?.id,recipient=document.getElementById("messageRecipient").value,duration=Number(document.getElementById("liveLocationDuration").value);if(!user||!recipient||liveShare||liveStartPending||liveStopPending||logoutInProgress||![15,60,240,480,720,1440].includes(duration))return;if(!navigator.onLine){liveStatus.textContent=liveActiveText(3);return;}if(!navigator.geolocation){liveStatus.textContent=liveActiveText(0);return;}if(pendingLocationBlock?.id===recipient||blockedIds.includes(recipient)){clearLivePrecisionChoice();liveStatus.textContent=liveActiveText(1);return;}const precise=livePrecisionChoice.checked===true&&livePrecisionSelection?.user===user&&livePrecisionSelection?.recipient===recipient&&livePrecisionSelection?.epoch===liveSessionEpoch;clearLivePrecisionChoice();if(!confirm((({"de":"Live-Standort mit diesem Kontakt für {n} Minuten teilen?","en":"Share live location with this contact for {n} minutes?","sk":"Zdieľať živú polohu s týmto kontaktom na {n} min?","cs":"Sdílet živou polohu s tímto kontaktem na {n} min?","pl":"Udostępnić lokalizację na żywo temu kontaktowi przez {n} min?","hu":"Megosztod az élő helyzeted ezzel a kapcsolattal {n} percig?","fr":"Partager votre position en direct avec ce contact pendant {n} min ?","es":"¿Compartir tu ubicación en directo con este contacto durante {n} min?","pt":"Partilhar a localização em tempo real com este contacto durante {n} min?","it":"Condividere la posizione in tempo reale con questo contatto per {n} min?","tr":"Bu kişiyle {n} dakika boyunca canlı konum paylaşılsın mı?","uk":"Поділитися геолокацією наживо з цим контактом на {n} хв?","ru":"Поделиться геолокацией в реальном времени с этим контактом на {n} мин?","ar":"هل تريد مشاركة موقعك المباشر مع جهة الاتصال هذه لمدة {n} دقيقة؟","hi":"इस संपर्क के साथ {n} मिनट के लिए लाइव स्थान साझा करें?","zh":"与此联系人共享实时位置 {n} 分钟？","ja":"この連絡先と現在地を {n} 分間共有しますか？","ko":"이 연락처와 {n}분 동안 실시간 위치를 공유할까요?","id":"Bagikan lokasi langsung dengan kontak ini selama {n} menit?"})[currentLanguage]||"Share live location with this contact for {n} minutes?").replace("{n}",String(duration))+"\n\n"+livePrecisionText(precise?2:3)))return;const start={user,recipient,precise,blocked:false,cancelled:false,expires:Date.now()+duration*60000,deadline:performance.now()+duration*60000,networkEpoch:liveNetworkEpoch};liveStartPending=start;syncLivePrecisionControls();++liveDurationRequest;const current=()=>liveStartPending===start&&session?.user?.id===user;liveStart.disabled=true;liveStop.disabled=false;liveStatus.textContent=liveActiveText(2);let id=null;
 try{
  const permission=await readLivePermission(start);
  if(!current())return;
- const stillChosen=()=>!start.cancelled&&!start.blocked&&!logoutInProgress&&!document.hidden&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient&&Date.now()<start.expires;
+ const stillChosen=()=>!start.cancelled&&!start.blocked&&!logoutInProgress&&!document.hidden&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient&&!liveDeadlineExpired(start);
  if(!stillChosen()||!navigator.onLine||liveNetworkEpoch!==start.networkEpoch||permission?.state==="timeout"||permission?.state==="denied"){
   liveStop.disabled=true;
   liveStatus.textContent=!stillChosen()?liveStopText(1):!navigator.onLine?liveActiveText(3):
@@ -2633,7 +2650,7 @@ try{
    if(startedShare)delete startedShare.releasePermission;
   };
  }
- const candidate=await boundedLiveRequest("/rest/v1/rpc/start_live_location",{target:recipient,duration_minutes:duration},()=>current()&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch,undefined,()=>stillChosen()&&permitted());if(!current())return;if(typeof candidate!=="string"||candidate.length!==36||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(candidate)){const error=Error("Invalid share ID");error.name="UnconfirmedShareError";throw error;}id=candidate;liveShare={id,user,recipient,expires:start.expires,precision:"approximate",revision:0,precisionChanging:false};syncLivePrecisionControls();
+ const candidate=await boundedLiveRequest("/rest/v1/rpc/start_live_location",{target:recipient,duration_minutes:duration},()=>current()&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch,undefined,()=>stillChosen()&&permitted());if(!current())return;if(typeof candidate!=="string"||candidate.length!==36||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(candidate)){const error=Error("Invalid share ID");error.name="UnconfirmedShareError";throw error;}id=candidate;liveShare={id,user,recipient,expires:start.expires,deadline:start.deadline,precision:"approximate",revision:0,precisionChanging:false};syncLivePrecisionControls();
  startedShare=liveShare;
  if(start.releasePermission){
   startedShare.releasePermission=start.releasePermission;
@@ -2641,29 +2658,30 @@ try{
  }
  if(!stillChosen()||!permitted()){await endLiveShare();return;}
 if(start.precise){
- const consentCurrent=()=>current()&&permitted()&&liveShare===startedShare&&!startedShare.stopRequested&&!liveStopPending&&!start.cancelled&&!start.blocked&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch&&!document.hidden&&!logoutInProgress&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient&&Date.now()<startedShare.expires;
+ const consentCurrent=()=>current()&&permitted()&&liveShare===startedShare&&!startedShare.stopRequested&&!liveStopPending&&!start.cancelled&&!start.blocked&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch&&!document.hidden&&!logoutInProgress&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient&&!liveDeadlineExpired(startedShare);
  const accepted=await boundedLiveRequest("/rest/v1/rpc/set_live_location_precision",{share:id,precise:true,expected_revision:0},consentCurrent);
  if(!consentCurrent()||accepted!==true)throw Error("Precise consent not confirmed");
  startedShare.precision="precise";startedShare.revision=1;syncLivePrecisionControls();
 }
-let gpsUpdatePending=false,lastGpsSentAt=0;const handleFix=async (pos,canTransmit=()=>true)=>{const share=liveShare;if(document.hidden||!canTransmit()||share!==startedShare||session?.user?.id!==user||liveStopPending||share.stopRequested||share.precisionChanging||liveWatch===null||logoutInProgress||blockedIds.includes(recipient))return;if(!permitted()||Date.now()>=share.expires){endLiveShare();return;}if(!navigator.onLine||gpsUpdatePending||Date.now()-lastGpsSentAt<10000)return;const sampledAt=pos?.timestamp,lat=pos?.coords?.latitude,lon=pos?.coords?.longitude,accuracy=pos?.coords?.accuracy;const fixCurrent=()=>Number.isFinite(sampledAt)&&sampledAt>=(share.resumeSampleFloor??0)&&sampledAt<=Date.now()&&Date.now()-sampledAt<=15000;if(!fixCurrent()||!Number.isFinite(lat)||lat< -90||lat>90||!Number.isFinite(lon)||lon< -180||lon>180||!Number.isFinite(accuracy)||accuracy<0||accuracy>100000)return;const networkEpoch=liveNetworkEpoch,visibilityEpoch=liveVisibilityEpoch,mode=share.precision,revision=share.revision;
+let gpsUpdatePending=false,lastGpsSentAt=0;const handleFix=async (pos,canTransmit=()=>true)=>{const share=liveShare;if(document.hidden||!canTransmit()||share!==startedShare||session?.user?.id!==user||liveStopPending||share.stopRequested||share.precisionChanging||liveWatch===null||logoutInProgress||blockedIds.includes(recipient))return;if(!permitted()||liveDeadlineExpired(share)){endLiveShare();return;}if(!navigator.onLine||gpsUpdatePending||Date.now()-lastGpsSentAt<10000)return;const sampledAt=pos?.timestamp,lat=pos?.coords?.latitude,lon=pos?.coords?.longitude,accuracy=pos?.coords?.accuracy;const sampleDeadline=performance.now()+Math.max(0,15000-(Date.now()-sampledAt));const fixCurrent=()=>Number.isFinite(sampledAt)&&sampledAt>=(share.resumeSampleFloor??0)&&sampledAt<=Date.now()&&Date.now()-sampledAt<=15000&&performance.now()<=sampleDeadline;if(!fixCurrent()||!Number.isFinite(lat)||lat< -90||lat>90||!Number.isFinite(lon)||lon< -180||lon>180||!Number.isFinite(accuracy)||accuracy<0||accuracy>100000)return;const networkEpoch=liveNetworkEpoch,visibilityEpoch=liveVisibilityEpoch,mode=share.precision,revision=share.revision;
 // Both modes use the consent revision. Keep client-side coarsening before transport.
 const payload=mode==="precise"?{share:id,lat,lon,accuracy,expected_revision:revision}:{share:id,...approximateLiveFix(lat,lon),expected_revision:revision};
 const modeCurrent=()=>!share.precisionChanging&&share.precision===mode&&share.revision===revision;
 const foregroundCurrent=()=>!document.hidden&&liveVisibilityEpoch===visibilityEpoch;
-gpsUpdatePending=true;lastGpsSentAt=Date.now();try{const ok=await boundedLiveRequest("/rest/v1/rpc/update_live_location_v2",payload,()=>permitted()&&foregroundCurrent()&&modeCurrent()&&liveShare===share&&session?.user?.id===user&&!liveStopPending&&!share.stopRequested&&liveWatch!==null&&navigator.onLine&&liveNetworkEpoch===networkEpoch&&Date.now()<share.expires&&fixCurrent()&&!logoutInProgress&&!blockedIds.includes(recipient)&&canTransmit());if(liveShare!==share||session?.user?.id!==user||liveStopPending||liveWatch===null||!navigator.onLine||liveNetworkEpoch!==networkEpoch||!foregroundCurrent()||!modeCurrent())return;if(ok!==true)await endLiveShare();else liveStatus.textContent=livePrecisionText(mode==="precise"?2:3)+" · "+new Date(share.expires).toLocaleTimeString(currentLanguage);}catch(error){lastGpsSentAt=0;if(foregroundCurrent()&&modeCurrent()&&liveShare===share&&session?.user?.id===user&&!liveStopPending&&liveWatch!==null&&liveNetworkEpoch===networkEpoch){if(error?.name==="TimeoutError")await endLiveShare();else liveStatus.textContent=navigator.onLine?gpsErrorText(2):liveActiveText(3);}}finally{if(liveNetworkEpoch!==networkEpoch||!navigator.onLine||!foregroundCurrent())lastGpsSentAt=0;gpsUpdatePending=false;}};const handleGpsError=error=>{if(liveShare!==startedShare||session?.user?.id!==user||liveStopPending||liveWatch===null)return;if(error?.code===1){liveStatus.textContent=gpsErrorText(0);endLiveShare();}else liveStatus.textContent=gpsErrorText(1);};
+gpsUpdatePending=true;lastGpsSentAt=Date.now();try{const ok=await boundedLiveRequest("/rest/v1/rpc/update_live_location_v2",payload,()=>permitted()&&foregroundCurrent()&&modeCurrent()&&liveShare===share&&session?.user?.id===user&&!liveStopPending&&!share.stopRequested&&liveWatch!==null&&navigator.onLine&&liveNetworkEpoch===networkEpoch&&!liveDeadlineExpired(share)&&fixCurrent()&&!logoutInProgress&&!blockedIds.includes(recipient)&&canTransmit());if(liveShare!==share||session?.user?.id!==user||liveStopPending||liveWatch===null||!navigator.onLine||liveNetworkEpoch!==networkEpoch||!foregroundCurrent()||!modeCurrent())return;if(ok!==true)await endLiveShare();else liveStatus.textContent=livePrecisionText(mode==="precise"?2:3)+" · "+new Date(share.expires).toLocaleTimeString(currentLanguage);}catch(error){lastGpsSentAt=0;if(foregroundCurrent()&&modeCurrent()&&liveShare===share&&session?.user?.id===user&&!liveStopPending&&liveWatch!==null&&liveNetworkEpoch===networkEpoch){if(error?.name==="TimeoutError")await endLiveShare();else liveStatus.textContent=navigator.onLine?gpsErrorText(2):liveActiveText(3);}}finally{if(liveNetworkEpoch!==networkEpoch||!navigator.onLine||!foregroundCurrent())lastGpsSentAt=0;gpsUpdatePending=false;}};const handleGpsError=error=>{if(liveShare!==startedShare||session?.user?.id!==user||liveStopPending||liveWatch===null)return;if(error?.code===1){liveStatus.textContent=gpsErrorText(0);endLiveShare();}else liveStatus.textContent=gpsErrorText(1);};
 // Do not collect or transmit GPS until the invitation has been acknowledged.
 // The grant can already be revoked while delivery is pending.
-liveExpiryTimer=setTimeout(()=>{if(liveShare===startedShare&&session?.user?.id===user)endLiveShare();},Math.max(0,start.expires-Date.now()));
+liveExpiryTimer=setTimeout(()=>{if(liveShare===startedShare&&session?.user?.id===user)endLiveShare();},Math.max(0,Math.min(start.expires-Date.now(),start.deadline-performance.now())));
 liveStop.disabled=false;
-await boundedLiveRequest("/rest/v1/direct_messages",{sender_id:user,recipient_id:recipient,body:"🛰 Live-Standort: "+id},()=>current()&&permitted()&&liveShare===startedShare&&!startedShare.stopRequested&&!liveStopPending&&Date.now()<startedShare.expires&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch&&!document.hidden&&!logoutInProgress&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient);
+await boundedLiveRequest("/rest/v1/direct_messages",{sender_id:user,recipient_id:recipient,body:"🛰 Live-Standort: "+id},()=>current()&&permitted()&&liveShare===startedShare&&!startedShare.stopRequested&&!liveStopPending&&!liveDeadlineExpired(startedShare)&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch&&!document.hidden&&!logoutInProgress&&!blockedIds.includes(recipient)&&document.getElementById("messageRecipient").value===recipient);
 if(!current()||liveShare!==startedShare||startedShare.stopRequested||liveStopPending)return;
-if(!permitted()||Date.now()>=startedShare.expires||!navigator.onLine||liveNetworkEpoch!==start.networkEpoch||document.hidden||logoutInProgress||blockedIds.includes(recipient)||document.getElementById("messageRecipient").value!==recipient){await endLiveShare();return;}
+if(!permitted()||liveDeadlineExpired(startedShare)||!navigator.onLine||liveNetworkEpoch!==start.networkEpoch||document.hidden||logoutInProgress||blockedIds.includes(recipient)||document.getElementById("messageRecipient").value!==recipient){await endLiveShare();return;}
 // Each watch has its own generation. clearWatch cannot retract callbacks
 // already queued by the browser; reject those even after another watch starts.
-let watchGeneration=0,heartbeatPending=false;
+let watchGeneration=0,heartbeatPending=null;
 startedShare.pauseSampling=()=>{
  ++watchGeneration;
+ heartbeatPending=null;
  if(liveHeartbeatTimer!==null){clearTimeout(liveHeartbeatTimer);liveHeartbeatTimer=null;}
  const watch=liveWatch;liveWatch=null;
  if(watch!==null)navigator.geolocation.clearWatch(watch);
@@ -2688,15 +2706,24 @@ function scheduleHeartbeat(){
   if(liveHeartbeatTimer!==timer)return;
   liveHeartbeatTimer=null;
   if(!heartbeatActive())return;
-  if(!permitted()||Date.now()>=startedShare.expires){void endLiveShare();return;}
+  if(!permitted()||liveDeadlineExpired(startedShare)){void endLiveShare();return;}
   scheduleHeartbeat();
+  // Some browser implementations delay or never deliver a location callback.
+  // Retire that request at its monotonic deadline; a late callback must not
+  // transmit a position, stop sharing, or clear a replacement request.
+  if(heartbeatPending&&performance.now()>=heartbeatPending.deadline)heartbeatPending=null;
   if(document.hidden||!navigator.onLine||logoutInProgress||blockedIds.includes(recipient)||startedShare.precisionChanging||heartbeatPending||gpsUpdatePending||Date.now()-lastGpsSentAt<30000||typeof navigator.geolocation.getCurrentPosition!=="function")return;
   const epoch=liveNetworkEpoch,visibilityEpoch=liveVisibilityEpoch,revision=startedShare.revision;
   const current=()=>heartbeatActive()&&!document.hidden&&navigator.onLine&&!logoutInProgress&&!blockedIds.includes(recipient)&&liveNetworkEpoch===epoch&&liveVisibilityEpoch===visibilityEpoch&&!startedShare.precisionChanging&&startedShare.revision===revision;
-  heartbeatPending=true;
+  const pending=heartbeatPending={deadline:performance.now()+15000};
+  const finish=()=>{
+   if(heartbeatPending!==pending)return false;
+   heartbeatPending=null;
+   return performance.now()<pending.deadline&&current();
+  };
   try{
-   navigator.geolocation.getCurrentPosition(pos=>{heartbeatPending=false;if(current())void handleFix(pos,current);},error=>{heartbeatPending=false;if(current()&&error?.code===1)handleGpsError(error);},{enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:15000});
-  }catch{heartbeatPending=false;}
+   navigator.geolocation.getCurrentPosition(pos=>{if(finish())void handleFix(pos,current);},error=>{if(finish()&&error?.code===1)handleGpsError(error);},{enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:15000});
+  }catch{if(heartbeatPending===pending)heartbeatPending=null;}
  },30000);
  liveHeartbeatTimer=timer;
 }
@@ -2726,9 +2753,16 @@ window.addEventListener("pageshow",event=>{
 const liveRecoveryMessages={"de":["Aktive Freigaben prüfen","Aktive Freigaben werden geprüft…","Keine aktiven Freigaben.","Nach einem Neustart wird GPS nicht automatisch fortgesetzt. Du kannst verbliebene Freigaben hier beenden.","Kontakt","Ende","Freigabe beenden","Freigaben konnten nicht geladen werden."],"en":["Check active shares","Checking active shares…","No active shares.","GPS does not resume automatically after restarting. You can stop remaining shares here.","Contact","Ends","Stop sharing","Could not load shares."],"sk":["Skontrolovať aktívne zdieľania","Kontrolujem aktívne zdieľania…","Žiadne aktívne zdieľania.","Po reštarte sa GPS automaticky neobnoví. Zostávajúce zdieľania môžeš ukončiť tu.","Kontakt","Koniec","Ukončiť zdieľanie","Zdieľania sa nepodarilo načítať."],"cs":["Zkontrolovat aktivní sdílení","Kontroluji aktivní sdílení…","Žádná aktivní sdílení.","Po restartu se GPS automaticky neobnoví. Zbývající sdílení můžeš ukončit zde.","Kontakt","Konec","Ukončit sdílení","Sdílení se nepodařilo načíst."],"pl":["Sprawdź aktywne udostępnienia","Sprawdzanie aktywnych udostępnień…","Brak aktywnych udostępnień.","GPS nie wznawia się automatycznie po ponownym uruchomieniu. Tutaj możesz zakończyć pozostałe udostępnienia.","Kontakt","Koniec","Zakończ udostępnianie","Nie udało się wczytać udostępnień."],"hu":["Aktív megosztások ellenőrzése","Aktív megosztások ellenőrzése…","Nincs aktív megosztás.","Újraindítás után a GPS nem indul újra automatikusan. Itt leállíthatod a fennmaradó megosztásokat.","Kapcsolat","Vége","Megosztás leállítása","A megosztások betöltése sikertelen."],"fr":["Vérifier les partages actifs","Vérification des partages actifs…","Aucun partage actif.","Le GPS ne reprend pas automatiquement après un redémarrage. Vous pouvez arrêter les partages restants ici.","Contact","Fin","Arrêter le partage","Impossible de charger les partages."],"es":["Comprobar ubicaciones compartidas","Comprobando ubicaciones compartidas…","No hay ubicaciones compartidas activas.","El GPS no se reanuda automáticamente tras reiniciar. Puedes detener aquí las ubicaciones que sigan compartidas.","Contacto","Fin","Dejar de compartir","No se pudieron cargar las ubicaciones compartidas."],"pt":["Verificar partilhas ativas","A verificar partilhas ativas…","Sem partilhas ativas.","O GPS não é retomado automaticamente após reiniciar. Podes terminar aqui as partilhas restantes.","Contacto","Fim","Terminar partilha","Não foi possível carregar as partilhas."],"it":["Controlla condivisioni attive","Controllo delle condivisioni attive…","Nessuna condivisione attiva.","Il GPS non riprende automaticamente dopo il riavvio. Puoi interrompere qui le condivisioni rimanenti.","Contatto","Fine","Interrompi condivisione","Impossibile caricare le condivisioni."],"tr":["Etkin paylaşımları kontrol et","Etkin paylaşımlar kontrol ediliyor…","Etkin paylaşım yok.","Yeniden başlatıldıktan sonra GPS otomatik olarak devam etmez. Kalan paylaşımları burada durdurabilirsin.","Kişi","Bitiş","Paylaşımı durdur","Paylaşımlar yüklenemedi."],"uk":["Перевірити активні поширення","Перевірка активних поширень…","Немає активних поширень.","Після перезапуску GPS не відновлюється автоматично. Тут можна припинити решту поширень.","Контакт","Кінець","Припинити поширення","Не вдалося завантажити поширення."],"ru":["Проверить активные трансляции","Проверка активных трансляций…","Нет активных трансляций.","После перезапуска GPS не возобновляется автоматически. Здесь можно остановить оставшиеся трансляции.","Контакт","Окончание","Остановить трансляцию","Не удалось загрузить трансляции."],"ar":["التحقق من المشاركات النشطة","جارٍ التحقق من المشاركات النشطة…","لا توجد مشاركات نشطة.","لا يستأنف GPS تلقائيًا بعد إعادة التشغيل. يمكنك إيقاف المشاركات المتبقية هنا.","جهة الاتصال","النهاية","إيقاف المشاركة","تعذر تحميل المشاركات."],"hi":["सक्रिय साझाकरण जाँचें","सक्रिय साझाकरण की जाँच हो रही है…","कोई सक्रिय साझाकरण नहीं है।","रीस्टार्ट के बाद GPS अपने आप फिर शुरू नहीं होता। बाकी साझाकरण यहाँ बंद कर सकते हैं।","संपर्क","समाप्ति","साझा करना बंद करें","साझाकरण लोड नहीं हो सका।"],"zh":["检查有效共享","正在检查有效共享…","没有有效的位置共享。","重启后 GPS 不会自动恢复。你可以在此停止剩余共享。","联系人","结束时间","停止共享","无法加载共享。"],"ja":["有効な共有を確認","有効な共有を確認中…","有効な共有はありません。","再起動後に GPS は自動で再開しません。残っている共有はここから停止できます。","連絡先","終了","共有を停止","共有を読み込めませんでした。"],"ko":["활성 공유 확인","활성 공유 확인 중…","활성 공유가 없습니다.","재시작 후 GPS는 자동으로 재개되지 않습니다. 남은 공유를 여기에서 중지할 수 있습니다.","연락처","종료","공유 중지","공유를 불러올 수 없습니다."],"id":["Periksa berbagi aktif","Memeriksa berbagi aktif…","Tidak ada berbagi aktif.","GPS tidak otomatis dilanjutkan setelah mulai ulang. Kamu dapat menghentikan berbagi yang tersisa di sini.","Kontak","Berakhir","Hentikan berbagi","Gagal memuat berbagi."]};function liveRecoveryText(i){return (liveRecoveryMessages[currentLanguage]||liveRecoveryMessages.en)[i];}
 async function fetchAllLiveRecovery(current){
  const all=[];let cursor="";
+ // Bound the complete snapshot, not only each page. An incomplete list
+ // cannot establish that an existing grant has disappeared.
+ const deadline=performance.now()+45000;
+ const withinBudget=()=>performance.now()<deadline;
  while(current()){
-  const page=await boundedLiveRequest("/rest/v1/rpc/my_active_live_locations?order=share_id.asc&limit=30"+(cursor?"&share_id=gt."+encodeURIComponent(cursor):""),{},current);
+  const remaining=deadline-performance.now();
+  if(remaining<=0)throw Error("GPS recovery timeout");
+  const page=await boundedLiveRequest("/rest/v1/rpc/my_active_live_locations?order=share_id.asc&limit=30"+(cursor?"&share_id=gt."+encodeURIComponent(cursor):""),{},current,undefined,withinBudget,Math.min(15000,remaining));
   if(!current())return null;
+  if(!withinBudget())throw Error("GPS recovery timeout");
   if(!Array.isArray(page)||page.length>30)throw Error("Invalid recovery response");
   for(const item of page){
    const id=item?.share_id;
@@ -2739,7 +2773,10 @@ async function fetchAllLiveRecovery(current){
       typeof item.expires_at!=="string"||!Number.isFinite(Date.parse(item.expires_at)))throw Error("Invalid recovery metadata");
    cursor=id;all.push(item);
   }
-  if(page.length<30)return all;
+  if(page.length<30){
+   if(!withinBudget())throw Error("GPS recovery timeout");
+   return all;
+  }
  }
  return null;
 }
@@ -2838,7 +2875,10 @@ async function recoverLiveShares(){
 function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other) {
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // The grant is immutable: a later response must not extend previously observed consent.
-  let observedExpiry=Infinity,observedRevision=-1,observedMode=null;
+  let observedExpiry=Infinity,observedExpiryDeadline=Infinity,observedRevision=-1,observedMode=null;
+   let observedFixTime=-Infinity,observedFixDeadline=Infinity,serverDenied=false;
+   const grantExpired=()=>Date.now()>=observedExpiry||performance.now()>=observedExpiryDeadline;
+   const grantRemaining=()=>Math.min(observedExpiry-Date.now(),observedExpiryDeadline-performance.now());
   const epoch=liveSessionEpoch,shareKey=share.toLowerCase();
   const owned=()=>liveShare?.id?.toLowerCase()===shareKey?liveShare:null;
   let mapAssetsReady=false;
@@ -2883,6 +2923,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   hideLocation.onclick=()=>closeLocation();
   open.onclick=async()=>{
     if(open.disabled)return;
+    if(serverDenied){closeLocation(expired());return;}
     if(!visible()){closeLocation();return;}
     const current=++request;
     // While rechecking permission, retire both the URL and the map. A
@@ -2913,6 +2954,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const rows=await boundedLiveRequest("/rest/v1/rpc/read_live_location_v2",{share},active,controller);
       if(!active())return;
       if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid location response");
+      // A successful empty read means this immutable grant is no longer
+      // authorized. Blocking permanently revokes it on the coordinated server.
+      if(rows.length===0){serverDenied=true;closeLocation(expired());return;}
       const loc=rows[0], reportedExpiry=typeof loc?.expires_at==="string"?Date.parse(loc.expires_at):NaN;
       // Allow a small clock skew, but reject implausible durations and never extend
       // an existing grant even across manual close/reopen of this viewer.
@@ -2934,13 +2978,18 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");
       const zoom=mode==="approximate"?12:16;
       const expiry=observedExpiry=Math.min(observedExpiry,reportedExpiry);
-      if(expiry<=Date.now()){closeLocation(expired());return;}
+      // A wall-clock rollback must not extend previously observed authorization.
+      observedExpiryDeadline=Math.min(observedExpiryDeadline,performance.now()+Math.max(0,expiry-Date.now()));
+      if(grantExpired()){closeLocation(expired());return;}
       if(expiryTimer!==null)clearTimeout(expiryTimer);
-      expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,expiry-Date.now())));
+      expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       if(loc.latitude==null||loc.longitude==null){
-        // The server masks stale coordinates, but preserves the measurement
-        // time. A new grant or precision change clears that time as well.
+        // A server-masked fix with a timestamp has failed its freshness check.
+        // Never allow that cached sample to return after a local clock change.
+        if(Number.isFinite(updated)&&updated<=expiry&&updated>=observedFixTime){
+          observedFixTime=updated;observedFixDeadline=performance.now();
+        }
         if(loc.latitude===null&&loc.longitude===null&&Number.isFinite(updated)){
           showStale(updated);
           return;
@@ -2956,9 +3005,16 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       // point into a rendered link, map marker or third-party tile request.
       // The server still has to quantize before persistence and HTTP reads.
       const {lat,lon}=mode==="approximate"?approximateLiveFix(rawLat,rawLon):{lat:rawLat,lon:rawLon};
-      const isFresh=()=>Number.isFinite(updated)&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
+      const sampleAge=Date.now()-updated;
+      if(!Number.isFinite(updated)||sampleAge>=120000||sampleAge< -60000||updated<observedFixTime){showStale(updated);return;}
+      const candidateDeadline=performance.now()+Math.max(0,120000-Math.max(0,sampleAge));
+      // Re-reading the same cached fix must not renew its freshness budget.
+      if(updated>observedFixTime){observedFixTime=updated;observedFixDeadline=candidateDeadline;}
+      else observedFixDeadline=Math.min(observedFixDeadline,candidateDeadline);
+      const fixDeadline=observedFixDeadline;
+      const isFresh=()=>performance.now()<fixDeadline&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
       if(!isFresh()){showStale(updated);return;}
-      return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh};
+      return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh,fixDeadline};
     }
     try {
       let fix=await readFix();
@@ -2969,13 +3025,13 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         try{await loadLocationMapAssets();if(active())mapAssetsReady=true;}
         catch{if(active())mapOptIn=false;}
         if(!active())return;
-        if(fix.expiry<=Date.now()){closeLocation(expired());return;}
+        if(grantExpired()){closeLocation(expired());return;}
         if(!fix.isFresh()){showStale(fix.updated);return;}
         fix=await readFix();
         if(!fix||!active())return;
       }
-      const {lat,lon,updated,expiry,precisionLabel,zoom,isFresh}=fix;
-      if(expiry<=Date.now()){closeLocation(expired());return;}
+      const {lat,lon,updated,precisionLabel,zoom,isFresh,fixDeadline}=fix;
+      if(grantExpired()){closeLocation(expired());return;}
       if(!isFresh()){showStale(updated);return;}
       retireLocationLink();
       const link=document.createElement("a");
@@ -2990,7 +3046,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const guardLink=event=>{
         if(activeLink!==link){event.preventDefault();return;}
         if(!visible()){event.preventDefault();closeLocation();return;}
-        if(expiry<=Date.now()){event.preventDefault();closeLocation(expired());return;}
+        if(grantExpired()){event.preventDefault();closeLocation(expired());return;}
         if(!isFresh()){event.preventDefault();showStale(updated);return;}
         // No navigation from the old snapshot while authorization refreshes.
         if(!active())event.preventDefault();
@@ -3014,14 +3070,16 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         loadMap.className="favorite";
         loadMap.textContent=uiText("Karte laden");
         loadMap.onclick=()=>{
-          if(open.disabled||!active()||!isFresh()||expiry<=Date.now())return;
+          if(open.disabled||!active())return;
+          if(grantExpired()){closeLocation(expired());return;}
+          if(!isFresh()){showStale(updated);return;}
           mapOptIn=true;
           return open.onclick();
         };
         body.replaceChildren(link,info,loadMap);
       }
       if(freshnessTimer!==null)clearTimeout(freshnessTimer);
-      freshnessTimer=setTimeout(()=>showStale(updated),Math.max(0,120000-Math.max(0,Date.now()-updated)));
+      freshnessTimer=setTimeout(()=>showStale(updated),Math.max(0,Math.min(fixDeadline-performance.now(),120000-Math.max(0,Date.now()-updated))));
     }catch{
       if(current===request){
         if(!active())closeLocation();

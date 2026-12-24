@@ -77,7 +77,7 @@ const timers=new Set();
 const mock={
  document:{hidden:false,createElement:()=>({style:{},removeAttribute(name){delete this[name];}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
  navigator:{onLine:true},session:{user:{id:'viewer'},access_token:'token'},blockedIds:[],pendingLocationBlock:null,
- lastRenderedConversation:'viewer:friend',liveShare:null,recoveredLiveStops:new Map(),liveSessionEpoch:0,logoutInProgress:false,AbortController,uiText:t=>t,
+ lastRenderedConversation:'viewer:friend',liveShare:null,recoveredLiveStops:new Map(),liveSessionEpoch:0,logoutInProgress:false,AbortController,performance,uiText:t=>t,
  setTimeout(cb){timers.add(cb);return cb;},clearTimeout(cb){timers.delete(cb);},
  requestAnimationFrame:cb=>cb(),
  api(path,options,canSend){

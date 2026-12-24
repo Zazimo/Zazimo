@@ -130,16 +130,31 @@ async function exercise(key, fixtures) {
       // Keep the 120s freshness test on the real server clock.
       await delay(ms);
     } else {
-      assert(phase === 2 && ms > 0 && ms <= 16*60000);
-      // Only local CI advances this final fixture, avoiding a 15 minute sleep.
-      assert.equal(sql(`with expired as (update ${table}
-        set started_at=started_at-interval '16 minutes', expires_at=expires_at-interval '16 minutes',
-            updated_at=updated_at-interval '16 minutes'
-        where stopped_at is null and precision_mode='precise'
-        returning expires_at) select count(*) from expired where expires_at<clock_timestamp()`),'1');
+      assert((phase === 2 || phase === 3) && ms > 0 && ms <= 120000,
+             'Expected bounded real pre-expiry and expiry waits');
+      await delay(ms);
     }
   };
-  try { await runGps({url:api,key,fixtures},transport,wait); }
+  // Age only the exact newly created local share, after the API duration
+  // assertion and before its first fix. Preserve its 15-minute duration.
+  // Then let the real server clock expire a still-fresh precise sample.
+  const prepareLocalExpiry = (id,sender,recipient) => {
+    assert.equal(phase,1);
+    assert([id,sender,recipient].every(value=>uuid.test(value)));
+    assert.equal(sender,fixtures[0].id);
+    assert.equal(recipient,fixtures[1].id);
+    assert.equal(sql(`with aged as (update ${table}
+      set started_at=started_at-interval '13 minutes 30 seconds',
+          expires_at=expires_at-interval '13 minutes 30 seconds'
+      where id='${id}' and sender_id='${sender}' and recipient_id='${recipient}'
+        and stopped_at is null and precision_mode='approximate' and precision_revision=0
+        and latitude is null and longitude is null and accuracy_m is null and updated_at is null
+        and expires_at-started_at=interval '15 minutes'
+      returning expires_at)
+      select count(*) from aged where expires_at>clock_timestamp()+interval '60 seconds'
+        and expires_at<=clock_timestamp()+interval '90 seconds'`),'1');
+  };
+  try { await runGps({url:api,key,fixtures},transport,wait,Date.now,prepareLocalExpiry); }
   catch (error) {
     // Limit diagnostics to test labels and source locations. No API payloads.
     for (const e of error.errors ?? [error]) {
@@ -147,12 +162,12 @@ async function exercise(key, fixtures) {
     }
     throw Error('Local GPS acceptance failed at phase '+phase);
   }
-  assert.deepEqual([phase,downgrades,blocks,logins,logouts],[2,1,1,3,3]);
+  assert.deepEqual([phase,downgrades,blocks,logins,logouts],[3,1,1,3,3]);
   assert.equal(sql('select count(*) from public.user_blocks'),'0');
   assert.equal(sql(`select count(*) from ${table} where stopped_at is null or not (${empty})`),'0');
   assert(Number(sql('select private.purge_expired_live_locations()')) > 0);
   assert.equal(sql(`select count(*) from ${table}`),'0');
-  console.log('PASS: 3 Auth logins/logouts, real 120s freshness, new consent after unblock, simulated expiry and purge');
+  console.log('PASS: 3 Auth logins/logouts, real 120s freshness, new consent after unblock, real fresh-fix expiry of aged local fixture and purge');
 }
 
 test('GPS through local Supabase Auth and PostgREST', async () => {
