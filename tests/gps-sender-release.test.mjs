@@ -6,6 +6,24 @@ async function runGpsSenderTests(html){
  const source=html.slice(start,end);
  let checks=0;
  const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
+
+ // Precision consent must be understandable in every supported GPS language.
+ // Compare to the independently maintained start/stop language catalog.
+ {
+  const catalogs=new Function(source.slice(source.indexOf("const livePrecisionMessages="),source.indexOf("function livePrecisionText"))+
+   "\nreturn livePrecisionMessages;")();
+  const marker="const liveStopMessages=";
+  const stopCatalog=new Function(source.slice(source.indexOf(marker),source.indexOf(";function liveStopText"))+
+   "\nreturn liveStopMessages;")();
+  const langs=Object.keys(stopCatalog).sort();
+  check(langs.length===19&&Object.keys(catalogs).sort().join(",")===langs.join(","),"GPS precision consent must cover all supported languages");
+  for(const lang of langs){
+   const messages=catalogs[lang];
+   check(Array.isArray(messages)&&messages.length===5&&messages.every(x=>typeof x==="string"&&x.trim().length>0),"Complete GPS precision copy: "+lang);
+   check(messages[2]!==messages[3],"Precise and approximate consent must differ: "+lang);
+   if(lang!=="en")check(messages.every((x,i)=>x!==catalogs.en[i]),"No English precision fallback in "+lang);
+  }
+ }
  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  const uuid="12345678-1234-1234-1234-123456789abc",peer="abcdefab-1234-1234-1234-123456789abc";
