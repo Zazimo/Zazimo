@@ -139,6 +139,7 @@ async function createApp(t, fetchOverride) {
   const env = {
     document, fixtures, fetch, console, URL, URLSearchParams, Event, TextEncoder, AbortController,
     crypto, queueMicrotask, NodeFilter: {}, location: new URL('https://app.invalid/'),
+    performance: { now: () => time }, // Match the fixture's monotonic timer clock.
     navigator: { onLine: true, language: 'de', languages: ['de'] },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
