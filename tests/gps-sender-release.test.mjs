@@ -1213,6 +1213,21 @@ async function runGpsReceiverTests(html){
  }
  {
   const h=harness();await h.hooks.read();h.respond(async()=>[]);await h.hooks.read();check(!h.hooks.state().map&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Server revocation removes displayed location");
+  const calls=h.calls.length;h.respond(async()=>h.row());await h.hooks.read();
+  check(h.calls.length===calls&&!h.hooks.state().children.length,"A conclusively denied grant cannot reopen in this viewer");
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2025-12-31T23:57:59Z";
+  h.respond(async()=>h.row({expires_at,updated_at,latitude:null,longitude:null}));await h.hooks.read();
+  check(!h.hooks.state().children.length,"Server masked stale fix remains hidden");
+  h.advance(-30000);
+  h.respond(async()=>h.row({expires_at,updated_at}));await h.hooks.read();
+  check(!h.hooks.state().children.length,"A masked fix cannot reappear after receiver wall-clock rollback");
+  h.respond(async()=>h.row({expires_at,updated_at:"2025-12-31T23:57:58Z"}));await h.hooks.read();
+  check(!h.hooks.state().children.length,"Older snapshot cannot bypass server freshness rejection");
+  h.respond(async()=>h.row({expires_at,updated_at:"2025-12-31T23:59:30Z"}));await h.hooks.read();
+  check(h.hooks.state().children.length===3,"A strictly newer authorized fix remains usable");
+
  }
  {
   const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
@@ -1323,7 +1338,7 @@ async function runGpsReceiverTests(html){
  {
   const h=harness();await h.hooks.read();check(h.calls[0].path.endsWith("/read_live_location_v2"),"Viewer requires versioned server read");
   await h.hooks.chooseMap();check(h.hooks.state().map,"Precise map visible only after explicit choice");
-  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:null,longitude:null}));await h.hooks.read();
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:null,longitude:null,updated_at:null}));await h.hooks.read();
   check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.removed()===1,"Downgrade removes exact marker, link and prior map consent");
   h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:48.004,longitude:11.003}));await h.hooks.read();
   check(h.hooks.state().children[0].href.includes("#map=12/")&&h.hooks.state().children[1].textContent.includes("~1 km")&&!h.hooks.state().map,"Approximate fix has coarse map zoom, explicit label and fresh map opt-in");

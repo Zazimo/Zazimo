@@ -2750,7 +2750,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // The grant is immutable: a later response must not extend previously observed consent.
   let observedExpiry=Infinity,observedExpiryDeadline=Infinity,observedRevision=-1,observedMode=null;
-   let observedFixTime=-Infinity,observedFixDeadline=Infinity;
+   let observedFixTime=-Infinity,observedFixDeadline=Infinity,serverDenied=false;
    const grantExpired=()=>Date.now()>=observedExpiry||performance.now()>=observedExpiryDeadline;
    const grantRemaining=()=>Math.min(observedExpiry-Date.now(),observedExpiryDeadline-performance.now());
   const epoch=liveSessionEpoch,shareKey=share.toLowerCase();
@@ -2793,6 +2793,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   hideLocation.onclick=()=>closeLocation();
   open.onclick=async()=>{
     if(open.disabled)return;
+    if(serverDenied){closeLocation(expired());return;}
     if(!visible()){closeLocation();return;}
     const current=++request;
     // While rechecking permission, retire both the URL and the map. A
@@ -2819,6 +2820,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const rows=await boundedLiveRequest("/rest/v1/rpc/read_live_location_v2",{share},active,controller);
       if(!active())return;
       if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid location response");
+      // A successful empty read means this immutable grant is no longer
+      // authorized. Blocking permanently revokes it on the coordinated server.
+      if(rows.length===0){serverDenied=true;closeLocation(expired());return;}
       const loc=rows[0], reportedExpiry=typeof loc?.expires_at==="string"?Date.parse(loc.expires_at):NaN;
       // Allow a small clock skew, but reject implausible durations and never extend
       // an existing grant even across manual close/reopen of this viewer.
@@ -2846,6 +2850,12 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(expiryTimer!==null)clearTimeout(expiryTimer);
       expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,grantRemaining())));
       if(loc.latitude==null||loc.longitude==null){
+        // A server-masked fix with a timestamp has failed its freshness check.
+        // Never allow that cached sample to return after a local clock change.
+        const maskedTime=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
+        if(Number.isFinite(maskedTime)&&maskedTime<=expiry&&maskedTime>=observedFixTime){
+          observedFixTime=maskedTime;observedFixDeadline=performance.now();
+        }
         removeCoordinates();
         body.textContent=precisionLabel+" · "+uiText("Warte auf GPS-Signal.");
         return;
