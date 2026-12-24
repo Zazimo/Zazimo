@@ -136,6 +136,7 @@ async function checkPhotos(browser, organizer = false) {
           req.headers()['x-zazimo-event-id']!==event || req.headers().authorization!==expectedToken ||
           req.headers()['x-zazimo-caption']!==encodeURIComponent(caption)) errors.push('Wrong upload');
       if (!organizer && uploads.length===1) { full=true; return route.abort(); }
+      if (!organizer && uploads.length===2) return reply({error:'chat_rate_limit'},429);
       published=true;
       return reply({id:sent,event_id:event,author_id:viewer},201);
     }
@@ -214,12 +215,20 @@ async function checkPhotos(browser, organizer = false) {
   assert.equal(checks,2);assert.equal(uploads.length,1);
   assert.equal(await editor.inputValue(),caption);
   assert.ok(await send.isEnabled());
+  // The missing first receipt may already account for the last Free slot.
+  // A rate-limited retry must not lose the ID or recheck that full quota.
+  await submit();
+  assert.equal(uploads.length,2);
+  assert.equal(await control('status').innerText(),'Skús odoslať neskôr.');
+  assert.equal(await editor.inputValue(),caption);
+  assert.ok(await send.isEnabled());
   await send.click();
   await list.getByText(caption).waitFor();
   assert.equal(checks,2);
-  assert.equal(uploads.length,2);
+  assert.equal(uploads.length,3);
   assert.match(uploads[0]['x-zazimo-request-id'],/^[0-9a-f-]{36}$/);
-  assert.equal(uploads[0]['x-zazimo-request-id'],uploads[1]['x-zazimo-request-id']);
+  assert.equal(new Set(uploads.map(h=>h['x-zazimo-request-id'])).size,1);
+  assert.equal(await list.locator('article').filter({hasText:caption}).count(),1);
   assert.equal(await editor.inputValue(),'');
   page.once('dialog',dialog=>dialog.accept());
   await list.locator('article').filter({hasText:caption}).getByRole('button',{name:/Löschen|Odstrániť|Vymazať|Delete/}).click();
@@ -249,7 +258,7 @@ async function checkPhotos(browser, organizer = false) {
   await page.waitForFunction(()=>typeof window.finishPreflight==='function');
   await page.evaluate(async()=>{await setSession(null);window.finishPreflight();await window.pendingSubmission;});
   assert.equal(await chat.count(),0);
-  assert.equal(uploads.length,2);
+  assert.equal(uploads.length,3);
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Event chat metadata fallback, previews, download, quota, retry, deletion and blocking passed');

@@ -1723,7 +1723,11 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   }catch(error){
    if(!active()||selection!==draft)return;
    if(error.status===401||error.status===403||error.message==="membership_required")prune(true);
-   if([400,401,403,409,413,415,422,429].includes(error.status)||["chat_photo_limit","chat_rate_limit","membership_required"].includes(error.message))draft.pending.delete(caption);
+   // A rejected retry says nothing about a previous attempt whose response
+   // was lost. Keep its ID so the server can return the original receipt.
+   const refused=[400,401,403,409,413,415,422,429].includes(error.status)||
+    ["chat_photo_limit","chat_rate_limit","membership_required"].includes(error.message);
+   if(!prior&&refused)draft.pending.delete(caption);
    note.textContent=error.message==="chat_photo_limit"?chatPhotoLimitNotice():
     error.message==="membership_required"||[401,403].includes(error.status)?label.denied:
     [413,415,422].includes(error.status)?label.invalid:
