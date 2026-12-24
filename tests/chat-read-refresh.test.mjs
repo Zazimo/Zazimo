@@ -28,3 +28,40 @@ for(const scenario of ['switch','unchanged','hidden','blocked']){
   assert.deepEqual(sent,scenario==='unchanged'?['first']:[]);
  });
 }
+
+test('a timed-out photo request detaches from refresh without blocking another caller',async()=>{
+ let release,checks=0;
+ const sent=[],controller=new AbortController();
+ const context={
+  API:'',logoutInProgress:false,session:{user:{id:'A'},access_token:'old',refresh_token:'refresh',expires_at:1},
+  sessionRefreshPromise:new Promise(resolve=>release=resolve),
+  headers:token=>({token}),
+  fetch:async(path,options)=>{sent.push([path,options.headers.token]);return {ok:true,json:async()=>[]}}
+ };
+ runInNewContext(source,context);
+ const quota='/rest/v1/rpc/my_event_chat_photo_quota';
+ const outcome=context.api(quota,{method:'POST',signal:controller.signal},()=>{checks++;return true})
+  .then(()=>'sent',error=>error);
+ const other=context.api('/rest/v1/event_chat_messages');
+ controller.abort();
+ const first=await Promise.race([outcome,new Promise(resolve=>setImmediate(()=>resolve('still waiting')))]);
+ context.session={...context.session,access_token:'new',expires_at:Date.now()/1000+3600};
+ release();
+ await Promise.all([other,outcome]);
+ assert.equal(first,controller.signal.reason);
+ assert.equal(checks,0,'a cancelled attempt must never reserve a request ID');
+ assert.deepEqual(sent,[['/rest/v1/event_chat_messages','new']]);
+});
+
+test('already cancelled calls start neither token renewal nor a request',async()=>{
+ const controller=new AbortController();
+ controller.abort();
+ const context={
+  API:'',logoutInProgress:false,session:{user:{id:'A'},access_token:'old',refresh_token:'refresh',expires_at:1},
+  sessionRefreshPromise:null,headers:()=>({}),fetch:async()=>assert.fail('unexpected fetch')
+ };
+ runInNewContext(source,context);
+ await assert.rejects(context.api('/rest/v1/rpc/my_event_chat_photo_quota',{signal:controller.signal}),
+  error=>error===controller.signal.reason);
+ assert.equal(context.sessionRefreshPromise,null);
+});

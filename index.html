@@ -221,6 +221,8 @@ async function api(path,options={},canSend=null,onHeaders=null){
   )
  );
  if(!allowed())throw Error("Logout in progress");
+ const {signal}=options;
+ if(signal?.aborted)throw signal.reason??Error("Request aborted");
  if(session?.refresh_token&&session.expires_at&&Date.now()/1000>session.expires_at-90&&!auth){
   if(!sessionRefreshPromise){
    const original=session;
@@ -243,7 +245,19 @@ async function api(path,options={},canSend=null,onHeaders=null){
    sessionRefreshPromise=pending;
    pending.finally(()=>{if(sessionRefreshPromise===pending)sessionRefreshPromise=null;}).catch(()=>{});
   }
-  await sessionRefreshPromise;
+  // The caller's deadline includes waiting for token rotation. Other requests
+  // still need the same refresh, even after this caller has cancelled.
+  if(!signal)await sessionRefreshPromise;
+  else{
+   let cancel;
+   const aborted=new Promise((_,reject)=>{
+    cancel=()=>reject(signal.reason??Error("Request aborted"));
+    signal.addEventListener("abort",cancel,{once:true});
+   });
+   try{await Promise.race([sessionRefreshPromise,aborted]);}
+   finally{signal.removeEventListener("abort",cancel);}
+   if(signal.aborted)throw signal.reason??Error("Request aborted");
+  }
   if(!allowed())throw Error("Logout in progress");
  }
  if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")

@@ -74,9 +74,10 @@ async function check(browser, width) {
   console.log('Event chat scroll and recovery passed at ' + width + 'px');
 }
 
-async function checkPhotos(browser) {
+async function checkPhotos(browser, organizer = false) {
   const page = await browser.newPage({viewport:{width:390,height:844}, locale:'sk-SK', serviceWorkers:'block'});
   page.setDefaultTimeout(7500);
+  if (organizer) await page.clock.install();
   const event = '076d7d1d-c2a8-47f4-a4a6-dd44bcd93ca5';
   const viewer = '44af9ae4-e03c-4903-b4df-0d7cb61e19a8';
   const author = '99fc2138-3d5d-4c0c-ba98-3c31307bb330';
@@ -86,15 +87,23 @@ async function checkPhotos(browser) {
   const caption = 'Večer pri jazere 🌄';
   const row = {id,author_id:author,body:'Lake',created_at:'2026-01-01T10:00:00Z'};
   const errors = [], uploads = [];
-  let embedded = false, transfers = 0, checks = 0, full = true, published = false, deletes = 0;
+  let embedded = organizer, transfers = 0, checks = 0, full = !organizer, published = false, deletes = 0;
+  const expectedToken = organizer ? 'Bearer renewed' : 'Bearer offline';
+  let resumeRefresh, renewals = 0;
+  const refreshGate = new Promise(resolve => { resumeRefresh = resolve; });
   page.on('pageerror', e => errors.push(e.message));
-  await page.context().route('**/*', route => {
+  await page.context().route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), method = req.method();
     const headers = {'access-control-allow-origin':'https://zazimo.test','access-control-allow-methods':'GET,POST,DELETE,PATCH',
       'access-control-allow-headers':'apikey,authorization,content-type,prefer,x-zazimo-caption,x-zazimo-event-id,x-zazimo-request-id'};
     const reply = (json,status=200) => route.fulfill({json,status,headers});
     if (url.href === 'https://zazimo.test/') return route.fulfill({path:path.join(__dirname,'..','index.html')});
     if (method === 'OPTIONS') return route.fulfill({status:204,headers});
+    if (organizer && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'refresh_token') {
+      renewals++;
+      await refreshGate;
+      return reply({user:{id:viewer},access_token:'renewed',refresh_token:'next',expires_in:3600});
+    }
     if (url.pathname === '/rest/v1/event_chat_messages') {
       if (method === 'DELETE') {
         if (url.searchParams.get('id') !== 'eq.'+sent || url.searchParams.get('event_id') !== 'eq.'+event)
@@ -105,7 +114,7 @@ async function checkPhotos(browser) {
       const fields=url.searchParams.get('select');
       if (fields.includes('image_base64')) errors.push('Eager byte download');
       if (!embedded && fields.includes('event_chat_photos')) return reply({code:'PGRST200'},400);
-      const rows = [embedded ? {...row,event_chat_photos:{message_id:id}} : row];
+      const rows = organizer ? [] : [embedded ? {...row,event_chat_photos:{message_id:id}} : row];
       if (published) rows.unshift({...row,id:sent,author_id:viewer,body:caption,event_chat_photos:[{message_id:sent}]});
       return reply(rows);
     }
@@ -118,14 +127,15 @@ async function checkPhotos(browser) {
     if (url.pathname === '/rest/v1/rpc/my_event_chat_photo_quota') {
       checks++;
       if (req.postDataJSON().p_event_id !== event) errors.push('Bad activity');
-      return reply({used:full ? 5 : 4,max_photos:5});
+      if (req.headers().authorization !== expectedToken) errors.push('Wrong quota session');
+      return reply({used:full ? 5 : organizer ? 0 : 4,max_photos:5});
     }
     if (url.pathname === '/functions/v1/activity-chat-photo') {
       uploads.push(req.headers());
       if (method !== 'POST' || req.headers()['content-type']!=='image/jpeg' ||
-          req.headers()['x-zazimo-event-id']!==event || req.headers().authorization!=='Bearer offline' ||
+          req.headers()['x-zazimo-event-id']!==event || req.headers().authorization!==expectedToken ||
           req.headers()['x-zazimo-caption']!==encodeURIComponent(caption)) errors.push('Wrong upload');
-      if (uploads.length===1) { full=true; return route.abort(); }
+      if (!organizer && uploads.length===1) { full=true; return route.abort(); }
       published=true;
       return reply({id:sent,event_id:event,author_id:viewer},201);
     }
@@ -137,9 +147,46 @@ async function checkPhotos(browser) {
   await page.evaluate(({event,viewer,author}) => {
     session = {user:{id:viewer}, access_token:'offline'};
     openEventChat({id:event,name:'Výlet',organizer_id:author});
-  },{event,viewer,author});
+  },{event,viewer,author:organizer ? viewer : author});
   const chat=page.locator('dialog[data-event-chat]'), list=chat.getByRole('log');
   const control = key => chat.locator('[data-event-photo="'+key+'"]');
+  const editor=chat.locator('textarea'), send=chat.locator('button[type="submit"]');
+  const selectPhoto = async () => {
+    await editor.fill(caption);
+    await control('input').setInputFiles({name:'Trip.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64')});
+    await chat.locator('form img[src^="blob:"]').waitFor();
+  };
+  if (organizer) {
+    await list.getByText('Noch keine sichtbaren Nachrichten.').waitFor();
+    await selectPhoto();
+    // Hold the real shared renewal past the photo deadline. No background
+    // upload may start when the token arrives after the form has recovered.
+    await page.evaluate(()=>{session.refresh_token='synthetic';session.expires_at=1;});
+    const started=page.waitForRequest(r=>r.method()==='POST' && new URL(r.url()).pathname==='/auth/v1/token');
+    try {
+      await Promise.all([started,send.click()]);
+      assert.ok(await send.isDisabled());
+      await page.clock.fastForward(46000);
+      await control('status').filter({hasText:'Skús odoslať neskôr.'}).waitFor();
+      assert.ok(await send.isEnabled());
+      assert.equal(await editor.inputValue(),caption);
+      assert.ok(await chat.locator('form img[src^="blob:"]').isVisible());
+    } finally { resumeRefresh(); }
+    await page.evaluate(()=>sessionRefreshPromise);
+    assert.equal(checks,0);
+    assert.equal(uploads.length,0);
+    await send.click();
+    await list.getByText(caption).waitFor();
+    assert.equal(renewals,1);
+    assert.equal(checks,1);
+    assert.equal(uploads.length,1);
+    assert.equal(await list.locator('article').count(),1);
+    assert.equal(await editor.inputValue(),'');
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log('Organizer first photo survived delayed token renewal and sent once on explicit retry');
+    return;
+  }
   const refresh = () => chat.getByRole('button',{name:'Obnoviť',exact:true}).evaluate(button=>button.onclick());
   await list.getByText('Lake').waitFor();
   assert.equal(await control('show').count(),0);
@@ -156,11 +203,8 @@ async function checkPhotos(browser) {
   const file=await download;
   assert.equal(file.suggestedFilename(),'ZAZIMO-'+id+'.jpg');
   assert.equal(require('node:fs').readFileSync(await file.path()).toString('base64'),jpeg);
-  const editor=chat.locator('textarea'), send=chat.locator('button[type="submit"]');
-  await editor.fill(caption);
-  await control('input').setInputFiles({name:'Trip.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64')});
+  await selectPhoto();
   const submit=()=>chat.locator('form').evaluate(form=>form.onsubmit({preventDefault(){}}));
-  await chat.locator('form img[src^="blob:"]').waitFor();
   await submit();
   assert.equal(checks,1);assert.equal(uploads.length,0);
   assert.match(await control('status').innerText(),/Limit/);
@@ -216,5 +260,6 @@ async function checkPhotos(browser) {
   try {
     for (const width of [390, 1280]) await check(browser, width);
     await checkPhotos(browser);
+    await checkPhotos(browser, true);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
