@@ -65,3 +65,20 @@ test('already cancelled calls start neither token renewal nor a request',async()
   error=>error===controller.signal.reason);
  assert.equal(context.sessionRefreshPromise,null);
 });
+
+test('a renewal for a different account cannot send the pending photo',async()=>{
+ const requests=[];
+ const context={
+  API:'',logoutInProgress:false,session:{user:{id:'A'},access_token:'old',refresh_token:'refresh',expires_at:1},
+  sessionRefreshPromise:null,headers:()=>({}),setSession:()=>assert.fail('wrong user installed'),
+  fetch:async path=>{
+   requests.push(path);
+   return {ok:true,json:async()=>({user:{id:'B'},access_token:'new',refresh_token:'next'})};
+  }
+ };
+ runInNewContext(source,context);
+ await assert.rejects(context.api('/functions/v1/activity-chat-photo',{method:'POST'}),
+   /Session changed during refresh/);
+ assert.deepEqual(requests,['/auth/v1/token?grant_type=refresh_token']);
+ assert.equal(context.session.user.id,'A');
+});
