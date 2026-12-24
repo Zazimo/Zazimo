@@ -2456,14 +2456,20 @@ const gpsErrorMessages={"de":["GPS-Berechtigung verweigert. Freigabe wird beende
 // existing watchPosition permission callback.
 async function readLivePermission(start){
  let timer;
+ const deadline=performance.now()+3000;
+ const elapsed=()=>performance.now()>=deadline;
  try{
   if(typeof navigator.permissions?.query!=="function")return null;
   const cancelled=new Promise(resolve=>{
    start.cancelProbe=()=>resolve(null);
    timer=setTimeout(()=>resolve({state:"timeout"}),3000);
   });
-  return await Promise.race([navigator.permissions.query({name:"geolocation"}),cancelled]);
+  const result=await Promise.race([navigator.permissions.query({name:"geolocation"}),cancelled]);
+  // Timer delivery can be delayed by a busy or suspended event loop.
+  // Never authorize a grant using a permission response after the preflight budget.
+  return elapsed()?{state:"timeout"}:result;
  }catch(error){
+  if(elapsed())return {state:"timeout"};
   if(error?.name==="NotAllowedError"||error?.name==="SecurityError")return {state:"denied"};
   return null;
  }finally{

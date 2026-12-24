@@ -76,6 +76,21 @@ async function runGpsSenderTests(html){
   probe.resolve({state:"granted"});await pending;await flush();
   check(!h.calls.length&&!h.watch()&&!h.timers.size&&!h.fixes.length,"Late permission cannot start sharing: "+reason);
  }
+ for(const [ms,reject] of [[2999,false],[3000,false],[3001,false],[3000,true]]){
+  const h=harness(),probe=deferred();
+  h.navigator.permissions={query:()=>probe.promise};
+  const pending=h.api.start();await flush();
+  h.elapse(ms); // Deliberately do not deliver the scheduled timeout callback.
+  if(reject)probe.reject(new TypeError("Unsupported"));else probe.resolve({state:"granted"});
+  await pending;await flush();
+  if(ms<3000){
+   check(!!h.watch()&&h.calls.some(c=>c.key==="start_live_location"),"Timely permission can authorize explicit sharing");
+   await h.api.stop();
+  }else{
+   check(!h.calls.length&&!h.watch()&&!h.fixes.length,"Late permission resolution/rejection cannot dispatch a grant: "+ms+"/"+reject);
+   check(!h.api.state().start&&!h.api.state().startDisabled&&h.api.state().stopDisabled&&!h.timers.size,"Late preflight retires state and timers");
+  }
+ }
  for(const mode of ["prompt","granted","unsupported","security"]){
   const h=harness(),invite=deferred(),p=mockPermission(h,mode);
   if(mode==="unsupported")h.navigator.permissions.query=async()=>{throw new TypeError("Unsupported");};
