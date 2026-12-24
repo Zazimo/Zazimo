@@ -1,5 +1,11 @@
 # ZAZIMO development status
 
+## Hosted photo delivery and GPS response replay · 24 December 2026
+
+Three synthetic accounts used ordinary sign-ins on the isolated staging project. Before testing uploads, the active `activity-chat-photo` function rejected a missing session (401) and an unrelated origin (403). A signed-in request with the writer paused returned 503. With the writer enabled briefly, the organizer sent a 159-byte JPEG twice with the same request ID. Both HTTP calls returned 201 with the same message ID. The database contained one message and one photo. The participant could fetch the JPEG and an account outside the activity received no rows. The organizer used one of five slots and the participant used zero of twenty.
+
+The [GPS checks](live-location.md#movement-and-response-replay--24-december-2026) verified a moved point, loss of precision and revocation on the hosted APIs. The [browser run](https://github.com/Zazimo/Zazimo/actions/runs/51616581029/job/159541678256) replayed the synthetic responses offline at 390 and 1280 px. The staging writer is paused again. After cleanup the test project contained zero users, sessions, refresh tokens, events, messages, photos, retractions and location shares. This was an API test of the deployed upload function. Sending from the latest browser client directly to hosted staging, the simultaneous hosted map run and physical-device acceptance remain separate checks.
+
 ## Activity photo retries after reopening the chat · 24 December 2026
 
 The original retry test kept the composer open. Closing it after a lost response dropped the request ID. In the new browser test, a Free sender's fifth photo filled the last slot and the next attempt stopped at the quota check. The integrated client now recognizes an explicit retry in the same tab by account, activity, prepared JPEG and caption. It keeps up to 20 unconfirmed fingerprints and request IDs across dialogs in memory. Signing out or changing accounts clears them. The file and caption must be selected again. A page reload clears this state. Other tabs do not share it.
