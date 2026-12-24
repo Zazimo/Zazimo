@@ -2403,7 +2403,7 @@ for(const m of conversation){
   const card=retained.get(key);
   retained.delete(key);
   thread.append(card);
-  card.querySelector("button[data-live-share]")?._liveMap?.invalidateSize();
+  card.querySelector("button[data-live-share]")?._resizeLocationMap?.();
   continue;
  }
 const p=document.createElement("p");p.className="card"+(m.sender_id===session.user.id?" mine":"");const identity=document.createElement("span");identity.className="chat-identity";identity.append(presenceAvatar(m.sender_id),document.createTextNode(m.sender_id===session.user.id?"Ich":(publicProfiles.find(x=>x.id===m.sender_id)?.display_name||"Kontakt")));const body=document.createElement("span");body.textContent=m.body;const liveMatch=/^🛰 Live-Standort: ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(m.body);if(liveMatch){body.textContent="🛰 Live-Standort";const open=document.createElement("button");open.type="button";open.className="favorite";open.textContent=uiText("Standort anzeigen");open.dataset.liveShare=liveMatch[1];open._liveMessageKey=key;const hideLocation=document.createElement("button");
@@ -2984,6 +2984,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     retireLocationLink();
     if(freshnessTimer!==null){clearTimeout(freshnessTimer);freshnessTimer=null;}
     const previous=open._liveMap;
+    open._resizeLocationMap=null;
     open._liveMap=open._liveMapDiv=open._liveMarker=null;
     body.replaceChildren();
     // A tile library cleanup error must not prevent privacy cleanup.
@@ -3162,8 +3163,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         }).addTo(open._liveMap);
         open._liveMarker=L.marker([lat,lon]).addTo(open._liveMap);
         const renderedMap=open._liveMap;
-        requestAnimationFrame(()=>{
-          // Frame delivery may be delayed past grant or fix expiry.
+        const resizeLocationMap=()=>{
+          // Both frame delivery and chat-card reattachment may be delayed past grant or fix expiry.
           // A frame from an older render must not affect a replacement map.
           if(current!==request||open._liveMap!==renderedMap)return;
           if(!visible()){closeLocation();return;}
@@ -3171,7 +3172,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
           if(!isFresh()){showStale(updated);return;}
           try{renderedMap.invalidateSize();}
           catch{mapOptIn=false;removeCoordinates();body.textContent=uiText("Standort nicht verfügbar.");}
-        });
+        };
+        open._resizeLocationMap=resizeLocationMap;
+        requestAnimationFrame(resizeLocationMap);
       }else{
         const loadMap=document.createElement("button");
         loadMap.type="button";
