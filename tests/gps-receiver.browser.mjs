@@ -37,41 +37,49 @@ async function openViewer() {
   window.L = {
     map(node) {
       return {
-        setView(point, zoom) { node.dataset.zoom = String(zoom); return this; },
+        setView(point, zoom) { this.center = [...point]; node.dataset.zoom = String(zoom); return this; },
         remove() { t.removed++; },
         invalidateSize() {}
       };
     },
-    marker(point) { return {point, addTo() { return this; }}; },
+    marker(point) { return {point: [...point], addTo() { return this; }}; },
     tileLayer() { return {addTo() {}}; }
+  };
+  t.verifyPoint = (link, zoom, expected, withMap) => {
+    const matches = point => Array.isArray(point) && point.length === 2 &&
+      expected.every((value, i) => Number.isFinite(point[i]) && Math.abs(point[i] - value) < 1e-8);
+    const url = new URL(link.href);
+    const lat = Number(url.searchParams.get("mlat")), lon = Number(url.searchParams.get("mlon"));
+    // Both the pin in the query and the viewport in the fragment must move.
+    if (!matches([lat, lon]) ||
+        link.href !== "https://www.openstreetmap.org/?mlat=" + lat + "&mlon=" + lon + "#map=" + zoom + "/" + lat + "/" + lon) {
+      throw Error("Location link did not match the authorized point and zoom");
+    }
+    if (withMap && (open._liveMapDiv?.dataset.zoom !== String(zoom) ||
+        !matches(open._liveMap?.center) || !matches(open._liveMarker?.point))) {
+      throw Error("Map center or marker did not match the authorized point");
+    }
   };
   loadLocationMapAssets = async () => {};
   attachLiveLocationViewer(open, hide, body, t.grant, viewer, sender);
   await open.onclick();
 }
 
-async function chooseMap(zoom) {
+async function chooseMap({zoom, point}) {
   const t = window.receiverTest;
   const {open, body} = t;
   const link = body.querySelector("a[href]");
   const button = body.querySelector("button");
-  if (open._liveMap || !button || !link?.hash.startsWith("#map=" + zoom + "/")) {
+  if (open._liveMap || !button || !link) {
     throw Error("Expected a fresh map choice for this consent revision");
   }
+  t.verifyPoint(link, zoom, point, false);
   await button.onclick();
   t.readsAtOpen = t.reads;
   t.map = open._liveMapDiv;
   t.link = body.querySelector("a[href]");
-  if (!t.map?.isConnected || !t.link || t.map.dataset.zoom !== String(zoom) ||
-      !open._liveMap || !open._liveMarker || link.hasAttribute("href")) throw Error("Map was not authorized");
-  const {searchParams} = new URL(t.link.href);
-  const [lat, lon] = open._liveMarker.point;
-  if (String(lat) !== searchParams.get("mlat") || String(lon) !== searchParams.get("mlon")) {
-    throw Error("Link and marker disagree");
-  }
-  if (zoom === 16 ? lat !== 12.345 || lon !== 67.89 : lat === 12.345 || lon === 67.89) {
-    throw Error("Marker has wrong precision");
-  }
+  if (!t.map?.isConnected || !t.link || link.hasAttribute("href")) throw Error("Map was not authorized");
+  t.verifyPoint(t.link, zoom, point, true);
 }
 
 // A refresh itself removes the map. Check the stale timer before triggering
@@ -99,7 +107,7 @@ async function retryStoppedGrant() {
   }
 }
 
-async function refresh(phase) {
+async function refresh({phase, point}) {
   const t = window.receiverTest;
   const {open, body, link, map, reads} = t;
   // Use the same function as the 15-second open-chat poll. Assert removal
@@ -114,8 +122,9 @@ async function refresh(phase) {
   if (phase === "fresh") {
     t.map = open._liveMapDiv;
     t.link = body.querySelector("a[href]");
-    if (!t.map?.isConnected || !t.link?.hash.startsWith("#map=16/") || !open._liveMarker ||
+    if (!t.map?.isConnected || !t.link ||
         body.textContent.includes(uiText("Standort veraltet"))) throw Error("Fresh point not displayed");
+    t.verifyPoint(t.link, 16, point, true);
     return;
   }
   if (open._liveMap || open._liveMarker ||
@@ -130,7 +139,7 @@ async function refresh(phase) {
       body.textContent !== uiText("Freigabe abgelaufen oder beendet."))) throw Error("Stopped map not retired");
 }
 
-export async function checkReceiver({read, age, renewFix, downgrade, update, end}, offlineTime) {
+export async function checkReceiver({expected, read, age, renewFix, downgrade, update, end}, offlineTime) {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const url = "https://zazimo.invalid/";
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("ZAZIMO_")));
@@ -149,7 +158,7 @@ export async function checkReceiver({read, age, renewFix, downgrade, update, end
       await page.goto(url);
       await page.locator("#languageSelect").selectOption(width === 390 ? "sk" : "de");
       await page.evaluate(openViewer);
-      await page.evaluate(chooseMap, 16);
+      await page.evaluate(chooseMap, {zoom: 16, point: expected.first});
       pages.push(page);
     }
     const both = (fn, arg) => Promise.all(pages.map(page => page.evaluate(fn, arg)));
@@ -158,16 +167,16 @@ export async function checkReceiver({read, age, renewFix, downgrade, update, end
     // advances Playwright time alongside its synthetic timestamps.
     if (offlineTime !== undefined) await Promise.all(pages.map(page => page.clock.fastForward(125000)));
     await both(staleWithoutRefresh);
-    await both(refresh, "stale");
+    await both(refresh, {phase: "stale"});
     await renewFix();
-    await both(refresh, "fresh");
+    await both(refresh, {phase: "fresh", point: expected.fresh});
     await downgrade();
-    await both(refresh, "empty");
+    await both(refresh, {phase: "empty"});
     await update();
-    await both(refresh, "grid");
-    await both(chooseMap, 12);
+    await both(refresh, {phase: "grid"});
+    await both(chooseMap, {zoom: 12, point: expected.cell});
     await end();
-    await both(refresh, "stop");
+    await both(refresh, {phase: "stop"});
     await both(retryStoppedGrant);
     assert.equal(errors, 0, "Unhandled error on receiver page");
   } finally {

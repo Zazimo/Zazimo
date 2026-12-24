@@ -242,12 +242,16 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
  if(original||failures.length)throw new AggregateError([...(original?[original]:[]),...failures.map(x=>Error(x))],'Hosted GPS acceptance failed');
 
  async function checkMap(a,b,c){
+  // A new sample must move both the map and its link. Derive the expected
+  // cell from the synthetic input, independent of the client and API result.
+  const first=[12.345,67.89],fresh=[12.365,67.91];
   const id=await start(a,b,15);
   assert.equal(await precision(a,id,true,0),true);
-  assert.equal(await fixV2(a,id,12.345,67.89,1),true);
+  assert.equal(await fixV2(a,id,...first,1),true);
   assert.deepEqual(await read(c,id),[]);
   let phase='precise';
   await visit({
+   expected:{first,fresh,cell:grid(...fresh).slice(0,2)},
    read:()=>read(b,id),
    async age(){
     assert.equal(phase,'precise');
@@ -259,13 +263,13 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
    },
    async renewFix(){
     assert.equal(phase,'stale');
-    assert.equal(await fixV2(a,id,12.345,67.89,1),true);
+    assert.equal(await fixV2(a,id,...fresh,1),true);
     phase='refreshed';
    },
    async downgrade(){
     assert.equal(phase,'refreshed');
     assert.equal(await precision(a,id,false,1),true);
-    assert.equal(await fixV2(a,id,12.345,67.89,1),false,'Delayed precise write after downgrade');
+    assert.equal(await fixV2(a,id,...fresh,1),false,'Delayed precise write after downgrade');
     const [row]=await read(b,id);
     assert.deepEqual([row.precision_mode,row.precision_revision,row.latitude,row.longitude,row.accuracy_m,row.updated_at],
      ['approximate',2,null,null,null,null]);
@@ -274,7 +278,7 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
    },
    async update(){
     assert.equal(phase,'empty');
-    await checkGridWrite(a,b,id,2,12.345,67.89);
+    await checkGridWrite(a,b,id,2,...fresh);
     assert.deepEqual(await read(c,id),[]);
     phase='grid';
    },
@@ -929,12 +933,12 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
      await renewFix();
      const [fresh]=await read();
      assert(Date.parse(fresh.updated_at)>Date.parse(first.updated_at));
-     assert.deepEqual([fresh.latitude,fresh.longitude],[12.345,67.89]);
+     assert.deepEqual([fresh.precision_mode,fresh.precision_revision,fresh.latitude,fresh.longitude],['precise',1,12.365,67.91]);
      await downgrade();
      const [empty]=await read();
      assert.deepEqual([empty.precision_mode,empty.precision_revision,empty.latitude,empty.longitude,empty.updated_at],['approximate',2,null,null,null]);
      await update();
-     assertApprox((await read())[0],12.345,67.89,2);
+     assertApprox((await read())[0],12.365,67.91,2);
      await end();
      assert.deepEqual(await read(),[]);
     },transport,wait);
