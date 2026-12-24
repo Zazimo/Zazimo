@@ -596,6 +596,21 @@ async function runGpsSenderTests(html){
   h.responses.set("recover",async()=>[{share_id:"invalid"}]);let rejected=false;try{await h.api.fetchRecovery(()=>true);}catch{rejected=true;}check(rejected,"Invalid recovery cursor rejected");
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await h.api.recover();check(!h.watch(),"Recovery never auto-resumes GPS");
  }
+ for(const active of [false,true]){
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  if(active)await h.api.start();
+  const ids=Array.from({length:29},(_,i)=>"00000000-0000-0000-0000-"+String(i).padStart(12,"0")).concat(uuid);
+  const expiry=new Date(101000).toISOString();
+  h.responses.set("recover",async call=>{
+   if(!call.path.includes("share_id=gt."))return ids.map(share_id=>({share_id,recipient_id:peer,expires_at:expiry}));
+   // An early page expired during a later request, despite the wall clock rolling back.
+   h.advance(-5000);h.elapse(1000);return [];
+  });
+  await h.api.recover();
+  check(!root.querySelector(".card"),"Expired early recovery page must not resurrect cards after clock rollback: "+active);
+  check(!h.watch(),"Expired early recovery page cannot extend a running share: "+active);
+  check(h.calls.filter(c=>c.key==="stop_live_location").length===(active?1:0),"Only an owned local watch is revoked when early recovery expires: "+active);
+ }
  {
   // Each individual page may finish within 15s while the full snapshot
   // has already exhausted its budget. Never reconcile a partial list.
