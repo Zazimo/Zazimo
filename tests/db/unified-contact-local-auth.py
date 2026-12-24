@@ -247,6 +247,59 @@ def call(path, key, token, body=None, method=None, prefer=None):
         conn.close()
 
 
+def verify_service_rest(admin, ids):
+    """Probe real PostgREST service-role claims using existing local fixture IDs."""
+    require(len(ids) == 8 and len(set(ids)) == 8, "Expected existing contact fixtures")
+    sender, recipient = (str(uuid.UUID(value)) for value in ids[:2])
+    fid, mid = str(uuid.uuid4()), str(uuid.uuid4())
+    pair = {"id": fid, "requester_id": sender, "recipient_id": recipient}
+    route = (f"/rest/v1/friendships?id=eq.{fid}&requester_id=eq.{sender}"
+             f"&recipient_id=eq.{recipient}")
+    empty = """select not exists(select from public.friendships)
+       and not exists(select from public.direct_messages)
+       and not exists(select from private.new_contact_log)
+       and not exists(select from private.friend_request_log)
+       and not exists(select from private.push_delivery_queue)"""
+    require(sql(empty) == "t", "Service HTTP checks require untouched local contact fixtures")
+
+    def denied(result, status, message):
+        code, error = result
+        require(code == status and isinstance(error, dict) and error.get("message") == message,
+                f"Service HTTP guard did not reject as expected: {message}, HTTP {code}")
+
+    try:
+        # A service JWT has a role but no member subject. Do not equate
+        # bypassing RLS with authorization to establish a member contact.
+        denied(call("/rest/v1/direct_messages", admin, admin,
+                    {"id": mid, "sender_id": sender, "recipient_id": recipient,
+                     "body": "Disposable service probe"}), 400, "Invalid sender")
+        denied(call("/rest/v1/friendships", admin, admin, {**pair, "status": "accepted"}),
+               403, "Friendship must start pending")
+        status, rows = call("/rest/v1/friendships", admin, admin, {**pair, "status": "pending"},
+                            prefer="return=representation")
+        require(status == 201 and isinstance(rows, list) and len(rows) == 1
+                and all(rows[0].get(k) == v for k, v in pair.items())
+                and rows[0].get("status") == "pending", "Trusted pending insert failed through HTTP")
+        denied(call(route, admin, admin, {"status": "accepted"}, method="PATCH",
+                    prefer="return=representation"), 400, "Only recipient can accept")
+        status, rows = call(route, admin, admin)
+        require(status == 200 and isinstance(rows, list) and len(rows) == 1
+                and rows[0].get("id") == fid and rows[0].get("status") == "pending",
+                "Denied service acceptance changed the pending row")
+        require(sql("""select not exists(select from public.direct_messages)
+             and not exists(select from private.new_contact_log)
+             and not exists(select from private.friend_request_log)
+             and not exists(select from private.push_delivery_queue)""") == "t",
+                "Service HTTP probe left a message, charge or notification")
+    finally:
+        # Only the generated local fixture row, never a wildcard cleanup.
+        sql(f"delete from public.friendships where id='{fid}' and requester_id='{sender}'"
+            f" and recipient_id='{recipient}'")
+    require(sql(empty) == "t", "Service HTTP fixture did not restore the clean baseline")
+    print("PASS: real service-role HTTP pending insert, member-only DM and acceptance, no charge or residue",
+          flush=True)
+
+
 def exercise(cfg, permissions_only):
     anon, admin = cfg["ANON_KEY"], cfg["SERVICE_ROLE_KEY"]
     ids, sessions = [], []
@@ -280,6 +333,8 @@ def exercise(cfg, permissions_only):
             time.sleep(0.5)
         else:
             raise RuntimeError(f"Fresh PostgREST schema unavailable, HTTP {status}")
+        if not permissions_only:
+            verify_service_rest(admin, ids)
         cases = "unified-contact-auth-cases.py"
         if permissions_only:
             sql(f"insert into public.events(id,organizer_id) values('{ids[0]}','{ids[0]}')")

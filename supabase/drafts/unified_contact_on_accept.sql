@@ -18,6 +18,19 @@ lock table public.direct_messages, public.friendships,
 set local lock_timeout = '2s';
 do $quota_preflight$
 begin
+  -- The superseded initiation-reservation experiment has incompatible
+  -- product semantics. Refuse even a partially installed experiment;
+  -- never drop its objects or silently combine the two charging models.
+  if pg_catalog.to_regclass('private.pending_contact_reservations') is not null
+     or exists (
+       select 1 from pg_catalog.pg_proc p
+       join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+       where n.nspname='private' and p.proname in (
+         'reserve_outbound_friend_contact','record_pending_friend_reservation',
+         'release_accepted_friend_reservation','release_rejected_friend_reservation')
+     ) then
+    raise exception 'Contact quota requires absence of superseded initiation reservations';
+  end if;
   -- Rewrite rules run before row/statement triggers. A rule can discard
   -- a pending acceptance or redirect a conversation write, outside the
   -- reviewed transition-table and receipt contract. Neither production
