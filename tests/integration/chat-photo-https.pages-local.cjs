@@ -14,7 +14,7 @@ const paths = new Set([upload, quota, ...[
   "event_chat_mutes", "event_coordinators", "event_announcement_reads",
 ].map(name => "/rest/v1/" + name)]);
 
-async function exercisePages({html, key, event, owner, member, verifySingle}) {
+async function exercisePages({html, key, event, owner, member, initial, verifySingle}) {
   assert.match(key, /^sb_publishable_[\w-]+$/);
   const source = html.replace(/const API="https:\/\/[a-z]{20}\.supabase\.co";/, 'const API="'+backend+'";')
     .replace(/const KEY="sb_publishable_[\w-]+";/, 'const KEY="'+key+'";');
@@ -118,7 +118,7 @@ async function exercisePages({html, key, event, owner, member, verifySingle}) {
       verifySingle();
     }
     const [,posted] = await Promise.all([status,response(upload),send()]);
-    assert.deepEqual(await (await status).json(),{used:0,max_photos:5});
+    assert.deepEqual(await (await status).json(),{used:sender.account===owner ? initial : 0,max_photos:5});
     assert.equal(posted.status(),201);
     const receipt = await posted.json();
     assert.equal(receipt.event_id,event);
@@ -134,7 +134,7 @@ async function exercisePages({html, key, event, owner, member, verifySingle}) {
     assert.equal(await chat.locator("textarea").inputValue(),"");
     if (sender.account===owner) {
       assert.deepEqual(receipt,sender.attempts.original);
-      console.log("Lost JPEG receipt, reopened chat, reselected photo, HTTP 429 and retry returned one stored message and photo.");
+      console.log("Lost JPEG receipt, reopened chat, reselected photo, HTTP 429 and retry returned exactly one new message and photo.");
     }
     await article(sender).waitFor();
     phase = "receiving "+fixture;

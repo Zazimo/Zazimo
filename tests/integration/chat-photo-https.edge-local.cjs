@@ -107,18 +107,36 @@ async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}
   assert.equal((await upload(b,randomUUID())).status,403);
   assert.deepEqual((await read()).data,[]);
   console.log('Local Edge authenticated JPEG, retries, rejection at 6 and 21, upgrade, expiry, blocked peer and withdrawal passed.');
-  const pagesEvent=randomUUID();
-  sql(`insert into public.events(id,organizer_id,title,starts_at) values ('${pagesEvent}','${organizer.id}','Pages test',now()+interval '1 day');
-       insert into public.event_participants(event_id,user_id) values ('${pagesEvent}','${participant.id}');`);
-  await require('./chat-photo-https.pages-local.cjs').exercisePages({
-    html:readFileSync(process.argv[4],'utf8'),key:cfg.PUBLISHABLE_KEY,event:pagesEvent,
-    owner:{id:organizer.id,token:a},member:{id:participant.id,token:b},
-    verifySingle(){
-      assert.equal(sql(`select count(*)=1 and count(f.message_id)=1
+  // Repeat with the first and the final Free slot. Upload the four earlier
+  // photos through Edge as well, so real quota enforcement remains active.
+  for(const initial of [0,4]){
+    const pagesEvent=randomUUID();
+    sql(`insert into public.events(id,organizer_id,title,starts_at) values ('${pagesEvent}','${organizer.id}','Pages test',now()+interval '1 day');
+         insert into public.event_participants(event_id,user_id) values ('${pagesEvent}','${participant.id}');`);
+    const previous=[];
+    for(let i=0;i<initial;i++){
+      const r=await call(path,a,jpeg,{...head,'x-zazimo-event-id':pagesEvent,'x-zazimo-request-id':randomUUID()});
+      assert.equal(r.status,201);
+      assert.match(r.data.id,/^[a-f0-9-]{36}$/);
+      previous.push(r.data.id);
+    }
+    const verifyCount=extra=>{
+      assert.equal(sql(`select count(*)=${initial+extra} and count(f.message_id)=${initial+extra}
         from public.event_chat_messages m left join public.event_chat_photos f on f.message_id=m.id
         where m.event_id='${pagesEvent}'`),'t');
-    },
-  });
-  assert.equal(sql(`select count(*) from public.event_chat_messages where event_id='${pagesEvent}'`),'0');
+    };
+    verifyCount(0);
+    await require('./chat-photo-https.pages-local.cjs').exercisePages({
+      html:readFileSync(process.argv[4],'utf8'),key:cfg.PUBLISHABLE_KEY,event:pagesEvent,initial,
+      owner:{id:organizer.id,token:a},member:{id:participant.id,token:b},
+      verifySingle(){verifyCount(1);},
+    });
+    verifyCount(0);
+    const remaining=await call('/rest/v1/rpc/my_event_chat_photo_quota',a,{p_event_id:pagesEvent});
+    assert.deepEqual(remaining.data,{used:initial,max_photos:5});
+    if(initial)assert.equal(sql(`select count(*) from public.event_chat_photos
+      where message_id in ('${previous.join("','")}')`),String(initial));
+    console.log('Reopened Pages chat recovered Free slot',initial+1,'and retraction restored the original quota.');
+  }
 }
 module.exports={exerciseEdge};
