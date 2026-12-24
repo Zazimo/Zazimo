@@ -1,5 +1,6 @@
 // Run only from the disposable pair stack. The HTML and browser origin are
-// local fixtures. Every permitted data request reaches the real loopback API.
+// local fixtures. Only the intervening 429 is simulated. Both writes use
+// the loopback Edge function and the first confirmation is intentionally lost.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const { readFile } = require("node:fs/promises");
@@ -13,7 +14,7 @@ const paths = new Set([upload, quota, ...[
   "event_chat_mutes", "event_coordinators", "event_announcement_reads",
 ].map(name => "/rest/v1/" + name)]);
 
-async function exercisePages({html, key, event, owner, member}) {
+async function exercisePages({html, key, event, owner, member, verifySingle}) {
   assert.match(key, /^sb_publishable_[\w-]+$/);
   const source = html.replace(/const API="https:\/\/[a-z]{20}\.supabase\.co";/, 'const API="'+backend+'";')
     .replace(/const KEY="sb_publishable_[\w-]+";/, 'const KEY="'+key+'";');
@@ -22,6 +23,7 @@ async function exercisePages({html, key, event, owner, member}) {
   const errors = [];
   let phase = "opening chat";
   async function open(account, mobile) {
+    const attempts = {keys:[], checks:0, original:null};
     const page = await browser.newPage({serviceWorkers:"block", hasTouch:mobile, isMobile:mobile,
       viewport:{width:mobile ? 390 : 1280, height:844}, locale:"sk-SK", acceptDownloads:true});
     page.setDefaultTimeout(15000);
@@ -33,12 +35,23 @@ async function exercisePages({html, key, event, owner, member}) {
       if (url.origin !== backend || !paths.has(url.pathname) || req.redirectedFrom()) return route.abort();
       const headers = req.headers();
       if (headers.authorization !== "Bearer "+account.token || headers.apikey !== key) return route.abort();
+      const sending = url.pathname===upload && req.method()==="POST";
+      if (url.pathname===quota && req.method()==="POST") attempts.checks++;
+      if (sending) attempts.keys.push(headers["x-zazimo-request-id"]);
       if (url.pathname === upload && (headers.origin !== new URL(pages).origin ||
           headers["content-type"] !== "image/jpeg" || headers["x-zazimo-event-id"] !== event))
         errors.push("upload headers");
       try {
+        if (sending && account===owner && attempts.keys.length===2) {
+          return route.fulfill({status:429,headers:{"access-control-allow-origin":new URL(pages).origin},
+            json:{error:"chat_rate_limit"}});
+        }
         const response = await route.fetch({url:local+url.pathname+url.search,maxRedirects:0,timeout:14000});
         if (!response.ok()) console.log("Pages loopback",url.pathname,response.status());
+        if (sending && account===owner && attempts.keys.length===1 && response.status()===201) {
+          attempts.original = await response.json();
+          return route.abort("failed");
+        }
         await route.fulfill({response});
       } catch {
         if (!page.isClosed()) await route.abort().catch(()=>{});
@@ -53,7 +66,7 @@ async function exercisePages({html, key, event, owner, member}) {
     const chat = page.locator("dialog[data-event-chat]");
     const press = button => mobile ? button.tap() : button.click();
     const update = () => press(chat.getByRole("button",{name:"Obnoviť",exact:true}));
-    return {page,chat,press,update,account};
+    return {page,chat,press,update,account,attempts};
   }
   async function exchange(sender,recipient,caption,fixture) {
     const {page,chat,press} = sender;
@@ -66,16 +79,36 @@ async function exercisePages({html, key, event, owner, member}) {
     });
     await chat.locator('form img[src^="blob:"]').waitFor();
     phase = "sending "+fixture;
-    const [status,posted] = await Promise.all([
-      page.waitForResponse(r=>r.url()===backend+quota && r.request().method()==="POST"),
-      page.waitForResponse(r=>r.url()===backend+upload && r.request().method()==="POST"),
-      press(chat.locator('button[type="submit"]')),
-    ]);
-    assert.deepEqual(await status.json(),{used:0,max_photos:5});
+    const send = () => press(chat.locator('button[type="submit"]'));
+    const response = endpoint => page.waitForResponse(r=>r.url()===backend+endpoint && r.request().method()==="POST");
+    const status = response(quota);
+    if (sender.account===owner) {
+      phase = "recovering a committed upload after a lost response";
+      await Promise.all([status,send()]);
+      const note = chat.locator('[data-event-photo="status"]');
+      await note.filter({hasText:"Odoslanie sa nepotvrdilo"}).waitFor();
+      assert.ok(sender.attempts.original?.id);
+      verifySingle();
+      const [busy] = await Promise.all([response(upload),send()]);
+      assert.equal(busy.status(),429);
+      await note.filter({hasText:"Skús odoslať neskôr."}).waitFor();
+      assert.equal(await chat.locator("textarea").inputValue(),caption);
+    }
+    const [,posted] = await Promise.all([status,response(upload),send()]);
+    assert.deepEqual(await (await status).json(),{used:0,max_photos:5});
     assert.equal(posted.status(),201);
     const receipt = await posted.json();
     assert.equal(receipt.event_id,event);
     assert.equal(receipt.author_id,sender.account.id);
+    assert.equal(sender.attempts.checks,1);
+    assert.equal(sender.attempts.keys.length,sender.account===owner ? 3 : 1);
+    assert.match(sender.attempts.keys[0],/^[a-f0-9-]{36}$/);
+    assert.equal(new Set(sender.attempts.keys).size,1);
+    verifySingle();
+    if (sender.account===owner) {
+      assert.deepEqual(receipt,sender.attempts.original);
+      console.log("Lost JPEG receipt, HTTP 429 and explicit retry returned one stored message and photo.");
+    }
     const article = who => who.chat.getByRole("article").filter({hasText:caption});
     await article(sender).waitFor();
     phase = "receiving "+fixture;

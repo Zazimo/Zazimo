@@ -15,14 +15,15 @@ cleanup() {
   rm -rf -- "$tmp"
 }
 trap cleanup EXIT
-# Exercise the exact Pages release in addition to the WebP host build.
+# Exercise the exact Pages client candidate in addition to the WebP host build.
 # Resolve the immutable public file before creating any disposable credentials.
-pages_commit=a4d4547b1cdcb0dec575c123580ba500664d0bc0
+pages_commit=f2262448fb2f9281e7abbfa88b65d3c871b88b66
 if ! git -C "$repo" show "$pages_commit:index.html" >"$tmp/pages.html" 2>/dev/null; then
   curl -q --proto '=https' --fail --silent --show-error --max-time 30 --retry 2 \
     "https://raw.githubusercontent.com/Zazimo/Zazimo/$pages_commit/index.html" -o "$tmp/pages.html"
 fi
-echo "875d01553f0f0ae08282b77fa909d98050fcb9d3a15e46554d3a6f7d0c1d710c  $tmp/pages.html" | sha256sum --check --status
+echo "c797bddcf61d881bd30f0e32f165832834b4abacfa784ff892bdc1b7e8ea7a29  $tmp/pages.html" | sha256sum --check --status
+echo "Verified Pages client candidate $pages_commit"
 cd "$tmp"
 supabase init
 initialized=1

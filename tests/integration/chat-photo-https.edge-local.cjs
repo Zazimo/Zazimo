@@ -113,6 +113,11 @@ async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}
   await require('./chat-photo-https.pages-local.cjs').exercisePages({
     html:readFileSync(process.argv[4],'utf8'),key:cfg.PUBLISHABLE_KEY,event:pagesEvent,
     owner:{id:organizer.id,token:a},member:{id:participant.id,token:b},
+    verifySingle(){
+      assert.equal(sql(`select count(*)=1 and count(f.message_id)=1
+        from public.event_chat_messages m left join public.event_chat_photos f on f.message_id=m.id
+        where m.event_id='${pagesEvent}'`),'t');
+    },
   });
   assert.equal(sql(`select count(*) from public.event_chat_messages where event_id='${pagesEvent}'`),'0');
 }
