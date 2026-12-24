@@ -2645,7 +2645,8 @@ async function fetchAllLiveRecovery(current){
    // be treated as an authoritative snapshot for reconciling a running watch.
    if(typeof item.recipient_id!=="string"||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(item.recipient_id)||
       typeof item.expires_at!=="string"||!Number.isFinite(Date.parse(item.expires_at)))throw Error("Invalid recovery metadata");
-   cursor=id;all.push(item);
+   // Capture expiry when this page arrives, not after later pages finish.
+   cursor=id;all.push({...item,recoveryDeadline:performance.now()+Math.max(0,Date.parse(item.expires_at)-Date.now())});
   }
   if(page.length<30){
    if(!withinBudget())throw Error("GPS recovery timeout");
@@ -2724,7 +2725,7 @@ let liveRecoveryRequest=0;async function reconcileRecoveredLiveShare(rows,expect
    const expires=Math.min(expected.expires,Date.parse(row.expires_at));
    // Preserve the shorter deadline even if wall time is adjusted or the
    // expiry timer is delayed. Neither clock may extend observed consent.
-   const deadline=Math.min(expected.deadline,elapsed+Math.max(0,expires-now));
+   const deadline=Math.min(expected.deadline,row.recoveryDeadline,elapsed+Math.max(0,expires-now));
    if(expires<=now||deadline<=elapsed)return await endLiveShare();
    if(expires<expected.expires||deadline<expected.deadline){
     expected.expires=expires;expected.deadline=deadline;
@@ -2750,8 +2751,8 @@ async function recoverLiveShares(){
  if(!retryStop)await reconcileRecoveredLiveShare(rows,expected);
  if(!readCurrent())throw Error("Recovery context changed");
  // A paginated snapshot can contain grants that expired during the read.
- rows=rows.filter(item=>!view.stopped.has(item.share_id)&&Date.parse(item.expires_at)>Date.now());
- if(!rows.length){root.textContent=liveRecoveryText(2);return;}const note=document.createElement("p");note.className="small";note.textContent=liveRecoveryText(3);root.append(note);for(const item of rows){const row=document.createElement("div");row.className="card";const name=publicProfiles.find(p=>p.id===item.recipient_id)?.display_name||liveRecoveryText(4);const label=document.createElement("span");const labelText=name+" · "+liveRecoveryText(5)+": "+new Date(item.expires_at).toLocaleString(currentLanguage);label.textContent=labelText;const stop=document.createElement("button");stop.type="button";stop.className="favorite";stop.textContent=liveRecoveryText(6);stop.onclick=async()=>{const current=()=>session?.user?.id===user&&request===liveRecoveryRequest;if(!current())return;stop.disabled=true;try{if(liveShare?.id===item.share_id&&liveShare.user===user){if(!await endLiveShare())throw Error("Stop not confirmed");}else await requestRecoveredLiveStop(item.share_id,user);}catch{if(current()){stop.disabled=false;label.textContent=labelText+" · "+liveStopText(2);}}};row.append(label,stop);view.cards.set(item.share_id,row);const wall=Date.parse(item.expires_at);view.deadlines.set(item.share_id,{wall,elapsed:performance.now()+Math.max(0,wall-Date.now())});root.append(row);}scheduleRecoveryExpiry(view);}catch{if(session?.user?.id===user&&request===liveRecoveryRequest)root.textContent=liveRecoveryText(7);}}document.getElementById("liveLocationRecover").onclick=recoverLiveShares;
+ rows=rows.filter(item=>!view.stopped.has(item.share_id)&&Date.parse(item.expires_at)>Date.now()&&item.recoveryDeadline>performance.now());
+ if(!rows.length){root.textContent=liveRecoveryText(2);return;}const note=document.createElement("p");note.className="small";note.textContent=liveRecoveryText(3);root.append(note);for(const item of rows){const row=document.createElement("div");row.className="card";const name=publicProfiles.find(p=>p.id===item.recipient_id)?.display_name||liveRecoveryText(4);const label=document.createElement("span");const labelText=name+" · "+liveRecoveryText(5)+": "+new Date(item.expires_at).toLocaleString(currentLanguage);label.textContent=labelText;const stop=document.createElement("button");stop.type="button";stop.className="favorite";stop.textContent=liveRecoveryText(6);stop.onclick=async()=>{const current=()=>session?.user?.id===user&&request===liveRecoveryRequest;if(!current())return;stop.disabled=true;try{if(liveShare?.id===item.share_id&&liveShare.user===user){if(!await endLiveShare())throw Error("Stop not confirmed");}else await requestRecoveredLiveStop(item.share_id,user);}catch{if(current()){stop.disabled=false;label.textContent=labelText+" · "+liveStopText(2);}}};row.append(label,stop);view.cards.set(item.share_id,row);const wall=Date.parse(item.expires_at);view.deadlines.set(item.share_id,{wall,elapsed:Math.min(item.recoveryDeadline,performance.now()+Math.max(0,wall-Date.now()))});root.append(row);}scheduleRecoveryExpiry(view);}catch{if(session?.user?.id===user&&request===liveRecoveryRequest)root.textContent=liveRecoveryText(7);}}document.getElementById("liveLocationRecover").onclick=recoverLiveShares;
 function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other) {
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // The grant is immutable: a later response must not extend previously observed consent.
