@@ -73,4 +73,12 @@ A separate staging migration `20261223083029_staging_gps_purge_every_five_minute
 
 Use `tests/db/gps-staging-status.sql` for aggregate counts and the latest purge timestamps. Run the full read-only `db/live-location-release-check.sql` with transaction-local `zazimo.gps_release_phase` set to `precision` for the actual release criteria, including eight recent successful scheduled runs. A job count alone cannot show correct timing or access.
 
-The [disposable sign-in run](https://github.com/Zazimo/Zazimo/actions/runs/51286136323) and the hosted SQL test cover different paths. The manual hosted HTTP workflow still needs three dedicated QA accounts. The hosted database test rolls back all identities, so it provides no login credentials. Natural expiry and physical device checks remain separate. No production changes were made by either staging migration.
+The [disposable sign-in run](https://github.com/Zazimo/Zazimo/actions/runs/51286136323) and the hosted SQL test cover different paths. The manual hosted HTTP workflow still needs three dedicated QA accounts. The hosted database test rolls back all identities, so it provides no login credentials. See the follow-up below for the separate expiry test. No production changes were made by either staging migration.
+
+### Hosted expiry follow-up · 24 December 2026
+
+On 23 December a 15-minute staging share expired at 11:15:42 UTC. The scheduled job ran at 11:20 UTC. The 11:21 UTC database check found zero active shares, coordinates or remaining rows.
+
+On 24 December all three dedicated accounts signed in again. Each authenticated HTTP POST to `my_active_live_locations` returned HTTP 200 and an empty array. An unauthenticated request with the public key returned HTTP 401. All three global logouts succeeded. Cleanup targeted the exact three IDs, test addresses, creation time and server-side run marker. A separate query confirmed zero fixture users, sessions, profiles, entitlements, blocks and location rows. The photo writer stayed paused.
+
+This follow-up verified sender recovery after the scheduled purge. It did not query the original expired ID through both reader APIs. The [automated workflow](https://github.com/Zazimo/Zazimo/actions/runs/51543348973) ran its offline checks only. The full hosted suite needs fresh exclusive fixtures for the pre-expiry refresh, reader checks and open map test. Repeat on Android and a second device before release.

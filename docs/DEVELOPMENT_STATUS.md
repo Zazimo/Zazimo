@@ -1,5 +1,15 @@
 # ZAZIMO development status
 
+## Location and contact integration · 24 December 2026
+
+[Integration 623e2df](https://github.com/Zazimo/Zazimo/commit/623e2df13456a87a32a2733fb3be63ac8062cafc) combines [GPS #54](https://github.com/Zazimo/Zazimo/commit/256d6ea20e80eb8ba56ad7506d39614776198576) and [contacts #55](https://github.com/Zazimo/Zazimo/commit/76f519707c259d45f4aeb550238e2c2c2c53393b). A clock correction cannot extend a running sender or viewer deadline while the monotonic clock advances. Real device sleep still needs verification.
+
+The [browser run](https://github.com/Zazimo/Zazimo/actions/runs/51543348964) passed the block and logout scenarios at 360, 390 and 1280 px. At 390 and 1280 px it also checked rejected invitations at the Free limit, session renewal, existing contacts and map refresh. These tests use simulated accounts, positions and server responses. The [contact suite](https://github.com/Zazimo/Zazimo/actions/runs/51543349201) passed all five jobs, including 99 checks with eight disposable sign-ins and separate service and read receipt checks.
+
+[Upgrade rehearsal 9f5242e](https://github.com/Zazimo/Zazimo/actions/runs/51543729768) passed on PostgreSQL 16 and 17 in both installation orders. With GPS already in place, the fixture started with five prior contacts, two pending requests and one precise share. Acceptance for the existing pair preserved its original charge. The sixth request stayed pending. Neither recipient lost a slot. Blocking cleared the point and unblocking kept the old share inaccessible. The disposable schema passed 15 of 16 permission checks before the change, all 16 with the quota helpers installed, and the original 15 after rolling back to the savepoint. This covers rollback inside a transaction before commit.
+
+See the [hosted expiry record](live-location.md#hosted-expiry-follow-up--24-december-2026). Release still requires the complete hosted runs, real devices, a review of the proposed recontact and sixth-request behavior and a coordinated client and database rollout. The integration branch has no production deployment.
+
 ## Combined location and contact checks · 23 December 2026
 
 This integration candidate combines [GPS #54](https://github.com/Zazimo/Zazimo/commit/036be8ce5e7ed224a482dd0d9f17018c5c763dc9) and [contacts #55](https://github.com/Zazimo/Zazimo/commit/a6a4d84ef0446312c2c1f067d4a8f88f96f8af1e). The contact branch passed [all five quota jobs](https://github.com/Zazimo/Zazimo/actions/runs/51313249403), including 99 checks with eight disposable sign-ins and the service role rollback.
@@ -8,7 +18,7 @@ Blocking a contact immediately stops the local GPS watch for that person, clears
 
 The browser regression holds the block response and tries a late GPS update, a new start and a link refresh before both success and failure. It uses synthetic data at 360, 390 and 1280 pixels. Run `node tests/gps-sender-release.test.mjs`, `node --test tests/member-directory.cjs` and `node tests/gps-logout.browser.mjs` together. The tests retain the paginated block list, session replacement checks and explicit contact retry.
 
-The separate staging database passed all 21 precision checks, including eight scheduled purges. Its Auth service responded and anonymous table reads were rejected. Authenticated hosted GPS still needs three dedicated QA accounts, natural expiry and cleanup verification. Use two physical devices including Android during final acceptance. The production database and live client have not been updated by this integration.
+The separate staging database passed all 21 precision checks, including eight scheduled purges. Its Auth service responded and anonymous table reads were rejected. The 24 December entry records the subsequent expiry and account cleanup. Use two physical devices including Android during final acceptance. The production database and live client have not been updated by this integration.
 
 ## Friendship limits and server writes · 23 December 2026
 
