@@ -90,6 +90,34 @@ async function checkDirectory(browser, viewport) {
   const contacts = page.locator('#messageForm #contactQuota');
   await contacts.filter({ hasText: /0 von 5.*Bestehende Chats.*24 Stunden/ }).waitFor();
   assert.equal(await page.locator('#messageForm button[type=submit]').isEnabled(), true);
+  // The pending limit read must switch languages without replaying a send.
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = async (url,opts) => {
+      if (String(url).endsWith('/my_daily_quotas')) {
+        window.fetch = original;
+        await new Promise(resolve => { demo.resumeQuota = resolve; });
+      }
+      return original(url,opts);
+    };
+    document.getElementById('messageStatus').textContent = memberNotice('contacts');
+    void refreshDailyQuotas();
+  });
+  await page.waitForFunction(()=>!!demo.resumeQuota);
+  await page.locator('#languageSelect').selectOption('sk');
+  assert.equal(await page.locator('#quotaDetails summary').textContent(),'Denné limity · Free / Premium');
+  assert.equal(await page.locator('#quotaRefresh').textContent(),'Načítavam…');
+  assert.equal(await page.locator('#quotaSummary').textContent(),'Načítavam limity…');
+  assert.match(await page.locator('#messageStatus').textContent(),/5 nových ľudí/);
+  await page.evaluate(()=>demo.resumeQuota());
+  await contacts.filter({hasText:/0 z 5.*24 hodinách/}).waitFor();
+  assert.equal(await page.locator('#quotaRefresh').textContent(),'Obnoviť');
+  await page.locator('#languageSelect').selectOption('pl');
+  await contacts.filter({hasText:/Nowe kontakty.*0 z 5.*24 godziny/}).waitFor();
+  assert.equal(await page.locator('#quotaRefresh').textContent(),'Odśwież');
+  await page.locator('#languageSelect').selectOption('de');
+  await contacts.filter({hasText:/0 von 5.*Bestehende Chats/}).waitFor();
+  assert.equal(await page.evaluate(()=>demo.sends),0);
   // The cached card has stale details. Render the current directory projection.
   await page.evaluate(() => openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'),
     display_name: 'Old name', city: 'Old city', avatar_path: null }));

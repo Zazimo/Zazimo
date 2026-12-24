@@ -5083,27 +5083,307 @@ refreshAppeals=()=>{
 more.onclick=loadAppeals;await loadAppeals();}catch{if(latest())list.textContent="Nicht verfügbar.";}}load();};
 const memberNotices={
  nearbyEmpty:["Keine Treffer. Prüfe den Suchradius und ob du deinen Standort in den letzten 30 Tagen geteilt hast.","No results. Check the radius and whether you shared your location within the last 30 days.","Bez výsledkov. Skontroluj okruh a či si za posledných 30 dní zdieľal polohu.","Bez výsledků. Zkontroluj okruh a zda jsi v posledních 30 dnech sdílel polohu."],
- contactsLeft:["Neue Kontakte: {n} von 5 übrig","New contacts: {n} of 5 left","Nové kontakty – zostáva {n} z 5","Nové kontakty – zbývá {n} z 5"],
- likesLeft:["Foto-Likes: {n} von 5 übrig","Photo likes: {n} of 5 left","Lajky na fotky – zostáva {n} z 5","Lajky na fotky – zbývá {n} z 5"],
- rollingQuota:["Jeder Platz wird 24 Stunden nach der Nutzung wieder frei.","Each slot becomes available 24 hours after use.","Každé miesto sa uvoľní po 24 hodinách od použitia.","Každé místo se uvolní za 24 hodin od použití."],
- existingChats:["Bestehende Chats bleiben verfügbar.","Existing chats are still available.","V začatých četoch môžeš pokračovať.","V zahájených chatech můžeš pokračovat."],
- premiumQuota:["Premium · Keine täglichen Mitgliedschaftslimits","Premium · No daily limits on contacts or likes","Premium · Bez denných limitov na kontakty a lajky","Premium · Bez denních limitů na kontakty a lajky"],
- unavailableQuota:["Kontingent nicht verfügbar.","Limits unavailable.","Limity sa nepodarilo načítať.","Limity se nepodařilo načíst."],
  likeAction:["Gefällt mir","Like","Páči sa mi","To se mi líbí"],
  unlikeAction:["Gefällt mir nicht mehr","Unlike","Zrušiť lajk","Zrušit lajk"],
  offlineSearch:["Offline · Nur zuvor geladene Profile","Offline · Previously loaded profiles only","Offline · Iba predtým načítané profily","Offline · Jen dříve načtené profily"],
  offlineChat:["Offline. Bitte stelle eine Verbindung her, um den Chat zu öffnen.","Connect to the internet to open the chat.","Na otvorenie četu sa pripoj na internet.","Pro otevření chatu se připoj k internetu."],
  offlineWrite:["Offline. Änderung nicht gesendet. Bitte nach dem Verbinden erneut versuchen.","Offline. Change not sent. Try again when connected.","Bez internetu. Zmena sa neodoslala. Skús to znova po pripojení.","Bez internetu. Změna se neodeslala. Zkus to znovu po připojení."],
- offlineQuota:["Offline. Kontingent wird nach dem Verbinden aktualisiert.","Offline. Limits will refresh when connected.","Bez internetu. Limity sa obnovia po pripojení.","Bez internetu. Limity se obnoví po připojení."],
- contacts:["Free · 5 neue Kontakte in 24 Stunden erreicht. Bestehende Chats bleiben verfügbar.","Free · 5 new contacts reached in 24 hours. Existing chats are still available.","Free · Za 24 hodín si oslovil 5 nových ľudí. V začatých četoch môžeš pokračovať.","Free · Za 24 hodin jsi oslovil 5 nových lidí. V zahájených chatech můžeš pokračovat."],
- likes:["Free · 5 Foto-Likes in 24 Stunden erreicht. Entfernen eines Likes gibt keinen Platz frei.","Free · 5 photo likes reached in 24 hours. Removing a like does not restore a slot.","Free · Za 24 hodín si dal 5 lajkov na fotky. Zrušením lajku sa limit neobnoví.","Free · Za 24 hodin jsi dal 5 lajků na fotky. Zrušením lajku se limit neobnoví."],
  checkLike:["Like-Status prüfen","Check like status","Overiť stav lajku","Ověřit stav lajku"],
  writeFailed:["Änderung nicht gespeichert. Bitte erneut versuchen.","Change not saved. Please try again.","Zmena sa neuložila. Skús to znova.","Změna se neuložila. Zkus to znovu."],
  messageContextChanged:["Nachricht nicht gesendet. Verbindung oder Kontaktstatus hat sich geändert. Entwurf bleibt erhalten.","Message not sent. Connection or contact status changed. Draft retained.","Správa nebola odoslaná. Pripojenie alebo stav kontaktu sa zmenil. Koncept zostal zachovaný.","Zpráva nebyla odeslána. Připojení nebo stav kontaktu se změnil. Koncept zůstal zachován."],
  friendUnknown:["Freundschaftsstatus nicht bestätigt. Bitte aktualisieren und erneut prüfen.","Friendship status not confirmed. Refresh and check again.","Stav priateľstva sa nepotvrdil. Obnov a skontroluj ho znova.","Stav přátelství se nepotvrdil. Obnov a zkontroluj jej znovu."],
  unknownLike:["Like-Status unklar. Bitte erneut prüfen.","Like status unknown. Check again.","Stav lajku sa nepodarilo overiť. Skús ho overiť znova.","Stav lajku se nepodařilo ověřit. Zkus ho ověřit znovu."]
 };
+const dailyQuotaNotices={
+ "de": {
+  "contactsLeft": "Neue Kontakte: {n} von 5 übrig",
+  "likesLeft": "Foto-Likes: {n} von 5 übrig",
+  "rollingQuota": "Jeder Platz wird 24 Stunden nach der Nutzung wieder frei.",
+  "existingChats": "Bestehende Chats bleiben verfügbar.",
+  "premiumQuota": "Premium · Keine täglichen Mitgliedschaftslimits",
+  "unavailableQuota": "Kontingent nicht verfügbar.",
+  "offlineQuota": "Offline. Kontingent wird nach dem Verbinden aktualisiert.",
+  "contacts": "Free · 5 neue Kontakte in 24 Stunden erreicht. Bestehende Chats bleiben verfügbar.",
+  "likes": "Free · 5 Foto-Likes in 24 Stunden erreicht. Entfernen eines Likes gibt keinen Platz frei.",
+  "quotaTitle": "Tägliche Limits · Free / Premium",
+  "quotaLoading": "Limits werden geladen…",
+  "quotaRefresh": "Aktualisieren",
+  "quotaBusy": "Wird geladen…"
+ },
+ "sk": {
+  "contactsLeft": "Nové kontakty – zostáva {n} z 5",
+  "likesLeft": "Lajky na fotky – zostáva {n} z 5",
+  "rollingQuota": "Každé miesto sa uvoľní po 24 hodinách od použitia.",
+  "existingChats": "V začatých četoch môžeš pokračovať.",
+  "premiumQuota": "Premium · Bez denných limitov na kontakty a lajky",
+  "unavailableQuota": "Limity sa nepodarilo načítať.",
+  "offlineQuota": "Bez internetu. Limity sa obnovia po pripojení.",
+  "contacts": "Free · Za 24 hodín si oslovil 5 nových ľudí. V začatých četoch môžeš pokračovať.",
+  "likes": "Free · Za 24 hodín si dal 5 lajkov na fotky. Zrušením lajku sa limit neobnoví.",
+  "quotaTitle": "Denné limity · Free / Premium",
+  "quotaLoading": "Načítavam limity…",
+  "quotaRefresh": "Obnoviť",
+  "quotaBusy": "Načítavam…"
+ },
+ "cs": {
+  "contactsLeft": "Nové kontakty – zbývá {n} z 5",
+  "likesLeft": "Lajky na fotky – zbývá {n} z 5",
+  "rollingQuota": "Každé místo se uvolní za 24 hodin od použití.",
+  "existingChats": "V zahájených chatech můžeš pokračovat.",
+  "premiumQuota": "Premium · Bez denních limitů na kontakty a lajky",
+  "unavailableQuota": "Limity se nepodařilo načíst.",
+  "offlineQuota": "Bez internetu. Limity se obnoví po připojení.",
+  "contacts": "Free · Za 24 hodin jsi oslovil 5 nových lidí. V zahájených chatech můžeš pokračovat.",
+  "likes": "Free · Za 24 hodin jsi dal 5 lajků na fotky. Zrušením lajku se limit neobnoví.",
+  "quotaTitle": "Denní limity · Free / Premium",
+  "quotaLoading": "Načítám limity…",
+  "quotaRefresh": "Obnovit",
+  "quotaBusy": "Načítám…"
+ },
+ "en": {
+  "contactsLeft": "New contacts: {n} of 5 left",
+  "likesLeft": "Photo likes: {n} of 5 left",
+  "rollingQuota": "Each slot becomes available 24 hours after use.",
+  "existingChats": "Existing chats are still available.",
+  "premiumQuota": "Premium · No daily limits on contacts or likes",
+  "unavailableQuota": "Limits unavailable.",
+  "offlineQuota": "Offline. Limits will refresh when connected.",
+  "contacts": "Free · 5 new contacts reached in 24 hours. Existing chats are still available.",
+  "likes": "Free · 5 photo likes reached in 24 hours. Removing a like does not restore a slot.",
+  "quotaTitle": "Daily limits · Free / Premium",
+  "quotaLoading": "Loading limits…",
+  "quotaRefresh": "Refresh",
+  "quotaBusy": "Loading…"
+ },
+ "pl": {
+  "contactsLeft": "Nowe kontakty – pozostało {n} z 5",
+  "likesLeft": "Polubienia zdjęć – pozostało {n} z 5",
+  "rollingQuota": "Każde miejsce zwalnia się 24 godziny po wykorzystaniu.",
+  "existingChats": "Możesz kontynuować rozpoczęte rozmowy.",
+  "premiumQuota": "Premium · Bez dziennych limitów kontaktów i polubień",
+  "unavailableQuota": "Nie udało się wczytać limitów.",
+  "offlineQuota": "Brak internetu. Limity odświeżą się po połączeniu.",
+  "contacts": "Free · Osiągnięto limit 5 nowych kontaktów w ciągu 24 godzin. Możesz kontynuować rozpoczęte rozmowy.",
+  "likes": "Free · Osiągnięto limit 5 polubień zdjęć w ciągu 24 godzin. Cofnięcie polubienia nie zwalnia miejsca.",
+  "quotaTitle": "Dzienne limity · Free / Premium",
+  "quotaLoading": "Wczytywanie limitów…",
+  "quotaRefresh": "Odśwież",
+  "quotaBusy": "Wczytywanie…"
+ },
+ "hu": {
+  "contactsLeft": "Új kapcsolatok – 5-ből még {n}",
+  "likesLeft": "Fotókedvelések – 5-ből még {n}",
+  "rollingQuota": "Minden hely a felhasználása után 24 órával szabadul fel.",
+  "existingChats": "A megkezdett beszélgetéseket folytathatod.",
+  "premiumQuota": "Premium · Korlátlan számú új kapcsolat és kedvelés naponta",
+  "unavailableQuota": "Nem sikerült betölteni a limiteket.",
+  "offlineQuota": "Nincs internetkapcsolat. A limitek csatlakozáskor frissülnek.",
+  "contacts": "Free · Elérted a 24 óránkénti 5 új kapcsolat határát. A megkezdett beszélgetéseket folytathatod.",
+  "likes": "Free · Már 5 fotót kedveltél az elmúlt 24 órában. A kedvelés visszavonása nem szabadít fel helyet.",
+  "quotaTitle": "Napi limitek · Free / Premium",
+  "quotaLoading": "Limitek betöltése…",
+  "quotaRefresh": "Frissítés",
+  "quotaBusy": "Betöltés…"
+ },
+ "fr": {
+  "contactsLeft": "Nouveaux contacts – reste {n} sur 5",
+  "likesLeft": "Mentions J’aime sur les photos – reste {n} sur 5",
+  "rollingQuota": "Chaque place se libère 24 heures après utilisation.",
+  "existingChats": "Tu peux poursuivre les conversations en cours.",
+  "premiumQuota": "Premium · Aucune limite quotidienne pour les contacts et les mentions J’aime",
+  "unavailableQuota": "Impossible de charger les limites.",
+  "offlineQuota": "Hors ligne. Les limites seront actualisées à la reconnexion.",
+  "contacts": "Free · Tu as atteint la limite de 5 nouveaux contacts en 24 heures. Tu peux poursuivre les conversations en cours.",
+  "likes": "Free · Tu as aimé 5 photos en 24 heures. Retirer une mention J’aime ne libère pas de place.",
+  "quotaTitle": "Limites quotidiennes · Free / Premium",
+  "quotaLoading": "Chargement des limites…",
+  "quotaRefresh": "Actualiser",
+  "quotaBusy": "Chargement…"
+ },
+ "es": {
+  "contactsLeft": "Contactos nuevos – quedan {n} de 5",
+  "likesLeft": "Me gusta en fotos – quedan {n} de 5",
+  "rollingQuota": "Cada cupo se libera 24 horas después de usarlo.",
+  "existingChats": "Puedes continuar los chats que ya empezaste.",
+  "premiumQuota": "Premium · Sin límites diarios de contactos ni de Me gusta",
+  "unavailableQuota": "No se pudieron cargar los límites.",
+  "offlineQuota": "Sin conexión. Los límites se actualizarán al volver a conectarte.",
+  "contacts": "Free · Has alcanzado el límite de 5 contactos nuevos en 24 horas. Puedes continuar los chats que ya empezaste.",
+  "likes": "Free · Has dado 5 Me gusta a fotos en 24 horas. Quitar un Me gusta no libera ningún cupo.",
+  "quotaTitle": "Límites diarios · Free / Premium",
+  "quotaLoading": "Cargando límites…",
+  "quotaRefresh": "Actualizar",
+  "quotaBusy": "Cargando…"
+ },
+ "pt": {
+  "contactsLeft": "Novos contactos – restam {n} de 5",
+  "likesLeft": "Gostos em fotos – restam {n} de 5",
+  "rollingQuota": "Cada vaga fica disponível 24 horas após a utilização.",
+  "existingChats": "Podes continuar as conversas que já começaste.",
+  "premiumQuota": "Premium · Sem limites diários de contactos ou gostos",
+  "unavailableQuota": "Não foi possível carregar os limites.",
+  "offlineQuota": "Sem ligação. Os limites serão atualizados quando voltares a ligar-te.",
+  "contacts": "Free · Atingiste o limite de 5 novos contactos em 24 horas. Podes continuar as conversas que já começaste.",
+  "likes": "Free · Deste 5 gostos em fotos em 24 horas. Retirar um gosto não liberta uma vaga.",
+  "quotaTitle": "Limites diários · Free / Premium",
+  "quotaLoading": "A carregar os limites…",
+  "quotaRefresh": "Atualizar",
+  "quotaBusy": "A carregar…"
+ },
+ "it": {
+  "contactsLeft": "Nuovi contatti – restano {n} su 5",
+  "likesLeft": "Mi piace alle foto – restano {n} su 5",
+  "rollingQuota": "Ogni posto si libera 24 ore dopo l’uso.",
+  "existingChats": "Puoi continuare le chat già avviate.",
+  "premiumQuota": "Premium · Nessun limite giornaliero per contatti e Mi piace",
+  "unavailableQuota": "Impossibile caricare i limiti.",
+  "offlineQuota": "Sei offline. I limiti si aggiorneranno alla riconnessione.",
+  "contacts": "Free · Hai raggiunto il limite di 5 nuovi contatti in 24 ore. Puoi continuare le chat già avviate.",
+  "likes": "Free · Hai messo 5 Mi piace alle foto in 24 ore. Togliere un Mi piace non libera un posto.",
+  "quotaTitle": "Limiti giornalieri · Free / Premium",
+  "quotaLoading": "Caricamento dei limiti…",
+  "quotaRefresh": "Aggiorna",
+  "quotaBusy": "Caricamento…"
+ },
+ "tr": {
+  "contactsLeft": "Yeni kişiler – 5 haktan {n} kaldı",
+  "likesLeft": "Fotoğraf beğenileri – 5 haktan {n} kaldı",
+  "rollingQuota": "Her hak kullanıldıktan 24 saat sonra yenilenir.",
+  "existingChats": "Mevcut sohbetlerine devam edebilirsin.",
+  "premiumQuota": "Premium · Yeni kişiler ve beğeniler için günlük sınır yok",
+  "unavailableQuota": "Sınırlar yüklenemedi.",
+  "offlineQuota": "Çevrimdışısın. Bağlantı kurulduğunda sınırlar güncellenecek.",
+  "contacts": "Free · 24 saatte 5 yeni kişi sınırına ulaştın. Mevcut sohbetlerine devam edebilirsin.",
+  "likes": "Free · Son 24 saatte 5 fotoğraf beğendin. Beğeniyi geri almak hakkını yenilemez.",
+  "quotaTitle": "Günlük sınırlar · Free / Premium",
+  "quotaLoading": "Sınırlar yükleniyor…",
+  "quotaRefresh": "Yenile",
+  "quotaBusy": "Yükleniyor…"
+ },
+ "uk": {
+  "contactsLeft": "Нові контакти – залишилося {n} із 5",
+  "likesLeft": "Вподобання фото – залишилося {n} із 5",
+  "rollingQuota": "Кожне місце звільняється через 24 години після використання.",
+  "existingChats": "Можна продовжувати розпочаті чати.",
+  "premiumQuota": "Premium · Без денних обмежень на контакти та вподобання",
+  "unavailableQuota": "Не вдалося завантажити ліміти.",
+  "offlineQuota": "Немає з’єднання. Ліміти оновляться після підключення.",
+  "contacts": "Free · Досягнуто ліміту в 5 нових контактів за 24 години. Можна продовжувати розпочаті чати.",
+  "likes": "Free · Досягнуто ліміту в 5 вподобань фото за 24 години. Скасування вподобання не звільняє місце.",
+  "quotaTitle": "Денні ліміти · Free / Premium",
+  "quotaLoading": "Завантаження лімітів…",
+  "quotaRefresh": "Оновити",
+  "quotaBusy": "Завантаження…"
+ },
+ "ru": {
+  "contactsLeft": "Новые контакты – осталось {n} из 5",
+  "likesLeft": "Лайки на фото – осталось {n} из 5",
+  "rollingQuota": "Каждое место освобождается через 24 часа после использования.",
+  "existingChats": "В начатых чатах можно продолжать общение.",
+  "premiumQuota": "Premium · Без дневных ограничений на контакты и лайки",
+  "unavailableQuota": "Не удалось загрузить лимиты.",
+  "offlineQuota": "Нет сети. Лимиты обновятся после подключения.",
+  "contacts": "Free · Достигнут лимит в 5 новых контактов за 24 часа. В начатых чатах можно продолжать общение.",
+  "likes": "Free · Достигнут лимит в 5 лайков на фото за 24 часа. Отмена лайка не освобождает место.",
+  "quotaTitle": "Дневные лимиты · Free / Premium",
+  "quotaLoading": "Загрузка лимитов…",
+  "quotaRefresh": "Обновить",
+  "quotaBusy": "Загрузка…"
+ },
+ "ar": {
+  "contactsLeft": "جهات الاتصال الجديدة – تبقّى {n} من 5",
+  "likesLeft": "الإعجابات بالصور – تبقّى {n} من 5",
+  "rollingQuota": "تتاح كل فرصة مجددًا بعد 24 ساعة من استخدامها.",
+  "existingChats": "يمكنك متابعة المحادثات الحالية.",
+  "premiumQuota": "Premium · بلا حدود يومية لجهات الاتصال والإعجابات",
+  "unavailableQuota": "تعذّر تحميل الحدود.",
+  "offlineQuota": "لا يوجد اتصال بالإنترنت. ستُحدّث الحدود عند عودة الاتصال.",
+  "contacts": "Free · بلغت الحدّ الأقصى وهو 5 جهات اتصال جديدة خلال 24 ساعة. يمكنك متابعة المحادثات الحالية.",
+  "likes": "Free · سجّلت 5 إعجابات بالصور خلال 24 ساعة. إلغاء الإعجاب لا يتيح إعجابًا إضافيًا.",
+  "quotaTitle": "الحدود اليومية · Free / Premium",
+  "quotaLoading": "جارٍ تحميل الحدود…",
+  "quotaRefresh": "تحديث",
+  "quotaBusy": "جارٍ التحميل…"
+ },
+ "hi": {
+  "contactsLeft": "नए संपर्क – 5 में से {n} बाकी",
+  "likesLeft": "फ़ोटो पर लाइक – 5 में से {n} बाकी",
+  "rollingQuota": "हर मौका इस्तेमाल के 24 घंटे बाद फिर मिलता है।",
+  "existingChats": "पहले से चल रही चैट जारी रख सकते हैं।",
+  "premiumQuota": "Premium · संपर्कों और लाइक की कोई दैनिक सीमा नहीं",
+  "unavailableQuota": "सीमाएँ लोड नहीं हो सकीं।",
+  "offlineQuota": "इंटरनेट नहीं है। कनेक्शन लौटने पर सीमाएँ अपडेट होंगी।",
+  "contacts": "Free · 24 घंटे में 5 नए संपर्कों की सीमा पूरी हो गई है। पहले से चल रही चैट जारी रख सकते हैं।",
+  "likes": "Free · आपने 24 घंटे में 5 फ़ोटो लाइक की हैं। लाइक हटाने से एक और लाइक नहीं मिलेगा।",
+  "quotaTitle": "दैनिक सीमाएँ · Free / Premium",
+  "quotaLoading": "सीमाएँ लोड हो रही हैं…",
+  "quotaRefresh": "रीफ़्रेश करें",
+  "quotaBusy": "लोड हो रहा है…"
+ },
+ "zh": {
+  "contactsLeft": "新联系人 – 5 个名额中还剩 {n} 个",
+  "likesLeft": "照片点赞 – 5 次中还剩 {n} 次",
+  "rollingQuota": "每个名额在使用 24 小时后恢复。",
+  "existingChats": "已有的聊天可以继续。",
+  "premiumQuota": "Premium · 新增联系人和点赞次数均无每日上限",
+  "unavailableQuota": "无法加载限额。",
+  "offlineQuota": "网络已断开，重新连接后将更新限额。",
+  "contacts": "Free · 24 小时内已新增 5 位联系人。已有的聊天可以继续。",
+  "likes": "Free · 24 小时内已为照片点赞 5 次。取消点赞不会恢复次数。",
+  "quotaTitle": "每日限额 · Free / Premium",
+  "quotaLoading": "正在加载限额…",
+  "quotaRefresh": "刷新",
+  "quotaBusy": "正在加载…"
+ },
+ "ja": {
+  "contactsLeft": "新規の連絡先 – 5人中あと{n}人",
+  "likesLeft": "写真へのいいね – 5回中あと{n}回",
+  "rollingQuota": "使った分はそれぞれ24時間後に戻ります。",
+  "existingChats": "すでに始めたチャットは続けられます。",
+  "premiumQuota": "Premium · 新規の連絡先といいねに1日あたりの上限はありません",
+  "unavailableQuota": "上限を読み込めませんでした。",
+  "offlineQuota": "オフラインです。再接続すると上限が更新されます。",
+  "contacts": "Free · 24時間以内に新しく5人に連絡しました。すでに始めたチャットは続けられます。",
+  "likes": "Free · 24時間以内に写真に5回いいねしました。いいねを取り消しても残り回数は増えません。",
+  "quotaTitle": "1日あたりの上限 · Free / Premium",
+  "quotaLoading": "上限を読み込んでいます…",
+  "quotaRefresh": "更新",
+  "quotaBusy": "読み込み中…"
+ },
+ "ko": {
+  "contactsLeft": "새 연락처 – 5명 중 {n}명 남음",
+  "likesLeft": "사진 좋아요 – 5회 중 {n}회 남음",
+  "rollingQuota": "사용한 횟수는 각각 24시간 후에 복구됩니다.",
+  "existingChats": "기존 채팅은 계속할 수 있어요.",
+  "premiumQuota": "Premium · 새 연락처와 좋아요에 일일 제한이 없어요",
+  "unavailableQuota": "한도를 불러올 수 없어요.",
+  "offlineQuota": "오프라인 상태예요. 다시 연결되면 한도가 갱신돼요.",
+  "contacts": "Free · 24시간 동안 새로 5명에게 연락했어요. 기존 채팅은 계속할 수 있어요.",
+  "likes": "Free · 24시간 동안 사진에 좋아요를 5번 눌렀어요. 좋아요를 취소해도 남은 횟수는 늘어나지 않아요.",
+  "quotaTitle": "일일 한도 · Free / Premium",
+  "quotaLoading": "한도를 불러오는 중…",
+  "quotaRefresh": "새로고침",
+  "quotaBusy": "불러오는 중…"
+ },
+ "id": {
+  "contactsLeft": "Kontak baru – tersisa {n} dari 5",
+  "likesLeft": "Suka pada foto – tersisa {n} dari 5",
+  "rollingQuota": "Setiap jatah tersedia lagi 24 jam setelah digunakan.",
+  "existingChats": "Kamu tetap bisa melanjutkan obrolan yang sudah ada.",
+  "premiumQuota": "Premium · Tanpa batas harian untuk kontak dan tanda suka",
+  "unavailableQuota": "Batas harian gagal dimuat.",
+  "offlineQuota": "Tidak ada koneksi. Batas harian akan diperbarui saat terhubung kembali.",
+  "contacts": "Free · Kamu sudah menghubungi 5 orang baru dalam 24 jam. Kamu tetap bisa melanjutkan obrolan yang sudah ada.",
+  "likes": "Free · Kamu sudah menyukai 5 foto dalam 24 jam. Membatalkan suka tidak mengembalikan jatah.",
+  "quotaTitle": "Batas harian · Free / Premium",
+  "quotaLoading": "Memuat batas harian…",
+  "quotaRefresh": "Muat ulang",
+  "quotaBusy": "Memuat…"
+ }
+};
 function memberNotice(key){
+ const quota=dailyQuotaNotices[currentLanguage]??dailyQuotaNotices.en;
+ if(Object.hasOwn(quota,key))return quota[key];
  const lang=["de","en","sk","cs"].indexOf(currentLanguage);
  return memberNotices[key][lang<0?1:lang];
 }
@@ -5119,34 +5399,58 @@ function showActionQuotas(contacts="",likes=contacts){
  document.getElementById("contactQuota").textContent=contacts;
  for(const el of document.querySelectorAll(likeQuotaSelector))el.textContent=likes;
 }
-let dailyQuotaRequestId=0;
+let dailyQuotaController=null;
+function cancelDailyQuotaRead(){
+ const previous=dailyQuotaController;
+ dailyQuotaController=null;
+ previous?.abort();
+}
+function syncQuotaLabels(){
+ const heading=document.getElementById("quotaDetails").querySelector("summary");
+ if(heading)heading.textContent=memberNotice("quotaTitle");
+ const button=document.getElementById("quotaRefresh");
+ button.textContent=memberNotice(button.disabled?"quotaBusy":"quotaRefresh");
+ if(button.disabled)document.getElementById("quotaSummary").textContent=memberNotice("quotaLoading");
+}
 function resetDailyQuotas(){
- ++dailyQuotaRequestId;
+ cancelDailyQuotaRead();
  showActionQuotas();
  document.getElementById("quotaDetails").open=false;
  document.getElementById("quotaSummary").textContent="";
  const button=document.getElementById("quotaRefresh");
  button.disabled=false;
- button.textContent="Aktualisieren";
+ button.textContent=memberNotice("quotaRefresh");
 }
 async function refreshDailyQuotas(){
- const requestId=++dailyQuotaRequestId,user=session?.user?.id,root=document.getElementById("quotaSummary");
+ cancelDailyQuotaRead();
+ const user=session?.user?.id,root=document.getElementById("quotaSummary");
  const button=document.getElementById("quotaRefresh");
  button.disabled=!!user;
- button.textContent=user?"Wird geladen …":"Aktualisieren";
- root.textContent=user?"Kontingent wird geladen …":"";
+ button.textContent=user?memberNotice("quotaBusy"):memberNotice("quotaRefresh");
+ root.textContent=user?memberNotice("quotaLoading"):"";
+ showActionQuotas();
  if(!user)return;
  if(!navigator.onLine){
   root.textContent=memberNotice("offlineQuota");
   showActionQuotas(root.textContent);
   button.disabled=false;
-  button.textContent="Aktualisieren";
+  button.textContent=memberNotice("quotaRefresh");
   return;
  }
- const active=()=>requestId===dailyQuotaRequestId&&session?.user?.id===user&&navigator.onLine;
+ const controller=dailyQuotaController=new AbortController();
+ const {signal}=controller;
+ const active=()=>dailyQuotaController===controller&&session?.user?.id===user&&navigator.onLine;
+ // Bound the auth wait, network read and body parsing, even if a transport
+ // ignores cancellation. A replacement read owns its own button state.
+ const interrupted=new Promise((_,reject)=>{
+  signal.addEventListener("abort",()=>reject(Error("Quota read interrupted")),{once:true});
+ });
+ const timer=setTimeout(()=>controller.abort(),15000);
  try{
-  const q=await api("/rest/v1/rpc/my_daily_quotas",{method:"POST",body:"{}"},active);
-  if(!active())return;
+  const q=await Promise.race([interrupted,
+   api("/rest/v1/rpc/my_daily_quotas",{method:"POST",body:"{}",cache:"no-store",signal},()=>active()&&!signal.aborted)
+  ]);
+  if(!active()||signal.aborted)return;
   if(q?.premium===true){
    root.textContent=memberNotice("premiumQuota");
    showActionQuotas(root.textContent);
@@ -5167,7 +5471,11 @@ async function refreshDailyQuotas(){
    showActionQuotas(root.textContent);
   }
  }finally{
-  if(requestId===dailyQuotaRequestId){button.disabled=false;button.textContent="Aktualisieren";}
+  clearTimeout(timer);
+  if(dailyQuotaController===controller){
+   dailyQuotaController=null;
+   button.disabled=false;button.textContent=memberNotice("quotaRefresh");
+  }
  }
 }
 document.getElementById("quotaDetails").addEventListener("toggle",()=>{if(document.getElementById("quotaDetails").open)refreshDailyQuotas();});document.getElementById("quotaRefresh").onclick=refreshDailyQuotas;
@@ -6024,6 +6332,7 @@ function translateStatic() {
     if (field.dataset.activeShortcut===link.dataset.heroSearch && field.value===previous) field.value=label;
     link.dataset.searchLabel=label;
   }
+  syncQuotaLabels();
   syncUserState();
   renderProfilePhotos();
   translateProfileVisibility();
@@ -6035,7 +6344,10 @@ function translateStatic() {
 languageSelect.onchange = () => {
   const friendStatus=document.getElementById("friendStatus");
   const shownLimit=Object.values(friendshipLimits).find(limit=>friendStatus.textContent===uiText(limit.label));
+  const quotaWarnings=[document.getElementById("messageStatus"),document.getElementById("liveLocationStatus")].filter(
+   node=>node?.textContent===memberNotice("contacts"));
   currentLanguage = languageSelect.value;
+  for(const node of quotaWarnings)node.textContent=memberNotice("contacts");
   // Keep the current cards, disabled state and in-flight action intact.
   for(const button of document.getElementById("peopleResults").querySelectorAll("button")){
     if(button.dataset.friendLabel)button.textContent=uiText(button.dataset.friendLabel);

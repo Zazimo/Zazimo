@@ -925,6 +925,94 @@ test('The composer reads its own quota without opening settings and clears unava
   assert.equal(counter.textContent, '');
 });
 
+test('Daily limits, refresh controls and refusals follow all supported languages', async t => {
+  const {run,byId} = await createApp(t, url => url.endsWith('my_daily_quotas') ? usedUp() : undefined);
+  await run('setSession(fixtures.session(1))');
+  const languages = Array.from(run('supportedLanguages'));
+  assert.deepEqual(Object.keys(run('dailyQuotaNotices')),languages);
+  const keys = Object.keys(run('dailyQuotaNotices.en'));
+  for (const language of languages) {
+    run('currentLanguage='+JSON.stringify(language));
+    const labels = run('dailyQuotaNotices[currentLanguage]');
+    assert.deepEqual(Object.keys(labels),keys);
+    for (const key of keys) {
+      assert.ok(labels[key].trim(),language+' missing '+key);
+      assert.equal(run('memberNotice('+JSON.stringify(key)+')'),labels[key]);
+    }
+    for (const key of ['contactsLeft','likesLeft']) {
+      assert.equal(labels[key].split('{n}').length,2);
+      assert.match(labels[key],/5/);
+    }
+    for (const key of ['contacts','likes','rollingQuota']) assert.match(labels[key],/24/);
+    const pending = run('refreshDailyQuotas()');
+    assert.equal(byId('quotaRefresh').textContent,labels.quotaBusy);
+    assert.equal(byId('quotaSummary').textContent,labels.quotaLoading);
+    await pending;
+    assert.equal(byId('quotaRefresh').textContent,labels.quotaRefresh);
+    assert.ok(byId('contactQuota').textContent.includes(labels.contactsLeft.replace('{n}',0)));
+    assert.ok(byId('contactQuota').textContent.includes(labels.existingChats));
+    assert.ok(byId('quotaSummary').textContent.includes(labels.likesLeft.replace('{n}',0)));
+    assert.ok(byId('quotaSummary').textContent.includes(labels.rollingQuota));
+    assert.equal(run('quotaRejection(Error("Free: daily new contact limit reached"))'),labels.contacts);
+    assert.equal(run('quotaRejection(Error("Free: daily photo like limit reached"))'),labels.likes);
+  }
+});
+
+test('A stalled daily limit lookup releases refresh, hides stale slots and ignores a late reply', async t => {
+  const delayed = Promise.withResolvers();
+  let reads = 0, signal;
+  const {run,byId,tick} = await createApp(t, (url,options) => {
+    if (!url.endsWith('my_daily_quotas')) return;
+    ++reads;
+    if (reads === 2) { signal = options.signal; return delayed.promise; }
+    return Response.json({premium:false,contacts_used:reads===1 ? 2 : 5,likes_used:3});
+  });
+  await run('setSession(fixtures.session(1))');
+  await run('refreshDailyQuotas()');
+  const count = byId('contactQuota'), button = byId('quotaRefresh');
+  assert.match(count.textContent,/3 von 5/);
+  const pending = run('refreshDailyQuotas()');
+  assert.equal(button.disabled,true);
+  assert.doesNotMatch(count.textContent,/3 von 5/);
+  await tick(15001);
+  assert.equal(button.disabled,false);
+  assert.equal(signal.aborted,true);
+  assert.equal(count.textContent,run('memberNotice("unavailableQuota")'));
+  await pending;
+  await button.onclick();
+  assert.equal(reads,3);
+  assert.match(count.textContent,/0 von 5.*Bestehende Chats/);
+  delayed.resolve(Response.json({premium:true}));
+  await tick();
+  assert.match(count.textContent,/0 von 5/);
+});
+
+test('A superseded limit read cannot unlock the next one or survive logout', async t => {
+  const requests = [];
+  const {run,byId,tick} = await createApp(t, (url,opts) => {
+    if (!url.endsWith('my_daily_quotas')) return;
+    const request = {...Promise.withResolvers(),signal:opts.signal};
+    requests.push(request);
+    return request.promise;
+  });
+  await run('setSession(fixtures.session(1))');
+  const first = run('refreshDailyQuotas()');
+  const second = run('refreshDailyQuotas()');
+  assert.equal(requests[0].signal.aborted,true);
+  await first;
+  assert.equal(byId('quotaRefresh').disabled,true);
+  assert.equal(requests[1].signal.aborted,false);
+  await run('setSession(null)');
+  assert.equal(requests[1].signal.aborted,true);
+  await second;
+  await run('setSession(fixtures.session(2))');
+  for (const request of requests) request.resolve(Response.json({premium:true}));
+  await tick();
+  assert.equal(byId('quotaSummary').textContent,'');
+  assert.equal(byId('contactQuota').textContent,'');
+  assert.equal(byId('quotaRefresh').disabled,false);
+});
+
 test('Slow quota responses from the previous session cannot restore an old balance', async t => {
   const delayed = Promise.withResolvers();
   const { run, byId } = await createApp(t, url => url.endsWith('my_daily_quotas') ? delayed.promise : undefined);
