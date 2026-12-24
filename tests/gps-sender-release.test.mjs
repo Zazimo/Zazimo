@@ -790,6 +790,18 @@ async function runGpsSenderTests(html){
   await h.watch().success(h.pos());
   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===2,"Fresh fix after delayed transport can be sent");
  }
+ for(const precise of [false,true]){
+  const h=harness(),d=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();h.advance(10000);h.elapse(10000);
+  h.responses.set("update_live_location_v2",()=>d.promise);
+  const pending=h.watch().success({...h.pos(),timestamp:100000});await flush();
+  const call=h.calls.find(x=>x.key==="update_live_location_v2");
+  h.elapse(4999);check(call.canSend(),"Previously aged fix can dispatch within its remaining monotonic freshness budget");
+  h.elapse(2);check(!call.canSend(),"Frozen wall clock cannot extend the remaining sample freshness budget");
+  d.reject(Error("Stale request"));await pending;
+  check(!!h.watch(),"A stale queued sample must not end the active grant");
+ }
  {
   // A queued watch callback and its transport may outlive tab visibility.
   for(const precise of [false,true]){
