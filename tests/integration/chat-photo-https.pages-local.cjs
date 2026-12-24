@@ -59,25 +59,33 @@ async function exercisePages({html, key, event, owner, member, verifySingle}) {
     });
     await page.goto(pages);
     await page.locator("#languageSelect").selectOption("sk");
-    await page.evaluate(({account,event,host}) => {
+    await page.evaluate(account => {
       session = {user:{id:account.id},access_token:account.token};
+    },account);
+    const openChat = () => page.evaluate(({event,host}) => {
       openEventChat({id:event,name:"Výlet",organizer_id:host});
-    },{account,event,host:owner.id});
+    },{event,host:owner.id});
+    await openChat();
     const chat = page.locator("dialog[data-event-chat]");
     const press = button => mobile ? button.tap() : button.click();
     const update = () => press(chat.getByRole("button",{name:"Obnoviť",exact:true}));
-    return {page,chat,press,update,account,attempts};
+    return {page,chat,press,update,openChat,account,attempts};
   }
   async function exchange(sender,recipient,caption,fixture) {
     const {page,chat,press} = sender;
     const {fixtures} = await import("../../supabase/drafts/event-attachment-upload/photo-test-fixtures.mjs");
     const [mimeType,data] = fixtures[fixture];
+    const article = who => who.chat.getByRole("article").filter({hasText:caption});
+    const previewImage = chat.locator('form img[src^="blob:"]');
+    async function selectPhoto() {
+      await chat.locator("textarea").fill(caption);
+      await chat.locator('[data-event-photo="input"]').setInputFiles({
+        name:"Test."+fixture,mimeType,buffer:Buffer.from(data,"base64"),
+      });
+      await previewImage.waitFor();
+    }
     phase = "preparing "+fixture;
-    await chat.locator("textarea").fill(caption);
-    await chat.locator('[data-event-photo="input"]').setInputFiles({
-      name:"Test."+fixture,mimeType,buffer:Buffer.from(data,"base64"),
-    });
-    await chat.locator('form img[src^="blob:"]').waitFor();
+    await selectPhoto();
     phase = "sending "+fixture;
     const send = () => press(chat.locator('button[type="submit"]'));
     const response = endpoint => page.waitForResponse(r=>r.url()===backend+endpoint && r.request().method()==="POST");
@@ -89,10 +97,25 @@ async function exercisePages({html, key, event, owner, member, verifySingle}) {
       await note.filter({hasText:"Odoslanie sa nepotvrdilo"}).waitFor();
       assert.ok(sender.attempts.original?.id);
       verifySingle();
+      // Recreate only the dialog. The session survives, but the file input
+      // and the unconfirmed draft belong to the old dialog.
+      phase = "reopening the chat after a lost receipt";
+      await press(chat.getByRole("button",{name:"Zavrieť",exact:true}));
+      await chat.waitFor({state:"detached"});
+      await sender.openChat();
+      await article(sender).waitFor();
+      assert.equal(await chat.locator("textarea").inputValue(),"");
+      assert.equal(await previewImage.count(),0);
+      await selectPhoto();
+      assert.equal(sender.attempts.keys.length,1);
+      phase = "retrying the same photo and caption after reopening";
       const [busy] = await Promise.all([response(upload),send()]);
       assert.equal(busy.status(),429);
       await note.filter({hasText:"Skús odoslať neskôr."}).waitFor();
       assert.equal(await chat.locator("textarea").inputValue(),caption);
+      assert.equal(sender.attempts.checks,1);
+      assert.equal(sender.attempts.keys[1],sender.attempts.keys[0]);
+      verifySingle();
     }
     const [,posted] = await Promise.all([status,response(upload),send()]);
     assert.deepEqual(await (await status).json(),{used:0,max_photos:5});
@@ -105,11 +128,14 @@ async function exercisePages({html, key, event, owner, member, verifySingle}) {
     assert.match(sender.attempts.keys[0],/^[a-f0-9-]{36}$/);
     assert.equal(new Set(sender.attempts.keys).size,1);
     verifySingle();
+    // The original message can already be visible after reopening. Require
+    // the editor to acknowledge the successful receipt as well.
+    await previewImage.waitFor({state:"detached"});
+    assert.equal(await chat.locator("textarea").inputValue(),"");
     if (sender.account===owner) {
       assert.deepEqual(receipt,sender.attempts.original);
-      console.log("Lost JPEG receipt, HTTP 429 and explicit retry returned one stored message and photo.");
+      console.log("Lost JPEG receipt, reopened chat, reselected photo, HTTP 429 and retry returned one stored message and photo.");
     }
-    const article = who => who.chat.getByRole("article").filter({hasText:caption});
     await article(sender).waitFor();
     phase = "receiving "+fixture;
     await recipient.update();
