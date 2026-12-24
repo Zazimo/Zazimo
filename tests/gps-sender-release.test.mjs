@@ -1479,6 +1479,16 @@ async function runGpsReceiverTests(html){
   h.respond(async()=>[]);await h.hooks.read();
   check(!h.hooks.state().opened&&!h.hooks.state().text.includes("Aktualisiert"),"Closed grant no longer exposes timing information");
  }
+ for(const updated_at of ["2026-01-01T00:00:20Z","2026-01-01T00:00:30Z"]){
+  const h=harness(),expires_at="2026-01-01T00:00:20Z";
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const oldLink=h.hooks.state().children[1];
+  h.respond(async()=>h.row({expires_at,updated_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&!oldLink.href,"Fix at or beyond immutable grant expiry must retire prior coordinates");
+  check(!h.hooks.state().disabled,"Invalid fix leaves viewer retryable");
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&h.hooks.state().children.length===3,"A valid retry needs fresh map consent");
+ }
  for(const updated_at of [null,"invalid","2026-01-01T00:02:00Z","2025-12-31T23:57:59Z"]){
   const h=harness();await h.hooks.read();h.respond(async()=>h.row({updated_at}));await h.hooks.read();
   check(!h.hooks.state().map&&!h.hooks.state().children.length,"Untrustworthy or stale fix removes prior coordinates");
