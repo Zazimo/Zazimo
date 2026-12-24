@@ -1402,6 +1402,21 @@ async function runGpsReceiverTests(html){
 
  }
  {
+  for(const patch of [
+   {latitude:null,longitude:11,updated_at:"2026-01-01T00:00:30Z"},
+   {latitude:null,longitude:null,updated_at:"2026-01-01T00:02:00Z"},
+   {latitude:null,longitude:null,updated_at:"invalid"}
+  ]){
+   const h=harness(),expires_at="2026-01-01T00:05:00Z";
+   h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+   const oldLink=h.hooks.state().children.find(x=>x.href);
+   h.respond(async()=>h.row({expires_at,...patch}));await h.hooks.read();
+   check(!h.hooks.state().map&&!h.hooks.state().children.length&&!oldLink.href,"Malformed masked fix retires coordinates and prior link");
+   h.respond(async()=>h.row({expires_at,updated_at:"2026-01-01T00:00:01Z"}));await h.hooks.read();
+   check(h.hooks.state().children.length===3&&!h.hooks.state().map,"Malformed masked fix must not poison valid recovery or retain map consent");
+  }
+ }
+ {
   const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
   h.hooks.renewToken();
   check(h.calls[0].canSend(),"Same-account token renewal does not invalidate authorized GPS read");
