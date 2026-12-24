@@ -376,6 +376,37 @@ async function runGpsSenderTests(html){
   check(h.calls.length===1&&!h.watch(),"Clock adjustment never restarts, revokes or refetches GPS");
  }
  {
+  // A new recovery request (including a retry after failure) cannot renew
+  // an already observed grant's display lifetime after a clock correction.
+  for(const failed of [false,true]){
+   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+   const expiry=new Date(101000).toISOString();
+   const row={share_id:uuid,recipient_id:peer,expires_at:expiry};
+   h.responses.set("recover",async()=>[row]);
+   await h.api.recover();
+   check(!!root.querySelector(".card"),"Initial recovery grant is visible");
+   h.advance(-5000);h.elapse(500);
+   if(failed){
+    h.responses.set("recover",async()=>{throw Error("offline");});
+    await h.api.recover();
+    check(!root.querySelector(".card"),"Failed recheck clears the visible list");
+   }
+   h.responses.set("recover",async()=>[row]);
+   await h.api.recover();
+   h.elapse(500);
+   check([...h.timers.values()].some(t=>t.ms===500),"Recovery keeps the shorter observed elapsed deadline");
+   h.fire(500);
+   check(!root.querySelector(".card"),"Repeated recovery cannot extend the displayed grant: "+failed);
+   await h.api.recover();
+   check(!root.querySelector(".card"),"Expired grant cannot reappear in another recovery snapshot");
+   check(!h.watch()&&!h.calls.some(x=>x.key==="stop_live_location"),"Display-only expiry never starts or revokes GPS");
+   h.api.reset("bob");
+   h.responses.set("recover",async()=>[{...row,expires_at:new Date(120000).toISOString()}]);
+   await h.api.recover();
+   check(!!root.querySelector(".card"),"New account has independent recovery observation");
+  }
+ }
+ {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()}]);
   await h.api.recover();
