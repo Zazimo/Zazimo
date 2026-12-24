@@ -1417,6 +1417,18 @@ async function runGpsReceiverTests(html){
   }
  }
  {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  h.respond(async()=>h.row({expires_at,updated_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const oldLink=h.hooks.state().children.find(x=>x.href);
+  h.respond(async()=>h.row({expires_at,latitude:null,longitude:null,updated_at:null}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length&&!oldLink.href,"Empty reset retires the prior map and link");
+  h.respond(async()=>h.row({expires_at,updated_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Empty reset must prevent replay of a previously observed fix");
+  h.respond(async()=>h.row({expires_at,updated_at:"2026-01-01T00:00:01Z"}));await h.hooks.read();
+  check(!h.hooks.state().map&&h.hooks.state().children.length===3,"A new fix after reset requires explicit map consent");
+  await h.hooks.chooseMap();check(h.hooks.state().map,"Fresh map consent can restore the viewer");
+ }
+ {
   const h=harness(),d=deferred();h.respond(()=>d.promise);const request=h.hooks.read();await flush();
   h.hooks.renewToken();
   check(h.calls[0].canSend(),"Same-account token renewal does not invalidate authorized GPS read");
