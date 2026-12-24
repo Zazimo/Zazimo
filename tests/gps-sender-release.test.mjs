@@ -680,6 +680,32 @@ async function runGpsSenderTests(html){
   await lateFix(h.pos());
   check(!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Shortened deadline stops GPS and rejects late fixes");
  }
+ // A shorter server deadline remains binding if the wall clock rolls back
+ // and the browser has not yet delivered its expiry timer.
+ for(const precise of [false,true]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();h.advance(10000);h.elapse(10000);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(160000).toISOString()}]);
+  await h.api.recover();
+  h.advance(-5000);h.elapse(49999);
+  await h.watch().success(h.pos());
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Valid fix before recovered elapsed expiry is allowed");
+  h.elapse(1);
+  // No expiry timer delivery; a subsequent recovery cannot revive the grant.
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(900000).toISOString()}]);
+  const late=h.watch().success;
+  await h.api.recover();await flush();await late(h.pos());
+  check(!h.watch()&&h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Recovery cannot extend elapsed shorter expiry after a clock rollback");
+  check(h.calls.some(c=>c.key==="stop_live_location"),"Expired recovered consent is revoked");
+ }
+ {
+  const h=harness();await h.api.start();
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(160000).toISOString()}]);
+  await h.api.recover();h.elapse(60000);
+  await h.watch().success(h.pos());await flush();
+  check(!h.watch()&&!h.calls.some(c=>c.key==="update_live_location_v2"),"Delayed expiry timer cannot allow a fix after shortened elapsed consent");
+ }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   await h.api.start();
@@ -866,12 +892,33 @@ async function runGpsSenderTests(html){
    await h.api.stop();
   }
  }
+ // Rate limits measure elapsed time, not the user-adjustable system clock.
+ for(const precise of [false,true]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();h.advance(20000);h.elapse(20000);
+  const count=()=>h.calls.filter(x=>x.key==="update_live_location_v2").length;
+  await h.watch().success(h.pos());check(count()===1,"First valid sample is not throttled");
+  h.advance(60000);await h.watch().success(h.pos());
+  check(count()===1,"Forward wall-clock adjustment cannot bypass the 10-second throttle");
+  h.advance(-65000);h.elapse(9999);await h.watch().success(h.pos());
+  check(count()===1,"Backward wall-clock adjustment does not shorten elapsed throttle");
+  h.elapse(1);await h.watch().success(h.pos());
+  check(count()===2,"Fresh sample after elapsed throttle is not blocked by backward clock");
+  h.elapse(29999);h.fire(30000);
+  check(h.fixes.length===0,"Heartbeat waits for its monotonic 30-second budget");
+  h.elapse(1);h.fire(30000);
+  check(h.fixes.length===1,"Heartbeat is not stalled by a frozen or backward wall clock");
+  h.fixes[0].success(h.pos());await flush();
+  check(count()===3,"Heartbeat can update after elapsed budget");
+  await h.api.stop();
+ }
  {
-  const h=harness();await h.api.start();await h.watch().success(h.pos());h.advance(30000);h.fire(30000);
+  const h=harness();await h.api.start();await h.watch().success(h.pos());h.advance(30000);h.elapse(30000);h.fire(30000);
   check(h.fixes.length===1&&h.fixes[0].options.maximumAge===0,"Stationary foreground share requests a fresh heartbeat");
   h.fixes[0].success(h.pos());await flush();
   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===2,"Stationary heartbeat updates server");
-  h.advance(20000);await h.watch().success(h.pos());h.advance(10000);h.fire(30000);
+  h.advance(20000);h.elapse(20000);await h.watch().success(h.pos());h.advance(10000);h.elapse(10000);h.fire(30000);
   check(h.fixes.length===1,"Recent watch fix suppresses redundant heartbeat");
   await h.api.stop();check(![...h.timers.values()].some(t=>t.ms===30000),"Stopping clears heartbeat timer");
  }
@@ -1060,7 +1107,7 @@ async function runGpsSenderTests(html){
   await h.watch().success(h.pos());
   const fix=JSON.parse(h.calls.find(x=>x.key==="update_live_location_v2").options.body);
   check(fix.lat===48&&fix.lon===11&&fix.accuracy===4&&fix.expected_revision===1,"Precise fix uses exact coordinates and confirmed epoch");
-  const late=deferred();h.responses.set("update_live_location_v2",()=>late.promise);h.advance(10000);
+  const late=deferred();h.responses.set("update_live_location_v2",()=>late.promise);h.advance(10000);h.elapse(10000);
   const oldFix=h.watch().success(h.pos());await flush();const old=h.calls.at(-1);
   h.responses.set("set_live_location_precision",async()=>true);
   const previousWatch=h.watch();
@@ -1084,7 +1131,7 @@ async function runGpsSenderTests(html){
   check(h.watch()&&!h.calls.some(x=>x.key==="stop_live_location"),"Queued old watcher errors cannot revoke the downgraded share");
   late.resolve(false);await oldFix;
   check(h.watch()&&h.api.state().share.precision==="approximate","Old precise response cannot revoke successful downgrade");
-  h.advance(10000);
+  h.advance(10000);h.elapse(10000);
   const priorWrites=h.calls.filter(x=>x.key==="update_live_location_v2").length;
   await previousWatch.success(h.pos());
   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===priorWrites,"Queued retired watch sample cannot transmit even after old request settles");
