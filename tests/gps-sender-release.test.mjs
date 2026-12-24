@@ -44,6 +44,20 @@ async function runGpsSenderTests(html){
   }};
   return {permission,listeners,change(next){permission.state=next;for(const listener of listeners)listener();}};
  }
+ // Wall time may stop advancing or move backwards while the browser is suspended.
+ // The local consent budget must still expire even if the expiry timer is delayed.
+ {
+  const h=harness();await h.api.start();h.advance(1000);h.elapse(899999);
+  await h.watch().success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Fix before monotonic consent expiry is allowed");
+  h.elapse(1);await h.watch().success(h.pos());await flush();
+  check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1&&h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Delayed expiry timer cannot allow a fix at consent deadline");
+ }
+ {
+  const h=harness();await h.api.start();h.advance(30000);h.elapse(900000);
+  h.fire(30000);await flush();
+  check(!h.watch()&&!h.fixes.length&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Heartbeat cannot acquire location after monotonic consent expiry");
+ }
  for(const precise of [false,true]){
   const h=harness(),p=mockPermission(h,"denied");
   if(precise)choosePrecise(h);
