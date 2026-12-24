@@ -2417,9 +2417,9 @@ async function downgradeLivePrecision(){
 livePrecisionDowngrade.onclick=downgradeLivePrecision;
 // Initial label sync runs after currentLanguage has been initialized.
 const liveStopMessages={"de":["Freigabe wird beendet…","Live-Standort beendet.","Beenden nicht bestätigt. Bitte erneut versuchen."],"en":["Stopping sharing…","Live location sharing stopped.","Stop not confirmed. Please try again."],"sk":["Ukončujem zdieľanie…","Živé zdieľanie polohy ukončené.","Ukončenie nepotvrdené. Skús znova."],"cs":["Ukončuji sdílení…","Živé sdílení polohy ukončeno.","Ukončení nepotvrzeno. Zkus to znovu."],"pl":["Kończenie udostępniania…","Udostępnianie lokalizacji zakończone.","Zakończenie niepotwierdzone. Spróbuj ponownie."],"hu":["Megosztás leállítása…","Élő helymegosztás leállítva.","A leállítás nincs megerősítve. Próbáld újra."],"fr":["Arrêt du partage…","Partage de position en direct arrêté.","Arrêt non confirmé. Réessayez."],"es":["Deteniendo el uso compartido…","Ubicación en directo desactivada.","Detención sin confirmar. Inténtalo de nuevo."],"pt":["A terminar a partilha…","Partilha de localização em tempo real terminada.","Fim não confirmado. Tente novamente."],"it":["Interruzione della condivisione…","Condivisione della posizione in tempo reale terminata.","Interruzione non confermata. Riprova."],"tr":["Paylaşım durduruluyor…","Canlı konum paylaşımı durduruldu.","Durdurma doğrulanmadı. Tekrar deneyin."],"uk":["Припинення поширення…","Поширення геолокації наживо припинено.","Припинення не підтверджено. Спробуйте ще раз."],"ru":["Остановка передачи…","Передача геолокации остановлена.","Остановка не подтверждена. Повторите попытку."],"ar":["جارٍ إيقاف المشاركة…","تم إيقاف مشاركة الموقع المباشر.","لم يتم تأكيد الإيقاف. حاول مرة أخرى."],"hi":["साझा करना बंद किया जा रहा है…","लाइव स्थान साझा करना बंद हो गया।","बंद होने की पुष्टि नहीं हुई। फिर प्रयास करें।"],"zh":["正在停止共享…","实时位置共享已停止。","尚未确认停止。请重试。"],"ja":["共有を停止しています…","現在地のリアルタイム共有を停止しました。","停止を確認できませんでした。再試行してください。"],"ko":["공유 중지 중…","실시간 위치 공유가 중지되었습니다.","중지가 확인되지 않았습니다. 다시 시도하세요."],"id":["Menghentikan berbagi…","Berbagi lokasi langsung dihentikan.","Penghentian belum dikonfirmasi. Coba lagi."]};function liveStopText(i){return (liveStopMessages[currentLanguage]||liveStopMessages.en)[i];}
-async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortController(),canDispatch=()=>true){
+async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortController(),canDispatch=()=>true,timeoutMs=15000){
  let timer;
- const deadline=performance.now()+15000;
+ const deadline=performance.now()+timeoutMs;
  const elapsed=()=>performance.now()>=deadline;
  const timeoutError=()=>{const error=Error("GPS request timeout");error.name="TimeoutError";return error;};
  const active=()=>!controller.signal.aborted&&isCurrent();
@@ -2429,7 +2429,7 @@ async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortCon
   // even when a suspended or busy event loop has not delivered the timer.
   const dispatchActive=()=>!elapsed()&&active()&&canDispatch();
   if(!dispatchActive())throw Error("GPS request context changed");
-  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(timeoutError());controller.abort();},15000);});
+  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(timeoutError());controller.abort();},timeoutMs);});
   const result=await Promise.race([api(path,{method:"POST",body:JSON.stringify(payload),signal:controller.signal},dispatchActive),timeout]);
   if(elapsed())throw timeoutError();
   if(!active())throw Error("GPS request context changed");
@@ -2607,9 +2607,16 @@ window.addEventListener("pageshow",event=>{
 const liveRecoveryMessages={"de":["Aktive Freigaben prüfen","Aktive Freigaben werden geprüft…","Keine aktiven Freigaben.","Nach einem Neustart wird GPS nicht automatisch fortgesetzt. Du kannst verbliebene Freigaben hier beenden.","Kontakt","Ende","Freigabe beenden","Freigaben konnten nicht geladen werden."],"en":["Check active shares","Checking active shares…","No active shares.","GPS does not resume automatically after restarting. You can stop remaining shares here.","Contact","Ends","Stop sharing","Could not load shares."],"sk":["Skontrolovať aktívne zdieľania","Kontrolujem aktívne zdieľania…","Žiadne aktívne zdieľania.","Po reštarte sa GPS automaticky neobnoví. Zostávajúce zdieľania môžeš ukončiť tu.","Kontakt","Koniec","Ukončiť zdieľanie","Zdieľania sa nepodarilo načítať."],"cs":["Zkontrolovat aktivní sdílení","Kontroluji aktivní sdílení…","Žádná aktivní sdílení.","Po restartu se GPS automaticky neobnoví. Zbývající sdílení můžeš ukončit zde.","Kontakt","Konec","Ukončit sdílení","Sdílení se nepodařilo načíst."],"pl":["Sprawdź aktywne udostępnienia","Sprawdzanie aktywnych udostępnień…","Brak aktywnych udostępnień.","GPS nie wznawia się automatycznie po ponownym uruchomieniu. Tutaj możesz zakończyć pozostałe udostępnienia.","Kontakt","Koniec","Zakończ udostępnianie","Nie udało się wczytać udostępnień."],"hu":["Aktív megosztások ellenőrzése","Aktív megosztások ellenőrzése…","Nincs aktív megosztás.","Újraindítás után a GPS nem indul újra automatikusan. Itt leállíthatod a fennmaradó megosztásokat.","Kapcsolat","Vége","Megosztás leállítása","A megosztások betöltése sikertelen."],"fr":["Vérifier les partages actifs","Vérification des partages actifs…","Aucun partage actif.","Le GPS ne reprend pas automatiquement après un redémarrage. Vous pouvez arrêter les partages restants ici.","Contact","Fin","Arrêter le partage","Impossible de charger les partages."],"es":["Comprobar ubicaciones compartidas","Comprobando ubicaciones compartidas…","No hay ubicaciones compartidas activas.","El GPS no se reanuda automáticamente tras reiniciar. Puedes detener aquí las ubicaciones que sigan compartidas.","Contacto","Fin","Dejar de compartir","No se pudieron cargar las ubicaciones compartidas."],"pt":["Verificar partilhas ativas","A verificar partilhas ativas…","Sem partilhas ativas.","O GPS não é retomado automaticamente após reiniciar. Podes terminar aqui as partilhas restantes.","Contacto","Fim","Terminar partilha","Não foi possível carregar as partilhas."],"it":["Controlla condivisioni attive","Controllo delle condivisioni attive…","Nessuna condivisione attiva.","Il GPS non riprende automaticamente dopo il riavvio. Puoi interrompere qui le condivisioni rimanenti.","Contatto","Fine","Interrompi condivisione","Impossibile caricare le condivisioni."],"tr":["Etkin paylaşımları kontrol et","Etkin paylaşımlar kontrol ediliyor…","Etkin paylaşım yok.","Yeniden başlatıldıktan sonra GPS otomatik olarak devam etmez. Kalan paylaşımları burada durdurabilirsin.","Kişi","Bitiş","Paylaşımı durdur","Paylaşımlar yüklenemedi."],"uk":["Перевірити активні поширення","Перевірка активних поширень…","Немає активних поширень.","Після перезапуску GPS не відновлюється автоматично. Тут можна припинити решту поширень.","Контакт","Кінець","Припинити поширення","Не вдалося завантажити поширення."],"ru":["Проверить активные трансляции","Проверка активных трансляций…","Нет активных трансляций.","После перезапуска GPS не возобновляется автоматически. Здесь можно остановить оставшиеся трансляции.","Контакт","Окончание","Остановить трансляцию","Не удалось загрузить трансляции."],"ar":["التحقق من المشاركات النشطة","جارٍ التحقق من المشاركات النشطة…","لا توجد مشاركات نشطة.","لا يستأنف GPS تلقائيًا بعد إعادة التشغيل. يمكنك إيقاف المشاركات المتبقية هنا.","جهة الاتصال","النهاية","إيقاف المشاركة","تعذر تحميل المشاركات."],"hi":["सक्रिय साझाकरण जाँचें","सक्रिय साझाकरण की जाँच हो रही है…","कोई सक्रिय साझाकरण नहीं है।","रीस्टार्ट के बाद GPS अपने आप फिर शुरू नहीं होता। बाकी साझाकरण यहाँ बंद कर सकते हैं।","संपर्क","समाप्ति","साझा करना बंद करें","साझाकरण लोड नहीं हो सका।"],"zh":["检查有效共享","正在检查有效共享…","没有有效的位置共享。","重启后 GPS 不会自动恢复。你可以在此停止剩余共享。","联系人","结束时间","停止共享","无法加载共享。"],"ja":["有効な共有を確認","有効な共有を確認中…","有効な共有はありません。","再起動後に GPS は自動で再開しません。残っている共有はここから停止できます。","連絡先","終了","共有を停止","共有を読み込めませんでした。"],"ko":["활성 공유 확인","활성 공유 확인 중…","활성 공유가 없습니다.","재시작 후 GPS는 자동으로 재개되지 않습니다. 남은 공유를 여기에서 중지할 수 있습니다.","연락처","종료","공유 중지","공유를 불러올 수 없습니다."],"id":["Periksa berbagi aktif","Memeriksa berbagi aktif…","Tidak ada berbagi aktif.","GPS tidak otomatis dilanjutkan setelah mulai ulang. Kamu dapat menghentikan berbagi yang tersisa di sini.","Kontak","Berakhir","Hentikan berbagi","Gagal memuat berbagi."]};function liveRecoveryText(i){return (liveRecoveryMessages[currentLanguage]||liveRecoveryMessages.en)[i];}
 async function fetchAllLiveRecovery(current){
  const all=[];let cursor="";
+ // Bound the complete snapshot, not only each page. An incomplete list
+ // cannot establish that an existing grant has disappeared.
+ const deadline=performance.now()+45000;
+ const withinBudget=()=>performance.now()<deadline;
  while(current()){
-  const page=await boundedLiveRequest("/rest/v1/rpc/my_active_live_locations?order=share_id.asc&limit=30"+(cursor?"&share_id=gt."+encodeURIComponent(cursor):""),{},current);
+  const remaining=deadline-performance.now();
+  if(remaining<=0)throw Error("GPS recovery timeout");
+  const page=await boundedLiveRequest("/rest/v1/rpc/my_active_live_locations?order=share_id.asc&limit=30"+(cursor?"&share_id=gt."+encodeURIComponent(cursor):""),{},current,undefined,withinBudget,Math.min(15000,remaining));
   if(!current())return null;
+  if(!withinBudget())throw Error("GPS recovery timeout");
   if(!Array.isArray(page)||page.length>30)throw Error("Invalid recovery response");
   for(const item of page){
    const id=item?.share_id;
@@ -2620,7 +2627,10 @@ async function fetchAllLiveRecovery(current){
       typeof item.expires_at!=="string"||!Number.isFinite(Date.parse(item.expires_at)))throw Error("Invalid recovery metadata");
    cursor=id;all.push(item);
   }
-  if(page.length<30)return all;
+  if(page.length<30){
+   if(!withinBudget())throw Error("GPS recovery timeout");
+   return all;
+  }
  }
  return null;
 }

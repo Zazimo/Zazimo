@@ -557,6 +557,46 @@ async function runGpsSenderTests(html){
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await h.api.recover();check(!h.watch(),"Recovery never auto-resumes GPS");
  }
  {
+  // Each individual page may finish within 15s while the full snapshot
+  // has already exhausted its budget. Never reconcile a partial list.
+  for(const lastElapsed of [2999,3000]){
+   const h=harness(),ids=Array.from({length:90},(_,i)=>"12345678-1234-1234-1234-"+String(i).padStart(12,"0"));
+   let page=0,lateDispatch,shortTimer;
+   h.responses.set("recover",async call=>{
+    const i=page++;
+    if(i<3){
+     h.elapse(14000);
+     return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"}));
+    }
+    await Promise.resolve();
+    shortTimer=[...h.timers.values()].some(t=>t.ms===3000);
+    h.elapse(lastElapsed);
+    lateDispatch=call.canSend();
+    return [];
+   });
+   let result,rejected=false;
+   try{result=await h.api.fetchRecovery(()=>true);}catch{rejected=true;}
+   check(page===4&&shortTimer,"Last recovery page uses the remaining overall budget");
+   check(lastElapsed===2999?(!rejected&&result.length===90&&lateDispatch):(rejected&&!lateDispatch),"Recovery snapshot must finish strictly before its overall deadline");
+  }
+  {
+   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+   await h.api.start();
+   const ids=Array.from({length:90},(_,i)=>"12345678-1234-1234-1234-"+String(i).padStart(12,"0"));
+   let page=0;
+   h.responses.set("recover",async()=>{
+    const i=page++;h.elapse(i<3?14000:3000);
+    return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"}));
+   });
+   await h.api.recover();
+   check(!root.querySelector(".card")&&root.textContent.includes("Could not load"),"Expired recovery snapshot publishes no partial grants");
+   check(h.watch()&&h.api.state().share?.id===uuid,"Expired recovery snapshot cannot revoke a running watch");
+   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+   await h.api.recover();
+   check(!!root.querySelector(".card")&&h.watch(),"A new recovery operation succeeds after deadline");
+  }
+ }
+ {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   await h.api.start();
   for(const patch of [{recipient_id:null},{recipient_id:"invalid"},{expires_at:null},{expires_at:"invalid"},{expires_at:4102444800000}]){
