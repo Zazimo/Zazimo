@@ -999,3 +999,38 @@ test('hosted open receiver maps (manual, existing exclusive fixtures)',{skip:pro
  const {checkReceiver}=await import('./gps-receiver.browser.mjs');
  await runGpsMap(process.env,checkReceiver);
 });
+
+// Only synthetic fixes from the dedicated 24 December staging run, in the
+// wire format returned by read_live_location_v2. No accounts or grant IDs.
+// This exercises the real stale/fresh interval and fractional timestamps
+// without asking for access to a project in the browser workflow.
+if(process.env.ZAZIMO_TEST_OFFLINE_GPS_MAP==='true'){
+ test('replay six staging responses on two open receiver maps',async()=>{
+  const {checkReceiver}=await import('./gps-receiver.browser.mjs');
+  const expires_at='2026-12-24T14:45:15.959528+00:00';
+  const first={latitude:12.345,longitude:67.89,accuracy_m:3,expires_at,
+   updated_at:'2026-12-24T14:30:16.130351+00:00',precision_mode:'precise',precision_revision:1};
+  const stale={...first,latitude:null,longitude:null,accuracy_m:null};
+  const fresh={...first,latitude:12.365,longitude:67.91,updated_at:'2026-12-24T14:34:54.350577+00:00'};
+  const empty={...stale,updated_at:null,precision_mode:'approximate',precision_revision:2};
+  const cell={...empty,latitude:12.3650064876734,longitude:67.9075233107677,accuracy_m:1000,
+   updated_at:'2026-12-24T14:34:54.806073+00:00'};
+  const frames=[[first],[stale],[fresh],[empty],[cell],[]];
+  const elapsed=Date.parse(fresh.updated_at)-Date.parse(first.updated_at);
+  assert(elapsed>120000 && Date.parse(cell.updated_at)<Date.parse(expires_at));
+  const reads=frames.map(()=>0);
+  let frame=0;
+  const advance=next=>async()=>{
+   assert.equal(next,frame+1);
+   assert(reads[frame]>=2,'Each map must read the frame before advancing');
+   frame=next;
+  };
+  await checkReceiver({
+   expected:{first:[12.345,67.89],fresh:[12.365,67.91],cell:grid(12.365,67.91).slice(0,2)},
+   read:async()=>{reads[frame]++;return structuredClone(frames[frame]);},
+   age:advance(1),renewFix:advance(2),downgrade:advance(3),update:advance(4),end:advance(5),
+  },Date.parse(first.updated_at)+1000,elapsed);
+  assert.equal(frame,5);
+  assert.equal(reads[5],2,'Each stopped map must retire after one lookup');
+ });
+}

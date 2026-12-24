@@ -139,7 +139,7 @@ async function refresh({phase, point}) {
       body.textContent !== uiText("Freigabe abgelaufen oder beendet."))) throw Error("Stopped map not retired");
 }
 
-export async function checkReceiver({expected, read, age, renewFix, downgrade, update, end}, offlineTime) {
+export async function checkReceiver({expected, read, age, renewFix, downgrade, update, end}, offlineTime, elapsedMs = 125000) {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const url = "https://zazimo.invalid/";
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("ZAZIMO_")));
@@ -163,9 +163,9 @@ export async function checkReceiver({expected, read, age, renewFix, downgrade, u
     }
     const both = (fn, arg) => Promise.all(pages.map(page => page.evaluate(fn, arg)));
     await age();
-    // The hosted run waits on the server clock. Only the in-memory scenario
-    // advances Playwright time alongside its synthetic timestamps.
-    if (offlineTime !== undefined) await Promise.all(pages.map(page => page.clock.fastForward(125000)));
+    // The hosted run waits on the server clock. Only offline scenarios
+    // advance the browser clock to the next sample.
+    if (offlineTime !== undefined) await Promise.all(pages.map(page => page.clock.fastForward(elapsedMs)));
     await both(staleWithoutRefresh);
     await both(refresh, {phase: "stale"});
     await renewFix();
