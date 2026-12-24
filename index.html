@@ -3161,7 +3161,17 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
           maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
         }).addTo(open._liveMap);
         open._liveMarker=L.marker([lat,lon]).addTo(open._liveMap);
-        requestAnimationFrame(()=>{if(active())open._liveMap?.invalidateSize();});
+        const renderedMap=open._liveMap;
+        requestAnimationFrame(()=>{
+          // Frame delivery may be delayed past grant or fix expiry.
+          // A frame from an older render must not affect a replacement map.
+          if(current!==request||open._liveMap!==renderedMap)return;
+          if(!visible()){closeLocation();return;}
+          if(grantExpired()){closeLocation(expired());return;}
+          if(!isFresh()){showStale(updated);return;}
+          try{renderedMap.invalidateSize();}
+          catch{mapOptIn=false;removeCoordinates();body.textContent=uiText("Standort nicht verfügbar.");}
+        });
       }else{
         const loadMap=document.createElement("button");
         loadMap.type="button";
