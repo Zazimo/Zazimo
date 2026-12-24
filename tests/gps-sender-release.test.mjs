@@ -200,6 +200,31 @@ async function runGpsSenderTests(html){
   h.document.getElementById("liveLocationDuration").value="30";await h.api.start();check(!h.calls.some(x=>x.key==="start_live_location"),"Invalid duration must not reach RPC");
  }
  {
+  // A stalled entitlement fetch must fail closed even when token renewal
+  // has not yet dispatched the GET. A late Premium response cannot reopen durations.
+  const h=harness(),d=deferred();h.responses.set("premium",()=>d.promise);
+  const pending=h.api.refreshPlan();await flush();
+  const old=h.calls.find(x=>x.key==="premium");
+  h.elapse(15000);
+  check(!old.canSend(),"Entitlement deadline prevents late dispatch even before timer delivery");
+  d.resolve([{valid_until:"2099-01-01T00:00:00Z"}]);await pending;
+  check(h.api.state().status==="plan:2","Late entitlement response is reported as unavailable");
+  check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Late Premium response never unlocks longer consent");
+  check(old.options.signal.aborted&&!h.timers.size,"Completed deadline cleans up request and timer");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("premium",()=>d.promise);
+  const pending=h.api.refreshPlan();await flush();
+  const old=h.calls.find(x=>x.key==="premium");
+  h.fire(15000);await pending;
+  check(old.options.signal.aborted&&!old.canSend(),"Entitlement timeout aborts the GET");
+  check(h.api.state().status==="plan:2","A stalled entitlement fetch returns to unavailable status");
+  h.responses.set("premium",async()=>[{valid_until:"2099-01-01T00:00:00Z"}]);await h.api.refreshPlan();
+  d.resolve([]);await flush();
+  check(h.document.getElementById("liveLocationDuration").options.every(x=>!x.disabled),"A confirmed retry supersedes the timed-out result");
+  check(h.document.getElementById("liveLocationDuration").value==="15","Retry preserves the shortest default");
+ }
+ {
   const h=harness(),d=deferred();h.responses.set("premium",()=>d.promise);
   const pending=h.api.refreshPlan();await flush();
   const old=h.calls.find(x=>x.key==="premium");
