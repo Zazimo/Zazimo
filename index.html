@@ -2548,9 +2548,10 @@ if(!current()||liveShare!==startedShare||startedShare.stopRequested||liveStopPen
 if(!permitted()||Date.now()>=startedShare.expires||!navigator.onLine||liveNetworkEpoch!==start.networkEpoch||document.hidden||logoutInProgress||blockedIds.includes(recipient)||document.getElementById("messageRecipient").value!==recipient){await endLiveShare();return;}
 // Each watch has its own generation. clearWatch cannot retract callbacks
 // already queued by the browser; reject those even after another watch starts.
-let watchGeneration=0,heartbeatPending=false;
+let watchGeneration=0,heartbeatPending=null;
 startedShare.pauseSampling=()=>{
  ++watchGeneration;
+ heartbeatPending=null;
  if(liveHeartbeatTimer!==null){clearTimeout(liveHeartbeatTimer);liveHeartbeatTimer=null;}
  const watch=liveWatch;liveWatch=null;
  if(watch!==null)navigator.geolocation.clearWatch(watch);
@@ -2577,13 +2578,22 @@ function scheduleHeartbeat(){
   if(!heartbeatActive())return;
   if(!permitted()||Date.now()>=startedShare.expires){void endLiveShare();return;}
   scheduleHeartbeat();
+  // Some browser implementations delay or never deliver a location callback.
+  // Retire that request at its monotonic deadline; a late callback must not
+  // transmit a position, stop sharing, or clear a replacement request.
+  if(heartbeatPending&&performance.now()>=heartbeatPending.deadline)heartbeatPending=null;
   if(document.hidden||!navigator.onLine||logoutInProgress||blockedIds.includes(recipient)||startedShare.precisionChanging||heartbeatPending||gpsUpdatePending||Date.now()-lastGpsSentAt<30000||typeof navigator.geolocation.getCurrentPosition!=="function")return;
   const epoch=liveNetworkEpoch,visibilityEpoch=liveVisibilityEpoch,revision=startedShare.revision;
   const current=()=>heartbeatActive()&&!document.hidden&&navigator.onLine&&!logoutInProgress&&!blockedIds.includes(recipient)&&liveNetworkEpoch===epoch&&liveVisibilityEpoch===visibilityEpoch&&!startedShare.precisionChanging&&startedShare.revision===revision;
-  heartbeatPending=true;
+  const pending=heartbeatPending={deadline:performance.now()+15000};
+  const finish=()=>{
+   if(heartbeatPending!==pending)return false;
+   heartbeatPending=null;
+   return performance.now()<pending.deadline&&current();
+  };
   try{
-   navigator.geolocation.getCurrentPosition(pos=>{heartbeatPending=false;if(current())void handleFix(pos,current);},error=>{heartbeatPending=false;if(current()&&error?.code===1)handleGpsError(error);},{enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:15000});
-  }catch{heartbeatPending=false;}
+   navigator.geolocation.getCurrentPosition(pos=>{if(finish())void handleFix(pos,current);},error=>{if(finish()&&error?.code===1)handleGpsError(error);},{enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:15000});
+  }catch{if(heartbeatPending===pending)heartbeatPending=null;}
  },30000);
  liveHeartbeatTimer=timer;
 }

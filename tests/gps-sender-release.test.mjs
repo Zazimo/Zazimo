@@ -881,6 +881,32 @@ async function runGpsSenderTests(html){
   }
  }
  {
+  for(const denial of [false,true]){
+   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+   h.elapse(15000);
+   if(denial)h.fixes[0].error({code:1});else h.fixes[0].success(h.pos());
+   await flush();
+   check(!!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"||x.key==="stop_live_location"),"Expired heartbeat result cannot transmit or revoke");
+   h.advance(30000);h.fire(30000);
+   check(h.fixes.length===2,"Expired heartbeat does not suppress later sampling");
+   h.fixes[1].success(h.pos());await flush();
+   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===1,"Replacement heartbeat transmits fresh fix");
+   await h.api.stop();
+  }
+ }
+ {
+  const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
+  h.advance(30000);h.elapse(30000);h.fire(30000);
+  check(h.fixes.length===2,"Missing callback cannot stall heartbeat indefinitely");
+  h.fixes[0].success(h.pos());h.fixes[0].error({code:1});await flush();
+  check(!!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"||x.key==="stop_live_location"),"Superseded callback cannot transmit or revoke");
+  h.advance(30000);h.fire(30000);
+  check(h.fixes.length===2,"Superseded callback cannot clear the pending replacement");
+  h.fixes[1].success(h.pos());await flush();
+  check(h.calls.filter(x=>x.key==="update_live_location_v2").length===1,"Current heartbeat remains usable");
+  await h.api.stop();
+ }
+ {
   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
   h.api.reset("bob");h.api.reset("alice");await h.api.start();
   h.fixes[0].success(h.pos());await flush();
