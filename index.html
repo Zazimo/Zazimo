@@ -3140,7 +3140,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         const mapDiv=open._liveMapDiv=document.createElement("div");
         mapDiv.style.cssText="height:220px;width:100%;margin:8px 0;border-radius:12px";
         body.replaceChildren(mapDiv,link,info);
-        open._liveMap=L.map(mapDiv,{zoomControl:true}).setView([lat,lon],zoom);
+        // Retain the instance before configuration so a partially initialized map can be retired.
+        open._liveMap=L.map(mapDiv,{zoomControl:true});
+        open._liveMap.setView([lat,lon],zoom);
         L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
           maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
         }).addTo(open._liveMap);
