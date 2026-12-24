@@ -28,7 +28,13 @@ function installMocks() {
     const path = new URL(url, location.href).pathname.split("/").pop();
     const data = options.body && JSON.parse(options.body);
     if (options.method === "POST") state.calls.push({path, data, auth: options.headers.Authorization});
-    if (path === "my_daily_quotas") return Response.json({premium: false, contacts_used: 5, likes_used: 0});
+    if (path === "my_daily_quotas") {
+      if (state.deferQuota) {
+        state.deferQuota = false;
+        await new Promise(resolve => { state.resumeQuota = resolve; });
+      }
+      return Response.json({premium: false, contacts_used: 5, likes_used: 0});
+    }
     if (path === "start_live_location") {
       state.grant = crypto.randomUUID();
       return Response.json(state.grant);
@@ -93,12 +99,13 @@ async function exercise(precise) {
 
   // The quota applies to new contacts. An existing chat still works at 5/5.
   recipient.value = state.oldPeer;
+  state.deferQuota = true;
   await liveStart.onclick();
   check(liveShare?.precision === "approximate" && state.samples === 1 &&
-    calls("direct_messages").at(-1).data.recipient_id === state.oldPeer &&
-    counter.textContent.includes("0 z 5"), "Existing contact was blocked or reused old precision consent");
-  await liveStop.onclick();
-  check(!state.grant && !liveShare, "Existing chat grant was not released");
+    calls("direct_messages").at(-1).data.recipient_id === state.oldPeer,
+    "Existing contact was blocked or reused old precision consent");
+  check(document.getElementById("quotaRefresh").disabled && counter.textContent === "",
+    "Asynchronous quota refresh must not display a stale count");
 }
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -115,6 +122,17 @@ try {
     await page.goto(url);
     await page.locator("#languageSelect").selectOption("sk");
     await page.evaluate(exercise, width === 390);
+    // The GPS invitation does not wait for the informational quota read.
+    // Wait for that independent request instead of assuming same-tick completion.
+    await page.waitForFunction(() => typeof quotaTest.resumeQuota === "function");
+    await page.evaluate(() => quotaTest.resumeQuota());
+    await page.locator("#contactQuota").filter({hasText: /0 z 5/}).waitFor({state: "attached"});
+    await page.evaluate(async () => {
+      if (liveShare?.precision !== "approximate" || quotaTest.samples !== 1)
+        throw Error("Quota refresh changed the active grant or restarted GPS");
+      await liveStop.onclick();
+      if (quotaTest.grant || liveShare) throw Error("Existing chat grant was not released");
+    });
     assert.deepEqual(errors, []);
     await page.close();
     console.log("PASS: GPS invitation at contact limit, token renewal, revocation and existing chat", width);
