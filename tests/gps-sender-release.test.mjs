@@ -364,6 +364,17 @@ async function runGpsSenderTests(html){
   check(!root.querySelector(".card")&&root.textContent==="No active shares.","Last expired card clears recovery list");
   check(h.calls.length===1&&!h.watch(),"Display expiry never sends GPS, revokes or refetches grants");
  }
+ // A recovered card is not permission to restart GPS. Retire it at the
+ // earlier of wall-clock expiry and the elapsed budget observed on recovery.
+ for(const shift of [0,-60000,60000]){
+  const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()}]);
+  await h.api.recover();
+  check(!!root.querySelector(".card"),"Recovery initially renders the active grant");
+  h.advance(shift);h.elapse(1000);h.fire(1000);
+  check(!root.querySelector(".card")&&root.textContent==="No active shares.","Elapsed expiry retires recovered grant even if the wall clock changes: "+shift);
+  check(h.calls.length===1&&!h.watch(),"Clock adjustment never restarts, revokes or refetches GPS");
+ }
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(101000).toISOString()}]);
