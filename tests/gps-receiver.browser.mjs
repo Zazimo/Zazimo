@@ -59,6 +59,7 @@ async function chooseMap(zoom) {
     throw Error("Expected a fresh map choice for this consent revision");
   }
   await button.onclick();
+  t.readsAtOpen = t.reads;
   t.map = open._liveMapDiv;
   t.link = body.querySelector("a[href]");
   if (!t.map?.isConnected || !t.link || t.map.dataset.zoom !== String(zoom) ||
@@ -70,6 +71,31 @@ async function chooseMap(zoom) {
   }
   if (zoom === 16 ? lat !== 12.345 || lon !== 67.89 : lat === 12.345 || lon === 67.89) {
     throw Error("Marker has wrong precision");
+  }
+}
+
+// A refresh itself removes the map. Check the stale timer before triggering
+// any new read, including the detached link retained by a previous render.
+function staleWithoutRefresh() {
+  const {open, body, map, link, reads, readsAtOpen, removed} = window.receiverTest;
+  if (reads !== readsAtOpen || removed !== 1 || open.disabled || !open.dataset.liveOpened ||
+      open._liveMap || open._liveMarker || open._liveMapDiv || map.isConnected ||
+      link.hasAttribute("href") || body.querySelector("a,button") ||
+      !body.textContent.includes(uiText("Standort veraltet")) ||
+      !body.textContent.includes(uiText("Aktualisiert"))) {
+    throw Error("Stale location was not retired locally before polling");
+  }
+}
+
+async function retryStoppedGrant() {
+  const t = window.receiverTest;
+  const {open, body, reads, link, map} = t;
+  if (open.disabled) throw Error("Stopped invitation cannot be checked for reopening");
+  await open.onclick();
+  if (t.reads !== reads || open.dataset.liveOpened || open._liveMap || open._liveMarker ||
+      open._liveMapDiv || map.isConnected || link.hasAttribute("href") || body.querySelector("a,button") ||
+      body.textContent !== uiText("Freigabe abgelaufen oder beendet.")) {
+    throw Error("Reopening a stopped grant repeated the lookup or restored coordinates");
   }
 }
 
@@ -104,7 +130,7 @@ async function refresh(phase) {
       body.textContent !== uiText("Freigabe abgelaufen oder beendet."))) throw Error("Stopped map not retired");
 }
 
-export async function checkReceiver({read, age, renewFix, downgrade, update, end}) {
+export async function checkReceiver({read, age, renewFix, downgrade, update, end}, offlineTime) {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const url = "https://zazimo.invalid/";
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("ZAZIMO_")));
@@ -114,6 +140,7 @@ export async function checkReceiver({read, age, renewFix, downgrade, update, end
     let errors = 0;
     for (const width of [390, 1280]) {
       const page = await browser.newPage({viewport: {width, height: 844}, serviceWorkers: "block"});
+      if (offlineTime !== undefined) await page.clock.install({time: new Date(offlineTime)});
       page.on("pageerror", () => { errors++; });
       await page.route("**/*", route => route.request().url() === url
         ? route.fulfill({contentType: "text/html", body: html}) : route.abort());
@@ -127,6 +154,10 @@ export async function checkReceiver({read, age, renewFix, downgrade, update, end
     }
     const both = (fn, arg) => Promise.all(pages.map(page => page.evaluate(fn, arg)));
     await age();
+    // The hosted run waits on the server clock. Only the in-memory scenario
+    // advances Playwright time alongside its synthetic timestamps.
+    if (offlineTime !== undefined) await Promise.all(pages.map(page => page.clock.fastForward(125000)));
+    await both(staleWithoutRefresh);
     await both(refresh, "stale");
     await renewFix();
     await both(refresh, "fresh");
@@ -137,6 +168,7 @@ export async function checkReceiver({read, age, renewFix, downgrade, update, end
     await both(chooseMap, 12);
     await end();
     await both(refresh, "stop");
+    await both(retryStoppedGrant);
     assert.equal(errors, 0, "Unhandled error on receiver page");
   } finally {
     await browser.close();

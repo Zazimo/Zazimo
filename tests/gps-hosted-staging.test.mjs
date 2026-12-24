@@ -896,9 +896,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
   };
   const wait=async ms=>{
    waited++;
-   // The two browser pages keep wall time. Simulate stale masking without
-   // dating the next receiver fix 125 seconds into their future.
-   if(!mode.startsWith('receiver-'))clock+=ms;
+   clock+=ms;
    if(waited===1){assert.equal(ms,125000);for(const row of shares.values())row.stale=true;}
    else if(waited===2){
     assert(ms>0&&ms<=16*60000);
@@ -942,7 +940,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
     },transport,wait);
    }else{
     const {checkReceiver}=await import('./gps-receiver.browser.mjs');
-    await runGpsMap(env,checkReceiver,transport,wait);
+    await runGpsMap(env,steps=>checkReceiver(steps,clock),transport,wait);
    }
    assert.equal(logout,3);assert.equal(shares.size,1);
    assert([...shares.values()].every(row=>row.stopped),'Receiver grant not stopped');
