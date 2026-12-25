@@ -424,3 +424,15 @@ Deno.test('hosted block fixture does not delete a replacement row after its own 
  await assert.rejects(withOwnedCoverBlock({call,blocker,blocked,token:'fixture-token'},async()=>{}),/no broader deletion attempted/);
  assert.deepEqual(calls,['GET','POST','DELETE']);
 });
+
+Deno.test('final Storage response disposal cannot hand off a path after deadline or caller abort',async()=>{
+ for(const [kind,status,message] of [['elapsed',408,'upload_timeout'],['abort',400,'upload_interrupted'],['normal',201,null]]){
+  const controller=new AbortController();let tick=0,canceled=false;
+  const f=fixture({now:()=>tick,respond:n=>n===3?new Response(new ReadableStream({
+   cancel(){canceled=true;if(kind==='elapsed')tick=30000;if(kind==='abort')controller.abort();}
+  },{highWaterMark:0})):null});
+  const r=await f.handler(streamRequest(valid,{},controller.signal));
+  assert.equal(r.status,status,kind);assert.equal(canceled,true);assert.equal(f.calls.length,3);
+  assert.deepEqual(await r.json(),message?{message}:{object_path:path});
+ }
+});
