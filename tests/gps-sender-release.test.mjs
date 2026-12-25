@@ -1618,8 +1618,22 @@ async function runGpsReceiverTests(html){
   check([...h.timers.values()].some(t=>t.ms===50000),"Manual reopen cannot extend the grant deadline");
   h.advance(50000);h.fire(50000);
   check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Original deadline still clears displayed coordinates");
-  await h.hooks.read();
-  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"An extended response cannot reopen an expired observed grant");
+  const calls=h.calls.length;await h.hooks.read();
+  check(h.calls.length===calls&&!h.hooks.state().children.length&&!h.hooks.state().opened,"An expired observed grant never reaches the network on reopen");
+  h.advance(-120000);await h.hooks.read();
+  check(h.calls.length===calls&&!h.hooks.state().opened,"A wall-clock rollback cannot resurrect an elapsed grant");
+ }
+ {
+  const h=harness();await h.hooks.read();const old=h.hooks.state().children[0],calls=h.calls.length;
+  h.elapse(60000);await h.hooks.read();
+  check(h.calls.length===calls&&!old.href&&!h.hooks.state().opened&&h.hooks.state().text==="Freigabe abgelaufen oder beendet.","Elapsed monotonic deadline closes before delayed timer or refresh");
+ }
+ {
+  const h=harness();await h.hooks.read();const d=deferred();h.respond(()=>d.promise);
+  const pending=h.hooks.read();await flush();h.elapse(60000);
+  check(!h.calls.at(-1).canSend(),"Queued receiver read cannot dispatch after local grant expiry");
+  d.resolve(h.row());await pending;
+  check(!h.hooks.state().opened&&!h.hooks.state().children.length&&h.hooks.state().text==="Freigabe abgelaufen oder beendet.","Late result retires the expired receiver even before timer delivery");
  }
  {
   const h=harness();await h.hooks.read();

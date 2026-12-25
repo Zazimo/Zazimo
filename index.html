@@ -2958,8 +2958,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // The grant is immutable: a later response must not extend previously observed consent.
   let observedExpiry=Infinity,observedExpiryDeadline=Infinity,observedRevision=-1,observedMode=null;
-   let observedFixTime=-Infinity,observedFixDeadline=Infinity,serverDenied=false;
-   const grantExpired=()=>Date.now()>=observedExpiry||performance.now()>=observedExpiryDeadline;
+   let observedFixTime=-Infinity,observedFixDeadline=Infinity,serverDenied=false,expiryObserved=false;
+   const grantExpired=()=>{if(Date.now()>=observedExpiry||performance.now()>=observedExpiryDeadline)expiryObserved=true;return expiryObserved;};
    const grantRemaining=()=>Math.min(observedExpiry-Date.now(),observedExpiryDeadline-performance.now());
   const epoch=liveSessionEpoch,shareKey=share.toLowerCase();
   const owned=()=>liveShare?.id?.toLowerCase()===shareKey?liveShare:null;
@@ -3007,7 +3007,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   hideLocation.onclick=()=>closeLocation();
   open.onclick=async()=>{
     if(open.disabled)return;
-    if(serverDenied){closeLocation(expired());return;}
+    if(serverDenied||grantExpired()){closeLocation(expired());return;}
     if(!visible()){closeLocation();return;}
     const current=++request;
     // While rechecking permission, retire both the URL and the map. A
@@ -3024,7 +3024,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     }
     // The session epoch and visible() reject account switches and closed chats.
     // A verified same-account token rotation alone is not a new viewer context.
-    const active=()=>current===request && visible();
+    const active=()=>current===request && visible() && !grantExpired();
     hideLocation.hidden=false;
     open.dataset.liveOpened="yes";
     open.disabled=true;
@@ -3067,7 +3067,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       observedExpiryDeadline=Math.min(observedExpiryDeadline,performance.now()+Math.max(0,expiry-Date.now()));
       if(grantExpired()){closeLocation(expired());return;}
       if(expiryTimer!==null)clearTimeout(expiryTimer);
-      expiryTimer=setTimeout(()=>closeLocation(expired()),Math.min(1440*60000,Math.max(0,grantRemaining())));
+      expiryTimer=setTimeout(()=>{expiryObserved=true;closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       // A fix cannot be measured at or beyond the immutable authorization deadline.
       if(Number.isFinite(updated)&&updated>=expiry)throw Error("Fix outside grant");
@@ -3196,12 +3196,12 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       freshnessTimer=setTimeout(()=>showStale(updated),Math.max(0,Math.min(fixDeadline-performance.now(),120000-Math.max(0,Date.now()-updated))));
     }catch{
       if(current===request){
-        if(!active())closeLocation();
+        if(!active())closeLocation(grantExpired()?expired():undefined);
         else {mapOptIn=false;removeCoordinates();body.textContent=uiText("Standort nicht verfügbar.");}
       }
     }finally{
       if(current===request){
-        if(!active())closeLocation();
+        if(!active())closeLocation(grantExpired()?expired():undefined);
         else{controller=null;open.disabled=false;}
       }
     }
