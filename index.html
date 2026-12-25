@@ -3058,7 +3058,6 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         mapOptIn=false;
         removeCoordinates();
       }
-      const sameRevision=revision===observedRevision;
       observedRevision=revision;observedMode=mode;
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");
       const zoom=mode==="approximate"?12:16;
@@ -3086,9 +3085,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
           showStale(updated);
           return;
         }
-        // A reset within the same consent revision cannot authorize a replay
-        // of a previously observed timestamp, even while locally fresh.
-        if(sameRevision&&Number.isFinite(observedFixTime)){
+        // Any observed reset, including one caused by a new consent revision,
+        // retires the previous fix. A repeated timestamp must not restore it.
+        if(Number.isFinite(observedFixTime)){
           observedFixDeadline=Math.min(observedFixDeadline,performance.now());
           mapOptIn=false;
         }

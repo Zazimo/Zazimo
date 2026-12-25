@@ -1701,12 +1701,26 @@ async function runGpsReceiverTests(html){
   await h.hooks.chooseMap();check(h.hooks.state().map,"Precise map visible only after explicit choice");
   h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:null,longitude:null,updated_at:null}));await h.hooks.read();
   check(!h.hooks.state().map&&!h.hooks.state().children.length&&h.removed()===1,"Downgrade removes exact marker, link and prior map consent");
+  h.advance(1); // The new coarse measurement follows the server-side reset.
   h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,latitude:48.004,longitude:11.003}));await h.hooks.read();
   check(h.hooks.state().children[0].href.includes("#map=12/")&&h.hooks.state().children[1].textContent.includes("~1 km")&&!h.hooks.state().map,"Approximate fix has coarse map zoom, explicit label and fresh map opt-in");
   h.respond(async()=>h.row());await h.hooks.read();
   check(!h.hooks.state().children.length&&!h.hooks.state().map,"Delayed exact response from older revision never restores precise coordinates");
   h.hooks.close();await h.hooks.read();
   check(!h.hooks.state().children.length,"Closing and reopening does not forget a newer consent revision");
+ }
+ for(const mode of ["approximate","precise"]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const oldMode=mode==="precise"?"approximate":"precise";
+  h.respond(async()=>h.row({precision_mode:oldMode,precision_revision:1,expires_at,updated_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const prior=h.hooks.state().children.find(x=>x.href);
+  h.respond(async()=>h.row({precision_mode:mode,precision_revision:2,expires_at,latitude:null,longitude:null,updated_at:null}));await h.hooks.read();
+  check(!prior.href&&!h.hooks.state().map&&!h.hooks.state().children.length,"Changed consent and empty fix retires coordinates: "+mode);
+  h.respond(async()=>h.row({precision_mode:mode,precision_revision:2,expires_at,updated_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Changed consent reset must reject replay of previous measurement timestamp: "+mode);
+  h.advance(1);
+  h.respond(async()=>h.row({precision_mode:mode,precision_revision:2,expires_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&h.hooks.state().children.length===3&&h.hooks.state().children[0].href.includes(mode==="precise"?"#map=16/":"#map=12/"),"Strictly newer fix restores only a link with current consent: "+mode);
  }
  {
   const h=harness(),late=deferred();
