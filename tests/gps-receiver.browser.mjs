@@ -43,7 +43,7 @@ async function openViewer() {
       };
     },
     marker(point) { return {point: [...point], addTo() { return this; }}; },
-    tileLayer() { return {addTo() {}}; }
+    tileLayer() { return {getTileUrl() { return "https://tile.openstreetmap.org/0/0/0.png"; }, addTo() {}}; }
   };
   t.verifyPoint = (link, zoom, expected, withMap) => {
     const matches = point => Array.isArray(point) && point.length === 2 &&

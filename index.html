@@ -3160,11 +3160,33 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         // Route browser resize through the same authorization guard, not Leaflet’s internal listener.
         open._liveMap=L.map(mapDiv,{zoomControl:true,trackResize:false});
         open._liveMap.setView([lat,lon],zoom);
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
-          maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
-        }).addTo(open._liveMap);
-        open._liveMarker=L.marker([lat,lon]).addTo(open._liveMap);
         const renderedMap=open._liveMap;
+        const tiles=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
+          maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
+        });
+        // Leaflet may request tiles during pan, zoom or animation before a
+        // delayed expiry timer fires. Guard the URL at the final handoff.
+        const tileUrl=tiles.getTileUrl.bind(tiles);
+        let tileRetirementQueued=false;
+        tiles.getTileUrl=coords=>{
+          const currentRender=current===request&&open._liveMap===renderedMap;
+          const reason=!currentRender?"detached":grantExpired()?"expired":!visible()?"hidden":!isFresh()?"stale":null;
+          if(!reason)return tileUrl(coords);
+          // Never remove a Leaflet layer while its own tile loop is running.
+          if(currentRender&&!tileRetirementQueued){
+            tileRetirementQueued=true;
+            Promise.resolve().then(()=>{
+              if(current!==request||open._liveMap!==renderedMap)return;
+              if(grantExpired()||reason==="expired")closeLocation(expired());
+              else if(reason==="hidden"||!visible())closeLocation();
+              else showStale(updated);
+            });
+          }
+          // No location-bearing external request, including from detached maps.
+          return "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
+        };
+        tiles.addTo(renderedMap);
+        open._liveMarker=L.marker([lat,lon]).addTo(renderedMap);
         const resizeLocationMap=()=>{
           // Both frame delivery and chat-card reattachment may be delayed past grant or fix expiry.
           // A frame from an older render must not affect a replacement map.

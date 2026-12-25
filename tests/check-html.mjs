@@ -87,7 +87,7 @@ const mock={
  },
  loadLocationMapAssets(){fetchMap++;return new Promise(resolve=>{resolveMap=resolve;});},
  L:{map(){renderCount++;return {setView(){return this;},invalidateSize(){},remove(){removed++;}};},
-  marker:()=>({addTo(){}}),tileLayer:()=>({addTo(){}})}
+  marker:()=>({addTo(){}}),tileLayer:()=>({getTileUrl(){return "https://tile.openstreetmap.org/0/0/0.png";},addTo(){}})}
 };
 const requestStart=html.indexOf('async function boundedLiveRequest('),requestEnd=html.indexOf('async function revokeOwnedLiveShare(',requestStart);
 assert.ok(requestStart>=0&&requestEnd>requestStart);
