@@ -1559,7 +1559,7 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   show:t("Foto anzeigen","Zobraziť fotku","Show photo"),hide:t("Foto ausblenden","Skryť fotku","Hide photo"),
   save:t("Foto herunterladen","Stiahnuť fotku","Download photo"),
   prepare:t("Foto wird vorbereitet…","Pripravujem fotku…","Preparing photo…"),
-  invalid:t("Anderes Bild wählen (JPG, PNG, WebP bis 12 MB).","Vyber inú fotku (JPG, PNG, WebP do 12 MB).","Choose another JPG, PNG or WebP up to 12 MB."),
+  invalid:t("Nicht animiertes JPG, PNG oder WebP bis 12 MB und 40 Megapixel wählen.","Vyber neanimovaný JPG, PNG alebo WebP do 12 MB a 40 megapixelov.","Choose a non-animated JPG, PNG or WebP up to 12 MB and 40 megapixels."),
   caption:t("Bildunterschrift auf 500 Zeichen kürzen.","Skráť popis fotky na 500 znakov.","Shorten the caption to 500 characters."),
   fail:t("Foto nicht verfügbar.","Fotka nie je dostupná.","Photo unavailable."),
   retry:t("Versand nicht bestätigt. Bitte mit derselben Auswahl erneut senden.","Odoslanie sa nepotvrdilo. Skús znova s rovnakou fotkou a popisom.","Delivery unconfirmed. Retry with the same photo and caption."),
@@ -1653,7 +1653,10 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
        typeof encoded!=="string"||!encoded.startsWith("/9j/")||encoded.length>682668)throw Error();
     const raw=atob(encoded);
     if(raw.length>500*1024||!raw.endsWith("\xff\xd9"))throw Error();
-    const blob=new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:"image/jpeg"});
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+    // A JPEG signature alone does not bound browser decoder allocations.
+    activityPhotoDimensions(bytes,"image/jpeg");
+    const blob=new Blob([bytes],{type:"image/jpeg"});
     const url=URL.createObjectURL(blob);
     if(download){
      const link=document.createElement("a");link.download="ZAZIMO-"+m.id+".jpg";link.href=url;
@@ -3183,34 +3186,56 @@ function renderProfilePhotos(){
   }
  }
 }
-// Re-encode every input to strip metadata and bound the size of stored avatars.
+// Bound source raster dimensions before decoding, and bound total local work.
+// Shared by profile and activity-chat photos; keep their existing 12 MiB input,
+// 1200 px and 500 KiB output limits. Late native completions cannot upload.
+const PROFILE_PHOTO_TIMEOUT=20000;
 async function prepareProfilePhoto(file,current){
- const check=()=>{if(!current())throw Error("Photo changed");};
- check();
- const bitmap=await createImageBitmap(file,{imageOrientation:"from-image"});
- const canvas=document.createElement("canvas");
+ let expired=false,timer,bitmap=null,canvas=null;
+ const expiresAt=performance.now()+PROFILE_PHOTO_TIMEOUT;
+ const check=()=>{
+  if(!current())throw Error("Photo changed");
+  if(expired||performance.now()>=expiresAt){expired=true;throw Error("Photo processing timed out");}
+ };
+ const release=()=>{
+  if(bitmap){bitmap.close();bitmap=null;}
+  if(canvas){canvas.width=canvas.height=0;canvas=null;}
+ };
  try{
   check();
-  if(!bitmap.width||!bitmap.height)throw Error("Empty photo");
-  const ctx=canvas.getContext("2d",{alpha:false});
-  if(!ctx)throw Error("Canvas unavailable");
-  for(const size of [1200,900,640]){
-   const scale=Math.min(1,size/Math.max(bitmap.width,bitmap.height));
-   canvas.width=Math.max(1,Math.round(bitmap.width*scale));
-   canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-   ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
-   ctx.imageSmoothingQuality="high";
-   ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-   for(const quality of [.86,.73,.60]){
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(Error("Photo processing timed out"));},PROFILE_PHOTO_TIMEOUT);});
+  const process=async()=>{
+   await inspectActivityPhoto(file,12*1024*1024);
+   check();
+   bitmap=await createImageBitmap(file,{imageOrientation:"from-image"});
+   try{
     check();
-    const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
-    check();
-    if(!jpeg?.size||jpeg.type!=="image/jpeg")throw Error("Photo encoding failed");
-    if(jpeg.size<=500*1024)return jpeg;
-   }
-  }
-  throw Error("Photo too large");
- }finally{bitmap.close();canvas.width=canvas.height=0;}
+    if(!bitmap.width||!bitmap.height||bitmap.width>activityPhotoMaxSide||bitmap.height>activityPhotoMaxSide||bitmap.width*bitmap.height>activityPhotoMaxPixels)throw Error("Invalid photo dimensions");
+    canvas=document.createElement("canvas");
+    const ctx=canvas.getContext("2d",{alpha:false});
+    if(!ctx)throw Error("Canvas unavailable");
+    for(const size of [1200,900,640]){
+     check();
+     const scale=Math.min(1,size/Math.max(bitmap.width,bitmap.height));
+     canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+     canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+     ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+     ctx.imageSmoothingQuality="high";
+     ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+     for(const quality of [.86,.73,.60]){
+      check();
+      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
+      check();
+      if(!jpeg?.size||jpeg.type!=="image/jpeg")throw Error("Photo encoding failed");
+      if(jpeg.size<=500*1024)return jpeg;
+     }
+    }
+    throw Error("Photo too large");
+   }finally{release();}
+  };
+  const jpeg=await Promise.race([deadline,process()]);
+  check();return jpeg;
+ }finally{expired=true;clearTimeout(timer);release();}
 }
 async function manageProfilePhotos(action="list",path=null){
  const owner=session?.user?.id,epoch=avatarAccountEpoch,copy=albumText(),editor=profileEditor;

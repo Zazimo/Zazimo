@@ -71,9 +71,11 @@ function activityPhotoDimensions(bytes,type){
  }
  invalid();
 }
-async function inspectActivityPhoto(file){
- if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size<1||file.size>5242880)throw Error('Invalid image type or size');
- return activityPhotoDimensions(new Uint8Array(await file.arrayBuffer()),file.type);
+async function inspectActivityPhoto(file,maxBytes=5242880){
+ if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size<1||file.size>maxBytes)throw Error('Invalid image type or size');
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ if(bytes.byteLength!==file.size||bytes.byteLength>maxBytes)throw Error('Invalid image size');
+ return activityPhotoDimensions(bytes,file.type);
 }
 // The preview has its own lifecycle, independent of saving an activity.
 // A reset/new selection cancels any pending inspection or decode immediately.

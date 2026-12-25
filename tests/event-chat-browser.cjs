@@ -86,6 +86,7 @@ async function checkPhotos(browser, organizer = false) {
   const id = 'a4d6ff57-f7f2-4cbd-961f-9f69760853dc';
   const sent = 'd40cedbc-38df-4dc9-b390-2413dad29acb';
   const jpeg = smallJpeg;
+  let servedPhoto=jpeg;
   const caption = 'Večer pri jazere 🌄';
   const row = {id,author_id:author,body:'Lake',created_at:'2026-01-01T10:00:00Z'};
   const errors = [], uploads = [];
@@ -100,6 +101,7 @@ async function checkPhotos(browser, organizer = false) {
       'access-control-allow-headers':'apikey,authorization,content-type,prefer,x-zazimo-caption,x-zazimo-event-id,x-zazimo-request-id'};
     const reply = (json,status=200) => route.fulfill({json,status,headers});
     if (url.href === 'https://zazimo.test/') return route.fulfill({path:path.join(__dirname,'..','index.html')});
+    if (url.href === 'https://zazimo.test/activity-photo-preview.js') return route.fulfill({path:path.join(__dirname,'..','activity-photo-preview.js')});
     if (method === 'OPTIONS') return route.fulfill({status:204,headers});
     if (organizer && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'refresh_token') {
       renewals++;
@@ -124,7 +126,7 @@ async function checkPhotos(browser, organizer = false) {
       transfers++;
       if (req.headers().authorization !== 'Bearer offline' || url.searchParams.get('message_id') !== 'eq.'+id)
         errors.push('Wrong photo access');
-      return reply([{message_id:id,mime:'image/jpeg',image_base64:jpeg}]);
+      return reply([{message_id:id,mime:'image/jpeg',image_base64:servedPhoto}]);
     }
     if (url.pathname === '/rest/v1/rpc/my_event_chat_photo_quota') {
       checks++;
@@ -206,6 +208,13 @@ async function checkPhotos(browser, organizer = false) {
   const file=await download;
   assert.equal(file.suggestedFilename(),'ZAZIMO-'+id+'.jpg');
   assert.equal(require('node:fs').readFileSync(await file.path()).toString('base64'),jpeg);
+  // Valid-looking JPEG signature and EOF do not make a giant SOF safe.
+  const giant=Buffer.from(jpeg,'base64'),sof=giant.indexOf(Buffer.from([255,192]));
+  assert.ok(sof>=0);giant.writeUInt16BE(10000,sof+5);giant.writeUInt16BE(10000,sof+7);
+  await control('show').click();servedPhoto=giant.toString('base64');
+  await control('show').click();await list.getByText('Fotka nie je dostupná.',{exact:true}).waitFor();
+  assert.equal(await list.locator('img[src^="blob:"]').count(),0);
+  assert.equal(transfers,3);servedPhoto=jpeg;
   await selectPhoto();
   const submit=()=>chat.locator('form').evaluate(form=>form.onsubmit({preventDefault(){}}));
   await submit();
@@ -240,7 +249,7 @@ async function checkPhotos(browser, organizer = false) {
   await refresh();
   assert.equal(await control('download').count(),0);
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
-  assert.equal(transfers,2);
+  assert.equal(transfers,3);
   // A quota response may resolve after signing out. It must not send the file.
   full=false;
   await page.evaluate(() => {
@@ -281,6 +290,7 @@ async function checkReopenedPhoto(browser, width) {
   await page.context().route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.href === 'https://zazimo.test/') return route.fulfill({path:path.join(__dirname,'..','index.html')});
+    if (url.href === 'https://zazimo.test/activity-photo-preview.js') return route.fulfill({path:path.join(__dirname,'..','activity-photo-preview.js')});
     const headers = {'access-control-allow-origin':'https://zazimo.test',
       'access-control-allow-methods':'GET,POST,PATCH',
       'access-control-allow-headers':'apikey,authorization,content-type,prefer,x-zazimo-caption,x-zazimo-event-id,x-zazimo-request-id'};

@@ -583,3 +583,58 @@ test('page lifecycle clears rendered sources, disconnects observer and invalidat
  assert.match(html,/window\.addEventListener\("pageshow",resumeEventCoverPage\)/);
  assert.match(html,/if\(eventCoverPageSuspended\|\|!user\|\|!a\.id\|\|a\.group_id\)return/);
 });
+
+
+// Profile and activity-chat conversion share the same bounded decoder.
+function sharedPhotoFixture({inspect=preflight.inspect,decode,encode,active=()=>true}={}){
+ let closed=0,drawn=0,decodes=0,timer=null,elapsed=0,canvas;
+ const bitmap={width:8,height:4,close(){closed++;}};
+ const start=html.indexOf('const PROFILE_PHOTO_TIMEOUT='),end=html.indexOf('async function manageProfilePhotos(',start);
+ assert(start>=0&&end>start);
+ const convert=new Function('inspectActivityPhoto','createImageBitmap','document','activityPhotoMaxSide','activityPhotoMaxPixels','setTimeout','clearTimeout','performance',html.slice(start,end)+';return prepareProfilePhoto;')(
+  inspect,()=>{decodes++;return decode?decode(bitmap):Promise.resolve(bitmap);},
+  {createElement:()=>canvas={width:0,height:0,getContext:()=>({fillRect(){},drawImage(){drawn++;}}),toBlob:cb=>encode?encode(cb):cb({type:'image/jpeg',size:5})}},
+  16384,40000000,(cb,ms)=>{assert.equal(ms,20000);timer=cb;return 1;},()=>{timer=null;},{now:()=>elapsed}
+ );
+ const file=new Blob([jpegHeader(8,4)],{type:'image/jpeg'});
+ return {run:(input=file)=>convert(input,active),expire:()=>{assert(timer);timer();},advance:()=>{elapsed=20000;},stats:()=>({closed,drawn,decodes,canvasWidth:canvas?.width??0}),hasTimer:()=>Boolean(timer)};
+}
+test('shared photo conversion preserves the 12 MiB source allowance and 500 KiB JPEG output',async()=>{
+ const source=new Blob([jpegHeader(8,4),new Uint8Array(6*1024*1024)],{type:'image/jpeg'});
+ await assert.rejects(preflight.inspect(source));
+ assert.deepEqual(await preflight.inspect(source,12*1024*1024),{width:8,height:4});
+ const f=sharedPhotoFixture();assert.equal((await f.run(source)).size,5);
+ assert.deepEqual(f.stats(),{closed:1,drawn:1,decodes:1,canvasWidth:0});assert(!f.hasTimer());
+});
+test('shared photo preflight rejects oversized or animated raster before decode',async()=>{
+ const f=sharedPhotoFixture(),huge=new Blob([jpegHeader(10000,10000)],{type:'image/jpeg'});
+ await assert.rejects(f.run(huge),/dimensions/);assert.equal(f.stats().decodes,0);
+ const animated=Buffer.from(pngHeaderFixture);animated.write('acTL',37);
+ await assert.rejects(f.run(new Blob([animated],{type:'image/png'})));
+ assert.equal(f.stats().decodes,0);assert(!f.hasTimer());
+});
+test('shared photo deadline retires late bitmaps and stalled canvas buffers',async()=>{
+ for(const phase of ['inspect','decode','encode']){
+  let release;
+  const f=sharedPhotoFixture(phase==='inspect'?{inspect:()=>new Promise(r=>release=r)}:
+    phase==='decode'?{decode:b=>new Promise(r=>release=()=>r(b))}:
+    {encode:cb=>release=()=>cb({type:'image/jpeg',size:5})});
+  const pending=f.run();
+  for(let i=0;i<20&&!release;i++)await tick();
+  assert(release);f.expire();await assert.rejects(pending,/timed out/);
+  assert.equal(f.stats().canvasWidth,0);release();await tick();
+  assert.deepEqual(f.stats(),phase==='inspect'?{closed:0,drawn:0,decodes:0,canvasWidth:0}:
+    phase==='decode'?{closed:1,drawn:0,decodes:1,canvasWidth:0}:{closed:1,drawn:1,decodes:1,canvasWidth:0});
+  assert(!f.hasTimer());
+ }
+});
+test('shared photo checks monotonic time and account changes before drawing',async()=>{
+ for(const elapsed of [false,true]){
+  let release,active=true;
+  const f=sharedPhotoFixture({active:()=>active,decode:b=>new Promise(r=>release=()=>r(b))});
+  const pending=f.run();for(let i=0;i<20&&!release;i++)await tick();assert(release);
+  if(elapsed)f.advance();else active=false;
+  release();await assert.rejects(pending,elapsed?/timed out/:/Photo changed/);
+  assert.deepEqual(f.stats(),{closed:1,drawn:0,decodes:1,canvasWidth:0});assert(!f.hasTimer());
+ }
+});
