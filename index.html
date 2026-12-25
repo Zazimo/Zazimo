@@ -2984,6 +2984,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     retireLocationLink();
     if(freshnessTimer!==null){clearTimeout(freshnessTimer);freshnessTimer=null;}
     const previous=open._liveMap;
+    if(open._resizeLocationMap)window.removeEventListener("resize",open._resizeLocationMap);
     open._resizeLocationMap=null;
     open._liveMap=open._liveMapDiv=open._liveMarker=null;
     body.replaceChildren();
@@ -3156,7 +3157,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         mapDiv.style.cssText="height:220px;width:100%;margin:8px 0;border-radius:12px";
         body.replaceChildren(mapDiv,link,info);
         // Retain the instance before configuration so a partially initialized map can be retired.
-        open._liveMap=L.map(mapDiv,{zoomControl:true});
+        // Route browser resize through the same authorization guard, not Leaflet’s internal listener.
+        open._liveMap=L.map(mapDiv,{zoomControl:true,trackResize:false});
         open._liveMap.setView([lat,lon],zoom);
         L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
           maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
@@ -3174,6 +3176,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
           catch{mapOptIn=false;removeCoordinates();body.textContent=uiText("Standort nicht verfügbar.");}
         };
         open._resizeLocationMap=resizeLocationMap;
+        window.addEventListener("resize",resizeLocationMap);
         requestAnimationFrame(resizeLocationMap);
       }else{
         const loadMap=document.createElement("button");
