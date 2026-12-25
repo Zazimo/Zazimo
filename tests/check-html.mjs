@@ -73,8 +73,9 @@ const hiddenPanel={classList:{contains:()=>false}},contact={value:'friend'};
 const open={dataset:{},isConnected:true},hide={hidden:true};
 const body={children:[],set textContent(value){this.text=value;this.children=[];},replaceChildren(...args){this.children=args;}};
 let readCount=0,fetchMap=0,renderCount=0,removed=0,resolveRead,resolveMap;
-const timers=new Set();
+const timers=new Set(),resizeListeners=new Set();
 const mock={
+ window:{addEventListener(name,fn){assert.equal(name,'resize');resizeListeners.add(fn);},removeEventListener(name,fn){assert.equal(name,'resize');resizeListeners.delete(fn);}},
  document:{hidden:false,createElement:()=>({style:{},removeAttribute(name){delete this[name];}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
  navigator:{onLine:true},session:{user:{id:'viewer'},access_token:'token'},blockedIds:[],pendingLocationBlock:null,
  lastRenderedConversation:'viewer:friend',liveShare:null,recoveredLiveStops:new Map(),liveSessionEpoch:0,logoutInProgress:false,AbortController,performance,uiText:t=>t,
@@ -108,9 +109,9 @@ await view();const showing=body.children.at(-1).onclick();resolveRead([sample]);
 resolveMap();await new Promise(setImmediate);
 assert.equal(renderCount,0,'Map must wait for current consent after asset load');
 resolveRead([sample]);await showing;
-assert.equal(renderCount,1);assert.equal(timers.size,2);
+assert.equal(renderCount,1);assert.equal(timers.size,2);assert.equal(resizeListeners.size,1);
 [...timers][0]();
-assert.equal(removed,1);assert.equal(body.children.length,0);assert.ok(hide.hidden);
+assert.equal(removed,1);assert.equal(body.children.length,0);assert.ok(hide.hidden);assert.equal(resizeListeners.size,0);
 assert.equal(open.dataset.liveOpened,undefined,'An expired share cannot be auto-refreshed');
 for(const updated_at of [undefined,'invalid',new Date(0).toISOString(),new Date(Date.now()+120000).toISOString()]){
  await view({...sample,updated_at});assert.equal(body.children.length,0);assert.equal(fetchMap,2);
