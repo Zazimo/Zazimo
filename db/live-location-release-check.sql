@@ -159,7 +159,14 @@ with release_phase as (
  select 'table_rls' as check_name,
   coalesce((select relrowsecurity from pg_class where oid=to_regclass('public.live_location_shares')),false) as passed,
   'RLS enabled' as detail
- union all select 'table_contract',coalesce(bool_and(ok),false) and exists(
+ union all select 'table_contract',coalesce(bool_and(ok),false)
+ -- An unreviewed column could retain a coordinate or consent history outside
+ -- the reviewed RPC, downgrade and purge contract. Reject schema drift.
+ and not exists(select 1 from pg_attribute a
+  where a.attrelid=to_regclass('public.live_location_shares') and a.attnum>0 and not a.attisdropped
+   and a.attname not in (select name from expected_columns)
+   and not ((select name from release_phase)='precision' and a.attname in ('precision_mode','precision_revision')))
+ and exists(
   select 1 from pg_constraint c join pg_index i on i.indexrelid=c.conindid
   join pg_attribute a on a.attrelid=c.conrelid and a.attname='id' and not a.attisdropped
   where c.conrelid=to_regclass('public.live_location_shares') and c.contype='p'
@@ -194,7 +201,7 @@ with release_phase as (
   -- its own explicit write-path check, retained for release-output compatibility.
   not exists(select 1 from pg_trigger where tgrelid=to_regclass('public.live_location_shares') and not tgisinternal)
   and not exists(select 1 from pg_rewrite where ev_class=to_regclass('public.live_location_shares'))
-  )), 'Expected GPS columns, defaults, immediate primary ID, validated account foreign keys with enabled insert/update/delete enforcement and base write paths free of custom triggers/rules; mismatched columns: '||
+  )), 'Exact reviewed GPS column set, defaults, immediate primary ID, validated account foreign keys with enabled insert/update/delete enforcement and base write paths free of custom triggers/rules; mismatched columns: '||
  coalesce(string_agg(name,', ' order by name) filter(where not ok),'none') from column_contract
  union all select 'table_acl',
   not has_table_privilege('anon','public.live_location_shares','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
