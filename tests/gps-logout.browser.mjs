@@ -257,19 +257,23 @@ async function exerciseReceiverLinks(){
   const old=body.querySelector("a[href]");
   check(old&&old.href.includes("48.12345"),"Initial authorized precise link missing");
   // Use real DOM nodes and a local tile stub. No coordinates leave the fixture.
-  let removed=0;
+  let removed=0,tiles;
+  const tileUrl="https://tile.openstreetmap.org/16/1/2.png",tileCoords={z:16,x:1,y:2};
   window.L={
    map(node){return {setView(){node.dataset.testMap="shown";return this;},remove(){removed++;},invalidateSize(){}};},
-   marker(){return {addTo(){return this;}};},tileLayer(){return {addTo(){}};}
+   marker(){return {addTo(){return this;}};},tileLayer(){tiles={getTileUrl(){return tileUrl;},addTo(){}};return tiles;}
   };
   loadLocationMapAssets=async()=>{};
   await body.querySelector("button").onclick();
   const map=body.querySelector("[data-test-map]"),mappedLink=body.querySelector("a[href]");
   check(map&&mappedLink&&!old.hasAttribute("href"),"Authorized map missing");
+  const retiredTiles=tiles;
+  check(retiredTiles.getTileUrl(tileCoords)===tileUrl,"Authorized map must allow its tile URL");
   state.holdRead=true;
   const refresh=open.onclick();
   check(!map.isConnected&&!open._liveMap&&!open._liveMarker&&!open._liveMapDiv&&removed===1,"Map retained during authorization");
   check(!mappedLink.hasAttribute("href")&&!body.querySelector("a[href]"),"Map link retained during authorization");
+  check(retiredTiles.getTileUrl(tileCoords).startsWith("data:image/"),"Detached map must not hand off an external tile URL");
   await wait(()=>!!state.releaseRead);
   check(open.disabled&&!old.hasAttribute("href")&&old.href==="","Pending read retained a native link URL");
   const aux=new MouseEvent("auxclick",{button:1,cancelable:true,bubbles:true});
