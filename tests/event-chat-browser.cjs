@@ -215,6 +215,32 @@ async function checkPhotos(browser, organizer = false) {
   await control('show').click();await list.getByText('Fotka nie je dostupná.',{exact:true}).waitFor();
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
   assert.equal(transfers,3);servedPhoto=jpeg;
+  // Same-session BFCache must not restore private image bytes or a draft.
+  // Simulate page lifecycle and ensure reopening requires a new read.
+  await control('show').click();
+  await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=log] img[src^="blob:"]')?.naturalWidth===3);
+  await selectPhoto();
+  const retired=await page.evaluate(()=>{
+    const dialog=document.querySelector('[data-event-chat]');
+    const urls=[...dialog.querySelectorAll('img[src^="blob:"]')].map(img=>img.src);
+    const revoked=[],original=URL.revokeObjectURL;
+    URL.revokeObjectURL=url=>{revoked.push(url);original.call(URL,url);};
+    try{
+      window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+      return {urls,revoked,open:dialog.open,images:dialog.querySelectorAll('img[src^="blob:"]').length};
+    }finally{URL.revokeObjectURL=original;}
+  });
+  assert.equal(retired.urls.length,2);
+  assert.ok(retired.urls.every(url=>retired.revoked.includes(url)));
+  assert.equal(retired.images,0);assert.equal(retired.open,false);
+  await chat.waitFor({state:'detached'});
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  assert.equal(await chat.count(),0);assert.equal(uploads.length,0);
+  await page.evaluate(({event,author})=>openEventChat({id:event,name:'Výlet',organizer_id:author}),{event,author});
+  await list.getByText('Lake').waitFor();
+  assert.equal(await list.locator('img[src^="blob:"]').count(),0);
+  assert.equal(await editor.inputValue(),'');
+  assert.equal(transfers,4);
   await selectPhoto();
   const submit=()=>chat.locator('form').evaluate(form=>form.onsubmit({preventDefault(){}}));
   await submit();
@@ -249,7 +275,7 @@ async function checkPhotos(browser, organizer = false) {
   await refresh();
   assert.equal(await control('download').count(),0);
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
-  assert.equal(transfers,3);
+  assert.equal(transfers,4);
   // A quota response may resolve after signing out. It must not send the file.
   full=false;
   await page.evaluate(() => {

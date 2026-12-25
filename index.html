@@ -1551,7 +1551,7 @@ function rememberActivityPhoto(fingerprint,key){
 // the viewer's session and never persisted to browser storage.
 function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
  const epoch=avatarAccountEpoch;
- const active=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ const active=()=>d.open&&d.isConnected&&!lifetime.signal.aborted&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const allowed=()=>active()&&!!session.access_token&&!blockedIds.includes(a.organizer_id);
  const t=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
  const label={
@@ -1622,7 +1622,14 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   for(const entry of reads.values())if(force||!entry.valid())retire(entry);
  }
  d._checkActivityPhotos=prune;
- d.addEventListener("close",()=>{lifetime.abort();reset();prune();},{once:true});
+ // A BFCache restore can resume the same JS session with stale membership.
+ // Retire the draft, pending reads/writes and visible bytes synchronously,
+ // before navigation freezes the page. A new chat must request access again.
+ const retirePhotoSession=()=>{lifetime.abort();reset();prune(true);};
+ const retirePhotoPage=()=>{retirePhotoSession();if(d.open)d.close();};
+ d.addEventListener("close",retirePhotoSession,{once:true});
+ window.addEventListener("pagehide",retirePhotoPage,{signal:lifetime.signal});
+ window.addEventListener("pageshow",event=>{if(event.persisted)retirePhotoPage();},{signal:lifetime.signal});
  // Keep a visible photo open across a poll while the attachment still exists.
  function attach(item,m,slot){
   const rel=m.event_chat_photos;
