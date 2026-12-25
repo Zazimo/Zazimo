@@ -24,9 +24,9 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   fetchAllRestRows:async path=>{context.feedCalls.push(path);return [];},
   render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,memberWarningsRequest:0,receivedLikesRequest:0,
-  historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop},sessionKey:"dummy",
+  historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop,setItem:noop},sessionKey:"dummy",
   AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
-  resetAvatarReads:noop,resetProfilePhotos:noop,loadProfileEditor:noop,resetMemberDirectory:noop,resetNotificationView:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
+  resetAvatarReads:noop,resetProfilePhotos:noop,loadProfileEditor:noop,resetMemberDirectory:noop,resetNotificationView:noop,resetLiveSession:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
   syncUserState:noop,syncMessageCount:noop,
   stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
@@ -42,9 +42,11 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  };
  const categoryStart=source.indexOf("function normalizeActivityCategory("),categoryEnd=source.indexOf("function loadActivities(",categoryStart);
  assert.ok(categoryStart>=0&&categoryEnd>categoryStart);
+ const persistenceStart=source.indexOf("function persistSessionCredentials(s)"),persistenceEnd=source.indexOf("async function api(",persistenceStart);
+ assert.ok(persistenceStart>=0&&persistenceEnd>persistenceStart);
  const galleryStart=source.indexOf("function retireEventAttachmentDialogs()"),galleryEnd=source.indexOf("function openEventAttachments(",galleryStart);
  assert.ok(galleryStart>=0&&galleryEnd>galleryStart);
- vm.runInNewContext(source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
+ vm.runInNewContext(source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
  return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }
