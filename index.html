@@ -206,7 +206,37 @@ const API="https://yurqbwylqbzuvpgdcyvv.supabase.co";
 const KEY="sb_publishable_tRnF5DJnXC-L0T4dRxle-w_d1sIrvyW";
 let memberWarningsRequest=0;let receivedLikesRequest=0,refreshLikeProfiles=null;let avatarAccountEpoch=0;let session=null;let remoteActivities=[];let participants=[];let publicProfiles=[];let blockedIds=[];let messageCache=[];let messagePanelGeneration=0,messageRefreshTimer=null;let unreadRefreshTimer=null;const sessionKey="zazimo.auth.session.v1";
 const headers=(token)=>({"apikey":KEY,"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})});
-let logoutInProgress=false;let sessionRefreshPromise=null;async function api(path,options={},canSend=null,onHeaders=null){if(session?.refresh_token&&session.expires_at&&Date.now()/1000>session.expires_at-90&&!path.startsWith("/auth/")){if(!sessionRefreshPromise){const original=session;const pending=(async()=>{const refreshed=await api("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:original.refresh_token})});if(logoutInProgress||session!==original)throw Error("Session changed during refresh");await setSession(refreshed);})();sessionRefreshPromise=pending;pending.finally(()=>{if(sessionRefreshPromise===pending)sessionRefreshPromise=null;}).catch(()=>{});}await sessionRefreshPromise;}if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")
+let logoutInProgress=false;
+let sessionRefreshPromise=null;
+async function api(path,options={},canSend=null,onHeaders=null){
+ const {signal}=options;
+ if(signal?.aborted)throw signal.reason??Error("Request aborted");
+ if(session?.refresh_token&&session.expires_at&&Date.now()/1000>session.expires_at-90&&!path.startsWith("/auth/")){
+  if(!sessionRefreshPromise){
+   const original=session;
+   const pending=(async()=>{
+    const refreshed=await api("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:original.refresh_token})});
+    if(logoutInProgress||session!==original||!original.user?.id||refreshed?.user?.id!==original.user.id||!refreshed.access_token||!refreshed.refresh_token)throw Error("Session changed during refresh");
+    await setSession(refreshed);
+   })();
+   sessionRefreshPromise=pending;
+   pending.finally(()=>{if(sessionRefreshPromise===pending)sessionRefreshPromise=null;}).catch(()=>{});
+  }
+  // The caller's deadline includes waiting for token rotation. Other requests
+  // still need the same refresh, even after this caller has cancelled.
+  if(!signal)await sessionRefreshPromise;
+  else{
+   let cancel;
+   const aborted=new Promise((_,reject)=>{
+    cancel=()=>reject(signal.reason??Error("Request aborted"));
+    signal.addEventListener("abort",cancel,{once:true});
+   });
+   try{await Promise.race([sessionRefreshPromise,aborted]);}
+   finally{signal.removeEventListener("abort",cancel);}
+   if(signal.aborted)throw signal.reason??Error("Request aborted");
+  }
+ }
+ if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")
   ?await response.blob():await response.json().catch(()=>null);if(!response.ok){
   const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
   error.status=response.status;
@@ -335,7 +365,10 @@ function closeLinkedActivity(){
  history.replaceState(history.state,"",url.pathname+url.search+url.hash);
  resetLinkedActivity();
 }
+// Unconfirmed activity photo IDs belong only to the current account in this tab.
+const pendingActivityPhotos=new Map();
 function resetActivityOnAccountChange(){
+ pendingActivityPhotos.clear();
  resetLinkedActivity();
  document.getElementById("favoritesOnly").checked=false;
  ++participantRefreshGeneration;
@@ -1501,6 +1534,19 @@ upload.onclick=async()=>{
 };syncSelection();d.showModal();load();}
 const pendingChatReports=new Map();
 const recentChatReports=new Set();
+// A lost receipt may already have consumed the last slot. Carry only the
+// fingerprint and request ID between dialogs in this tab, never the draft.
+async function activityPhotoFingerprint(blob,caption,user,event,epoch){
+ const context=JSON.stringify([epoch,user,event,caption||"📷"]);
+ const payload=await new Blob([context,blob]).arrayBuffer();
+ const digest=await crypto.subtle.digest("SHA-256",payload);
+ return btoa(String.fromCharCode(...new Uint8Array(digest)));
+}
+function rememberActivityPhoto(fingerprint,key){
+ pendingActivityPhotos.delete(fingerprint);
+ pendingActivityPhotos.set(fingerprint,key);
+ if(pendingActivityPhotos.size>20)pendingActivityPhotos.delete(pendingActivityPhotos.keys().next().value);
+}
 // The chat list embeds attachment IDs only. Bytes are fetched on demand with
 // the viewer's session and never persisted to browser storage.
 function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
@@ -1644,13 +1690,22 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   if(!navigator.onLine){note.textContent=label.wait;return;}
   if(Array.from(caption).length>500){note.textContent=label.caption;return;}
   const current=()=>allowed()&&selection===draft&&getRevision()===revision&&input.value.trim()===caption;
-  const prior=draft.pending.get(caption),key=prior||crypto.randomUUID();
+  let fingerprint,prior,key;
+  const forget=()=>{
+   if(key&&pendingActivityPhotos.get(fingerprint)===key)pendingActivityPhotos.delete(fingerprint);
+   if(key&&draft.pending.get(caption)===key)draft.pending.delete(caption);
+  };
   posting=true;buttons();note.textContent=label.posting;
   const ctl=new AbortController(),cancel=()=>ctl.abort(),timer=setTimeout(cancel,45000);
   lifetime.signal.addEventListener("abort",cancel,{once:true});
   const guard=()=>current()&&navigator.onLine&&!ctl.signal.aborted;
   const options={method:"POST",signal:ctl.signal,redirect:"error",cache:"no-store"};
   try{
+   fingerprint=await readEventAttachmentMetadata(
+    ()=>activityPhotoFingerprint(draft.blob,caption,user,a.id,epoch),ctl,guard,45000);
+   if(!guard())throw Error();
+   prior=draft.pending.get(caption)||pendingActivityPhotos.get(fingerprint);
+   key=prior||crypto.randomUUID();
    if(!prior){
     const quota=await api("/rest/v1/rpc/my_event_chat_photo_quota",{...options,body:JSON.stringify({p_event_id:a.id})},guard);
     if(!guard())throw Error();
@@ -1660,16 +1715,25 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
    const headers={"Content-Type":"image/jpeg","x-zazimo-event-id":a.id,"x-zazimo-request-id":key,"x-zazimo-caption":encodeURIComponent(caption)};
    const result=await api("/functions/v1/activity-chat-photo",{...options,headers,body:draft.blob},()=>{
     if(!guard())return false;
+    // Another dialog could have dispatched while quota or auth was pending.
+    const pending=pendingActivityPhotos.get(fingerprint);
+    if(pending&&pending!==key)return false;
+    rememberActivityPhoto(fingerprint,key);
     draft.pending.set(caption,key);return true;
    });
    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result?.id)||result.event_id!==a.id||result.author_id!==user)throw Error();
    if(!active()||selection!==draft)return;
+   forget();
    if(current())input.value="";
    reset();void load();
   }catch(error){
+   // A rejected retry says nothing about a previous attempt whose response
+   // was lost. Keep its ID so the server can return the original receipt.
+   const refused=[400,401,403,409,413,415,422,429].includes(error.status)||
+    ["chat_photo_limit","chat_rate_limit","membership_required"].includes(error.message);
+   if(!prior&&refused)forget();
    if(!active()||selection!==draft)return;
    if(error.status===401||error.status===403||error.message==="membership_required")prune(true);
-   if([400,401,403,409,413,415,422,429].includes(error.status)||["chat_photo_limit","chat_rate_limit","membership_required"].includes(error.message))draft.pending.delete(caption);
    note.textContent=error.message==="chat_photo_limit"?chatPhotoLimitNotice():
     error.message==="membership_required"||[401,403].includes(error.status)?label.denied:
     [413,415,422].includes(error.status)?label.invalid:
