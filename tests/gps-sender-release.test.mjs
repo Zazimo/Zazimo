@@ -1801,6 +1801,21 @@ async function runGpsReceiverTests(html){
   h.advance(1000);h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));await h.hooks.read();
   check(h.hooks.state().children[0]?.href,"A newer fresh fix remains usable before the grant expires");
  }
+ // A stale fix detected by a forward wall-clock change must not reappear
+ // when the clock is corrected, regardless of whether a timer has fired.
+ for(const detection of ["link","read"]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",row=h.row({expires_at});
+  h.respond(async()=>row);await h.hooks.read();
+  const link=h.hooks.state().children[0];
+  h.advance(120000);
+  if(detection==="link")check(!activateLink(link),"Forward clock change rejects old link");
+  else await h.hooks.read();
+  check(!link.href&&!h.hooks.state().children.length,"Observed stale fix is retired: "+detection);
+  h.advance(-120000);await h.hooks.read();
+  check(!h.hooks.state().children.length,"Clock rollback cannot resurrect an observed stale fix: "+detection);
+  h.advance(1000);h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(h.hooks.state().children[0]?.href,"A newer fresh fix remains available after clock correction: "+detection);
+ }
  for(const handler of ["onclick","onauxclick","oncontextmenu"]){
   const h=harness();h.respond(async()=>h.row({expires_at:"2026-01-01T00:05:00Z"}));
   await h.hooks.read();const link=h.hooks.state().children[0];

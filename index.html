@@ -3104,13 +3104,23 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       // The server still has to quantize before persistence and HTTP reads.
       const {lat,lon}=mode==="approximate"?approximateLiveFix(rawLat,rawLon):{lat:rawLat,lon:rawLon};
       const sampleAge=Date.now()-updated;
+      // Once a timestamp is observed stale, a wall-clock correction must
+      // not resurrect that cached fix, even if elapsed time has barely moved.
+      if(Number.isFinite(updated)&&sampleAge>=120000&&updated>=observedFixTime){
+        observedFixTime=updated;observedFixDeadline=performance.now();
+      }
       if(!Number.isFinite(updated)||sampleAge>=120000||sampleAge< -60000||updated<observedFixTime){showStale(updated);return;}
       const candidateDeadline=performance.now()+Math.max(0,120000-Math.max(0,sampleAge));
       // Re-reading the same cached fix must not renew its freshness budget.
       if(updated>observedFixTime){observedFixTime=updated;observedFixDeadline=candidateDeadline;}
       else observedFixDeadline=Math.min(observedFixDeadline,candidateDeadline);
       const fixDeadline=observedFixDeadline;
-      const isFresh=()=>performance.now()<fixDeadline&&Date.now()-updated<120000&&Date.now()-updated>=-60000;
+      const isFresh=()=>{
+        const age=Date.now()-updated;
+        if(age>=120000&&observedFixTime===updated)
+          observedFixDeadline=Math.min(observedFixDeadline,performance.now());
+        return performance.now()<Math.min(fixDeadline,observedFixDeadline)&&age<120000&&age>=-60000;
+      };
       if(!isFresh()){showStale(updated);return;}
       return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh,fixDeadline};
     }
