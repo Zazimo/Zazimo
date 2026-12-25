@@ -3184,7 +3184,10 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         loadMap.className="favorite";
         loadMap.textContent=uiText("Karte laden");
         loadMap.onclick=()=>{
-          if(open.disabled||!active())return;
+          // Only the current render may retire its coordinates. Check expiry
+          // before the combined active guard, which is false on expiry itself.
+          if(open.disabled||current!==request)return;
+          if(!visible()){closeLocation();return;}
           if(grantExpired()){closeLocation(expired());return;}
           if(!isFresh()){showStale(updated);return;}
           mapOptIn=true;

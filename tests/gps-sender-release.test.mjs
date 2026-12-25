@@ -1358,6 +1358,25 @@ async function runGpsReceiverTests(html){
   h.advance(60000);h.fire(60000);check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().opened,"Expiry removes map and link without network");
   check(h.removed()===1,"Expired map destroyed");
  }
+ // Clicking the current map choice after the deadline must retire the
+ // link even when browser expiry timers have not been delivered.
+ for(const shift of [60000,-3600000]){
+  const h=harness();await h.hooks.read();
+  const link=h.hooks.state().children.find(x=>x.href),choice=h.hooks.state().children.at(-1),calls=h.calls.length;
+  h.advance(shift);h.elapse(60000);await choice.onclick();
+  check(!link.href&&!h.hooks.state().opened&&!h.hooks.state().children.length&&h.hooks.state().text==="Freigabe abgelaufen oder beendet.","Expired map choice retires current coordinates before timer delivery");
+  check(h.calls.length===calls&&!h.mapLoads(),"Expired map choice sends no RPC or third-party map request");
+ }
+ {
+  const h=harness();await h.hooks.read();const choice=h.hooks.state().children.at(-1),link=h.hooks.state().children.find(x=>x.href);
+  h.recipient.value="carol";await choice.onclick();
+  check(!link.href&&!h.hooks.state().opened&&!h.hooks.state().children.length,"Map choice in a changed chat retires prior coordinates");
+ }
+ {
+  const h=harness();await h.hooks.read();const oldChoice=h.hooks.state().children.at(-1);await h.hooks.read();
+  const link=h.hooks.state().children.find(x=>x.href),calls=h.calls.length;await oldChoice.onclick();
+  check(link.href&&h.hooks.state().opened&&h.calls.length===calls&&!h.mapLoads(),"Detached map choice cannot close or alter newer render");
+ }
  {
   const h=harness();h.deferFrames();await h.hooks.read();await h.hooks.chooseMap();
   const link=h.hooks.state().children.find(x=>x.href);
