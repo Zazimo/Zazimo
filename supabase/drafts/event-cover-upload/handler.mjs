@@ -195,6 +195,9 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    // do not forward caller cache directives. Signed GET expiry is governed
    // separately by Storage and must be verified in the target environment.
    const saved=await fetchInternal('/storage/v1/object/event-cover-photos/'+path,{method:'POST',headers:{...serviceHeaders,'Content-Type':'image/jpeg','Cache-Control':'private, no-store','x-upsert':'false'},body:canonical},true);
+   // Body disposal and the async return from fetchInternal can cross the deadline.
+   // A dispatched Storage write may have committed; never hand off its path on abort.
+   ensureActive();
    if(!saved.ok)return reply(503,'upload_unavailable');
    // Publication remains a separate owner-checked compare-and-set operation;
    // an account/ownership change or lost response leaves only a private orphan.
