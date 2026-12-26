@@ -957,6 +957,27 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===1,"Post-consent fix at 15-second age boundary accepted");
  }
  {
+  // A new recovery snapshot must not turn a failed stop into an ordinary
+  // active card. The same grant remains actionable until stop is confirmed.
+  for(const running of [false,true]){
+   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+   if(running)await h.api.start();
+   const row={share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"};
+   h.responses.set("recover",async()=>[row]);
+   await h.api.recover();
+   h.responses.set("stop_live_location",async()=>{throw Error("Offline");});
+   await root.querySelector(".card").children[1].onclick();
+   check(root.querySelector(".card").children[0].textContent.includes("not confirmed"),"Initial failed stop is visible");
+   await h.api.recover();
+   const card=root.querySelector(".card");
+   check(!!card&&card.children[0].textContent.includes("not confirmed")&&!card.children[1].disabled,"Recovery retains unconfirmed stop warning and retry: "+running);
+   check(!h.watch(),"A failed stop never restarts local GPS: "+running);
+   h.responses.set("stop_live_location",async()=>false);
+   await card.children[1].onclick();
+   check(!root.querySelector(".card"),"Confirmed retry removes recovery card: "+running);
+  }
+ }
+ {
   const h=harness(),d=deferred();await h.api.start();
   h.responses.set("update_live_location_v2",()=>d.promise);
   const pending=h.watch().success(h.pos());await flush();
