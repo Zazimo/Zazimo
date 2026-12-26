@@ -181,6 +181,9 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
    assert(typeof login?.access_token==='string'&&login.access_token.length>0,'Missing token');
    const session={id:login.user?.id,token:login.access_token};sessions.push(session);
    assert.equal(session.id,f.id,'Wrong authenticated fixture identity');
+   // Confirm the actual bearer identity through Auth before any REST mutation.
+   const user=await success(call('/auth/v1/user',session.token,undefined,'GET'),'Fixture token identity lookup');
+   assert(user?.id===f.id,'Wrong fixture bearer token identity');
   }
   const [a,b,c]=sessions;
   for(const s of sessions)assert.equal((await recovery(s)).length,0,'Fixture has a pre-existing active share; no writes permitted');
@@ -649,17 +652,48 @@ test('wrong authenticated identity fails before GPS writes and logs out',async()
  }));
  assert.deepEqual(paths,['/auth/v1/token','/auth/v1/logout']);
 });
+test('fixture bearer mismatch or lookup failure aborts before REST writes and logs out',async()=>{
+ for(const fault of ['wrong-first','wrong-second','unauthorized-second']){
+  const config=gpsConfig(envFixture()),paths=[],loggedOut=[];
+  let login=0;
+  const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
+  await assert.rejects(runGps(config,async(url,options)=>{
+   const path=new URL(url).pathname,actor=options.headers.Authorization?.slice(7);
+   paths.push(path);
+   if(path==='/auth/v1/token'){
+    const f=config.fixtures[login++];
+    return json({access_token:f.id,user:{id:f.id}});
+   }
+   if(path==='/auth/v1/user'){
+    assert.equal(options.method,'GET');
+    if(fault==='unauthorized-second'&&login===2)return json({},401);
+    if((fault==='wrong-first'&&login===1)||(fault==='wrong-second'&&login===2))return json({id:config.fixtures[2].id});
+    return json({id:actor});
+   }
+   if(path==='/auth/v1/logout'){
+    assert.equal(new URL(url).searchParams.get('scope'),'local');
+    loggedOut.push(actor);return new Response(null,{status:204});
+   }
+   throw Error('Unexpected request before token validation');
+  }),e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes(fault==='unauthorized-second'?'Fixture token identity lookup':'Wrong fixture bearer token identity'));
+  const count=fault==='wrong-first'?1:2;
+  assert.equal(login,count);
+  assert.deepEqual(paths,[...Array.from({length:count},()=>['/auth/v1/token','/auth/v1/user']).flat(),...Array(count).fill('/auth/v1/logout')]);
+  assert.deepEqual(loggedOut,config.fixtures.slice(0,count).map(f=>f.id));
+ }
+});
 test('pre-existing active grant prevents writes and is never stopped',async()=>{
  const config=gpsConfig(envFixture()),paths=[];
  let login=0;
  await assert.rejects(runGps(config,async(url,options)=>{
   const path=new URL(url).pathname;paths.push(path);
-  if(path==='/auth/v1/token')return new Response(JSON.stringify({access_token:'offline',user:{id:config.fixtures[login++].id}}),{status:200});
+  if(path==='/auth/v1/token'){const f=config.fixtures[login++];return new Response(JSON.stringify({access_token:f.id,user:{id:f.id}}),{status:200});}
+  if(path==='/auth/v1/user')return new Response(JSON.stringify({id:options.headers.Authorization?.slice(7)}),{status:200});
   if(path==='/rest/v1/rpc/my_active_live_locations')return new Response(JSON.stringify([{share_id:'existing'}]),{status:200});
   if(path==='/auth/v1/logout')return new Response(null,{status:204});
   throw Error('Unexpected request');
  }));
- assert.deepEqual(paths,['/auth/v1/token','/auth/v1/token','/auth/v1/token','/rest/v1/rpc/my_active_live_locations','/auth/v1/logout','/auth/v1/logout','/auth/v1/logout']);
+ assert.deepEqual(paths,['/auth/v1/token','/auth/v1/user','/auth/v1/token','/auth/v1/user','/auth/v1/token','/auth/v1/user','/rest/v1/rpc/my_active_live_locations','/auth/v1/logout','/auth/v1/logout','/auth/v1/logout']);
 });
 test('lost start response is cleaned up only on the attempted exclusive pair',async()=>{
  for(const unexpected of [false,true]){
@@ -670,6 +704,7 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
   await assert.rejects(runGps(config,async(url,options)=>{
    const path=new URL(url).pathname, auth=options.headers.Authorization;
    if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
+    if(path==='/auth/v1/user'){assert.equal(options.method,'GET');return json({id:options.headers.Authorization?.slice(7)});}
    if(path==='/auth/v1/logout'){loggedOut++;return new Response(null,{status:204});}
    if(path==='/rest/v1/rpc/my_active_live_locations')return json(active&&auth==='Bearer '+a.id?[{share_id:id,recipient_id:unexpected?c.id:b.id}]:[]);
    if(path==='/rest/v1/user_blocks')return json([]);
@@ -760,6 +795,7 @@ test('hosted runner checks both read APIs, grid writes, precision, revocation, e
    const path=new URL(url).pathname,actor=options.headers.Authorization?.slice(7);
    const payload=options.body?JSON.parse(options.body):{};
    if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
+    if(path==='/auth/v1/user'){assert.equal(options.method,'GET');return json({id:options.headers.Authorization?.slice(7)});}
    if(path==='/auth/v1/logout'){logout++;return new Response(null,{status:204});}
    if(path==='/rest/v1/live_location_shares'){
     const method=options.method;
