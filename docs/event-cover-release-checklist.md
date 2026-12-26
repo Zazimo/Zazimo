@@ -309,3 +309,8 @@ embedded expiry plus a small clock allowance while the block remains in place.
 It must return a denial, not an outage or cached image. The test deliberately
 does not claim immediate invalidation of already-issued URLs and does not use a
 cache-busting query. The bounded wait adds up to 70 seconds once per run.
+
+
+## Unambiguous PNG preflight · 2026-12-26
+
+The shared client raster preflight previously accepted a second IHDR, missing IDAT or separated IDAT chunks and passed them to native decode. The cover candidate now checks unique critical header/data order, nonempty total IDAT data, legal IHDR fields and palette constraints before native decode, following [PNG §11.2](https://www.w3.org/TR/png/#11Critical-chunks). This affects shared client preview/compression only; it does not change file size limits, JPEG canonicalization, Storage policy, quota or server permissions. Header checks still do not validate CRCs, decompression or every PNG semantic. Tests cover malformed structures plus legitimate consecutive split IDAT and indexed palette layout. The isolated JS check reproduces the previous acceptance and verifies the new checks; native browser/CI and hosted acceptance remain separate gates. No production change.

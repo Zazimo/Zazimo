@@ -289,6 +289,35 @@ test('animated PNG and WebP are refused rather than allocating multiple decoded 
  const animatedWebp=Buffer.concat([webpHeader(10,10).subarray(0,12),animation,webpHeader(10,10).subarray(12)]);animatedWebp.writeUInt32LE(animatedWebp.length-8,4);
  assert.throws(()=>preflight.dimensions(animatedWebp,'image/webp'));
 });
+test('PNG preflight rejects ambiguous headers and missing or discontinuous image data',async()=>{
+ const head=pngHeaderFixture.subarray(0,33),data=pngHeaderFixture.subarray(33,-12),end=pngHeaderFixture.subarray(-12);
+ const chunk=(name,body=Buffer.alloc(0))=>{
+  const b=Buffer.alloc(body.length+12);b.writeUInt32BE(body.length,0);b.write(name,4);body.copy(b,8);return b;
+ };
+ const duplicate=Buffer.from(head.subarray(8));duplicate.writeUInt32BE(20000,8);
+ const badMethod=Buffer.from(head);badMethod[26]=1;
+ const badDepth=Buffer.from(head);badDepth[24]=1;
+ const indexed=Buffer.from(head);indexed[25]=3;
+ const palette=chunk('PLTE',Buffer.from([0,0,0]));
+ const malformed=[
+  Buffer.concat([head,duplicate,data,end]),
+  Buffer.concat([head,end]),
+  Buffer.concat([head,chunk('IDAT'),end]),
+  Buffer.concat([head,data,chunk('tEXt'),data,end]),
+  Buffer.concat([badMethod,data,end]),
+  Buffer.concat([badDepth,data,end]),
+  Buffer.concat([indexed,data,end]),
+  Buffer.concat([indexed,palette,palette,data,end]),
+  Buffer.concat([indexed,data,palette,end])
+ ];
+ for(const bytes of malformed){
+  assert.throws(()=>preflight.dimensions(bytes,'image/png'));
+  await assert.rejects(preflight.inspect(new Blob([bytes],{type:'image/png'})));
+ }
+ // Zero-length IDAT chunks and ancillary chunks outside the data run are legal.
+ assert.deepEqual(preflight.dimensions(Buffer.concat([head,chunk('tEXt'),chunk('IDAT'),data,chunk('IDAT'),chunk('tEXt'),end]),'image/png'),{width:8,height:4});
+ assert.deepEqual(preflight.dimensions(Buffer.concat([indexed,palette,data,end]),'image/png'),{width:8,height:4});
+});
 test('cover conversion preflights before createImageBitmap, including manager inputs',async()=>{
  let decodes=0;
  const source=html.slice(html.indexOf('const COVER_PROCESS_TIMEOUT='),html.indexOf('// Bound each cover request'));

@@ -13,13 +13,31 @@ function activityPhotoDimensions(bytes,type){
  if(type==='image/png'){
   if(n<33||!tag(1,'PNG\r\n')||bytes[0]!==137||bytes[6]!==26||bytes[7]!==10||v.getUint32(8)!==13||!tag(12,'IHDR'))invalid();
   const result=dimensions(v.getUint32(16),v.getUint32(20));
-  // Disallow animated PNG in this beta; scan bounded file for animation chunks.
-  let p=8;
+  // Enforce the unambiguous critical chunk order before allocating a
+  // browser decoder (PNG specification §11.2). Do not accept a small first
+  // IHDR followed by another header, missing data or separated IDAT runs.
+  // This is still structural preflight, not CRC or compressed-data validation.
+  const color=bytes[25],depth=bytes[24];
+  const depths={0:[1,2,4,8,16],2:[8,16],3:[1,2,4,8],4:[8,16],6:[8,16]};
+  if(!depths[color]?.includes(depth)||bytes[26]!==0||bytes[27]!==0||bytes[28]>1)invalid();
+  let p=33,dataBytes=0,seenData=false,dataEnded=false,palette=false;
   while(p+12<=n){
    const len=v.getUint32(p),end=p+12+len;
    if(end>n)invalid();
-   if(tag(p+4,'acTL')||tag(p+4,'fcTL')||tag(p+4,'fdAT'))invalid();
-   if(tag(p+4,'IEND')){if(len!==0||end!==n)invalid();return result;}
+   if(tag(p+4,'IHDR')||tag(p+4,'acTL')||tag(p+4,'fcTL')||tag(p+4,'fdAT'))invalid();
+   if(tag(p+4,'IDAT')){
+    if(dataEnded||(color===3&&!palette))invalid();
+    seenData=true;dataBytes+=len;
+   }else{
+    if(seenData)dataEnded=true;
+    if(tag(p+4,'PLTE')){
+     if(seenData||palette||color===0||color===4||!len||len%3||len>768||(color===3&&len/3>2**depth))invalid();
+     palette=true;
+    }else if(tag(p+4,'IEND')){
+     if(len!==0||end!==n||!seenData||!dataBytes)invalid();
+     return result;
+    }
+   }
    p=end;
   }
   invalid();
