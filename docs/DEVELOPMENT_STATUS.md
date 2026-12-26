@@ -1,5 +1,9 @@
 # ZAZIMO development status
 
+## GPS known masked fix after clock rollback · 26 December 2026
+
+The integrated parent [53cbb16](https://github.com/Zazimo/Zazimo/commit/53cbb169f843d1dd5c681ce6a46c5a9b52433560) passed all eight push workflows, including [browser](https://github.com/Zazimo/Zazimo/actions/runs/51947377537) and [unified contacts](https://github.com/Zazimo/Zazimo/actions/runs/51947377505). A complete server-masked response for the exact known timestamp could be rejected as implausibly future after a receiver clock rollback, leaving sibling maps open. Accept the mask only for the already observed timestamp in this case, retire it across sibling views, reject its replay and allow recovery on a newer valid fix. Unknown future masks and partial coordinates remain rejected. The baseline fails the new regression; the candidate passes all 317 receiver assertions in the isolated JavaScript harness and 2 inline scripts parse. Full native CI is still required for this commit. Staging cron read-only aggregate: 288 successes, zero other outcomes in 24 hours, latest 15:15 UTC. Hosted exclusive signed-in fixtures and coordinated migration approval remain release gates. No account creation, database mutation, quota change, merge or deployment.
+
 ## Integrated GPS clock rollback and current release gates · 26 December 2026
 
 At [b217594](https://github.com/Zazimo/Zazimo/commit/b2175940c7f6b53d8fdecd148943021b9fd2bfe2), all eight push workflows passed, including [mobile/desktop browser smoke with GPS receiver regression](https://github.com/Zazimo/Zazimo/actions/runs/51940221553) and [all five unified contact jobs](https://github.com/Zazimo/Zazimo/actions/runs/51940221518). The #54 head a176e6a had eleven successful PR workflows; its protected hosted job was skipped, not passed. The integrated head was zero commits behind main at review.

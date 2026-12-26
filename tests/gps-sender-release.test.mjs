@@ -1422,6 +1422,33 @@ async function runGpsReceiverTests(html){
   h.respond(async()=>old);await h.hooks.read();
   check(h.hooks.state().children.some(x=>x.href),"An implausible future response cannot poison the observation ledger");
  }
+
+ // A server mask can identify the exact known measurement even when
+ // a receiver clock rollback makes that timestamp appear far in the future.
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const old=h.row({expires_at,updated_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const second=h.hooks.second();await second.read();await second.chooseMap();
+  const firstLink=h.hooks.state().children.find(x=>x.href),secondLink=second.children().find(x=>x.href);
+  h.advance(-61000);
+  h.respond(async()=>h.row({expires_at,updated_at,latitude:null,longitude:null}));await h.hooks.read();
+  check(!firstLink.href&&!secondLink.href&&!h.hooks.state().map&&!second.state().map,"Known masked fix retires siblings even after clock rollback");
+  h.advance(61000);h.respond(async()=>old);await second.read();
+  check(!second.children().length,"Clock correction cannot resurrect a masked known fix");
+  h.advance(1000);h.respond(async()=>h.row({expires_at}));await second.read();
+  check(second.children().some(x=>x.href),"Newer valid fix recovers after known mask");
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",old=h.row({expires_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const second=h.hooks.second();await second.read();await second.chooseMap();
+  const validLink=second.children().find(x=>x.href);
+  h.respond(async()=>h.row({expires_at,updated_at:"2026-01-01T00:02:00Z",latitude:null,longitude:null}));await h.hooks.read();
+  check(!h.hooks.state().children.length&&!!validLink.href&&!!second.state().map,"Unknown implausible mask cannot retire a different valid sample");
+  h.respond(async()=>old);await h.hooks.read();
+  check(h.hooks.state().children.some(x=>x.href),"Unknown mask cannot poison observation ledger");
+ }
  // Clicking the current map choice after the deadline must retire the
  // link even when browser expiry timers have not been delivered.
  for(const shift of [60000,-3600000]){

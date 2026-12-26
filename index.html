@@ -3116,9 +3116,10 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(Number.isFinite(updated)&&updated>=expiry)throw Error("Fix outside grant");
       if(loc.latitude==null||loc.longitude==null){
         // Only a complete, plausible masked fix may advance freshness state.
-        // A malformed partial or far-future sample must not poison later reads.
+        // A malformed partial or unknown far-future sample must not poison later reads.
+        // A mask of the exact known timestamp still retires it after clock rollback.
         if(loc.latitude!==null||loc.longitude!==null||
-           (loc.updated_at!==null&&(!Number.isFinite(updated)||updated>Date.now()+60000)))
+           (loc.updated_at!==null&&(!Number.isFinite(updated)||(updated>Date.now()+60000&&updated!==observation.observedFixTime))))
           throw Error("Invalid masked fix");
         // A server-masked fix with a timestamp has failed its freshness check.
         // Never allow that cached sample to return after a local clock change.
