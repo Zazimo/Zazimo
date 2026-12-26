@@ -1065,6 +1065,60 @@ test('Free contact rejection keeps the draft and refreshes the count. An existin
   assert.equal(byId('messageBody').value, '');
 });
 
+for (const photo of [false, true]) {
+  test('A first contact refusal releases the ' + (photo ? 'photo' : 'text') + ' composer without a receipt lookup', async t => {
+    let writes = 0, receipts = 0;
+    const app = await openDirectory(t, (url, opts) => {
+      if (url.endsWith('my_daily_quotas')) return usedUp();
+      if (url.includes('/direct_messages?id=eq.')) {
+        ++receipts;
+        return new Promise(() => {}); // A redundant receipt check would lock the composer for 15 s.
+      }
+      if (opts.method === 'POST' && url.endsWith(photo ? '/send_chat_photo' : '/direct_messages')) {
+        ++writes;
+        return quotaError('new contact');
+      }
+    });
+    const { run, byId, tick } = app;
+    if (photo) run('chatPhoto={user:fixtures.uid(1),target:fixtures.uid(6),jpeg:"synthetic",version:42}');
+    submitMessage(app, 6, 'saved draft');
+    await tick();
+    assert.equal(writes, 1);
+    assert.equal(receipts, 0);
+    assert.equal(run('messageSendPending'), null);
+    assert.equal(run('pendingMessageIds.size'), 0);
+    assert.equal(byId('messageBody').value, 'saved draft');
+    if (photo) assert.equal(run('chatPhoto?.version'), 42);
+    assert.equal(byId('messageStatus').textContent, run('memberNotice("contacts")'));
+    assert.match(byId('contactQuota').textContent, /0 von 5/);
+  });
+}
+
+test('A contact refusal on a retry still checks the original uncertain delivery', async t => {
+  const writes = [];
+  let receipts = 0;
+  const app = await openDirectory(t, (url, opts) => {
+    if (url.endsWith('/direct_messages') && opts.method === 'POST') {
+      writes.push(JSON.parse(opts.body));
+      if (writes.length === 1) throw Error('Offline');
+      return quotaError('new contact');
+    }
+    if (url.includes('/direct_messages?id=eq.' + writes[0]?.id)) {
+      return Response.json(++receipts === 1 ? [] : [writes[0]]);
+    }
+  });
+  submitMessage(app, 6, 'Hello');
+  await app.tick();
+  assert.equal(app.run('pendingMessageIds.size'), 1);
+  submitMessage(app, 6, 'Hello');
+  await app.tick();
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].id, writes[0].id);
+  assert.equal(receipts, 2);
+  assert.equal(app.byId('messageBody').value, '');
+  assert.equal(app.run('pendingMessageIds.size'), 0);
+});
+
 test('A lost send response is reconciled by ID and body without submitting a duplicate message', async t => {
   let writes = 0, message;
   const app = await openDirectory(t, (url, options) => {

@@ -176,6 +176,8 @@ async function exerciseLogout(){
  check(!state.watching,"Pagehide did not stop the local watch synchronously");
  await wait(()=>!liveStopPending);
  check(liveShare?.stopRequested,"Failed navigation stop lost retry context");
+ window.dispatchEvent(new Event("offline"));
+ check(liveStatus.textContent===liveStopText(2)&&!liveStop.disabled,"Offline event hid the unconfirmed stop warning");
  await oldFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
  check(!state.calls.some(([p])=>p==="update_live_location_v2"),"Queued GPS fix transmitted after navigation");
  state.failStop=false;

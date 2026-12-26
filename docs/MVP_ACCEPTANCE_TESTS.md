@@ -20,6 +20,7 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] On a phone, choose Slovak, Czech, Polish, Hungarian, German and English. Follow the hiking shortcut, switch languages and confirm the search still finds the sample hike. Search for a member's activity and verify that the title and description are unchanged.
 - [ ] With two test members of the same activity, open the gallery, load more photos and download an original and a ZIP with duplicate photo names. Check the names, files and selection in the device's download manager. Sign out while a preview is loading and check the next account sees no previous previews.
 - [ ] In activity chat, exchange compressed camera photos and download one. Verify each member's own limit, release a slot by deleting a message and confirm that leaving the activity removes access to further downloads.
+- [ ] On Android, send the organizer's first photo and the last Free photo. Interrupt the reply, reopen the chat, select the same file and caption and retry. Confirm one new message and one slot used. During a slow refresh confirm the chat recovers without resending the photo.
 - [ ] Create, edit, join, leave and cancel an activity with permission checks.
 - [ ] Filter activities by date, location and category. Empty states are clear.
 - [ ] On Android and desktop, save two different events simultaneously from main and beta in the same browser profile. Confirm both selections in both tabs after reloading. Rename an event and check its saved state.
@@ -29,6 +30,8 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] Duplicate clicks do not create duplicate joins or posts.
 
 ## Messaging and free tier
+- [ ] At the contact limit try a new text message and a photo. Confirm prompt feedback, preserved drafts and immediate access to an existing conversation.
+- [ ] With two phones, background the sender through expiry and resume offline. Check that location sampling stops, any unconfirmed stop remains visible across conversation changes, and reconnect revokes the grant without a new location. Repeat for approximate and precise sharing.
 - [ ] After B initiates, delete the last message or remove the accepted friendship. At five other contacts A can still write to B and re-establish friendship. Confirm the original contact time is unchanged, a block still prevents contact and a genuinely new sixth contact is denied.
 - [ ] With A already at five new contacts, have B write to A before accepting A's invitation. Confirm acceptance succeeds, the exchange costs one slot to B only and a genuinely new sixth contact stays pending. Repeat with the message sent before A's request.
 - [ ] Open the same private chat on two devices. Read a message on one while the other is refreshing. Verify the unread count after refresh, switching chats and signing out. Confirm that a deleted message cannot mark another message as read.

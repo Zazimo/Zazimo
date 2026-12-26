@@ -161,7 +161,30 @@ async function checkPhotos(browser, organizer = false) {
   };
   if (organizer) {
     await list.getByText('Noch keine sichtbaren Nachrichten.').waitFor();
+    // A mobile decoder can outlive its selection. A late decode must not
+    // replace the next photo or silently submit the caption on its own.
+    await page.evaluate(()=>{
+      const decode=window.createImageBitmap;
+      window.createImageBitmap=async (...args)=>{
+        window.createImageBitmap=decode;
+        await new Promise(resolve=>{ window.resumeDecode=resolve; });
+        const bitmap=await decode.call(window,...args);
+        window.lateBitmap=bitmap;
+        return bitmap;
+      };
+    });
+    await editor.fill(caption);
+    await control('input').setInputFiles({name:'Slow.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64')});
+    await page.waitForFunction(()=>!!window.resumeDecode);
+    await page.clock.fastForward(21000);
+    await control('status').filter({hasText:'Vyber fotku znova.'}).waitFor();
+    assert.ok(await send.isDisabled());
+    assert.equal(await editor.inputValue(),caption);
     await selectPhoto();
+    const src=await chat.locator('form img').getAttribute('src');
+    await page.evaluate(()=>window.resumeDecode());
+    await page.waitForFunction(()=>window.lateBitmap?.width===0);
+    assert.equal(await chat.locator('form img').getAttribute('src'),src);
     // Hold the real shared renewal past the photo deadline. No background
     // upload may start when the token arrives after the form has recovered.
     await page.evaluate(()=>{session.refresh_token='synthetic';session.expires_at=1;});
@@ -178,16 +201,36 @@ async function checkPhotos(browser, organizer = false) {
     await page.evaluate(()=>sessionRefreshPromise);
     assert.equal(checks,0);
     assert.equal(uploads.length,0);
+    // Simulate the app returning from sleep after the quota HTTP request.
+    // The timer has not run yet, but the original send lease has expired.
+    await page.evaluate(()=>{
+      const fetchBefore=window.fetch, now=Date.now;
+      window.fetch=async (...args)=>{
+        const result=await fetchBefore(...args);
+        if(result.url.endsWith('/my_event_chat_photo_quota')){
+          window.fetch=fetchBefore;
+          Date.now=()=>now()+46000;
+          window.restoreClock=()=>{Date.now=now;};
+        }
+        return result;
+      };
+    });
+    await chat.locator('form').evaluate(form=>form.onsubmit({preventDefault(){}}));
+    await page.evaluate(()=>window.restoreClock());
+    assert.equal(checks,1);
+    assert.equal(uploads.length,0);
+    assert.equal(await editor.inputValue(),caption);
+    assert.ok(await send.isEnabled());
     await send.click();
     await list.getByText(caption).waitFor();
     assert.equal(renewals,1);
-    assert.equal(checks,1);
+    assert.equal(checks,2);
     assert.equal(uploads.length,1);
     assert.equal(await list.locator('article').count(),1);
     assert.equal(await editor.inputValue(),'');
     assert.deepEqual(errors,[]);
     await page.close();
-    console.log('Organizer first photo survived delayed token renewal and sent once on explicit retry');
+    console.log('Organizer first photo survived a stalled decoder, delayed renewal and suspended timer, then sent once on explicit retry');
     return;
   }
   const refresh = () => chat.getByRole('button',{name:'Obnoviť',exact:true}).evaluate(button=>button.onclick());

@@ -62,6 +62,60 @@ async function runGpsSenderTests(html){
   }};
   return {permission,listeners,change(next){permission.state=next;for(const listener of listeners)listener();}};
  }
+ // Resuming a suspended page can precede delayed timers and recovery requests.
+ for(const precise of [false,true])for(const transition of ["foreground","reconnect"])for(const clock of ["wall","elapsed"]){
+  const h=harness(),stop=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  const late=h.watch().success;
+  h.responses.set("stop_live_location",()=>stop.promise);
+  if(transition==="foreground"){h.document.hidden=true;h.handlers.visibilitychange();}
+  else{h.navigator.onLine=false;h.handlers.offline();}
+  if(clock==="wall")h.advance(900000);else h.elapse(900000);
+  if(transition==="foreground"){h.document.hidden=false;h.handlers.visibilitychange();}
+  else{h.navigator.onLine=true;h.handlers.online();}
+  const mode=transition+" "+clock+" precise="+precise;
+  check(!h.watch()&&h.api.state().share?.stopRequested,"Resume must retire expired GPS synchronously: "+mode);
+  check(![...h.timers.values()].some(t=>t.ms===30000),"Expired watch has no heartbeat: "+mode);
+  await late(h.pos());await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"||c.key==="recover"),"Expiry precedes recovery and discards queued samples: "+mode);
+  stop.resolve(true);await flush();
+  check(!h.api.state().share&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Expired sender stops exactly once: "+mode);
+  check(h.calls.some(c=>c.key==="recover"),"Resume still checks other active grants: "+mode);
+ }
+ {
+  const h=harness();await h.api.start();
+  h.document.hidden=true;h.handlers.visibilitychange();
+  h.navigator.onLine=false;h.handlers.offline();
+  h.responses.set("stop_live_location",async()=>{throw Error("Offline");});
+  h.elapse(900000);
+  h.document.hidden=false;h.handlers.visibilitychange();
+  check(!h.watch()&&h.api.state().share?.stopRequested,"An expired watch stops even on offline resume");
+  await flush();
+  check(!h.calls.some(c=>c.key==="recover")&&h.api.state().status.includes("not confirmed"),"Offline expiry leaves the stop warning until confirmation");
+  h.responses.set("stop_live_location",async()=>true);
+  h.navigator.onLine=true;h.handlers.online();await flush();
+  check(!h.api.state().share&&h.calls.filter(c=>c.key==="stop_live_location").length===2,"Expired offline grant is revoked on reconnect");
+ }
+ {
+  const h=harness(),stop=deferred();await h.api.start();
+  h.responses.set("stop_live_location",()=>stop.promise);
+  const pending=h.api.stop();
+  h.navigator.onLine=false;h.handlers.offline();
+  check(h.api.state().status==="Stopping sharing…","Network loss cannot hide an in-flight stop");
+  stop.reject(Error("Offline"));await pending;
+  const warning=h.api.state().status;
+  check(warning.includes("not confirmed"),"An unconfirmed stop must remain retryable");
+  h.document.hidden=true;h.handlers.visibilitychange();
+  check(h.api.state().status===warning,"Backgrounding cannot imply an unconfirmed stop is active");
+  h.document.hidden=false;h.handlers.visibilitychange();await flush();
+  check(h.api.state().status===warning&&!h.api.state().stopDisabled,"Offline resume preserves the stop warning and retry");
+  const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});
+  check(h.api.state().status===warning,"Switching contacts cannot replace an unconfirmed stop warning");
+  h.responses.set("stop_live_location",async()=>true);
+  h.navigator.onLine=true;h.handlers.online();await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.filter(c=>c.key==="stop_live_location").length===2,"Reconnect retries the single unconfirmed stop");
+ }
  // Wall time may stop advancing or move backwards while the browser is suspended.
  // The local consent budget must still expire even if the expiry timer is delayed.
  {
