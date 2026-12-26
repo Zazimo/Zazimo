@@ -3151,9 +3151,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       // The server still has to quantize before persistence and HTTP reads.
       const {lat,lon}=mode==="approximate"?approximateLiveFix(rawLat,rawLon):{lat:rawLat,lon:rawLon};
       const sampleAge=Date.now()-updated;
-      // Once a timestamp is observed stale, a wall-clock correction must
+      // Once a known timestamp is stale or no longer plausible, a wall-clock correction must
       // not resurrect that cached fix, even if elapsed time has barely moved.
-      if(Number.isFinite(updated)&&sampleAge>=120000&&updated>=observation.observedFixTime){
+      if(Number.isFinite(updated)&&((sampleAge>=120000&&updated>=observation.observedFixTime)||(sampleAge< -60000&&updated===observation.observedFixTime))){
         observation.observedFixTime=updated;observation.observedFixDeadline=performance.now();
         // A wall-clock jump or delayed timer can make an otherwise unmasked
         // response stale locally. Retire sibling maps and links immediately.
@@ -3169,7 +3169,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         if(revision!==observation.observedRevision||updated!==observation.observedFixTime||observation.serverDenied)return false;
         const age=Date.now()-updated;
         const elapsed=performance.now();
-        if(age>=120000||elapsed>=Math.min(fixDeadline,observation.observedFixDeadline)){
+        if(age>=120000||age< -60000||elapsed>=Math.min(fixDeadline,observation.observedFixDeadline)){
           // A link, resize, tile or timer can observe staleness before
           // another card's timer runs. Retire only this shared measurement.
           observation.observedFixDeadline=Math.min(observation.observedFixDeadline,elapsed);

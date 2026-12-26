@@ -1393,6 +1393,35 @@ async function runGpsReceiverTests(html){
   h.advance(119000);older.onclick({preventDefault(){}});
   check(!!newer.href&&!!second.state().map,"Older local guard cannot retire a newer observed fix");
  }
+ // A backward wall-clock jump can invalidate the known sample before
+ // its monotonic timer fires. Never retire an unobserved future sample.
+ for(const path of ["backward-link","backward-read"]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const old=h.row({expires_at,updated_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const second=h.hooks.second();await second.read();await second.chooseMap();
+  const firstLink=h.hooks.state().children.find(x=>x.href),secondLink=second.children().find(x=>x.href);
+  h.advance(-61000);
+  if(path==="backward-link"){
+   let prevented=false;firstLink.onclick({preventDefault(){prevented=true;}});
+   check(prevented,"Future-dated known link cannot navigate");
+  }else await h.hooks.read();
+  check(!firstLink.href&&!secondLink.href&&!h.hooks.state().map&&!second.state().map,"Clock rollback retires sibling coordinates: "+path);
+  h.advance(61000);await second.read();
+  check(!second.children().length,"Clock correction cannot resurrect retired known fix: "+path);
+  h.advance(1000);h.respond(async()=>h.row({expires_at}));await second.read();
+  check(second.children().some(x=>x.href),"A newer valid sample recovers after clock correction: "+path);
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",old=h.row({expires_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const second=h.hooks.second();await second.read();await second.chooseMap();
+  const validLink=second.children().find(x=>x.href);
+  h.respond(async()=>h.row({expires_at,updated_at:"2026-01-01T00:02:00Z"}));await h.hooks.read();
+  check(!h.hooks.state().children.length&&!!validLink.href&&!!second.state().map,"An unobserved implausible future response cannot retire a different valid sample");
+  h.respond(async()=>old);await h.hooks.read();
+  check(h.hooks.state().children.some(x=>x.href),"An implausible future response cannot poison the observation ledger");
+ }
  // Clicking the current map choice after the deadline must retire the
  // link even when browser expiry timers have not been delivered.
  for(const shift of [60000,-3600000]){
