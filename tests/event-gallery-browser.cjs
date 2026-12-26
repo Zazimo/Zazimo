@@ -940,6 +940,11 @@ async function check(browser, width) {
     await page.evaluate(()=>{window.gallerySignGate=null;window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));});
     assert.equal(await gallery.count(),0);
     assert.equal(await page.evaluate(()=>window.galleryBlobURLs.length),handoffs);
+    // Persisted navigation also retires the parent activity chat. A new
+    // gallery must be opened through a fresh, explicit chat session.
+    await chat.waitFor({state:'detached'});
+    await page.locator('#eventChatOpen').click();
+    await chat.getByRole('button',{name:'Fotogalerie',exact:true}).waitFor();
     if(lifecycle==='offline'){
       const requests=await page.evaluate(()=>window.galleryRequests.length);
       await page.getByRole('button',{name:'Fotogalerie',exact:true}).click();
