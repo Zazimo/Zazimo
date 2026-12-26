@@ -1792,6 +1792,39 @@ async function runGpsReceiverTests(html){
   check(!second.state().opened&&!second.children().length&&second.state().text==="Freigabe abgelaufen oder beendet.","Late sibling response cannot restore a denied grant");
  }
  {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const old=h.row({expires_at,updated_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second(),unrelated=h.hooks.second("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  await unrelated.read();await unrelated.chooseMap();
+  // Server clock can mask a fix before the viewer's own freshness timer fires.
+  h.respond(async()=>h.row({expires_at,updated_at,latitude:null,longitude:null}));await second.read();
+  check(!link.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Server-masked fix immediately retires sibling map and link");
+  check(!!unrelated.state().map&&unrelated.state().opened==="yes","Masked fix does not retire unrelated grants");
+  h.respond(async()=>old);await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Reopening cannot restore the server-masked sample");
+  h.advance(1);h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&h.hooks.state().children[0]?.href,"Fresh measurement requires new map choice after sibling retirement");
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z";
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();
+  h.respond(async()=>h.row({expires_at,latitude:null,longitude:null,updated_at:null}));await second.read();
+  check(!link.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Authoritative empty fix retires sibling coordinates");
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z";
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();
+  h.respond(async()=>h.row({expires_at:"2026-01-01T00:00:30Z"}));await second.read();
+  check(!link.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Shortened grant deadline immediately retires sibling view");
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const nextLink=h.hooks.state().children.find(x=>x.href);
+  h.advance(30000);h.fire(30000);
+  check(!nextLink.href&&!h.hooks.state().opened&&!second.state().opened,"Older expiry receipt cannot extend newly observed deadline");
+ }
+ {
   const h=harness();
   for(let i=0;i<1024;i++)h.hooks.ledger().set("fixture-"+i,{});
   await h.hooks.read();

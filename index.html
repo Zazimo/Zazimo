@@ -3102,10 +3102,13 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(consentChanged)invalidateOtherViews(false);
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");
       const zoom=mode==="approximate"?12:16;
+      const expiryShortened=Number.isFinite(observation.observedExpiry)&&reportedExpiry<observation.observedExpiry;
       const expiry=observation.observedExpiry=Math.min(observation.observedExpiry,reportedExpiry);
       // A wall-clock rollback must not extend previously observed authorization.
       observation.observedExpiryDeadline=Math.min(observation.observedExpiryDeadline,performance.now()+Math.max(0,expiry-Date.now()));
       if(grantExpired()){closeLocation(expired());return;}
+      // Sibling timers may still target an older, longer deadline.
+      if(expiryShortened)invalidateOtherViews(false);
       if(expiryTimer!==null)clearTimeout(expiryTimer);
       expiryTimer=setTimeout(()=>{markGrantExpired();closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
@@ -3121,6 +3124,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         // Never allow that cached sample to return after a local clock change.
         if(Number.isFinite(updated)&&updated<=expiry&&updated>=observation.observedFixTime){
           observation.observedFixTime=updated;observation.observedFixDeadline=performance.now();
+          // The server can mask a fix before a sibling's local timer fires.
+          // An older mask must not retire a newer observed measurement.
+          invalidateOtherViews(false);
         }
         if(loc.latitude===null&&loc.longitude===null&&Number.isFinite(updated)){
           showStale(updated);
@@ -3130,6 +3136,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         // retires the previous fix. A repeated timestamp must not restore it.
         if(Number.isFinite(observation.observedFixTime)){
           observation.observedFixDeadline=Math.min(observation.observedFixDeadline,performance.now());
+          invalidateOtherViews(false);
           mapOptIn=false;
         }
         removeCoordinates();
