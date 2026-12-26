@@ -44,19 +44,49 @@ function activityPhotoDimensions(bytes,type){
  }
  if(type==='image/jpeg'){
   if(n<4||bytes[0]!==255||bytes[1]!==216)invalid();
-  let p=2;
-  while(p+4<=n){
-   if(bytes[p++]!==255)invalid();
+  // Walk marker boundaries through the first JPEG image, not just its first
+  // frame header. Ordinary sequential/progressive Huffman scans may contain
+  // stuffed FF bytes, restart markers and additional scan/table segments.
+  // This is bounded structural preflight, not entropy/decoder validation.
+  let p=2,frame=null,components=null,inScan=false,scans=0;
+  while(p<n){
+   if(inScan){while(p<n&&bytes[p]!==255)p++;}
+   if(p>=n||bytes[p++]!==255)invalid();
    while(p<n&&bytes[p]===255)p++;
-   if(p+3>n)invalid();
+   if(p>=n)invalid();
    const marker=bytes[p++];
-   if(marker===218||marker===217||marker===216||marker===0||marker===1||(marker>=208&&marker<=215))invalid();
+   if(inScan&&(marker===0||(marker>=208&&marker<=215)))continue;
+   inScan=false;
+   if(marker===217){if(!frame||!scans)invalid();return frame;}
+   if(marker===216||marker===0||marker===1||(marker>=208&&marker<=215)||p+2>n)invalid();
    const len=v.getUint16(p);
    if(len<2||p+len>n)invalid();
    if(marker>=192&&marker<=207&&![196,200,204].includes(marker)){
     // Only the ordinary sequential and progressive 8-bit JPEG families.
-    if(![192,193,194].includes(marker)||len<8||bytes[p+2]!==8)invalid();
-    return dimensions(v.getUint16(p+5),v.getUint16(p+3));
+    if(frame||![192,193,194].includes(marker)||len<8||bytes[p+2]!==8)invalid();
+    const count=bytes[p+7];
+    if(count<1||count>4||len!==8+3*count)invalid();
+    components=new Set();
+    for(let i=p+8;i<p+len;i+=3){
+     const id=bytes[i],sampling=bytes[i+1],h=sampling>>4,w=sampling&15;
+     if(components.has(id)||h<1||h>4||w<1||w>4||bytes[i+2]>3)invalid();
+     components.add(id);
+    }
+    frame=dimensions(v.getUint16(p+5),v.getUint16(p+3));
+   }else if(marker===218){
+    if(!frame||len<6)invalid();
+    const count=bytes[p+2];
+    if(count<1||count>components.size||len!==6+2*count)invalid();
+    const seen=new Set();
+    for(let i=p+3;i<p+3+2*count;i+=2){
+     const id=bytes[i],tables=bytes[i+1];
+     if(!components.has(id)||seen.has(id)||(tables>>4)>3||(tables&15)>3)invalid();
+     seen.add(id);
+    }
+    scans++;inScan=true;
+   }else if(marker!==196&&marker!==219&&marker!==221&&marker!==254&&!(marker>=224&&marker<=239)){
+    // No deferred-height, hierarchical or unsupported extension markers.
+    invalid();
    }
    p+=len;
   }

@@ -319,3 +319,8 @@ The shared client raster preflight previously accepted a second IHDR, missing ID
 ## WebP reconstruction preflight · 2026-12-26
 
 The shared client header preflight now checks the first RIFF image/extended chunk, zero RIFF padding, unique and ordered ICC/alpha reconstruction chunks, and prohibits separate alpha with a lossless frame, following [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649.html). Reserved fields and unknown metadata remain uninterpreted; this does not validate compressed image data or replace server-side JPEG validation. The isolated JS regression reproduced nine malformed structures accepted by the baseline; the candidate rejected all nine and preserved five positive header structures. Native CI and hosted acceptance are separate gates. No production, quota or storage policy changes.
+
+
+## JPEG single-frame structural preflight · 2026-12-26
+
+The shared client preflight now walks marker boundaries through the first JPEG image, including additional progressive scans, byte stuffing and restart markers. It validates one supported frame, component and scan-header lengths and references, rejects a second frame, deferred-height and unsupported extension markers, and requires a scan and end marker. This follows the ordinary sequential/progressive Huffman structure in [ITU-T T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf). Trailing bytes after the first image are not interpreted; entropy and actual decoding still belong to the native decoder and server canonical JPEG checks. The structural regression fixtures are not complete decodable JPEGs. No change to product limits, quotas, storage or production.

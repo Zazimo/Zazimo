@@ -263,7 +263,7 @@ test('activity submit selects a photo only in create mode and requires an empty 
 const photoPreview=readFileSync('activity-photo-preview.js','utf8');
 const preflight=new Function('document',photoPreview+';return {dimensions:activityPhotoDimensions,inspect:inspectActivityPhoto};')({addEventListener(){}});
 const pngHeaderFixture=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAAFUlEQVR4nGPUiKpoYMADmPBJUkcBAME4AYKzkDyVAAAAAElFTkSuQmCC','base64');
-const jpegHeader=(w,h,marker=192)=>Buffer.from([255,216,255,marker,0,11,8,h>>8,h&255,w>>8,w&255,1,1,17,0,255,217]);
+const jpegHeader=(w,h,marker=192)=>Buffer.from([255,216,255,marker,0,11,8,h>>8,h&255,w>>8,w&255,1,1,17,0,255,218,0,8,1,1,0,0,63,0,17,255,217]);
 function webpHeader(w,h){
  const b=Buffer.alloc(26);
  b.write('RIFF',0);b.writeUInt32LE(18,4);b.write('WEBPVP8L',8);b.writeUInt32LE(5,16);b[20]=47;
@@ -281,6 +281,32 @@ test('preflight rejects huge dimensions, malformed and mislabelled images before
   assert.throws(()=>preflight.dimensions(bytes,type));
  }
  await assert.rejects(preflight.inspect(new Blob([Buffer.alloc(5242881)],{type:'image/png'})));
+});
+test('JPEG preflight rejects ambiguous frames and incomplete or invalid scan structure',async()=>{
+ const good=jpegHeader(8,4),frame=good.subarray(2,15),scan=good.subarray(15,-2),eoi=good.subarray(-2);
+ const change=(offset,value)=>{const copy=Buffer.from(good);copy[offset]=value;return copy;};
+ const malformed=[
+  change(11,0),change(11,2),change(13,0),change(13,0x51),change(14,4),
+  Buffer.concat([good.subarray(0,15),jpegHeader(20000,1).subarray(2,15),scan,eoi]),
+  Buffer.concat([good.subarray(0,-2),frame,scan,eoi]),
+  Buffer.concat([good.subarray(0,15),eoi]),good.subarray(0,-2),
+  change(20,2),change(21,0x40),
+  Buffer.concat([good.subarray(0,-2),Buffer.from([255,220,0,4,0,8]),eoi])
+ ];
+ for(const bytes of malformed){
+  assert.throws(()=>preflight.dimensions(bytes,'image/jpeg'));
+  await assert.rejects(preflight.inspect(new Blob([bytes],{type:'image/jpeg'})));
+ }
+ // Structural fixtures only: stuffed FF, restarts, APP metadata and more
+ // than one scan are legal; the native decoder still validates entropy.
+ const progressive=jpegHeader(8,4,194),app=Buffer.from([255,225,0,5,255,192,0]);
+ const positive=[
+  good,
+  Buffer.concat([good.subarray(0,2),app,good.subarray(2)]),
+  Buffer.concat([good.subarray(0,-2),Buffer.from([255,0,42,255,208,42]),eoi]),
+  Buffer.concat([progressive.subarray(0,-2),scan,eoi])
+ ];
+ for(const bytes of positive)assert.deepEqual(preflight.dimensions(bytes,'image/jpeg'),{width:8,height:4});
 });
 test('animated PNG and WebP are refused rather than allocating multiple decoded frames',()=>{
  const animated=Buffer.from(pngHeaderFixture);animated.write('acTL',37);
