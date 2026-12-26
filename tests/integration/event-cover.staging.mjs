@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {coverFixtureConfig,authenticateCoverFixtures} from './staging-config.mjs';
-import {COVER_JPEG_BASE64,assertCoverFreshness,assertExpiredCoverUnavailable,withOwnedCoverBlock} from './event-cover-fixture.mjs';
+import {COVER_JPEG_BASE64,assertCoverFreshness,assertExpiredCoverUnavailable,withOwnedCoverBlock,lookupOwnedCoverEvent,ownedCoverEventDeletePath,logoutCoverFixtures} from './event-cover-fixture.mjs';
 import {inspectJpeg} from '../../supabase/drafts/event-cover-upload/handler.mjs';
 const bucket='event-cover-photos';
 const jpeg=Buffer.from(COVER_JPEG_BASE64,'base64');
@@ -13,18 +13,31 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
  const write=(method,body)=>({method,headers:{Prefer:'return=representation'},...(body?{body:JSON.stringify(body)}:{})});
  const rows=async(r,label)=>{assert.equal(r.ok,true,label+' (HTTP '+r.status+')');const data=await r.json();assert.ok(Array.isArray(data),label+' must return rows');return data;};
  const denied=async(r,label)=>{if(r.ok)assert.equal((await r.json()).length,0,label);else assert.ok([400,401,403,404].includes(r.status),label+' unexpected HTTP '+r.status);};
- let eventId,paths=[];
+ let eventId,scope,attempted=false,paths=[],failure;
+ const cleanupFailures=[];
  try{
   await authenticateCoverFixtures(config,call,sessions);
   const [a,b]=sessions;
-  const created=await rows(await call('/rest/v1/events',a.access_token,write('POST',{organizer_id:a.user.id,title:'Synthetic cover '+randomUUID(),starts_at:new Date(Date.now()+86400000).toISOString(),capacity:4})),'Create fixture event');
-  eventId=created[0]?.id;assert.match(eventId,/^[0-9a-f-]{36}$/);
+  // Do not create an event if either fixture is already blocked. Otherwise
+  // unrelated viewer denials could pass for the wrong authorization reason.
+  for(const [owner,peer] of [[a,b],[b,a]]){
+   const filter='/rest/v1/user_blocks?blocker_id=eq.'+owner.user.id+'&blocked_id=eq.'+peer.user.id;
+   assert.deepEqual(await rows(await call(filter,owner.access_token),'Fixture block preflight'),[],'Pre-existing fixture block; no writes permitted');
+  }
+  scope=Object.freeze({owner:a.user.id,title:'Synthetic cover '+randomUUID()});
+  assert.equal(await lookupOwnedCoverEvent(call,a.access_token,scope),null,'Pre-existing fixture event; no writes permitted');
+  attempted=true;
+  const created=await rows(await call('/rest/v1/events',a.access_token,write('POST',{organizer_id:scope.owner,title:scope.title,starts_at:new Date(Date.now()+86400000).toISOString(),capacity:4})),'Create fixture event');
+  assert(created.length===1&&created[0]?.organizer_id===scope.owner&&created[0]?.title===scope.title,'Unexpected event creation receipt');
+  const confirmed=await lookupOwnedCoverEvent(call,a.access_token,scope);
+  assert(confirmed&&confirmed===created[0].id,'Event identity not confirmed');
+  eventId=confirmed;
   const base='/rest/v1/event_cover_photos?event_id=eq.'+encodeURIComponent(eventId);
   const foreign=eventId+'/'+randomUUID()+'.jpg';
   const obj=path=>'/storage/v1/object/'+bucket+'/'+path;
   const directUpload=(path,token,upsert=false)=>call(obj(path),token,{method:'POST',headers:{'Content-Type':'image/jpeg','x-upsert':String(upsert)},body:jpeg});
   const gateway=(token,bytes=jpeg,origin)=>call('/functions/v1/event-cover-upload',token,{method:'POST',headers:{'Content-Type':'image/jpeg','x-event-id':eventId,...(origin?{Origin:origin}:{})},body:bytes});
-  const upload=async token=>{const r=await gateway(token);assert.equal(r.status,201,'Gateway upload failed');const {object_path}=await r.json();assert.ok(object_path?.startsWith(eventId+'/'));paths.push(object_path);return object_path;};
+  const upload=async token=>{const r=await gateway(token);assert.equal(r.status,201,'Gateway upload failed');const {object_path}=await r.json();assert(typeof object_path==='string'&&object_path.startsWith(eventId+'/')&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(object_path.slice(eventId.length+1)),'Unexpected upload path; cleanup withheld for that path');paths.push(object_path);return object_path;};
   const sign=(path,token,expiresIn=60)=>call('/storage/v1/object/sign/'+bucket+'/'+path,token,{method:'POST',body:JSON.stringify({expiresIn})});
   const read=(token,origin)=>call('/functions/v1/event-cover-read',token,{method:'POST',headers:{'x-event-id':eventId,...(origin?{Origin:origin}:{})},body:'{}'});
   const retire=async(path,token)=>{const r=await call('/rest/v1/rpc/retire_event_cover',token,{method:'POST',body:JSON.stringify({p_path:path})});assert.equal(r.ok,true,'Retirement RPC failed');return r.json();};
@@ -89,17 +102,30 @@ test('event cover ownership, visibility, replacement and removal on isolated sta
   assert.equal(await retire(second,a.access_token),true,'Owner retires unpublished object');
   assert.equal((await remove(second,a.access_token)).ok,true,'Owner removes unpublished object');
   assert.equal((await sign(second,a.access_token)).ok,false,'Removed object deleted');
- }finally{
+ }catch(e){failure=e;}
+ finally{
   try{
-   if(eventId&&sessions[0]){
+   if(attempted&&sessions[0]){
     const token=sessions[0].access_token;
-    const metadata=await call('/rest/v1/event_cover_photos?event_id=eq.'+encodeURIComponent(eventId),token,write('DELETE'));
-    assert.equal(metadata.ok,true,'Fixture metadata cleanup failed');
-    for(const p of paths){const claim=await call('/rest/v1/rpc/retire_event_cover',token,{method:'POST',body:JSON.stringify({p_path:p})});assert.equal(claim.ok,true,'Fixture retirement failed');}
-    if(paths.length){const objects=await call('/storage/v1/object/'+bucket,token,{method:'DELETE',body:JSON.stringify({prefixes:paths})});assert.equal(objects.ok,true,'Fixture Storage cleanup failed');}
-    const deleted=await call('/rest/v1/events?id=eq.'+encodeURIComponent(eventId),token,write('DELETE'));
-    assert.equal(deleted.ok,true,'Fixture event cleanup failed');
+    // Reconcile a lost or malformed POST receipt by the independent nonce;
+    // never remove an event whose current owner/title no longer matches.
+    const owned=await lookupOwnedCoverEvent(call,token,scope);
+    assert(!eventId||owned===eventId,'Fixture event ownership changed; cleanup withheld');
+    if(owned){
+     const metadata=await call('/rest/v1/event_cover_photos?event_id=eq.'+encodeURIComponent(owned),token,write('DELETE'));
+     assert.equal(metadata.ok,true,'Fixture metadata cleanup failed');
+     for(const p of paths){
+      assert(p.startsWith(owned+'/'),'Unexpected cleanup path');
+      const claim=await call('/rest/v1/rpc/retire_event_cover',token,{method:'POST',body:JSON.stringify({p_path:p})});assert.equal(claim.ok,true,'Fixture retirement failed');
+     }
+     if(paths.length){const objects=await call('/storage/v1/object/'+bucket,token,{method:'DELETE',body:JSON.stringify({prefixes:paths})});assert.equal(objects.ok,true,'Fixture Storage cleanup failed');}
+     const deleted=await rows(await call(ownedCoverEventDeletePath(scope,owned),token,write('DELETE')),'Fixture event cleanup');
+     assert(deleted.length===1&&deleted[0]?.id===owned&&deleted[0]?.organizer_id===scope.owner&&deleted[0]?.title===scope.title,'Exact fixture event deletion not confirmed');
+     assert.equal(await lookupOwnedCoverEvent(call,token,scope),null,'Fixture event remains after cleanup');
+    }
    }
-  }finally{await Promise.allSettled(sessions.map(s=>call('/auth/v1/logout?scope=local',s.access_token,{method:'POST'})));}
+  }catch(e){cleanupFailures.push(e);}
+  try{await logoutCoverFixtures(call,sessions);}catch(e){cleanupFailures.push(e);}
  }
+ if(failure||cleanupFailures.length)throw new AggregateError([...(failure?[failure]:[]),...cleanupFailures],'Hosted cover acceptance failed');
 });

@@ -88,3 +88,37 @@ export async function withOwnedCoverBlock({call,blocker,blocked,token},exercise)
   assert.equal((await getRows(await call(filter,token),'Verify synthetic unblock')).length,0,'Another block is present; left untouched');
  }
 }
+
+const coverUuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function ownedCoverEventFilter({owner,title}){
+ assert(typeof owner==='string'&&coverUuid.test(owner)&&typeof title==='string'&&
+  title.startsWith('Synthetic cover ')&&coverUuid.test(title.slice('Synthetic cover '.length)),
+  'Exact synthetic event identity required');
+ return 'organizer_id=eq.'+encodeURIComponent(owner)+'&title=eq.'+encodeURIComponent(title);
+}
+// An ambiguous creation response is not authority to delete by its returned
+// ID. Locate only the exact independently generated owner/nonce combination.
+export async function lookupOwnedCoverEvent(call,token,scope){
+ const filter=ownedCoverEventFilter(scope);
+ assert(typeof token==='string'&&token,'Authenticated fixture required');
+ const response=await call('/rest/v1/events?'+filter+'&select=id,organizer_id,title&limit=2',token,{method:'GET'});
+ assert.equal(response.ok,true,'Fixture event identity lookup failed');
+ const rows=await response.json();
+ assert(Array.isArray(rows)&&rows.length<=1,'Ambiguous fixture event identity; cleanup withheld');
+ if(!rows.length)return null;
+ const row=rows[0];
+ assert(typeof row?.id==='string'&&coverUuid.test(row.id)&&row.organizer_id===scope.owner&&row.title===scope.title,
+  'Unexpected fixture event identity; cleanup withheld');
+ return row.id;
+}
+export function ownedCoverEventDeletePath(scope,id){
+ assert(typeof id==='string'&&coverUuid.test(id),'Confirmed event ID required');
+ return '/rest/v1/events?id=eq.'+encodeURIComponent(id)+'&'+ownedCoverEventFilter(scope);
+}
+export async function logoutCoverFixtures(call,sessions){
+ const settled=await Promise.allSettled(sessions.map(async s=>{
+  const response=await call('/auth/v1/logout?scope=local',s.access_token,{method:'POST'});
+  if(![200,204].includes(response.status))throw Error('Fixture logout not confirmed');
+ }));
+ assert(settled.every(r=>r.status==='fulfilled'),'One or more cover fixture logouts not confirmed');
+}

@@ -181,3 +181,42 @@ test('cover authentication independently verifies both tokens before mutations',
   assert(calls.every(path=>path.startsWith('/auth/')));
  }
 });
+
+test('cover fixture reconciliation is scoped to the exact owner and independent nonce',async()=>{
+ const {lookupOwnedCoverEvent,ownedCoverEventDeletePath}=await import('./event-cover-fixture.mjs');
+ const scope={owner:coverEnv.ZAZIMO_STAGING_A_ID,title:'Synthetic cover 33333333-3333-4333-8333-333333333333'};
+ const row={id:'44444444-4444-4444-8444-444444444444',organizer_id:scope.owner,title:scope.title};
+ for(const [data,expected] of [[[],null],[[row],row.id],[[row,row],'reject'],[[{...row,organizer_id:coverEnv.ZAZIMO_STAGING_B_ID}],'reject'],[[{...row,title:'Other event'}],'reject'],[[{...row,id:'invalid'}],'reject']]){
+  let count=0;
+  const call=async(path,token,options)=>{
+   count++;const u=new URL(path,'https://fixture.invalid');
+   assert.equal(u.pathname,'/rest/v1/events');assert.equal(token,'synthetic-token');assert.equal(options.method,'GET');
+   assert.equal(u.searchParams.get('organizer_id'),'eq.'+scope.owner);assert.equal(u.searchParams.get('title'),'eq.'+scope.title);
+   assert.equal(u.searchParams.get('limit'),'2');
+   return {ok:true,json:async()=>data};
+  };
+  if(expected==='reject')await assert.rejects(lookupOwnedCoverEvent(call,'synthetic-token',scope),/fixture event identity/i);
+  else assert.equal(await lookupOwnedCoverEvent(call,'synthetic-token',scope),expected);
+  assert.equal(count,1);
+ }
+ const u=new URL(ownedCoverEventDeletePath(scope,row.id),'https://fixture.invalid');
+ assert.equal(u.searchParams.get('id'),'eq.'+row.id);
+ assert.equal(u.searchParams.get('organizer_id'),'eq.'+scope.owner);
+ assert.equal(u.searchParams.get('title'),'eq.'+scope.title);
+ await assert.rejects(lookupOwnedCoverEvent(async()=>{throw Error('Must not call network');},'synthetic-token',{...scope,title:'Other event'}),/Exact synthetic event/);
+ assert.throws(()=>ownedCoverEventDeletePath(scope,'invalid'),/Confirmed event ID/);
+});
+test('cover fixture logout checks each local session even after one fails',async()=>{
+ const {logoutCoverFixtures}=await import('./event-cover-fixture.mjs');
+ for(const fault of ['none','http','transport']){
+  const seen=[];
+  const call=async(path,token,options)=>{
+   assert.equal(path,'/auth/v1/logout?scope=local');assert.equal(options.method,'POST');seen.push(token);
+   if(token==='a'&&fault==='transport')throw Error('Synthetic transport failure');
+   return {status:token==='a'&&fault==='http'?503:204};
+  };
+  const logout=logoutCoverFixtures(call,[{access_token:'a'},{access_token:'b'}]);
+  if(fault==='none')await logout;else await assert.rejects(logout,/logouts not confirmed/);
+  assert.deepEqual(seen,['a','b']);
+ }
+});
