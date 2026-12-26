@@ -3155,6 +3155,9 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       // not resurrect that cached fix, even if elapsed time has barely moved.
       if(Number.isFinite(updated)&&sampleAge>=120000&&updated>=observation.observedFixTime){
         observation.observedFixTime=updated;observation.observedFixDeadline=performance.now();
+        // A wall-clock jump or delayed timer can make an otherwise unmasked
+        // response stale locally. Retire sibling maps and links immediately.
+        invalidateOtherViews(false);
       }
       if(!Number.isFinite(updated)||sampleAge>=120000||sampleAge< -60000||updated<observation.observedFixTime){showStale(updated);return;}
       const candidateDeadline=performance.now()+Math.max(0,120000-Math.max(0,sampleAge));

@@ -1807,6 +1807,33 @@ async function runGpsReceiverTests(html){
   check(!h.hooks.state().map&&h.hooks.state().children[0]?.href,"Fresh measurement requires new map choice after sibling retirement");
  }
  {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const old=h.row({expires_at,updated_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second(),unrelated=h.hooks.second("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  // Move only the wall clock. Neither the old card's timer nor a browser
+  // lifecycle event has run. The server may still return unmasked bytes.
+  h.advance(120000);
+  h.respond(async()=>h.row({expires_at}));await unrelated.read();await unrelated.chooseMap();
+  h.respond(async()=>old);await second.read();
+  check(!link.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Locally stale unmasked fix immediately retires sibling map and link");
+  check(!!unrelated.state().map&&unrelated.state().opened==="yes","Local stale observation does not close an unrelated fresh grant");
+  h.advance(-120000);await h.hooks.read();
+  check(!h.hooks.state().map&&!h.hooks.state().children.length,"Clock rollback cannot restore locally retired sibling fix");
+  h.advance(1);h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&h.hooks.state().children[0]?.href,"Fresh fix after local sibling retirement requires a new map choice");
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",oldTime="2026-01-01T00:00:00Z";
+  h.advance(1000);h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();
+  h.advance(119000);
+  h.respond(async()=>h.row({expires_at,updated_at:oldTime}));await second.read();
+  check(!!link.href&&!!h.hooks.state().map,"Older locally stale raw response does not retire a newer fresh sibling fix");
+  h.respond(async()=>h.row({expires_at,updated_at:oldTime,latitude:null,longitude:null}));await second.read();
+  check(!!link.href&&!!h.hooks.state().map,"Older server mask does not retire a newer fresh sibling fix");
+ }
+ {
   const h=harness(),expires_at="2026-01-01T00:05:00Z";
   h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
   const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();

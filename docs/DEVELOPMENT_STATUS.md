@@ -1,5 +1,13 @@
 # ZAZIMO development status
 
+## GPS sibling freshness and release checks · 26 December 2026
+
+On the integrated candidate (parent [5428f57](https://github.com/Zazimo/Zazimo/commit/5428f57c2f97060d3e94f6e9b0a8c6c806993106)), a second card could learn that an unmasked measurement was locally stale after a wall-clock jump while the first card still retained its map and href. The fix retires sibling views immediately when the stale timestamp is not older than the shared observation. It does not retire another grant or a newer measurement. Six new assertions: the first fails against the old client; the candidate passes all 293 receiver assertions. The sender (616) and transport (25) harness assertions also passed in the isolated V8 test environment. The full block lifecycle harness requires browser/Node globals unavailable there and failed equally on the unchanged baseline; native CI is the release gate. Both inline scripts parse. No server, entitlement or production changes.
+
+Read-only GPS preflight: staging precision 21/21; production base 15/17, with the expected missing block revocation trigger and reviewed RPC revisions. Both recorded eight successful five-minute cron executions, no cleanup backlog. Keep #54 draft and the integrated release gated on hosted signed-in acceptance with approved exclusive fixtures, coordinated migration approval and final device acceptance; no new hosted identities were created. The approved Free 15-minute and Premium 15/60/240/480/720/1440-minute durations remain unchanged.
+
+The prior integrated push had a registry rate limit on the disposable signed-in contact job; its [single-job retry](https://github.com/Zazimo/Zazimo/actions/runs/51930751716/job/160570667517) succeeded. All five #55 jobs on the parent are green. New commit CI remains required; no production contact rule or reservation change.
+
 ## Hosted photo delivery and GPS response replay · 24 December 2026
 
 Three synthetic accounts used ordinary sign-ins on the isolated staging project. Before testing uploads, the active `activity-chat-photo` function rejected a missing session (401) and an unrelated origin (403). A signed-in request with the writer paused returned 503. With the writer enabled briefly, the organizer sent a 159-byte JPEG twice with the same request ID. Both HTTP calls returned 201 with the same message ID. The database contained one message and one photo. The participant could fetch the JPEG and an account outside the activity received no rows. The organizer used one of five slots and the participant used zero of twenty.
