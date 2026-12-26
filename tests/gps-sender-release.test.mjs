@@ -957,6 +957,29 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===1,"Post-consent fix at 15-second age boundary accepted");
  }
  {
+  // A new recovery snapshot must not resurrect a terminal grant.
+  for(const running of [false,true]){
+   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
+   if(running)await h.api.start();
+   const row={share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"};
+   const unrelated={share_id:peer,recipient_id:uuid,expires_at:"2099-01-01"};
+   h.responses.set("recover",async()=>[row,unrelated]);
+   await h.api.recover();
+   h.responses.set("stop_live_location",async()=>false);
+   await root.children.filter(x=>x.className==="card")[0].children[1].onclick();
+   await h.api.recover();
+   const cards=root.children.filter(x=>x.className==="card");
+   check(cards.length===1,"Confirmed stop cannot reappear in a later recovery snapshot: "+running);
+   await cards[0].children[1].onclick();
+   check(JSON.parse(h.calls.at(-1).options.body).share===peer,"Unrelated grant remains independently stoppable");
+   await h.api.recover();
+   check(!root.querySelector(".card"),"Neither confirmed stopped grant is restored");
+   h.api.reset("bob");
+   await h.api.recover();
+   check(root.children.filter(x=>x.className==="card").length===2,"Terminal recovery observations do not leak across accounts");
+  }
+ }
+ {
   // A new recovery snapshot must not turn a failed stop into an ordinary
   // active card. The same grant remains actionable until stop is confirmed.
   for(const running of [false,true]){
@@ -1426,7 +1449,7 @@ async function runGpsReceiverTests(html){
   const env={document,navigator,open,body,hideLocation,cards,L,window:{L,addEventListener(name,fn){if(name==="resize")resizeListeners.add(fn);else handlers[name]=fn;},removeEventListener(name,fn){if(name==="resize")resizeListeners.delete(fn);}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,performance:{now:()=>monotonic},uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>deferFrames?frames.push(fn):fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
-  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,cards,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map(),liveViewerObservations=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),reattach:()=>reattachLocationCard({querySelector:()=>open}),close:()=>open._closeLocation(),rebuild(){open._closeLocation();attachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');},ledger:()=>liveViewerObservations,second(share=liveMatch[1]){const next=document.createElement(),hide=document.createElement(),content=document.createElement();cards.push(next);attachLiveLocationViewer(next,hide,content,share,'alice','bob');return {read:()=>next.onclick(),children:()=>content.children,state:()=>({opened:next.dataset.liveOpened,map:next._liveMap,text:content.textContent}),chooseMap:()=>content.children.at(-1).onclick()};},pendingStop(id){recoveredLiveStops.set(id,{});},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;liveViewerObservations.clear();},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,cards,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map(),confirmedLiveStops=new Set(),liveViewerObservations=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),reattach:()=>reattachLocationCard({querySelector:()=>open}),close:()=>open._closeLocation(),rebuild(){open._closeLocation();attachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');},ledger:()=>liveViewerObservations,second(share=liveMatch[1]){const next=document.createElement(),hide=document.createElement(),content=document.createElement();cards.push(next);attachLiveLocationViewer(next,hide,content,share,'alice','bob');return {read:()=>next.onclick(),children:()=>content.children,state:()=>({opened:next.dataset.liveOpened,map:next._liveMap,text:content.textContent}),chooseMap:()=>content.children.at(-1).onclick()};},pendingStop(id){recoveredLiveStops.set(id,{});},confirmedStop(id){confirmedLiveStops.add(id);recoveredLiveStops.delete(id);},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;confirmedLiveStops.clear();liveViewerObservations.clear();},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
   return {hooks,document,navigator,handlers,recipient,calls,timers,mapped,tileLayers,mapOptions:()=>mapOptions,resizeListeners,resize(){for(const fn of [...resizeListeners])fn();},removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,failMapView(value){failMapView=value;},deferFrames(){deferFrames=true;},failFrame(){failFrame=true;},invalidations:()=>invalidations,runFrame(){const fn=frames.shift();if(!fn)throw Error("Missing frame");fn();},respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},elapse(ms){monotonic+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
@@ -2046,6 +2069,21 @@ async function runGpsReceiverTests(html){
   const h=harness();h.hooks.pendingStop("abcdefab-1234-1234-1234-123456789abc");
   await h.hooks.read();
   check(h.hooks.state().children[0]?.href?.includes("#map=16/"),"Unrelated pending stop cannot close another share");
+ }
+ {
+  const h=harness(),late=deferred();
+  h.respond(()=>late.promise);
+  const pending=h.hooks.read();await flush();
+  h.hooks.pendingStop(uuid);
+  h.hooks.confirmedStop(uuid);
+  check(!h.calls.at(-1).canSend(),"Confirmed local stop invalidates a delayed read after retry clears");
+  late.resolve(h.row());await pending;
+  check(!h.hooks.state().children.length&&!h.hooks.state().opened,"Terminal local stop rejects a late response");
+  h.hooks.rebuild();await h.hooks.read();
+  check(h.calls.length===1,"Terminal local stop prevents reopening rebuilt message card");
+  const unrelated=h.hooks.second("abcdefab-1234-1234-1234-123456789abc");
+  h.respond(async()=>h.row());await unrelated.read();
+  check(unrelated.children().some(x=>x.href),"Terminal stop does not deny an unrelated grant");
  }
  // Invalidate the whole map at the start of a read, not only its hyperlink.
  for(const outcome of ["same","downgrade","revoked","timeout","closed"]){
