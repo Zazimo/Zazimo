@@ -7,7 +7,10 @@ import {chromium} from "playwright";
 function installMocks(){
  const state=window.gpsTest={calls:[],watching:false};
  state.account=id=>({user:{id,email:id+"@example.invalid"},access_token:id,refresh_token:id+"-refresh",expires_at:4102444800});
- const share_id="12345678-1234-1234-1234-123456789abc";
+ // The real start RPC allocates a fresh UUID per grant. Never recycle a
+ // revoked ID, even when starting again with the same sender and recipient.
+ let shareSequence=0;
+ state.shareId=null;
  state.peer="abcdefab-1234-1234-1234-123456789abc";
  window.confirm=()=>true;
  const permission=state.permission=Object.assign(new EventTarget(),{state:"granted"});
@@ -29,7 +32,7 @@ function installMocks(){
   let payload;try{payload=JSON.parse(options.body);}catch{}
   state.calls.push([path.split("/").pop(),options.headers?.Authorization,payload]);
   let result=[];
-  if(path.endsWith("/start_live_location")){result=share_id;state.precision="approximate";state.revision=0;}
+  if(path.endsWith("/start_live_location")){result=state.shareId=`12345678-1234-4234-8234-${String(++shareSequence).padStart(12,"0")}`;state.precision="approximate";state.revision=0;}
   if(path.endsWith("/set_live_location_precision")){
    if(!payload.precise&&state.holdDowngrade)await new Promise(resolve=>{state.releaseDowngrade=resolve;});
    result=payload?.expected_revision===state.revision;
@@ -45,7 +48,8 @@ function installMocks(){
    });
   }
   if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
-   state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]);};
+   const share_id=state.shareId;
+   state.sendList=()=>{state.sendList=null;resolve(state.recoveryRows??(share_id?[{share_id,recipient_id:state.peer,expires_at:"2099-01-01"}]:[]));};
   });
   if(path==="/auth/v1/token")result=await new Promise(resolve=>{
    state.renew=()=>resolve({...state.account("alice"),access_token:"renewed"});
@@ -65,6 +69,7 @@ async function exerciseLogout(){
   }
   throw Error("Timeout waiting for "+condition);
  }
+ const startedIds=new Set();
  async function start(precise=false){
   byId("messageRecipient").replaceChildren(new Option("Bob",state.peer));
   byId("messageRecipient").value=state.peer;
@@ -72,6 +77,8 @@ async function exerciseLogout(){
   if(precise)byId("liveLocationPrecise").click();
   await liveStart.onclick();
   check(liveShare&&state.watching,"GPS watch did not start");
+  check(!startedIds.has(liveShare.id),"Mock server reused a previously allocated grant ID");
+  startedIds.add(liveShare.id);
  }
  await setSession(state.account("alice"));
  // Actual DOM controls and real app code at both viewport sizes. The GPS and
@@ -155,6 +162,13 @@ async function exerciseLogout(){
  const stopping=endLiveShare();
  check(!coarse.hasAttribute("href")&&!own.dataset.liveOpened,"Stop retained a local preview");
  await stopping;
+ const afterStopReads=reads();
+ await own.onclick();
+ check(reads()===afterStopReads&&!ownBody.querySelector("a[href]"),"Confirmed stop allowed a stale sender preview to reopen");
+ own._closeLocation();
+ attachLiveLocationViewer(own,hideOwn,ownBody,own.dataset.liveShare,"alice",state.peer);
+ await own.onclick();
+ check(reads()===afterStopReads&&!ownBody.querySelector("a[href]"),"Rebuilt card reopened a confirmed stopped grant");
  own.remove();hideOwn.remove();ownBody.remove();delete state.liveReadRows;
  byId("messagesPanel").classList.add("hidden");
  state.calls.length=0;
@@ -165,6 +179,11 @@ async function exerciseLogout(){
  state.sendList();
  await listing;
  check(!document.querySelector("#liveLocationRecovery .card")&&!liveShare&&!state.watching,"Stopped share reappeared");
+ const staleListing=recoverLiveShares();
+ await wait(()=>!!state.sendList);
+ state.sendList();
+ await staleListing;
+ check(!document.querySelector("#liveLocationRecovery .card"),"A subsequent stale recovery snapshot restored the stopped share");
 
  // Exercise the real page event wiring with synthetic PageTransitionEvents;
  // no real geolocation or back/forward navigation is performed here.
