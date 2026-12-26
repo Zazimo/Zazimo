@@ -14,7 +14,9 @@ const labelsStart = html.indexOf('function eventFileLabels(');
 const labelsEnd = html.indexOf('\n}', labelsStart);
 assert.ok(labelsStart >= 0 && labelsEnd > labelsStart && labelsEnd < start);
 const fileLabels = html.slice(labelsStart, labelsEnd + 2);
-const openChat = fileLabels + '\n' + html.slice(start, end);
+const deadlines = html.slice(html.indexOf('async function readEventAttachmentMetadata('),
+  html.indexOf('// Storage list rows are untrusted metadata'));
+const openChat = fileLabels + '\n' + deadlines + '\n' + html.slice(start, end);
 const stamp = n => '2026-12-15T12:15:00.12300' + n + '+00:00';
 const message = n => ({id: n, author_id: 'friend', body: 'Message ' + n, created_at: stamp(n)});
 
@@ -41,14 +43,23 @@ class Element extends EventTarget {
   remove() {}
 }
 
-function chat({write, messages, hidden = false} = {}) {
+function chat({write, messages, intercept, hidden = false} = {}) {
   const document = Object.assign(new EventTarget(), {
     hidden, body: new Element(), createElement: () => new Element()
   });
   const session = {user: {id: 'viewer'}, access_token:'fixture'};
   const window = new EventTarget();
   const state = {writes: [], notifications: 0, rows: [message(2), message(1)], document, session, window};
+  const timers = new Map();
+  state.expire = ms => {
+    const timer = [...timers].find(([,delay]) => delay === ms)?.[0];
+    assert.ok(timer, 'Expected a deadline of ' + ms);
+    timers.delete(timer);
+    timer();
+  };
+  state.timers = timers;
   const context = {
+    performance, setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     document, window, session, URLSearchParams, queueMicrotask, currentLanguage: "sk",
     avatarAccountEpoch: 0, logoutInProgress: false, blockedIds: [], AbortController,
     console: {warn() {}}, recentChatReports: [], pendingChatReports: new Map(),
@@ -57,6 +68,8 @@ function chat({write, messages, hidden = false} = {}) {
     refreshNotifications() { state.notifications++; },
     async api(path, options = {}, canSend) {
       const url = new URL(path, 'https://zazimo.test');
+      const result = intercept?.(url, options, canSend);
+      if (result !== undefined) return result;
       if (url.pathname === '/rest/v1/event_chat_messages') return messages ? messages() : [...state.rows];
       if (url.pathname !== '/rest/v1/event_chat_reads') return [];
       if (canSend && !canSend()) throw Error('Context changed');
@@ -211,6 +224,61 @@ test('failed polling preserves messages and position, then clears the warning on
   assert.equal(c.status.textContent, '');
   assert.equal(c.list.scrollTop, 320);
   assert.equal(c.writes.length, 1);
+});
+
+for (const stage of ['messages','pins','coordinators','pinned message','fallback']) {
+  test('a stalled ' + stage + ' read releases the queued activity chat refresh and ignores late data', async () => {
+    let hang = false, lateSignal, requests = 0;
+    const pending = Promise.withResolvers();
+    const c = chat({intercept(url, {signal}) {
+      const messages = url.pathname.endsWith('/event_chat_messages');
+      const pin = url.pathname.endsWith('/event_chat_pins');
+      if (messages && !url.searchParams.has('id')) requests++;
+      if (!hang) return;
+      if (stage === 'pinned message' && pin) return [{message_id: 1}];
+      if (stage === 'fallback' && messages && url.searchParams.get('select').includes('event_chat_photos'))
+        throw Object.assign(Error('no embed'), {postgrestCode:'PGRST200'});
+      if ((messages && (stage === 'messages' || stage === 'fallback')) ||
+          (stage === 'pins' && pin) || (stage === 'coordinators' && url.pathname.endsWith('/event_coordinators')) ||
+          (stage === 'pinned message' && messages && url.searchParams.has('id'))) {
+        lateSignal = signal;
+        return pending.promise;
+      }
+    }});
+    await settle();
+    hang = true;
+    c.poll();
+    await settle();
+    c.rows.unshift(message(3));
+    c.poll(); // e.g. a confirmed upload asks for a refresh while the old read is stuck
+    hang = false;
+    c.expire(20000);
+    await settle();
+    assert.ok(lateSignal.aborted);
+    assert.equal(requests, stage === 'fallback' ? 4 : 3);
+    assert.deepEqual(c.bodies(), ['Message 1','Message 2','Message 3']);
+    assert.equal(c.status.textContent, '');
+    pending.resolve([message(1)]);
+    await settle();
+    assert.deepEqual(c.bodies(), ['Message 1','Message 2','Message 3']);
+    assert.equal(c.timers.size, 0);
+  });
+}
+
+test('closing the activity chat cancels a stalled metadata read without posting a receipt', async () => {
+  let signal;
+  const c = chat({intercept(url, options) {
+    if (url.pathname.endsWith('/event_chat_pins')) {
+      signal = options.signal;
+      return new Promise(() => {});
+    }
+  }});
+  await settle();
+  c.dialog.close();
+  await settle();
+  assert.ok(signal?.aborted);
+  assert.equal(c.writes.length, 0);
+  assert.equal(c.timers.size, 0);
 });
 
 // The same tab can be restored after its access has changed. A suspended
