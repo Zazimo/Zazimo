@@ -166,7 +166,7 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 <div id="activities" class="activity-grid"></div>
 <section id="form" class="card hidden">
 <h2>Neue Aktivität</h2>
-<form id="activityForm"><div class="activity-photo-picker"><label for="activityPhoto">📷 Foto zur Aktivität (optional)</label><input id="activityPhoto" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="activityPhotoHelp activityPhotoStatus"><p id="activityPhotoHelp" class="small">JPG, PNG oder WebP, maximal 5 MB. Bei öffentlichen Aktivitäten wird ein veröffentlichtes Foto öffentlich sichtbar. Bitte nur Bilder verwenden, die du veröffentlichen darfst.</p><p id="activityPhotoStatus" class="small" role="status"></p><img id="activityPhotoPreview" alt="Vorschau des ausgewählten Aktivitätsfotos" hidden></div><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><p id="eventGroupLabel" class="small"></p>
+<form id="activityForm"><div class="activity-photo-picker"><label id="activityPhotoLabel" for="activityPhoto">📷 Activity photo (optional)</label><input id="activityPhoto" type="file" disabled accept="image/jpeg,image/png,image/webp" aria-describedby="activityPhotoHelp activityPhotoStatus"><p id="activityPhotoHelp" class="small">JPG, PNG oder WebP, maximal 5 MB. Fotos können beim Erstellen einer neuen Online-Aktivität außerhalb von Gruppen hinzugefügt werden. Bestehende Fotos über „Foto verwalten“ ändern. Bitte nur Bilder verwenden, die du veröffentlichen darfst.</p><p id="activityPhotoStatus" class="small" role="status"></p><img id="activityPhotoPreview" alt="Vorschau des ausgewählten Aktivitätsfotos" hidden></div><input id="editEventId" type="hidden"><input id="eventGroupId" type="hidden"><p id="eventGroupLabel" class="small"></p>
 <input id="name" placeholder="Titel der Aktivität" required maxlength="100">
 <div class="activity-place">
   <input id="place" placeholder="Ort" aria-label="Ort" required maxlength="100">
@@ -486,7 +486,7 @@ async function setAvatarSource(img,path){
  }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();if(s?.access_token&&!s.expires_at)s.expires_at=Math.floor(Date.now()/1000)+(s.expires_in||3600);try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:s.expires_at}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;if(typeof eventCoverReads!=="undefined"&&eventCoverReads)invalidateCoverReads();resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();if(typeof syncActivityPhotoPicker==="function")syncActivityPhotoPicker();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();if(s?.access_token&&!s.expires_at)s.expires_at=Math.floor(Date.now()/1000)+(s.expires_in||3600);try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:s.expires_at}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -775,7 +775,7 @@ function restoreActivityDraft(){if(document.getElementById("editEventId").value|
 function clearActivityDraft(){try{localStorage.removeItem(activityDraftKey());}catch{}document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");}
 activityForm.addEventListener("input",saveActivityDraft);activityForm.addEventListener("change",saveActivityDraft);document.getElementById("discardActivityDraft").addEventListener("click",()=>{clearActivityDraft();if(!document.getElementById("editEventId").value){activityForm.reset();updateActivityPreview();}});
 function showForm(mode="new"){if(mode==="new"&&(document.getElementById("editEventId").value||document.getElementById("eventGroupId").value)){if(!confirm("Bearbeitung verlassen und neue Aktivität erstellen?"))return;activityForm.reset();document.getElementById("editEventId").value="";}document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
-if(mode==="new")restoreActivityDraft();updateActivityPreview();
+if(mode==="new")restoreActivityDraft();updateActivityPreview();syncActivityPhotoPicker(mode,activitySavePending);
 document.getElementById("form").classList.remove("hidden");
 document.getElementById("form").scrollIntoView({behavior:"smooth"});
 }
@@ -1551,7 +1551,7 @@ function rememberActivityPhoto(fingerprint,key){
 // the viewer's session and never persisted to browser storage.
 function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
  const epoch=avatarAccountEpoch;
- const active=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ const active=()=>d.open&&d.isConnected&&!lifetime.signal.aborted&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const allowed=()=>active()&&!!session.access_token&&!blockedIds.includes(a.organizer_id);
  const t=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
  const label={
@@ -1560,7 +1560,7 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   save:t("Foto herunterladen","Stiahnuť fotku","Download photo"),
   prepare:t("Foto wird vorbereitet…","Pripravujem fotku…","Preparing photo…"),
   stalled:t("Die Vorbereitung dauert zu lange. Wähle das Foto erneut aus.","Príprava trvá príliš dlho. Vyber fotku znova.","Photo preparation timed out. Select the photo again."),
-  invalid:t("Anderes Bild wählen (JPG, PNG, WebP bis 12 MB).","Vyber inú fotku (JPG, PNG, WebP do 12 MB).","Choose another JPG, PNG or WebP up to 12 MB."),
+  invalid:t("Nicht animiertes JPG, PNG oder WebP bis 12 MB und 40 Megapixel wählen.","Vyber neanimovaný JPG, PNG alebo WebP do 12 MB a 40 megapixelov.","Choose a non-animated JPG, PNG or WebP up to 12 MB and 40 megapixels."),
   caption:t("Bildunterschrift auf 500 Zeichen kürzen.","Skráť popis fotky na 500 znakov.","Shorten the caption to 500 characters."),
   fail:t("Foto nicht verfügbar.","Fotka nie je dostupná.","Photo unavailable."),
   retry:t("Versand nicht bestätigt. Bitte mit derselben Auswahl erneut senden.","Odoslanie sa nepotvrdilo. Skús znova s rovnakou fotkou a popisom.","Delivery unconfirmed. Retry with the same photo and caption."),
@@ -1629,7 +1629,14 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   for(const entry of reads.values())if(force||!entry.valid())retire(entry);
  }
  d._checkActivityPhotos=prune;
- d.addEventListener("close",()=>{lifetime.abort();reset();prune();},{once:true});
+ // A BFCache restore can resume the same JS session with stale membership.
+ // Retire the draft, pending reads/writes and visible bytes synchronously,
+ // before navigation freezes the page. A new chat must request access again.
+ const retirePhotoSession=()=>{lifetime.abort();reset();prune(true);};
+ const retirePhotoPage=()=>{retirePhotoSession();if(d.open)d.close();};
+ d.addEventListener("close",retirePhotoSession,{once:true});
+ window.addEventListener("pagehide",retirePhotoPage,{signal:lifetime.signal});
+ window.addEventListener("pageshow",event=>{if(event.persisted)retirePhotoPage();},{signal:lifetime.signal});
  // Keep a visible photo open across a poll while the attachment still exists.
  function attach(item,m,slot){
   const rel=m.event_chat_photos;
@@ -1660,7 +1667,10 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
        typeof encoded!=="string"||!encoded.startsWith("/9j/")||encoded.length>682668)throw Error();
     const raw=atob(encoded);
     if(raw.length>500*1024||!raw.endsWith("\xff\xd9"))throw Error();
-    const blob=new Blob([Uint8Array.from(raw,c=>c.charCodeAt(0))],{type:"image/jpeg"});
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+    // A JPEG signature alone does not bound browser decoder allocations.
+    activityPhotoDimensions(bytes,"image/jpeg");
+    const blob=new Blob([bytes],{type:"image/jpeg"});
     const url=URL.createObjectURL(blob);
     if(download){
      const link=document.createElement("a");link.download="ZAZIMO-"+m.id+".jpg";link.href=url;
@@ -1966,7 +1976,314 @@ function activityResultCount(locale,n){
  const row=forms[locale]||forms.en;
  return count+" "+(row[new Intl.PluralRules(locale).select(n)]||row.other);
 }
+
+/* Private event covers: only non-group online activities; no persistent signed URLs. */
+var eventCoverReads=new Map(),eventCoverObserver=null,coverReadQueue=[],coverReadRunning=0;
+const renderedEventCoverDisposers=new Set();
+let eventCoverPageSuspended=false,eventCoverPageEpoch=0;
+const eventCoverBucket="event-cover-photos";
+const COVER_READ_CONCURRENCY=4,COVER_READ_QUEUE_LIMIT=48,COVER_READ_CLIENT_TIMEOUT=15000;
+function coverText(sk,de,en){return currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;}
+function coverObjectPath(path){return path.split("/").map(encodeURIComponent).join("/");}
+function coverContext(user,epoch){return session?.user?.id===user&&avatarAccountEpoch===epoch;}
+function cancelCoverRead(entry){
+ if(eventCoverReads.get(entry.key)===entry)eventCoverReads.delete(entry.key);
+ entry.controller?.abort();entry.reject(Error("Cover request canceled"));
+}
+function pruneCoverReadQueue(){
+ for(let i=coverReadQueue.length-1;i>=0;i--){
+  const entry=coverReadQueue[i];
+  if(eventCoverReads.get(entry.key)!==entry||!coverContext(entry.user,entry.epoch)||!entry.consumers.some(f=>f())){
+   coverReadQueue.splice(i,1);cancelCoverRead(entry);
+  }
+ }
+}
+function invalidateCoverReads(eventId=null){
+ for(const entry of eventCoverReads.values())if(eventId===null||entry.eventId===eventId)cancelCoverRead(entry);
+ pruneCoverReadQueue();
+}
+function drainCoverReads(){
+ pruneCoverReadQueue();
+ while(coverReadRunning<COVER_READ_CONCURRENCY&&coverReadQueue.length){
+  const entry=coverReadQueue.shift();coverReadRunning++;
+  const controller=entry.controller=new AbortController();
+  const expiresAt=performance.now()+COVER_READ_CLIENT_TIMEOUT;
+  const current=()=>performance.now()<expiresAt&&!eventCoverPageSuspended&&eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted&&entry.consumers.some(f=>f());
+  void(async()=>{
+   let timer;
+   try{
+    const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Cover request timed out"));},COVER_READ_CLIENT_TIMEOUT);});
+    const result=await Promise.race([timeout,Promise.resolve().then(()=>{
+     if(!current())throw Error("Cover request canceled");
+     return api("/functions/v1/event-cover-read",{method:"POST",headers:{"x-event-id":entry.eventId},body:"{}",signal:controller.signal},current);
+    })]);
+    if(performance.now()>=expiresAt)throw Error("Cover request timed out");
+    if(!current())throw Error("Cover request canceled");
+    // Delete before resolving: never retain a completed signed URL.
+    eventCoverReads.delete(entry.key);entry.resolve(result);
+   }catch(error){
+    if(eventCoverReads.get(entry.key)===entry)eventCoverReads.delete(entry.key);
+    entry.reject(error);
+   }finally{clearTimeout(timer);controller.abort();coverReadRunning--;drainCoverReads();}
+  })();
+ }
+}
+function coverRead(eventId,user,epoch,consumer=()=>coverContext(user,epoch)){
+ if(eventCoverPageSuspended||!coverContext(user,epoch)||!consumer())return Promise.reject(Error("Cover request canceled"));
+ const key=user+"|"+epoch+"|"+eventId;
+ const prior=eventCoverReads.get(key);
+ if(prior){
+  prior.consumers=prior.consumers.filter(f=>f());prior.consumers.push(consumer);
+  return prior.promise;
+ }
+ pruneCoverReadQueue();
+ if(coverReadQueue.length>=COVER_READ_QUEUE_LIMIT)return Promise.reject(Error("Cover read queue full"));
+ const entry={key,eventId,user,epoch,consumers:[consumer]};
+ entry.promise=new Promise((resolve,reject)=>{entry.resolve=resolve;entry.reject=reject;});
+ eventCoverReads.set(key,entry);coverReadQueue.push(entry);drainCoverReads();
+ return entry.promise;
+}
+// Existing covers are edited only via the snapshot-protected management dialog.
+function activityPhotoCreateAllowed(mode=""){
+ return Boolean(session?.user?.id)&&mode!=="edit"&&mode!=="group"&&!document.getElementById("editEventId")?.value&&!document.getElementById("eventGroupId")?.value;
+}
+function syncActivityPhotoPicker(mode="",busy=false){
+ const input=document.getElementById("activityPhoto"),help=document.getElementById("activityPhotoHelp"),label=document.getElementById("activityPhotoLabel"),preview=document.getElementById("activityPhotoPreview");
+ if(!input)return;
+ const allowed=activityPhotoCreateAllowed(mode);
+ if(!allowed&&input.files?.length){
+  input.value="";input.dispatchEvent(new Event("change"));
+ }
+ input.disabled=busy||!allowed;
+ if(label)label.textContent=coverText("📷 Fotografia aktivity (voliteľná)","📷 Foto zur Aktivität (optional)","📷 Activity photo (optional)");
+ if(preview)preview.alt=coverText("Náhľad vybranej fotografie","Vorschau des ausgewählten Aktivitätsfotos","Preview of the selected activity photo");
+ if(help)help.textContent=allowed?coverText("Neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov. Pridávaj len fotografie, ktoré smieš zverejniť.","Nicht animierte JPG-, PNG- oder WebP-Bilder bis 5 MB und 40 Megapixel. Nur Bilder verwenden, die du veröffentlichen darfst.","Non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels. Only use photos you have permission to publish."):coverText("Fotografiu môžeš pridať pri novej online aktivite mimo skupiny. Existujúcu fotografiu zmeníš cez Spravovať fotku.","Fotos sind beim Erstellen einer neuen Online-Aktivität außerhalb von Gruppen verfügbar. Bestehende Fotos über Foto verwalten ändern.","Add a photo when creating a new online activity outside a group. Use Manage photo to change an existing photo.");
+}
+// Limit local image processing as well as network calls. Browser decode and
+// canvas encoding are not abortable; late bitmaps are closed and never uploaded.
+const COVER_PROCESS_TIMEOUT=20000;
+async function coverJpeg(file,active=()=>true){
+ if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size<1||file.size>5242880)throw Error(coverText("Vyber JPG, PNG alebo WebP do 5 MB.","Bitte JPG, PNG oder WebP bis 5 MB auswählen.","Choose a JPG, PNG or WebP image up to 5 MB."));
+ let expired=false,timer;
+ const expiresAt=performance.now()+COVER_PROCESS_TIMEOUT;
+ const ensureCurrent=()=>{
+  if(!active())throw Error("Cover processing canceled");
+  // Enforce elapsed time even if a busy browser delays the timer callback.
+  if(expired||performance.now()>=expiresAt){expired=true;throw Error("Cover processing timed out");}
+ };
+ try{
+  ensureCurrent();
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(Error("Cover processing timed out"));},COVER_PROCESS_TIMEOUT);});
+  const process=async()=>{
+   try{await inspectActivityPhoto(file);}catch{ensureCurrent();throw Error(coverText("Vyber neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov.","Bitte ein nicht animiertes JPG, PNG oder WebP bis 5 MB und 40 Megapixel auswählen.","Choose a non-animated JPG, PNG or WebP image up to 5 MB and 40 megapixels."));}
+   ensureCurrent();
+   const image=await createImageBitmap(file);
+   let canvas;
+   try{
+    ensureCurrent();
+    if(image.width>activityPhotoMaxSide||image.height>activityPhotoMaxSide||image.width*image.height>activityPhotoMaxPixels)throw Error(coverText("Fotografia je príliš veľká.","Das Bild hat zu viele Pixel.","The photo has too many pixels."));
+    const scale=Math.min(1,1024/Math.max(image.width,image.height));
+    canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+    const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas unavailable");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+   }finally{image.close();}
+   ensureCurrent();
+   const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.85));
+   ensureCurrent();
+   if(!blob||blob.type!=="image/jpeg"||blob.size<1||blob.size>2097152)throw Error("Invalid encoded image");
+   return blob;
+  };
+  const blob=await Promise.race([deadline,process()]);
+  ensureCurrent();
+  return blob;
+ }finally{expired=true;clearTimeout(timer);}
+}
+// Bound each cover request, including time spent waiting on a shared token refresh.
+// A timed-out mutation may have reached the server; do not retry or retire paths
+// until a fresh metadata snapshot has established the outcome.
+async function coverRequest(path,options,active,timeout=15000){
+ const controller=new AbortController();
+ const expiresAt=performance.now()+timeout;
+ const current=()=>performance.now()<expiresAt&&active()&&!controller.signal.aborted;
+ let timer,timedOut=false;
+ try{
+  if(!current())throw Error("Request context changed");
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{timedOut=true;reject(Error("Cover request timed out; refresh and retry"));controller.abort();},timeout);});
+  const result=await Promise.race([deadline,Promise.resolve().then(()=>{if(!current())throw Error("Request context changed");return api(path,{...options,signal:controller.signal},current);})]);
+  if(!current())throw Error("Request context changed");
+  return result;
+ }catch(error){if(timedOut||performance.now()>=expiresAt)throw Error("Cover request timed out; refresh and retry");throw error;}
+ finally{clearTimeout(timer);controller.abort();}
+}
+async function coverMetadata(eventId,active){
+ const base="/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId);
+ const rows=await coverRequest(base+"&select=object_path&limit=1",{},active);
+ if(!active())throw Error("Request context changed");
+ if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid cover metadata");
+ if(!rows.length)return null;
+ const path=rows[0]?.object_path;
+ if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw Error("Invalid cover metadata");
+ return path;
+}
+async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch=eventCoverPageEpoch){
+ // A pagehide invalidates the original save even if BFCache later restores
+ // the same account. Do not start new mutations with a pre-navigation file
+ // or response; a write already dispatched may still have committed.
+ const active=()=>coverContext(user,epoch)&&!eventCoverPageSuspended&&eventCoverPageEpoch===pageEpoch;
+ const base="/rest/v1/event_cover_photos?event_id=eq."+encodeURIComponent(eventId);
+ const old=await coverMetadata(eventId,active);
+ // The manage-photo dialog supplies its original snapshot. The activity form
+ // otherwise compares against the value observed at the start of this save.
+ if(expectedOld!==undefined&&expectedOld!==old)throw Error("Cover changed; refresh and retry");
+ // Compare-and-set also protects the time between this check and publication.
+ const previous=old?base+"&object_path=eq."+encodeURIComponent(old):null;
+ if(!file){
+  if(!old)return;
+  const rows=await coverRequest(previous,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
+  if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==old)throw Error("Cover changed; refresh and retry");
+ }else{
+  const blob=await coverJpeg(file,active);
+  if(!active())throw Error("Request context changed");
+  const upload=await coverRequest("/functions/v1/event-cover-upload",{method:"POST",headers:{"Content-Type":"image/jpeg","x-event-id":eventId},body:blob},active,45000);
+  const path=upload?.object_path;
+  if(!active())throw Error("Request context changed");
+  if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw Error("Invalid cover upload response");
+  const rows=await coverRequest(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
+  if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==path)throw Error("Cover changed; refresh and retry");
+ }
+ if(active())invalidateCoverReads(eventId);
+ // Retire the obsolete path atomically before Storage deletion. Never delete on an
+ // ambiguous claim response, account switch or lost response; staging cleanup retries safely.
+ if(old&&active())await coverCleanup(old,active);
+}
+// Publication already succeeded. Cleanup must not keep the editor locked on
+// a slow or disconnected network. A timed-out claim is ambiguous: leave it
+// for the privileged worker, and never start deletion after this deadline.
+async function coverCleanup(path,active){
+ const controller=new AbortController();
+ // A late retirement reply must not start deletion even if the timer is queued.
+ const expiresAt=performance.now()+5000;
+ const current=()=>performance.now()<expiresAt&&active()&&!controller.signal.aborted;
+ let timer;
+ try{
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Cover cleanup timed out"));},5000);});
+  const cleanup=(async()=>{
+   if(!current())return;
+   const retired=await api("/rest/v1/rpc/retire_event_cover",{method:"POST",body:JSON.stringify({p_path:path}),signal:controller.signal},current);
+   if(retired===true&&current())await api("/storage/v1/object/"+eventCoverBucket,{method:"DELETE",body:JSON.stringify({prefixes:[path]}),signal:controller.signal},current);
+  })();
+  await Promise.race([cleanup,deadline]);
+ }catch{}finally{clearTimeout(timer);controller.abort();}
+}
+// Storage image loads are separate from the gateway request. Bound the
+// hidden load and retire the DOM source on rerender/account transition.
+const COVER_IMAGE_TIMEOUT=15000;
+function createCoverImageLifecycle(img,attached){
+ let disposed=false,started=false,timer=null,loading=false;
+ const active=()=>!disposed&&attached();
+ const stop=()=>{loading=false;clearTimeout(timer);timer=null;img.onload=null;img.onerror=null;};
+ const clear=()=>{stop();img.hidden=true;img.removeAttribute("src");};
+ const dispose=()=>{disposed=true;clear();};
+ const show=source=>{
+  if(started||!active())return;
+  started=true;loading=true;
+  const expiresAt=performance.now()+COVER_IMAGE_TIMEOUT;
+  const fail=()=>{if(loading)clear();};
+  img.onload=()=>{
+   if(!loading)return;
+   if(!active()||!img.naturalWidth||performance.now()>=expiresAt){clear();return;}
+   stop();img.hidden=false;
+  };
+  img.onerror=fail;
+  timer=setTimeout(fail,COVER_IMAGE_TIMEOUT);
+  try{img.src=source;}catch{clear();}
+ };
+ return {active,show,dispose};
+}
+function clearRenderedEventCovers(){
+ for(const dispose of renderedEventCoverDisposers)dispose();
+ renderedEventCoverDisposers.clear();
+}
+function appendEventCover(card,a,manage=false){
+ const user=session?.user?.id,epoch=avatarAccountEpoch;
+ if(eventCoverPageSuspended||!user||!a.id||a.group_id)return;
+ const img=document.createElement("img");img.hidden=true;img.alt=coverText("Fotografia aktivity","Aktivitätsfoto","Activity photo");img.referrerPolicy="no-referrer";img.decoding="async";img.style.cssText="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;";card.prepend(img);
+ const image=createCoverImageLifecycle(img,()=>card.isConnected&&coverContext(user,epoch));
+ const active=image.active;
+ renderedEventCoverDisposers.add(image.dispose);
+ const load=()=>coverRead(a.id,user,epoch,active).then(signed=>{
+  const path=signed?.object_path;
+  if(!active()||typeof path!=="string"||!path.startsWith(a.id+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(a.id.length+1)))return;
+  const prefix="/object/sign/"+eventCoverBucket+"/"+coverObjectPath(path)+"?token=";
+  if(typeof signed?.signedURL!=="string"||!signed.signedURL.startsWith(prefix)||!/^[A-Za-z0-9._~-]{1,8192}$/.test(signed.signedURL.slice(prefix.length)))return;
+  image.show(API+"/storage/v1"+signed.signedURL);
+ }).catch(()=>{});
+ if(typeof IntersectionObserver==="function"){
+  if(!eventCoverObserver)eventCoverObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){eventCoverObserver?.unobserve(entry.target);entry.target.zazimoCoverLoad?.();delete entry.target.zazimoCoverLoad;}}},{rootMargin:"200px"});
+  card.zazimoCoverLoad=()=>{if(active())load();};eventCoverObserver.observe(card);
+ }else queueMicrotask(()=>{if(active())load();});
+ if(!manage||a.organizer_id!==user)return;
+ const b=document.createElement("button");b.type="button";b.className="favorite";b.textContent=coverText("Spravovať fotku","Foto verwalten","Manage photo");card.append(b);
+ b.onclick=()=>{
+  if(!active())return;
+  const d=document.createElement("dialog");d.className="detail-dialog";d.dataset.eventFiles="true";
+  const heading=document.createElement("h3");heading.textContent=coverText("Spravovať fotku","Foto verwalten","Manage photo");d.setAttribute("aria-label",heading.textContent);
+  const label=document.createElement("label"),file=document.createElement("input"),status=document.createElement("p"),save=document.createElement("button"),remove=document.createElement("button"),close=document.createElement("button");
+  label.textContent=coverText("Neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov. Pridávaj len fotografie, ktoré smieš zverejniť.","Nicht animierte JPG-, PNG- oder WebP-Bilder bis 5 MB und 40 Megapixel. Nur Bilder verwenden, die du veröffentlichen darfst.","Non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels. Only use photos you have permission to publish.");
+  file.type="file";file.accept="image/jpeg,image/png,image/webp";label.append(file);status.setAttribute("role","status");save.textContent=coverText("Uložiť fotku","Foto speichern","Save photo");remove.textContent=coverText("Odstrániť fotku","Foto entfernen","Remove photo");close.textContent=coverText("Zavrieť","Schließen","Close");
+  let busy=false,ready=false,expected=null;
+  const alive=()=>d.open&&coverContext(user,epoch);
+  const sync=()=>{file.disabled=!ready||busy;save.disabled=!ready||busy||!file.files.length;remove.disabled=!ready||busy||!expected;close.disabled=busy;};
+  const work=async chosen=>{
+   if(busy||!ready||!alive()||(!chosen&&!expected))return;
+   busy=true;sync();status.textContent=coverText("Ukladám fotografiu…","Foto wird gespeichert…","Saving photo…");
+   try{
+    await coverSave(a.id,chosen,user,epoch,expected);
+    if(coverContext(user,epoch)){if(d.open)d.close();render();}
+   }catch(error){
+    if(alive()){
+     if(error?.message==="Cover request timed out; refresh and retry"){
+      ready=false;status.textContent=coverText("Časový limit vypršal. Zavri a znovu otvor správu fotografie, aby si overil stav pred opakovaním.","Zeitlimit überschritten. Bitte die Fotoverwaltung schließen und erneut öffnen, um den Status vor einem erneuten Versuch zu prüfen.","Request timed out. Close and reopen the photo manager to check the status before retrying.");
+     }else if(error?.message==="Cover changed; refresh and retry"){
+      ready=false;status.textContent=coverText("Fotografia sa medzitým zmenila. Zavri a znovu otvor správu fotografie.","Das Foto wurde inzwischen geändert. Bitte die Fotoverwaltung schließen und erneut öffnen.","The photo has changed. Close and reopen the photo manager.");
+     }else status.textContent=error?.message==="upload_not_allowed_or_limit"?coverText("Nahrávanie nie je povolené alebo bol dosiahnutý limit. Skús neskôr.","Upload nicht erlaubt oder Limit erreicht. Bitte später erneut versuchen.","Upload not allowed or limit reached. Try again later."):coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.","The photo could not be saved. Try again.");
+    }
+   }finally{busy=false;sync();}
+  };
+  file.addEventListener("change",sync);save.onclick=()=>{if(file.files[0])work(file.files[0]);};
+  remove.onclick=()=>{if(ready&&!busy&&expected&&confirm(coverText("Odstrániť fotku?","Foto entfernen?","Remove photo?")))work(null);};
+  close.onclick=()=>{if(!busy)d.close();};d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+  d.addEventListener("close",()=>d.remove(),{once:true});d.append(heading,label,status,save,remove,close);document.body.append(d);d.showModal();
+  sync();status.textContent=coverText("Načítavam stav fotografie…","Fotostatus wird geladen…","Loading photo status…");
+  void coverMetadata(a.id,alive).then(path=>{
+   if(!alive())return;expected=path;ready=true;
+   status.textContent=path?coverText("Aktivita už má fotografiu.","Die Aktivität hat bereits ein Foto.","This activity already has a photo."):coverText("Aktivita zatiaľ nemá fotografiu.","Die Aktivität hat noch kein Foto.","This activity has no photo yet.");
+   sync();
+  }).catch(()=>{if(alive())status.textContent=coverText("Stav fotografie sa nepodarilo načítať. Zavri a skús znova.","Fotostatus konnte nicht geladen werden. Bitte schließen und erneut versuchen.","Photo status could not be loaded. Close and try again.");});
+ };
+}
+
+// A document can survive navigation in the back-forward cache. Retire
+// signed image sources and queued reads before it freezes; never reuse them.
+function suspendEventCoverPage(){
+ ++eventCoverPageEpoch;
+ eventCoverPageSuspended=true;
+ clearRenderedEventCovers();
+ if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
+ invalidateCoverReads();
+}
+function resumeEventCoverPage(event){
+ if(!eventCoverPageSuspended||!event.persisted)return;
+ eventCoverPageSuspended=false;
+ // A fresh signing request will enforce current server-side viewer access.
+ render();
+}
+window.addEventListener("pagehide",suspendEventCoverPage);
+window.addEventListener("pageshow",resumeEventCoverPage);
+
 function render(){
+ clearRenderedEventCovers();
+ // In-flight cover reads can be shared by newly rendered cards; completed URLs are never cached.
+ if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
 syncCategoryLabels();renderRecommendations();
 const favoriteOwner=favoriteViewer(),favorites=readFavorites(favoriteOwner);
 showFavoriteAvailability(!!favorites);
@@ -2027,7 +2344,7 @@ if(spotlight&&spotlightCards){
     const place=document.createElement("p");place.textContent="📍 "+display.place;
     const date=document.createElement("p");date.className="small";date.textContent="📅 "+activityDateText(a.date);
     const button=document.createElement("button");button.type="button";button.textContent=uiText("Details ansehen");button.addEventListener("click",()=>showDetails(a));
-    card.append(category,title,place,date,button);spotlightCards.append(card);
+    card.append(category,title,place,date,button);spotlightCards.append(card);appendEventCover(card,a);
   });
 }
 filtered.forEach(a=>{
@@ -2051,7 +2368,7 @@ paintFavorite(favorite,favorites,favoriteId);
 favorite.addEventListener("click",()=>{
   if(favorite.isConnected&&!favorite.disabled)void setFavorite(a,favoriteOwner,favorite.getAttribute("aria-pressed")!=="true");
 });
-const detailsButton=document.createElement("button");detailsButton.type="button";detailsButton.textContent=uiText("Details ansehen");detailsButton.addEventListener("click",()=>showDetails(a));card.append(pill,title,place,date,desc,detailsButton,favorite);
+const detailsButton=document.createElement("button");detailsButton.type="button";detailsButton.textContent=uiText("Details ansehen");detailsButton.addEventListener("click",()=>showDetails(a));card.append(pill,title,place,date,desc,detailsButton,favorite);appendEventCover(card,a,true);
 if(a.id){const attendees=participants.filter(p=>p.event_id===a.id);const count=attendees.length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" "+uiText("Teilnehmer");card.append(info);const organizer=publicProfiles.find(p=>p.id===a.organizer_id);if(organizer){const host=document.createElement("p");host.className="small";host.textContent=uiText("👑 Organisiert von")+": "+(organizer.display_name||uiText("ZAZIMO Mitglied"))+(organizer.city?" · "+organizer.city:"");card.append(host);if(organizer.avatar_path){const avatar=document.createElement("img");avatar.className="avatar-small";avatar.alt=uiText("Profilfoto");avatar.loading="lazy";setAvatarSource(avatar,organizer.avatar_path);card.insertBefore(avatar,host);}if(organizer.bio){const bio=document.createElement("p");bio.className="small";bio.textContent=organizer.bio.slice(0,160);card.append(bio);}if(organizer.interests?.length){const interests=document.createElement("p");interests.className="small";interests.textContent=uiText("Interessen")+": "+organizer.interests.join(" · ");card.append(interests);}}if(count){const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent=uiText("Teilnehmende ansehen");details.append(summary);const names=document.createElement("p");names.className="small";names.textContent=attendees.map(p=>publicProfiles.find(profile=>profile.id===p.user_id)?.display_name||uiText("ZAZIMO Mitglied")).join(", ");details.append(names);card.append(details);}const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent=uiText("Ausgebucht");}if(joined||count<a.capacity)join.textContent=joined?uiText("Teilnahme absagen"):uiText("Teilnehmen");join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":uiText("Bitte zuerst anmelden");join.addEventListener("click",async()=>{const viewer=session?.user?.id;if(!viewer||join.disabled)return;if(!navigator.onLine){alert(currentLanguage==="sk"?"Offline. Účasť môžeš zmeniť až po pripojení na internet.":"Offline. Teilnahme kann erst mit Internetverbindung geändert werden.");return;}if(!joined&&participants.filter(p=>String(p.event_id)===String(a.id)).length>=Number(a.capacity)){alert(currentLanguage==="sk"?"Aktivita je už obsadená.":"Diese Aktivität ist bereits ausgebucht.");render();return;}const attendanceKey=viewer+"|"+a.id;if(attendanceRequestsPending.has(attendanceKey))return;attendanceRequestsPending.add(attendanceKey);join.disabled=true;try{if(joined)await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(viewer),{method:"DELETE"});else{const [latestEvent,latestParticipants]=await Promise.all([api("/rest/v1/events?id=eq."+encodeURIComponent(a.id)+"&select=id,capacity&limit=1"),api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id&limit=1000")]);if(session?.user?.id!==viewer)return;const cap=Number(latestEvent[0]?.capacity);if(!latestEvent.length||!Number.isFinite(cap)||cap<=0||latestParticipants.length>=cap)throw Error(currentLanguage==="sk"?"Aktivita už nemá voľné miesta.":"Diese Aktivität hat keine freien Plätze mehr.");if(!latestParticipants.some(p=>p.user_id===viewer))await api("/rest/v1/event_participants",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:a.id,user_id:viewer})});}if(session?.user?.id===viewer)await refreshRemote();}catch(e){if(session?.user?.id===viewer){alert(e.message);join.disabled=false;}}finally{attendanceRequestsPending.delete(attendanceKey);}});card.append(join);if(session?.user){const coord=document.createElement("details"),heading=document.createElement("summary"),body=document.createElement("div");heading.textContent=({sk:"Koordinátori",cs:"Koordinátoři",en:"Coordinators",pl:"Koordynatorzy"})[currentLanguage]||"Koordinatoren";coord.append(heading,body);card.append(coord);let request=0;async function loadCoordinators(){const viewer=session?.user?.id,seq=++request;if(!viewer)return;const current=()=>session?.user?.id===viewer&&seq===request&&coord.isConnected;body.textContent="Laden…";try{const rows=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id");if(!current())return;body.replaceChildren();if(!rows.length)body.textContent=(currentLanguage==="sk"?"Zatiaľ žiadni koordinátori.":"Noch keine Koordinatoren.");if(a.organizer_id===viewer||rows.some(r=>r.user_id===viewer)){const manage=document.createElement("details"),label=document.createElement("summary");label.textContent=(currentLanguage==="sk"?"Spravovať účastníkov":"Teilnehmende verwalten");manage.append(label);for(const participant of participants.filter(p=>p.event_id===a.id&&p.user_id!==viewer&&p.user_id!==a.organizer_id)){const line=document.createElement("p"),remove=document.createElement("button");line.textContent=publicProfiles.find(p=>p.id===participant.user_id)?.display_name||uiText("ZAZIMO Mitglied");remove.type="button";remove.textContent=(currentLanguage==="sk"?"Odobrať účastníka":"Teilnahme entfernen");remove.onclick=async()=>{if(session?.user?.id!==viewer||!confirm("Teilnahme wirklich entfernen?"))return;remove.disabled=true;try{const deleted=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(participant.user_id),{method:"DELETE",headers:{"Prefer":"return=representation"}});if(!Array.isArray(deleted)||!deleted.length)throw Error("Teilnahme konnte nicht entfernt werden.");if(session?.user?.id===viewer)await refreshParticipants();}catch(e){if(current()){alert(e.message);remove.disabled=false;}}};line.append(" ",remove);manage.append(line);}body.append(manage);}if(a.organizer_id!==viewer&&rows.some(r=>r.user_id===viewer)){const edit=document.createElement("button");edit.type="button";edit.textContent=(currentLanguage==="sk"?"Upraviť aktivitu":"Aktivität bearbeiten");edit.onclick=()=>{if(session?.user?.id!==viewer)return;document.getElementById("editEventId").value=a.id;document.getElementById("name").value=a.name;document.getElementById("place").value=a.place;document.getElementById("date").value=a.date?new Date(new Date(a.date).getTime()-new Date(a.date).getTimezoneOffset()*60000).toISOString().slice(0,16):"";document.getElementById("description").value=a.description;document.getElementById("capacity").value=a.capacity||20;document.getElementById("category").value=a.category||"Sonstiges";syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);document.getElementById("subcategory").value=a.subcategory||"";showForm("edit");};body.append(edit);}for(const row of rows){const line=document.createElement("p");line.className="chat-identity";line.append(presenceAvatar(row.user_id,"coordinator"),document.createTextNode((publicProfiles.find(p=>p.id===row.user_id)?.display_name||uiText("ZAZIMO Mitglied"))+(row.user_id===viewer?(currentLanguage==="sk"?" (ty)":" (du)"):"")));if(a.organizer_id===viewer||row.user_id===viewer){const b=document.createElement("button");b.type="button";b.textContent=currentLanguage==="sk"?"Odobrať":"Entfernen";b.onclick=async()=>{if(!current()||session?.user?.id!==viewer||b.disabled)return;if(a.organizer_id!==viewer&&row.user_id!==viewer)return;if(!confirm(currentLanguage==="sk"?"Ukončiť koordinovanie tejto aktivity?":"Koordination beenden?"))return;b.disabled=true;try{const deleted=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(row.user_id),{method:"DELETE",headers:{"Prefer":"return=representation"}});if(!current())return;if(!Array.isArray(deleted)||deleted.length!==1)throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo odobrať.":"Koordination konnte nicht entfernt werden.");await loadCoordinators();}catch(e){if(current()){alert(e.message);b.disabled=false;}}};line.append(" ",b);}body.append(line);}if(a.organizer_id===viewer){const search=document.createElement("input");search.type="search";search.placeholder=currentLanguage==="sk"?"Hľadať člena":"Mitglied suchen";search.setAttribute("aria-label",search.placeholder);const select=document.createElement("select");select.setAttribute("aria-label",(currentLanguage==="sk"?"Vybrať koordinátora":"Koordinator auswählen"));const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent=(currentLanguage==="sk"?"Vybrať člena":"Mitglied auswählen");select.append(placeholder);for(const p of publicProfiles.filter(p=>p.id!==viewer&&!rows.some(r=>r.user_id===p.id))){const o=document.createElement("option");o.value=p.id;o.textContent=(p.display_name||uiText("ZAZIMO Mitglied"))+(p.city?" · "+p.city:"");select.append(o);}const add=document.createElement("button");add.type="button";add.textContent=(currentLanguage==="sk"?"Pridať koordinátora":"Koordinator hinzufügen");add.onclick=async()=>{if(!current()||a.organizer_id!==viewer||!select.value||session?.user?.id!==viewer||add.disabled)return;const selected=select.value;if(selected===viewer||rows.some(r=>r.user_id===selected))return;add.disabled=true;try{const candidate=publicProfiles.find(p=>p.id===selected);if(!confirm((currentLanguage==="sk"?"Prideliť oprávnenia koordinátora členovi ":"Koordinatorrechte vergeben an ")+(candidate?.display_name||uiText("ZAZIMO Mitglied"))+"?")){add.disabled=false;return;}if(!current()||session?.user?.id!==viewer||a.organizer_id!==viewer)return;const inserted=await api("/rest/v1/event_coordinators",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify({event_id:a.id,user_id:selected})});if(!current())return;if(!Array.isArray(inserted)||inserted.length!==1||inserted[0].user_id!==selected)throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo pridať.":"Koordinator konnte nicht hinzugefügt werden.");if(current())await loadCoordinators();}catch(e){if(current()){alert(e.message);add.disabled=false;}}};search.addEventListener("input",()=>{const q=search.value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLocaleLowerCase();for(const o of select.options)o.hidden=!!o.value&&!o.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase().includes(q);if(select.selectedOptions[0]?.hidden)select.value="";});body.append(search,select,add);}}catch(e){if(current())body.textContent=(currentLanguage==="sk"?"Koordinátorov sa nepodarilo načítať: ":"Koordinatoren konnten nicht geladen werden: ")+e.message;}}coord.addEventListener("toggle",()=>{if(coord.open)loadCoordinators();else ++request;});}if(a.organizer_id===session?.user?.id){const edit=document.createElement("button");edit.type="button";edit.className="favorite";edit.textContent=currentLanguage==="sk"?"Upraviť aktivitu":"Bearbeiten";edit.addEventListener("click",()=>{if(session?.user?.id!==a.organizer_id)return;document.getElementById("editEventId").value=a.id;document.getElementById("name").value=a.name;document.getElementById("place").value=a.place;document.getElementById("date").value=a.date?new Date(new Date(a.date).getTime()-new Date(a.date).getTimezoneOffset()*60000).toISOString().slice(0,16):"";document.getElementById("description").value=a.description;document.getElementById("capacity").value=a.capacity||20;document.getElementById("category").value=a.category||"Sonstiges";syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);document.getElementById("subcategory").value=a.subcategory||"";showForm("edit");});card.append(edit);const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent=uiText("Aktivität löschen");remove.addEventListener("click",async()=>{if(session?.user?.id!==a.organizer_id)return;if(!confirm(currentLanguage==="sk"?"Naozaj chceš odstrániť túto aktivitu?":"Aktivität wirklich löschen?"))return;const owner=a.organizer_id;try{if(session?.user?.id!==owner)return;const deleted=await api("/rest/v1/events?id=eq."+encodeURIComponent(a.id)+"&organizer_id=eq."+encodeURIComponent(owner),{method:"DELETE",headers:{"Prefer":"return=representation"}});if(session?.user?.id!==owner)return;if(!Array.isArray(deleted)||deleted.length!==1)throw Error(currentLanguage==="sk"?"Aktivitu sa nepodarilo odstrániť.":"Aktivität konnte nicht gelöscht werden.");await refreshRemote();}catch(e){if(session?.user?.id===owner)alert(e.message);}});card.append(remove);}}
 container.append(card);
 });
@@ -2072,24 +2389,26 @@ const next=[activity,...savedActivities];
 const status=document.getElementById("saveStatus");
 activity.name=activity.name.trim();activity.place=activity.place.trim();activity.description=activity.description.trim();
 if(!activity.name||!activity.place||!activity.description||!Number.isFinite(new Date(activity.date).getTime())||!Number.isInteger(activity.capacity)||activity.capacity<1){status.textContent="Bitte Titel, Ort, Beschreibung, einen gültigen Termin und eine positive Teilnehmerzahl eingeben.";status.hidden=false;return;}
-const saveUser=session?.user?.id;const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(id=>document.getElementById(id).value));const savedSnapshot=snapshot();const sameEditor=()=>session?.user?.id===saveUser&&snapshot()===savedSnapshot;
-activitySavePending=true;
+const coverInput=document.getElementById("activityPhoto");const coverAllowed=activityPhotoCreateAllowed();if(!coverAllowed)syncActivityPhotoPicker();const selectedCover=coverAllowed?(coverInput.files[0]||null):null;const coverEpoch=avatarAccountEpoch,coverPageEpoch=eventCoverPageEpoch;let coverFailed=false;
+const saveUser=session?.user?.id;const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(id=>document.getElementById(id).value));const savedSnapshot=snapshot();const sameEditor=()=>session?.user?.id===saveUser&&snapshot()===savedSnapshot&&(!selectedCover||coverInput.files[0]===selectedCover);
+activitySavePending=true;coverInput.disabled=true;
 const submitButton=e.target.querySelector('button[type="submit"],input[type="submit"]');if(submitButton)submitButton.disabled=true;
 try {
-  if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity,category:activity.category||"Sonstiges",subcategory:activity.subcategory||null};if(!editId){payload.organizer_id=session.user.id;const groupId=document.getElementById("eventGroupId").value;if(groupId){const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id&limit=1");if(!sameEditor()||!Array.isArray(owned)||owned.length!==1)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");payload.group_id=groupId;}}if(editId){const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id");if(!sameEditor()||allowed.length!==1)throw Error("Aktivität konnte nicht überprüft werden.");if(allowed[0].organizer_id!==saveUser){const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=user_id&limit=1");if(!sameEditor()||!coordinator.length)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");}}const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)});if(!Array.isArray(written)||written.length!==1)throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");await refreshRemote();}
-  else {if(document.getElementById("eventGroupId").value)throw Error("Bitte erneut anmelden.");window.localStorage.setItem(storageKey,JSON.stringify(next));}
+  if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity,category:activity.category||"Sonstiges",subcategory:activity.subcategory||null};if(!editId){payload.organizer_id=session.user.id;const groupId=document.getElementById("eventGroupId").value;if(groupId){const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id&limit=1");if(!sameEditor()||!Array.isArray(owned)||owned.length!==1)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");payload.group_id=groupId;}}if(editId){const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id");if(!sameEditor()||allowed.length!==1)throw Error("Aktivität konnte nicht überprüft werden.");if(allowed[0].organizer_id!==saveUser){const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=user_id&limit=1");if(!sameEditor()||!coordinator.length)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");}}const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)});if(!Array.isArray(written)||written.length!==1)throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");if(selectedCover){try{if(!sameEditor()||!coverContext(saveUser,coverEpoch)||written[0].organizer_id!==saveUser||written[0].group_id)throw Error("Cover unavailable");await coverSave(written[0].id,selectedCover,saveUser,coverEpoch,null,coverPageEpoch);}catch{coverFailed=true;}}await refreshRemote();}
+  else {if(selectedCover)coverFailed=true;if(document.getElementById("eventGroupId").value)throw Error("Bitte erneut anmelden.");window.localStorage.setItem(storageKey,JSON.stringify(next));}
 } catch (error) {
   if(!sameEditor())return;
   status.textContent="Speichern nicht möglich: "+error.message;
   status.hidden=false;
   return;
-} finally {activitySavePending=false;if(submitButton)submitButton.disabled=false;}
+} finally {activitySavePending=false;syncActivityPhotoPicker();if(submitButton)submitButton.disabled=false;}
 if(!saveUser)savedActivities=next;
 if(!sameEditor())return;
+if(coverFailed)alert(coverText("Aktivita bola uložená, ale uloženie fotografie sa nepodarilo potvrdiť. Pri online aktivite over stav cez Spravovať fotku.","Die Aktivität wurde gespeichert, aber das Speichern des Fotos konnte nicht bestätigt werden. Bei Online-Aktivitäten bitte den Status über Foto verwalten prüfen.","The activity was saved, but saving its photo could not be confirmed. For an online activity, check the status using Manage photo."));
 status.hidden=true;
 if(!document.getElementById("editEventId").value&&!document.getElementById("eventGroupId").value)clearActivityDraft();
 render();
-e.target.reset();updateActivityPreview();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
+e.target.reset();updateActivityPreview();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";syncActivityPhotoPicker();
 document.getElementById("form").classList.add("hidden");
 window.scrollTo({top:0,behavior:"smooth"});
 });
@@ -2911,34 +3230,56 @@ function renderProfilePhotos(){
   }
  }
 }
-// Re-encode every input to strip metadata and bound the size of stored avatars.
+// Bound source raster dimensions before decoding, and bound total local work.
+// Shared by profile and activity-chat photos; keep their existing 12 MiB input,
+// 1200 px and 500 KiB output limits. Late native completions cannot upload.
+const PROFILE_PHOTO_TIMEOUT=20000;
 async function prepareProfilePhoto(file,current){
- const check=()=>{if(!current())throw Error("Photo changed");};
- check();
- const bitmap=await createImageBitmap(file,{imageOrientation:"from-image"});
- const canvas=document.createElement("canvas");
+ let expired=false,timer,bitmap=null,canvas=null;
+ const expiresAt=performance.now()+PROFILE_PHOTO_TIMEOUT;
+ const check=()=>{
+  if(!current())throw Error("Photo changed");
+  if(expired||performance.now()>=expiresAt){expired=true;throw Error("Photo processing timed out");}
+ };
+ const release=()=>{
+  if(bitmap){bitmap.close();bitmap=null;}
+  if(canvas){canvas.width=canvas.height=0;canvas=null;}
+ };
  try{
   check();
-  if(!bitmap.width||!bitmap.height)throw Error("Empty photo");
-  const ctx=canvas.getContext("2d",{alpha:false});
-  if(!ctx)throw Error("Canvas unavailable");
-  for(const size of [1200,900,640]){
-   const scale=Math.min(1,size/Math.max(bitmap.width,bitmap.height));
-   canvas.width=Math.max(1,Math.round(bitmap.width*scale));
-   canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-   ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
-   ctx.imageSmoothingQuality="high";
-   ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-   for(const quality of [.86,.73,.60]){
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;reject(Error("Photo processing timed out"));},PROFILE_PHOTO_TIMEOUT);});
+  const process=async()=>{
+   await inspectActivityPhoto(file,12*1024*1024);
+   check();
+   bitmap=await createImageBitmap(file,{imageOrientation:"from-image"});
+   try{
     check();
-    const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
-    check();
-    if(!jpeg?.size||jpeg.type!=="image/jpeg")throw Error("Photo encoding failed");
-    if(jpeg.size<=500*1024)return jpeg;
-   }
-  }
-  throw Error("Photo too large");
- }finally{bitmap.close();canvas.width=canvas.height=0;}
+    if(!bitmap.width||!bitmap.height||bitmap.width>activityPhotoMaxSide||bitmap.height>activityPhotoMaxSide||bitmap.width*bitmap.height>activityPhotoMaxPixels)throw Error("Invalid photo dimensions");
+    canvas=document.createElement("canvas");
+    const ctx=canvas.getContext("2d",{alpha:false});
+    if(!ctx)throw Error("Canvas unavailable");
+    for(const size of [1200,900,640]){
+     check();
+     const scale=Math.min(1,size/Math.max(bitmap.width,bitmap.height));
+     canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+     canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+     ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+     ctx.imageSmoothingQuality="high";
+     ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+     for(const quality of [.86,.73,.60]){
+      check();
+      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
+      check();
+      if(!jpeg?.size||jpeg.type!=="image/jpeg")throw Error("Photo encoding failed");
+      if(jpeg.size<=500*1024)return jpeg;
+     }
+    }
+    throw Error("Photo too large");
+   }finally{release();}
+  };
+  const jpeg=await Promise.race([deadline,process()]);
+  check();return jpeg;
+ }finally{expired=true;clearTimeout(timer);release();}
 }
 async function manageProfilePhotos(action="list",path=null){
  const owner=session?.user?.id,epoch=avatarAccountEpoch,copy=albumText(),editor=profileEditor;

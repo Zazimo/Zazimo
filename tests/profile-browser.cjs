@@ -51,6 +51,8 @@ async function setup(t, mode = "ok", total = 50, limit = 50) {
     const req = route.request(), method = req.method(), url = new URL(req.url()), path = url.pathname;
     if (url.origin === site && path === "/Zazimo/" && method === "GET")
       return route.fulfill({ contentType: "text/html", body: html });
+    if (url.origin === site && path === "/Zazimo/activity-photo-preview.js" && method === "GET")
+      return route.fulfill({contentType:"text/javascript",body:readFileSync(join(__dirname,"../activity-photo-preview.js"),"utf8")});
     if (url.origin !== api) return route.abort();
     if (path.startsWith("/storage/v1/object/sign/") || path.startsWith("/storage/v1/object/public/")) {
       state.errors.push("Avatar access must use an authenticated download");
