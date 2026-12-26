@@ -3057,6 +3057,11 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         // after any newer server-side precision decision.
         mapOptIn=false;
         removeCoordinates();
+        // The server clears the fix on every precision decision. A viewer
+        // may miss that empty response between polls; a new revision alone
+        // must not make the previously observed timestamp fresh again.
+        if(Number.isFinite(observedFixTime))
+          observedFixDeadline=Math.min(observedFixDeadline,performance.now());
       }
       observedRevision=revision;observedMode=mode;
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");

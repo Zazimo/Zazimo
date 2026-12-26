@@ -138,6 +138,9 @@ async function exerciseLogout(){
  check(!ownBody.querySelector("a"),"Old precise response reappeared after sender downgrade");
  Object.assign(state.liveReadRows[0],{precision_mode:"approximate",precision_revision:2});
  await own.onclick();
+ check(!ownBody.querySelector("a[href]"),"Same timestamp after consent change restored a retired fix");
+ state.liveReadRows[0].updated_at=new Date(Date.parse(state.liveReadRows[0].updated_at)+1).toISOString();
+ await own.onclick();
  const coarse=ownBody.querySelector("a[href]");
  check(coarse&&coarse.href.includes("#map=12/")&&!coarse.href.includes("48.12345"),"Missing fresh approximate preview");
  const stopping=endLiveShare();

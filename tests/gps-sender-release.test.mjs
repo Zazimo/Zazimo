@@ -1722,6 +1722,21 @@ async function runGpsReceiverTests(html){
   h.respond(async()=>h.row({precision_mode:mode,precision_revision:2,expires_at}));await h.hooks.read();
   check(!h.hooks.state().map&&h.hooks.state().children.length===3&&h.hooks.state().children[0].href.includes(mode==="precise"?"#map=16/":"#map=12/"),"Strictly newer fix restores only a link with current consent: "+mode);
  }
+ // A poll can miss the server's intermediate empty response entirely.
+ for(const mode of ["approximate","precise"]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const oldMode=mode==="precise"?"approximate":"precise";
+  h.respond(async()=>h.row({precision_mode:oldMode,precision_revision:1,expires_at,updated_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const prior=h.hooks.state().children.find(x=>x.href);
+  h.respond(async()=>h.row({precision_mode:mode,precision_revision:2,expires_at,updated_at}));await h.hooks.read();
+  check(!prior.href&&!h.hooks.state().map&&!h.hooks.state().children.length,"Changed consent without observed empty reset must reject same measurement timestamp: "+mode);
+  h.hooks.close();await h.hooks.read();
+  check(!h.hooks.state().children.length,"Reopening cannot resurrect a pre-consent measurement: "+mode);
+  h.advance(1);
+  h.respond(async()=>h.row({precision_mode:mode,precision_revision:2,expires_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&h.hooks.state().children[0]?.href?.includes(mode==="precise"?"#map=16/":"#map=12/"),"A strictly newer fix after unobserved reset restores only a link: "+mode);
+  h.hooks.close();
+ }
  {
   const h=harness(),late=deferred();
   h.respond(()=>late.promise);
@@ -1749,6 +1764,7 @@ async function runGpsReceiverTests(html){
   check(h.hooks.state().disabled&&h.hooks.state().opened,"Only one refresh in flight: "+outcome);
   if(outcome==="timeout"){h.fire(15000);await request;}
   if(outcome==="closed")h.hooks.close();
+  if(outcome==="downgrade")h.advance(1); // The next sample follows the consent change.
   pending.resolve(outcome==="revoked"?[]:outcome==="downgrade"?h.row({precision_mode:"approximate",precision_revision:2}):h.row());
   await request;await flush();
   if(outcome==="same"){
@@ -1766,6 +1782,7 @@ async function runGpsReceiverTests(html){
   await h.hooks.read();h.mapRespond(()=>assets.promise);
   const request=h.hooks.chooseMap();await flush();
   check(h.mapLoads()===1&&!h.mapped.length,"Precise coordinates not rendered during tile library load");
+  if(changed==="downgrade"||changed==="failed-assets")h.advance(1);
   h.respond(async()=>changed==="revoked"?[]:changed==="same"?h.row({latitude:49}):h.row({precision_mode:"approximate",precision_revision:2}));
   if(changed==="failed-assets")assets.reject(Error("Map unavailable"));else assets.resolve();
   await request;
@@ -1882,6 +1899,7 @@ async function runGpsReceiverTests(html){
   h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:0}));
   await h.hooks.read();
   check(h.hooks.state().children[0]?.href.includes("#map=12/"),"Invalid zero revision must not poison the valid initial grid");
+  h.advance(1);
   h.respond(async()=>h.row({precision_mode:"precise",precision_revision:1}));
   await h.hooks.chooseMap();
   check(!h.hooks.state().map&&!h.mapLoads()&&h.hooks.state().children[0]?.href.includes("#map=16/"),"A precise opt-in requires a new map choice after the initial grid");
