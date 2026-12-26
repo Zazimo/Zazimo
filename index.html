@@ -2961,7 +2961,12 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // Observation metadata is shared by card instances, never map opt-in.
   let observation=null,viewRevision=-1;
-   const grantExpired=()=>{if(Date.now()>=observation.observedExpiry||performance.now()>=observation.observedExpiryDeadline)observation.expiryObserved=true;return observation.expiryObserved||observation.serverDenied;};
+   const markGrantExpired=()=>{
+     if(observation.expiryObserved)return;
+     observation.expiryObserved=true;
+     invalidateOtherViews(true);
+   };
+   const grantExpired=()=>{if(Date.now()>=observation.observedExpiry||performance.now()>=observation.observedExpiryDeadline)markGrantExpired();return observation.expiryObserved||observation.serverDenied;};
    const grantRemaining=()=>Math.min(observation.observedExpiry-Date.now(),observation.observedExpiryDeadline-performance.now());
   const epoch=liveSessionEpoch,shareKey=share.toLowerCase();
   const owned=()=>liveShare?.id?.toLowerCase()===shareKey?liveShare:null;
@@ -3005,6 +3010,18 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
     hideLocation.hidden=true;
     open.disabled=false;
   }
+  // A grant can appear in more than one message card. Retire sibling
+  // previews as soon as any card learns of changed authorization, without
+  // keeping detached DOM nodes in the session observation ledger.
+  function invalidateOtherViews(terminal) {
+    for(const button of document.querySelectorAll("#messageThread button[data-live-share]")){
+      if(button!==open)button._invalidateLocationObservation?.(observation,terminal);
+    }
+  }
+  open._invalidateLocationObservation=(changed,terminal)=>{
+    if(changed!==observation||!observation||open.dataset.liveOpened!=="yes")return;
+    closeLocation(terminal?expired():undefined);
+  };
   open._closeLocation=closeLocation;
   hideLocation.onclick=()=>closeLocation();
   open.onclick=async()=>{
@@ -3054,7 +3071,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid location response");
       // A successful empty read means this immutable grant is no longer
       // authorized. Blocking permanently revokes it on the coordinated server.
-      if(rows.length===0){observation.serverDenied=true;closeLocation(expired());return;}
+      if(rows.length===0){observation.serverDenied=true;invalidateOtherViews(true);closeLocation(expired());return;}
       const loc=rows[0], reportedExpiry=typeof loc?.expires_at==="string"?Date.parse(loc.expires_at):NaN;
       // Allow a small clock skew, but reject implausible durations and never extend
       // an existing grant even across manual close/reopen of this viewer.
@@ -3066,7 +3083,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(mode==="precise"&&revision===0)throw Error("Missing precise consent");
       const local=owned();
       if(local&&(revision<local.revision||(mode==="precise"&&local.precision!=="precise")))throw Error("Superseded sender consent");
-      if(observation.observedRevision>=0&&revision>observation.observedRevision){
+      const consentChanged=observation.observedRevision>=0&&revision>observation.observedRevision;
+      if(consentChanged){
         // The server clears the fix on every precision decision. A viewer
         // may miss that empty response between polls; a new revision alone
         // must not make the previously observed timestamp fresh again.
@@ -3081,6 +3099,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       }
       viewRevision=revision;
       observation.observedRevision=revision;observation.observedMode=mode;
+      if(consentChanged)invalidateOtherViews(false);
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");
       const zoom=mode==="approximate"?12:16;
       const expiry=observation.observedExpiry=Math.min(observation.observedExpiry,reportedExpiry);
@@ -3088,7 +3107,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       observation.observedExpiryDeadline=Math.min(observation.observedExpiryDeadline,performance.now()+Math.max(0,expiry-Date.now()));
       if(grantExpired()){closeLocation(expired());return;}
       if(expiryTimer!==null)clearTimeout(expiryTimer);
-      expiryTimer=setTimeout(()=>{observation.expiryObserved=true;closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
+      expiryTimer=setTimeout(()=>{markGrantExpired();closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       // A fix cannot be measured at or beyond the immutable authorization deadline.
       if(Number.isFinite(updated)&&updated>=expiry)throw Error("Fix outside grant");

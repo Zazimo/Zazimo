@@ -139,6 +139,28 @@ async function refresh({phase, point}) {
       body.textContent !== uiText("Freigabe abgelaufen oder beendet."))) throw Error("Stopped map not retired");
 }
 
+async function observeDowngradeOnDuplicate() {
+  const t=window.receiverTest;
+  const {open,body,map,link}=t;
+  const duplicate=document.createElement("button"),hide=document.createElement("button"),content=document.createElement("div");
+  duplicate.dataset.liveShare=t.grant;
+  document.getElementById("messageThread").append(duplicate,hide,content);
+  attachLiveLocationViewer(duplicate,hide,content,t.grant,"22222222-2222-4222-8222-222222222222","11111111-1111-4111-8111-111111111111");
+  await duplicate.onclick();
+  if(open.dataset.liveOpened||open._liveMap||open._liveMapDiv||open._liveMarker||
+      map.isConnected||link.hasAttribute("href")||body.querySelector("a,button")||t.removed!==2||
+      !content.textContent.includes(uiText("Warte auf GPS-Signal."))) {
+    throw Error("Duplicate card did not immediately retire the old map on downgrade");
+  }
+  duplicate._closeLocation();
+  duplicate.remove();hide.remove();content.remove();
+  await open.onclick();
+  if(!open.dataset.liveOpened||open._liveMap||body.querySelector("a,button")||
+      body.textContent.includes(uiText("Aktualisiert"))||!body.textContent.includes(uiText("Warte auf GPS-Signal."))) {
+    throw Error("Reopened primary card restored a retired fix");
+  }
+}
+
 export async function checkReceiver({expected, read, age, renewFix, downgrade, update, end}, offlineTime, elapsedMs = 125000) {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const url = "https://zazimo.invalid/";
@@ -171,7 +193,7 @@ export async function checkReceiver({expected, read, age, renewFix, downgrade, u
     await renewFix();
     await both(refresh, {phase: "fresh", point: expected.fresh});
     await downgrade();
-    await both(refresh, {phase: "empty"});
+    await both(observeDowngradeOnDuplicate);
     await update();
     await both(refresh, {phase: "grid"});
     await both(chooseMap, {zoom: 12, point: expected.cell});
