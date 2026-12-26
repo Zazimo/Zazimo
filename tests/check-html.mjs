@@ -76,7 +76,7 @@ let readCount=0,fetchMap=0,renderCount=0,removed=0,resolveRead,resolveMap;
 const timers=new Set(),resizeListeners=new Set();
 const mock={
  window:{addEventListener(name,fn){assert.equal(name,'resize');resizeListeners.add(fn);},removeEventListener(name,fn){assert.equal(name,'resize');resizeListeners.delete(fn);}},
- document:{hidden:false,createElement:()=>({style:{},removeAttribute(name){delete this[name];}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel},
+ document:{hidden:false,createElement:()=>({style:{},removeAttribute(name){delete this[name];}}),getElementById:id=>id==='messageRecipient'?contact:hiddenPanel,querySelectorAll:()=>[open]},
  navigator:{onLine:true},session:{user:{id:'viewer'},access_token:'token'},blockedIds:[],pendingLocationBlock:null,
  lastRenderedConversation:'viewer:friend',liveShare:null,recoveredLiveStops:new Map(),liveViewerObservations:new Map(),liveSessionEpoch:0,logoutInProgress:false,AbortController,performance,uiText:t=>t,
  setTimeout(cb){timers.add(cb);return cb;},clearTimeout(cb){timers.delete(cb);},

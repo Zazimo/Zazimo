@@ -1359,6 +1359,13 @@ async function runGpsReceiverTests(html){
   h.advance(60000);h.fire(60000);check(!h.hooks.state().map&&!h.hooks.state().children.length&&!h.hooks.state().opened,"Expiry removes map and link without network");
   check(h.removed()===1,"Expired map destroyed");
  }
+ {
+  const h=harness();await h.hooks.read();await h.hooks.chooseMap();
+  const second=h.hooks.second();await second.read();await second.chooseMap();
+  const firstLink=h.hooks.state().children.find(x=>x.href),secondLink=second.children().find(x=>x.href);
+  h.advance(60000);h.fire(60000);
+  check(!h.hooks.state().opened&&!second.state().opened&&!h.hooks.state().map&&!second.state().map&&!firstLink.href&&!secondLink.href&&h.removed()===2,"First expiry timer retires all open cards for its grant");
+ }
  // Clicking the current map choice after the deadline must retire the
  // link even when browser expiry timers have not been delivered.
  for(const shift of [60000,-3600000]){
