@@ -15,7 +15,7 @@ cleanup() {
   rm -rf -- "$tmp"
 }
 trap cleanup EXIT
-# Resolve both public clients and check their exact bytes before creating
+# Resolve the public clients and check their exact bytes before creating
 # disposable credentials. Never open a live chat or forward a real session.
 verified_client() {
   local revision="$1" digest="$2" target="$3"
@@ -30,6 +30,8 @@ verified_client fe26e0879585e1ebd131f0026793fca1597f13ce \
   cb278c5d47899e674171ae8be75bafbe856400ef5220d5d8c342688adf39dddb "$tmp/pages.html"
 verified_client 7e5db1cd0b1dd6484044e72069d6421b6560d330 \
   3f4e7dfdae00e751c52cea8ea9de9fb83dcc99ceefa68c5a98785e89df26723f "$tmp/mobile.html"
+verified_client 48f591956984b156f7fb1d2b30638b98804f1c9e \
+  04cdd0f811981edaba0b6c099df751444ac9952f715298e30f3770a0527d22e5 "$tmp/photo-fix.html"
 # This branch also tracks whether the immutable Pages baseline still matches
 # the public site. Never execute different or unverified remote bytes.
 if curl -q --proto '=https' --fail --silent --show-error --max-time 20 \
@@ -37,7 +39,11 @@ if curl -q --proto '=https' --fail --silent --show-error --max-time 20 \
    cmp -s "$tmp/pages.html" "$tmp/public.html"; then
   echo "Public Pages response matches the verified baseline byte for byte."
 else
-  echo "::warning::Could not confirm public Pages baseline. Testing only the two pinned clients."
+  if cmp -s "$tmp/photo-fix.html" "$tmp/public.html"; then
+    echo "Public Pages response matches the verified photo fix byte for byte."
+  else
+    echo "::warning::Could not confirm public Pages response. Testing only pinned clients."
+  fi
 fi
 cd "$tmp"
 supabase init
@@ -131,6 +137,6 @@ code="$(curl --noproxy '*' --cacert "$edge/test.crt" --silent --show-error --max
   -H 'Origin: https://127.0.0.1:54989' -H 'Content-Type: image/webp' --data-binary x \
   -o "$tmp/rejected.json" -w '%{http_code}' https://127.0.0.1:54989/event-chat-photos/abcde012-3456-4abc-8123-abcde0123456/photo.webp)"
 [[ "$code" == 401 ]] && grep -q '"sign_in_required"' "$tmp/rejected.json" || { echo "Unexpected unauthenticated reply" >&2; exit 1; }
-node tests/integration/chat-photo-https.pair-local.cjs "$tmp/status.json" "$tmp/spki" "$tmp/pages.html" "$tmp/mobile.html"
+node tests/integration/chat-photo-https.pair-local.cjs "$tmp/status.json" "$tmp/spki" "$tmp/pages.html" "$tmp/mobile.html" "$tmp/photo-fix.html"
 local_sql -f supabase/chat-photos/pause.sql
 grep -Eq '^f(\|t)+$' <<<"$(local_sql -F '|' -f supabase/chat-photos/postflight.sql)"

@@ -109,7 +109,11 @@ async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}
   console.log('Local Edge authenticated JPEG, retries, rejection at 6 and 21, upgrade, expiry, blocked peer and withdrawal passed.');
   // Repeat with the first and the final Free slot. Upload the four earlier
   // photos through Edge as well, so real quota enforcement remains active.
-  for(const [client,file] of [['Pages baseline',process.argv[4]],['Mobile recovery',process.argv[5]]]){
+  for(const [client,file,holdRefresh] of [
+    ['Pages baseline',process.argv[4],false],
+    ['Mobile recovery',process.argv[5],true],
+    ['Standalone photo fix',process.argv[6],true],
+  ]){
     console.log('Testing',client);
     const html=readFileSync(file,'utf8');
     for(const initial of [0,4]){
@@ -130,7 +134,7 @@ async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}
       };
       verifyCount(0);
       await require('./chat-photo-https.pages-local.cjs').exercisePages({
-        html,key:cfg.PUBLISHABLE_KEY,event:pagesEvent,initial,
+        html,key:cfg.PUBLISHABLE_KEY,event:pagesEvent,initial,holdRefresh,
         owner:{id:organizer.id,token:a},member:{id:participant.id,token:b},
         verifySingle(){verifyCount(1);},
       });
