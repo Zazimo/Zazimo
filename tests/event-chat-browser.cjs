@@ -221,16 +221,56 @@ async function checkPhotos(browser, organizer = false) {
     assert.equal(uploads.length,0);
     assert.equal(await editor.inputValue(),caption);
     assert.ok(await send.isEnabled());
+    // A quota response body can ignore abort. The composer must recover
+    // before it settles, and the abandoned response must never upload.
+    await page.evaluate(()=>{
+      const before=window.fetch;
+      window.fetch=async (...args)=>{
+        const result=await before(...args);
+        if(!result.url.endsWith('/my_event_chat_photo_quota'))return result;
+        window.fetch=before;
+        await new Promise(resolve=>{window.releaseQuota=resolve;});
+        return result;
+      };
+    });
+    await send.click();
+    await page.waitForFunction(()=>!!window.releaseQuota);
+    await page.clock.fastForward(46000);
+    await control('status').filter({hasText:'Skús odoslať neskôr.'}).waitFor();
+    assert.ok(await send.isEnabled());
+    assert.equal(uploads.length,0);
+    await page.evaluate(()=>window.releaseQuota());
+    // Simulate a committed upload whose receipt never completes. The next
+    // explicit retry must reuse the ID, even after the first receipt returns.
+    await page.evaluate(()=>{
+      const before=window.fetch;
+      window.fetch=async (...args)=>{
+        const result=await before(...args);
+        if(!result.url.endsWith('/functions/v1/activity-chat-photo'))return result;
+        window.fetch=before;
+        await new Promise(resolve=>{window.releaseReceipt=resolve;});
+        return result;
+      };
+    });
+    await send.click();
+    await page.waitForFunction(()=>!!window.releaseReceipt);
+    await page.clock.fastForward(46000);
+    await control('status').filter({hasText:'Odoslanie sa nepotvrdilo.'}).waitFor();
+    assert.ok(await send.isEnabled());
+    assert.equal(await editor.inputValue(),caption);
+    await page.evaluate(()=>window.releaseReceipt());
     await send.click();
     await list.getByText(caption).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('[data-event-chat] form img[src^="blob:"]'));
     assert.equal(renewals,1);
-    assert.equal(checks,2);
-    assert.equal(uploads.length,1);
+    assert.equal(checks,3);
+    assert.equal(uploads.length,2);
+    assert.equal(uploads[0]['x-zazimo-request-id'],uploads[1]['x-zazimo-request-id']);
     assert.equal(await list.locator('article').count(),1);
     assert.equal(await editor.inputValue(),'');
     assert.deepEqual(errors,[]);
     await page.close();
-    console.log('Organizer first photo survived a stalled decoder, delayed renewal and suspended timer, then sent once on explicit retry');
+    console.log('Organizer photo survived stalled decoder, renewal, quota and receipt; explicit retry reused the ID');
     return;
   }
   const refresh = () => chat.getByRole('button',{name:'Obnoviť',exact:true}).evaluate(button=>button.onclick());
@@ -239,10 +279,28 @@ async function checkPhotos(browser, organizer = false) {
   embedded=true;
   await refresh();
   assert.equal(transfers,0);
+  await page.clock.install();
+  await page.evaluate(()=>{
+    const before=window.fetch;
+    window.fetch=async (...args)=>{
+      const result=await before(...args);
+      if(!result.url.includes('/rest/v1/event_chat_photos?'))return result;
+      window.fetch=before;
+      await new Promise(resolve=>{window.releasePhoto=resolve;});
+      return result;
+    };
+  });
+  await control('show').click();
+  await page.waitForFunction(()=>!!window.releasePhoto);
+  await page.clock.fastForward(21000);
+  await list.getByText('Fotka nie je dostupná.').waitFor();
+  assert.ok(await control('show').isEnabled());
+  assert.equal(await list.locator('img[src^="blob:"]').count(),0);
+  await page.evaluate(()=>window.releasePhoto());
   await control('show').click();
   await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=log] img[src^="blob:"]')?.naturalWidth===3);
   await refresh();
-  assert.equal(transfers,1);
+  assert.equal(transfers,2);
   assert.equal(await list.locator('img[src^="blob:"]').count(),1);
   const download=page.waitForEvent('download');
   await control('download').click();
@@ -283,7 +341,7 @@ async function checkPhotos(browser, organizer = false) {
   await refresh();
   assert.equal(await control('download').count(),0);
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
-  assert.equal(transfers,2);
+  assert.equal(transfers,3);
   // A quota response may resolve after signing out. It must not send the file.
   full=false;
   await page.evaluate(() => {
