@@ -35,6 +35,8 @@ ZAZIMO_RUN_HOSTED_GPS=false ZAZIMO_RUN_HOSTED_GPS_MAP=false ZAZIMO_TEST_OFFLINE_
 node tests/gps-contact-quota.browser.mjs
 ```
 
+The manual `GPS hosted staging acceptance` workflow runs both hosted scenarios sequentially under its existing protected environment and exclusive concurrency lock. It installs the pinned Chromium dependency before the test step receives credentials, and runs the receiver scenario only if API acceptance succeeded. Push and pull-request runs remain offline-only. Do not dispatch until existing exclusive fixture identities and staging approval are available.
+
 For hosted verification, use the same three exclusive staging accounts and public client configuration as the GPS acceptance workflow. Finish the main hosted run first and verify zero active grants and blocks. Keep these fixtures exclusive until the map run has logged out. Never supply an administrator key. The run takes a little over two minutes and uses normal server time.
 
 ```sh
