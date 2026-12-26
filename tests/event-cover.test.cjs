@@ -289,6 +289,26 @@ test('animated PNG and WebP are refused rather than allocating multiple decoded 
  const animatedWebp=Buffer.concat([webpHeader(10,10).subarray(0,12),animation,webpHeader(10,10).subarray(12)]);animatedWebp.writeUInt32LE(animatedWebp.length-8,4);
  assert.throws(()=>preflight.dimensions(animatedWebp,'image/webp'));
 });
+test('WebP preflight rejects ambiguous reconstruction order and nonzero RIFF padding',async()=>{
+ const chunk=(name,body=Buffer.alloc(0))=>{
+  const b=Buffer.alloc(8+body.length+(body.length%2));b.write(name);b.writeUInt32LE(body.length,4);body.copy(b,8);return b;
+ };
+ const riff=(...chunks)=>{const b=Buffer.concat([webpHeader(1,1).subarray(0,12),...chunks]);b.writeUInt32LE(b.length-8,4);return b;};
+ const frame=webpHeader(8,4).subarray(12);
+ const extended=Buffer.alloc(10);extended[4]=7;extended[7]=3;
+ const canvas=chunk('VP8X',extended),icc=chunk('ICCP',Buffer.from([1])),alpha=chunk('ALPH',Buffer.from([0]));
+ const lossy=chunk('VP8 ',Buffer.from([0,0,0,157,1,42,8,0,4,0]));
+ const metadata=chunk('EXIF',Buffer.from([1])),unknown=chunk('test',Buffer.from([1]));
+ const badPad=Buffer.from(frame);badPad[badPad.length-1]=1;
+ const malformed=[riff(frame,canvas),riff(unknown,frame),riff(badPad),riff(canvas,frame,icc),riff(canvas,icc,icc,frame),riff(canvas,alpha,frame),riff(canvas,lossy,alpha),riff(canvas,alpha,icc,lossy),riff(alpha,frame)];
+ for(const bytes of malformed){
+  assert.throws(()=>preflight.dimensions(bytes,'image/webp'));
+  await assert.rejects(preflight.inspect(new Blob([bytes],{type:'image/webp'})));
+ }
+ for(const bytes of [riff(frame),riff(lossy),riff(canvas,frame),riff(canvas,icc,frame,metadata,unknown),riff(canvas,alpha,lossy)]){
+  assert.deepEqual(preflight.dimensions(bytes,'image/webp'),{width:8,height:4});
+ }
+});
 test('PNG preflight rejects ambiguous headers and missing or discontinuous image data',async()=>{
  const head=pngHeaderFixture.subarray(0,33),data=pngHeaderFixture.subarray(33,-12),end=pngHeaderFixture.subarray(-12);
  const chunk=(name,body=Buffer.alloc(0))=>{

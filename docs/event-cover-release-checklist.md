@@ -314,3 +314,8 @@ cache-busting query. The bounded wait adds up to 70 seconds once per run.
 ## Unambiguous PNG preflight · 2026-12-26
 
 The shared client raster preflight previously accepted a second IHDR, missing IDAT or separated IDAT chunks and passed them to native decode. The cover candidate now checks unique critical header/data order, nonempty total IDAT data, legal IHDR fields and palette constraints before native decode, following [PNG §11.2](https://www.w3.org/TR/png/#11Critical-chunks). This affects shared client preview/compression only; it does not change file size limits, JPEG canonicalization, Storage policy, quota or server permissions. Header checks still do not validate CRCs, decompression or every PNG semantic. Tests cover malformed structures plus legitimate consecutive split IDAT and indexed palette layout. The isolated JS check reproduces the previous acceptance and verifies the new checks; native browser/CI and hosted acceptance remain separate gates. No production change.
+
+
+## WebP reconstruction preflight · 2026-12-26
+
+The shared client header preflight now checks the first RIFF image/extended chunk, zero RIFF padding, unique and ordered ICC/alpha reconstruction chunks, and prohibits separate alpha with a lossless frame, following [RFC 9649](https://www.rfc-editor.org/rfc/rfc9649.html). Reserved fields and unknown metadata remain uninterpreted; this does not validate compressed image data or replace server-side JPEG validation. The isolated JS regression reproduced nine malformed structures accepted by the baseline; the candidate rejected all nine and preserved five positive header structures. Native CI and hosted acceptance are separate gates. No production, quota or storage policy changes.

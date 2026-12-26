@@ -64,20 +64,30 @@ function activityPhotoDimensions(bytes,type){
  }
  if(type==='image/webp'){
   if(n<20||!tag(0,'RIFF')||!tag(8,'WEBP')||v.getUint32(4,true)!==n-8)invalid();
-  let p=12,canvas=null,frame=null;
+  // RFC 9649: the first chunk identifies the container format; reconstruction
+  // chunks must be ordered and RIFF padding must be zero. Unknown metadata
+  // is not interpreted here. This remains a header-only resource safeguard.
+  if(!tag(12,'VP8X')&&!tag(12,'VP8 ')&&!tag(12,'VP8L'))invalid();
+  let p=12,canvas=null,frame=null,icc=false,alpha=false;
   while(p+8<=n){
    const len=v.getUint32(p+4,true),i=p+8,end=i+len+(len%2);
-   if(end>n)invalid();
+   if(end>n||(len%2&&bytes[end-1]!==0))invalid();
    if(tag(p,'ANIM')||tag(p,'ANMF'))invalid();
    if(tag(p,'VP8X')){
-    if(canvas||len!==10||(bytes[i]&2))invalid();
+    if(p!==12||canvas||len!==10||(bytes[i]&2))invalid();
     const u24=j=>bytes[j]+bytes[j+1]*256+bytes[j+2]*65536;
     canvas=dimensions(1+u24(i+4),1+u24(i+7));
+   }else if(tag(p,'ICCP')){
+    if(!canvas||icc||alpha||frame||!len)invalid();
+    icc=true;
+   }else if(tag(p,'ALPH')){
+    if(!canvas||alpha||frame||!len)invalid();
+    alpha=true;
    }else if(tag(p,'VP8 ')){
     if(frame||len<10||(bytes[i]&1)||bytes[i+3]!==157||bytes[i+4]!==1||bytes[i+5]!==42)invalid();
     frame=dimensions(v.getUint16(i+6,true)&16383,v.getUint16(i+8,true)&16383);
    }else if(tag(p,'VP8L')){
-    if(frame||len<5||bytes[i]!==47)invalid();
+    if(frame||alpha||len<5||bytes[i]!==47)invalid();
     const bits=v.getUint32(i+1,true);
     if(bits>>>29)invalid();
     frame=dimensions(1+(bits&16383),1+((bits>>>14)&16383));
