@@ -159,11 +159,13 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
   rememberAttempt(s,target);
   const id=await success(rpc(s,'start_live_location',{target:target.id,duration_minutes:duration}),'Start');
   assert.equal(typeof id,'string');assert(uuid.test(id),'Expected scalar share UUID');
-  created.push({s,id});
   const rows=await recovery(s);
   assert.equal(rows.length,1,'Expected one exclusive active grant');
   const row=rows[0];
   assert.equal(row.share_id,id);assert.equal(row.recipient_id,target.id);
+  // A scalar receipt alone is not ownership evidence. Retain the ID only
+  // after independently confirming the exact sender recovery row and peer.
+  created.push({s,id});
   assert.deepEqual(Object.keys(row).sort(),['expires_at','recipient_id','share_id','updated_at']);
   const expires=Date.parse(row.expires_at);
   assert(expires>=before+duration*60000-10000&&expires<=now()+duration*60000+10000,'Incorrect duration');
@@ -173,7 +175,8 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
   const before=await recovery(s);
   rememberAttempt(s,target);
   const r=await rpc(s,'start_live_location',{target:target.id,duration_minutes:duration});
-  if(r.status===200&&typeof r.data==='string'&&uuid.test(r.data))created.push({s,id:r.data});
+  // An unexpectedly successful rejection may return an unrelated UUID.
+  // Leave cleanup to the exclusive-pair recovery check, not that receipt.
   assert.equal(r.status,400,'Expected server-side rejection');
   assert.equal(r.data?.message,message,'Expected specific server rejection');
   assert.deepEqual(await recovery(s),before,'Rejected start must not change active grants');
@@ -210,7 +213,8 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
   else await checkApi(a,b,c);
  }catch(e){original=e;}
  finally{
-  // Stop only IDs returned by this invocation, never pre-existing grants.
+  // Stop only IDs returned and independently matched to this invocation's
+  // sender recovery and intended peer, never unverified receipt IDs.
   for(const {s,id} of created){
    try{
     await stop(s,id);
@@ -781,6 +785,46 @@ test('lost start response is cleaned up only on the attempted exclusive pair',as
    throw Error('Unexpected request');
   }),e=>e instanceof AggregateError&&e.errors.some(x=>x.message==='Response lost after commit')&&e.errors.length===(unexpected?2:1));
   assert.equal(stops,unexpected?0:1);assert.equal(active,unexpected);assert.equal(loggedOut,3);
+ }
+});
+test('unverified start receipts never authorize stopping another fixture grant',async()=>{
+ for(const denied of [true,false]){
+  for(const wrongPeer of [true,false]){
+   const config=gpsConfig(envFixture()),[a,b,c]=config.fixtures;
+   const receipt='00000000-0000-4000-8000-000000000098',actual='00000000-0000-4000-8000-000000000099';
+   const sender=denied?a:b,peer=denied?b:a;
+   let login=0,active=false,loggedOut=0;
+   const stopped=[];
+   const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
+   await assert.rejects(runGps(config,async(url,options)=>{
+    const path=new URL(url).pathname,actor=options.headers.Authorization?.slice(7);
+    if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
+    if(path==='/auth/v1/user')return json({id:actor});
+    if(path==='/auth/v1/logout'){loggedOut++;return new Response(null,{status:204});}
+    if(path==='/rest/v1/rpc/my_active_live_locations')return json(active&&actor===sender.id?[{share_id:actual,recipient_id:wrongPeer?c.id:peer.id}]:[]);
+    if(path==='/rest/v1/user_blocks')return json([]);
+    if(path==='/rest/v1/rpc/my_daily_quotas')return json({premium:actor===b.id});
+    if(path==='/rest/v1/live_location_shares')return json({},403);
+    if(path==='/rest/v1/rpc/start_live_location'){
+     const {target,duration_minutes:duration}=JSON.parse(options.body);
+     if(target===null||actor===target)return json({message:'Invalid participants'},400);
+     if(!durations.includes(duration))return json({message:'Invalid duration'},400);
+     if(actor===a.id&&!denied)return json({message:'Premium required'},400);
+     assert.equal(actor,sender.id);assert.equal(target,peer.id);
+     active=true;return json(receipt);
+    }
+    if(path==='/rest/v1/rpc/stop_live_location'){
+     const {share}=JSON.parse(options.body);stopped.push(share);
+     assert.equal(actor,sender.id);assert.equal(share,actual,'Never stop the unverified scalar receipt');
+     active=false;return json(true);
+    }
+    if(path==='/rest/v1/rpc/read_live_location_v2')return json([]);
+    throw Error('Unexpected mocked route');
+   }),e=>e instanceof AggregateError&&e.errors.length===(wrongPeer?2:1));
+   assert.deepEqual(stopped,wrongPeer?[]:[actual]);
+   assert.equal(active,wrongPeer,'An unrelated row must be left untouched');
+   assert.equal(loggedOut,3);
+  }
  }
 });
 // This tests the acceptance runner itself, not Supabase authorization. In
