@@ -2,26 +2,21 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {stagingConfig} from './staging-config.mjs';
+import {coverFixtureConfig,authenticateCoverFixtures} from './staging-config.mjs';
 import {COVER_JPEG_BASE64,assertCoverFreshness,assertExpiredCoverUnavailable,withOwnedCoverBlock} from './event-cover-fixture.mjs';
 import {inspectJpeg} from '../../supabase/drafts/event-cover-upload/handler.mjs';
 const bucket='event-cover-photos';
 const jpeg=Buffer.from(COVER_JPEG_BASE64,'base64');
 test('event cover ownership, visibility, replacement and removal on isolated staging',async()=>{
- const {url,key}=stagingConfig(),sessions=[];
+ const config=coverFixtureConfig(),{url,key}=config,sessions=[];
  const call=(path,token,options={})=>fetch(url+path,{...options,headers:{apikey:key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...options.headers},signal:AbortSignal.timeout(15000),redirect:'error'});
  const write=(method,body)=>({method,headers:{Prefer:'return=representation'},...(body?{body:JSON.stringify(body)}:{})});
  const rows=async(r,label)=>{assert.equal(r.ok,true,label+' (HTTP '+r.status+')');const data=await r.json();assert.ok(Array.isArray(data),label+' must return rows');return data;};
  const denied=async(r,label)=>{if(r.ok)assert.equal((await r.json()).length,0,label);else assert.ok([400,401,403,404].includes(r.status),label+' unexpected HTTP '+r.status);};
  let eventId,paths=[];
  try{
-  for(const name of ['A','B']){
-   const email=process.env['ZAZIMO_STAGING_'+name+'_EMAIL'],password=process.env['ZAZIMO_STAGING_'+name+'_PASSWORD'];
-   assert(email&&password,'Dedicated synthetic credentials required');
-   const r=await call('/auth/v1/token?grant_type=password',null,{method:'POST',body:JSON.stringify({email,password})});
-   assert.equal(r.ok,true,'Synthetic login failed');sessions.push(await r.json());
-  }
-  const [a,b]=sessions;assert.notEqual(a.user.id,b.user.id);
+  await authenticateCoverFixtures(config,call,sessions);
+  const [a,b]=sessions;
   const created=await rows(await call('/rest/v1/events',a.access_token,write('POST',{organizer_id:a.user.id,title:'Synthetic cover '+randomUUID(),starts_at:new Date(Date.now()+86400000).toISOString(),capacity:4})),'Create fixture event');
   eventId=created[0]?.id;assert.match(eventId,/^[0-9a-f-]{36}$/);
   const base='/rest/v1/event_cover_photos?event_id=eq.'+encodeURIComponent(eventId);

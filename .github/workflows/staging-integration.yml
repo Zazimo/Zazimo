@@ -2,6 +2,10 @@ name: Staging integration tests
 on:
   workflow_dispatch:
     inputs:
+      discovery:
+        description: 'Test preconfigured nearby discovery fixtures'
+        type: boolean
+        default: true
       event_covers:
         description: 'Test activity covers after applying the draft migration to staging'
         type: boolean
@@ -35,8 +39,19 @@ jobs:
       - name: Verify staging isolation before any network test
         run: |
           node --input-type=module -e "import {stagingConfig} from './tests/integration/staging-config.mjs'; stagingConfig();"
-      - name: Run integration tests only against dedicated staging
-        run: node --test tests/integration/*.test.mjs
+      - name: Run offline staging safety tests
+        run: node --test tests/integration/staging-config.test.mjs tests/integration/staging-workflow.test.mjs
+      - name: Verify nearby discovery (independent fixture)
+        if: ${{ inputs.discovery == true }}
+        env:
+          ZAZIMO_STAGING_DISCOVERY_EMAIL: ${{ secrets.ZAZIMO_STAGING_DISCOVERY_EMAIL }}
+          ZAZIMO_STAGING_DISCOVERY_PASSWORD: ${{ secrets.ZAZIMO_STAGING_DISCOVERY_PASSWORD }}
+          ZAZIMO_STAGING_NEARBY_MEMBER_ID: ${{ vars.ZAZIMO_STAGING_NEARBY_MEMBER_ID }}
+        run: node --test tests/integration/discovery.test.mjs
       - name: Verify event cover Storage and RLS (opt-in)
         if: ${{ inputs.event_covers == true }}
+        env:
+          ZAZIMO_COVER_FIXTURES_EXCLUSIVE: ${{ vars.ZAZIMO_COVER_FIXTURES_EXCLUSIVE }}
+          ZAZIMO_STAGING_A_ID: ${{ vars.ZAZIMO_STAGING_A_ID }}
+          ZAZIMO_STAGING_B_ID: ${{ vars.ZAZIMO_STAGING_B_ID }}
         run: node --test tests/integration/event-cover.staging.mjs

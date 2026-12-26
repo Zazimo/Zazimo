@@ -11,6 +11,8 @@
 
 To run the new test: apply the reviewed draft to a dedicated staging project, configure the existing staging environment and its synthetic accounts, dispatch **Staging integration tests** with `event_covers` enabled. The existing production-project denylist and explicit staging guard remain in force. The test removes its own synthetic fixtures only. No runtime credentials are added to the repository.
 
+Hosted cover acceptance additionally requires `ZAZIMO_COVER_FIXTURES_EXCLUSIVE=true` and the existing exclusive A/B fixture UUIDs in `ZAZIMO_STAGING_A_ID` / `ZAZIMO_STAGING_B_ID`. The runner rejects elevated or mismatched legacy keys, checks both login identities and verifies each access token with Auth before creating a fixture event. No new accounts are created. To run cover acceptance independently of nearby discovery, dispatch with `event_covers=true` and `discovery=false`. Discovery defaults to true, with its own configured credentials and expected member ID. Do not dispatch either network test until the corresponding pre-existing fixtures and staging approval are available.
+
 ## Race-safe cleanup follow-up (2026-12-15)
 The draft now uses a durable private path state (linked / unlinked / retired) and
 a single-path retirement RPC. Publication and retirement contend on the same
