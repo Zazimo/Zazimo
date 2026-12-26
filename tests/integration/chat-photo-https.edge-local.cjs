@@ -107,6 +107,24 @@ async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}
   assert.equal((await upload(b,randomUUID())).status,403);
   assert.deepEqual((await read()).data,[]);
   console.log('Local Edge authenticated JPEG, retries, rejection at 6 and 21, upgrade, expiry, blocked peer and withdrawal passed.');
+  // All three clients reuse the organizer who just filled 20 Premium
+  // slots. The staging rate guard counts 30 messages per minute across
+  // events. Wait for room for the whole case before starting any uploads.
+  async function waitForRoom(needed){
+    const delay=()=>Number(sql(`select coalesce((
+      select ceil(extract(epoch from (created_at+interval '1 minute'-now())) * 1000)
+      from public.event_chat_messages
+      where author_id='${organizer.id}' and created_at > now()-interval '1 minute'
+      order by created_at desc offset ${30-needed} limit 1
+    ),0)`));
+    const ms=delay();
+    assert.ok(Number.isSafeInteger(ms) && ms>=0 && ms<=60000);
+    if(ms){
+      console.log('Waiting for the local organizer message window before the next case.');
+      await new Promise(resolve=>setTimeout(resolve,ms+250));
+      assert.equal(delay(),0,'The organizer must have enough room for this activity');
+    }
+  }
   // Repeat with the first and the final Free slot. Upload the four earlier
   // photos through Edge as well, so real quota enforcement remains active.
   for(const [client,file,holdRefresh] of [
@@ -117,13 +135,14 @@ async function exerciseEdge({cfg,organizer,participant,withBlock,setPremium,sql}
     console.log('Testing',client);
     const html=readFileSync(file,'utf8');
     for(const initial of [0,4]){
+      await waitForRoom(initial+1);
       const pagesEvent=randomUUID();
       sql(`insert into public.events(id,organizer_id,title,starts_at) values ('${pagesEvent}','${organizer.id}','Pages test',now()+interval '1 day');
            insert into public.event_participants(event_id,user_id) values ('${pagesEvent}','${participant.id}');`);
       const previous=[];
       for(let i=0;i<initial;i++){
         const r=await call(path,a,jpeg,{...head,'x-zazimo-event-id':pagesEvent,'x-zazimo-request-id':randomUUID()});
-        assert.equal(r.status,201);
+        assert.equal(r.status,201,client+" fixture upload "+(i+1)+" HTTP "+r.status);
         assert.match(r.data.id,/^[a-f0-9-]{36}$/);
         previous.push(r.data.id);
       }
