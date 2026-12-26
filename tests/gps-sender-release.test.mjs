@@ -2012,7 +2012,7 @@ async function runGpsReceiverTests(html){
   const h=harness(),expires_at="2026-01-01T00:05:00Z",oldTime="2026-01-01T00:00:00Z";
   h.advance(1000);h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
   const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();
-  h.advance(119000);
+  h.advance(119000);h.elapse(119000);
   h.respond(async()=>h.row({expires_at,updated_at:oldTime}));await second.read();
   check(!!link.href&&!!h.hooks.state().map,"Older locally stale raw response does not retire a newer fresh sibling fix");
   h.respond(async()=>h.row({expires_at,updated_at:oldTime,latitude:null,longitude:null}));await second.read();
@@ -2035,6 +2035,29 @@ async function runGpsReceiverTests(html){
   const nextLink=h.hooks.state().children.find(x=>x.href);
   h.advance(30000);h.fire(30000);
   check(!nextLink.href&&!h.hooks.state().opened&&!second.state().opened,"Older expiry receipt cannot extend newly observed deadline");
+ }
+ // Reobserving an unchanged timestamp after a wall-clock jump can shorten
+ // the monotonic deadline even when the server's wall deadline is unchanged.
+ for(const type of ["grant","fix"]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const old=h.row({expires_at,updated_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const link=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();
+  const unrelated=h.hooks.second("abcdefab-1234-1234-1234-123456789abc");
+  await unrelated.read();await unrelated.chooseMap();
+  h.advance(30000);
+  // Isolate each deadline: the other already has a shorter observed bound.
+  const observation=[...h.hooks.ledger().values()][0];
+  if(type==="fix")observation.observedExpiryDeadline=100000;
+  else observation.observedFixDeadline=90000;
+  h.respond(async()=>old);await second.read();
+  check(!link.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Shortened elapsed "+type+" deadline immediately retires sibling view");
+  check(!!unrelated.state().map,"Elapsed deadline retirement is scoped to the same grant");
+  h.advance(-30000);
+  await second.chooseMap();
+  const currentLink=second.children().find(x=>x.href);
+  h.elapse(90000);h.fire(90000);
+  check(!currentLink.href&&!second.state().map,"Clock rollback cannot extend shortened freshness");
  }
  {
   const h=harness();
