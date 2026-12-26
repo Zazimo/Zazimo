@@ -187,7 +187,11 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
   }
   const [a,b,c]=sessions;
   for(const s of sessions)assert.equal((await recovery(s)).length,0,'Fixture has a pre-existing active share; no writes permitted');
-  for(const [s,target] of [[a,b],[b,a]])assert.deepEqual(await blocks(s,target),[],'Pre-existing block: no writes permitted');
+  // Observer denials must test participant authorization, not a pre-existing
+  // block. Check all six directed pairs before any fixture mutation.
+  for(const s of sessions)for(const target of sessions)if(s.id!==target.id){
+   assert.deepEqual(await blocks(s,target),[],'Pre-existing fixture block: no writes permitted');
+  }
   for(const [s,premium] of [[a,false],[b,true]]){
    const quotas=await success(rpc(s,'my_daily_quotas'),'Entitlement lookup');
    assert.equal(quotas.premium,premium,'Incorrect fixture entitlement');
@@ -694,6 +698,33 @@ test('pre-existing active grant prevents writes and is never stopped',async()=>{
   throw Error('Unexpected request');
  }));
  assert.deepEqual(paths,['/auth/v1/token','/auth/v1/user','/auth/v1/token','/auth/v1/user','/auth/v1/token','/auth/v1/user','/rest/v1/rpc/my_active_live_locations','/auth/v1/logout','/auth/v1/logout','/auth/v1/logout']);
+});
+test('any directed fixture block aborts before mutations, including observer pairs',async()=>{
+ for(const [ownerIndex,targetIndex] of [[0,1],[1,0],[0,2],[2,0],[1,2],[2,1]]){
+  const config=gpsConfig(envFixture()),owner=config.fixtures[ownerIndex],target=config.fixtures[targetIndex];
+  const queried=[],loggedOut=[];
+  let login=0;
+  const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
+  await assert.rejects(runGps(config,async(url,options)=>{
+   const u=new URL(url),path=u.pathname,actor=options.headers.Authorization?.slice(7);
+   if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
+   if(path==='/auth/v1/user')return json({id:actor});
+   if(path==='/auth/v1/logout'){loggedOut.push(actor);return new Response(null,{status:204});}
+   if(path==='/rest/v1/rpc/my_active_live_locations')return json([]);
+   if(path==='/rest/v1/user_blocks'){
+    assert.equal(options.method,'GET','Preflight must never modify blocks');
+    assert.equal(u.searchParams.get('blocker_id'),'eq.'+actor);
+    const peer=u.searchParams.get('blocked_id')?.slice(3);
+    assert(config.fixtures.some(f=>f.id===peer)&&actor!==peer);
+    queried.push([actor,peer]);
+    return json(actor===owner.id&&peer===target.id?[{blocker_id:actor,blocked_id:peer}]:[]);
+   }
+   throw Error('Unexpected request before fixture block preflight completed');
+  }),e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes('Pre-existing fixture block'));
+  assert.deepEqual(queried.at(-1),[owner.id,target.id]);
+  assert.equal(new Set(queried.map(pair=>pair.join(':'))).size,queried.length);
+  assert.deepEqual(loggedOut,config.fixtures.map(f=>f.id));
+ }
 });
 test('lost start response is cleaned up only on the attempted exclusive pair',async()=>{
  for(const unexpected of [false,true]){
