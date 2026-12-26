@@ -118,7 +118,13 @@ async function exerciseFixtures(config,transport,wait,visit,now,prepareLocalExpi
  };
  const rpc=(s,name,body={},query='')=>call('/rest/v1/rpc/'+name+query,s?.token,body);
  const success=async(p,label)=>{const r=await p;assert.equal(r.status,200,label);return r.data;};
- const recovery=s=>success(rpc(s,'my_active_live_locations',{},'?order=share_id.asc&limit=2'),'Recovery');
+ const recovery=async s=>{
+  const rows=await success(rpc(s,'my_active_live_locations',{},'?order=share_id.asc&limit=2'),'Recovery');
+  // A malformed success response (for example "" or {length:0}) is not
+  // evidence that a fixture is empty. Fail closed before any start or stop.
+  assert(Array.isArray(rows)&&rows.length<=2,'Unexpected recovery shape');
+  return rows;
+ };
  // Recovery is the restart path for senders, not a coordinate or consent API.
  const assertRecovery=async(s,id,target,row)=>{
   assert.deepEqual(await recovery(s),[{share_id:id,recipient_id:target.id,
@@ -698,6 +704,26 @@ test('pre-existing active grant prevents writes and is never stopped',async()=>{
   throw Error('Unexpected request');
  }));
  assert.deepEqual(paths,['/auth/v1/token','/auth/v1/user','/auth/v1/token','/auth/v1/user','/auth/v1/token','/auth/v1/user','/rest/v1/rpc/my_active_live_locations','/auth/v1/logout','/auth/v1/logout','/auth/v1/logout']);
+});
+test('malformed recovery success never authorizes fixture writes',async()=>{
+ for(const bad of ['',{length:0},null,{},[{}, {}, {}]])for(const badIndex of [0,1,2]){
+  const config=gpsConfig(envFixture()),checked=[],loggedOut=[];
+  let login=0;
+  const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
+  await assert.rejects(runGps(config,async(url,options)=>{
+   const path=new URL(url).pathname,actor=options.headers.Authorization?.slice(7);
+   if(path==='/auth/v1/token'){const f=config.fixtures[login++];return json({access_token:f.id,user:{id:f.id}});}
+   if(path==='/auth/v1/user')return json({id:actor});
+   if(path==='/auth/v1/logout'){loggedOut.push(actor);return new Response(null,{status:204});}
+   if(path==='/rest/v1/rpc/my_active_live_locations'){
+    checked.push(actor);
+    return json(actor===config.fixtures[badIndex].id?bad:[]);
+   }
+   throw Error('Unexpected request before verified empty recovery');
+  }),e=>e instanceof AggregateError&&e.errors.length===1&&e.errors[0].message.includes('Unexpected recovery shape'));
+  assert.deepEqual(checked,config.fixtures.slice(0,badIndex+1).map(f=>f.id));
+  assert.deepEqual(loggedOut,config.fixtures.map(f=>f.id));
+ }
 });
 test('any directed fixture block aborts before mutations, including observer pairs',async()=>{
  for(const [ownerIndex,targetIndex] of [[0,1],[1,0],[0,2],[2,0],[1,2],[2,1]]){
