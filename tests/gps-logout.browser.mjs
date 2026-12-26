@@ -112,7 +112,7 @@ async function exerciseLogout(){
  check(precise?.lat===48&&precise.lon===11&&precise.expected_revision===1,"Precise payload did not use confirmed consent epoch");
  check(!byId("liveLocationDowngrade").hidden&&!byId("liveLocationDowngrade").disabled,"Downgrade control unavailable");
  // The sender can also open a copy of the invitation in their own chat.
- const own=document.createElement("button"),hideOwn=document.createElement("button"),ownBody=document.createElement("span");
+ let own=document.createElement("button"),hideOwn=document.createElement("button"),ownBody=document.createElement("span");
  own.dataset.liveShare=liveShare.id.toUpperCase();
  byId("messageThread").append(own,hideOwn,ownBody);
  byId("messagesPanel").classList.remove("hidden");
@@ -139,6 +139,15 @@ async function exerciseLogout(){
  Object.assign(state.liveReadRows[0],{precision_mode:"approximate",precision_revision:2});
  await own.onclick();
  check(!ownBody.querySelector("a[href]"),"Same timestamp after consent change restored a retired fix");
+ // Simulate a fresh card instance after a conversation redraw. No prior
+ // node, map consent or coordinate link is carried into the new view.
+ own._closeLocation();own.remove();hideOwn.remove();ownBody.remove();
+ own=document.createElement("button");hideOwn=document.createElement("button");ownBody=document.createElement("span");
+ own.dataset.liveShare=liveShare.id.toUpperCase();
+ byId("messageThread").append(own,hideOwn,ownBody);
+ attachLiveLocationViewer(own,hideOwn,ownBody,own.dataset.liveShare,"alice",state.peer);
+ await own.onclick();
+ check(!ownBody.querySelector("a[href]"),"Rebuilt sender preview restored a retired fix");
  state.liveReadRows[0].updated_at=new Date(Date.parse(state.liveReadRows[0].updated_at)+1).toISOString();
  await own.onclick();
  const coarse=ownBody.querySelector("a[href]");

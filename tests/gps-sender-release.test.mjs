@@ -1350,7 +1350,7 @@ async function runGpsReceiverTests(html){
   const env={document,navigator,open,body,hideLocation,L,window:{L,addEventListener(name,fn){if(name==="resize")resizeListeners.add(fn);else handlers[name]=fn;},removeEventListener(name,fn){if(name==="resize")resizeListeners.delete(fn);}},liveMatch:[null,uuid],AbortController:Controller,now:()=>now,performance:{now:()=>monotonic},uiText:x=>x,loadLocationMapAssets:async()=>{mapLoads++;return mapResponse();},
    setTimeout(fn,ms){let id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},requestAnimationFrame:fn=>deferFrames?frames.push(fn):fn(),
    api:async(path,options,canSend)=>{let item={path,options,canSend};calls.push(item);return await respond(item);}};
-  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),reattach:()=>reattachLocationCard({querySelector:()=>open}),close:()=>open._closeLocation(),pendingStop(id){recoveredLiveStops.set(id,{});},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
+  const hooks=new Function("env","const {document,navigator,open,body,hideLocation,L,window,liveMatch,AbortController,setTimeout,clearTimeout,requestAnimationFrame,api,uiText,loadLocationMapAssets,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'},access_token:'token'},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,lastRenderedConversation='alice:bob',liveShare=null,recoveredLiveStops=new Map(),liveViewerObservations=new Map();\n"+source+"\nattachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');return {read:()=>open.onclick(),chooseMap:()=>body.children.at(-1).onclick(),reattach:()=>reattachLocationCard({querySelector:()=>open}),close:()=>open._closeLocation(),rebuild(){open._closeLocation();attachLiveLocationViewer(open,hideLocation,body,liveMatch[1],'alice','bob');},ledger:()=>liveViewerObservations,second(){const next=document.createElement(),hide=document.createElement(),content=document.createElement();attachLiveLocationViewer(next,hide,content,liveMatch[1],'alice','bob');return {read:()=>next.onclick(),children:()=>content.children};},pendingStop(id){recoveredLiveStops.set(id,{});},reset(id){session=id?{user:{id}}:null;liveSessionEpoch++;liveViewerObservations.clear();},renewToken(){session={...session,access_token:'renewed'};},block(){blockedIds=['bob'];},state:()=>({opened:open.dataset.liveOpened,disabled:open.disabled,map:open._liveMap,children:body.children,text:body.textContent})};")(env);
   return {hooks,document,navigator,handlers,recipient,calls,timers,mapped,tileLayers,mapOptions:()=>mapOptions,resizeListeners,resize(){for(const fn of [...resizeListeners])fn();},removed:()=>removed,mapLoads:()=>mapLoads,mapRespond:fn=>mapResponse=fn,failMapView(value){failMapView=value;},deferFrames(){deferFrames=true;},failFrame(){failFrame=true;},invalidations:()=>invalidations,runFrame(){const fn=frames.shift();if(!fn)throw Error("Missing frame");fn();},respond(fn){respond=fn;},row(patch={}){return [{latitude:48,longitude:11,precision_mode:"precise",precision_revision:1,updated_at:new Date(now).toISOString(),expires_at:new Date(now+60000).toISOString(),...patch}];},advance(ms){now+=ms;},elapse(ms){monotonic+=ms;},fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error("Missing timer "+ms);timers.delete(entry[0]);entry[1].fn();}};
  }
  {
@@ -1721,6 +1721,52 @@ async function runGpsReceiverTests(html){
   h.advance(1);
   h.respond(async()=>h.row({precision_mode:mode,precision_revision:2,expires_at}));await h.hooks.read();
   check(!h.hooks.state().map&&h.hooks.state().children.length===3&&h.hooks.state().children[0].href.includes(mode==="precise"?"#map=16/":"#map=12/"),"Strictly newer fix restores only a link with current consent: "+mode);
+ }
+ // A message refresh or contact switch can create a completely new viewer
+ // closure. Its authorization observations must not be reset with the DOM.
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  h.respond(async()=>h.row({precision_mode:"precise",precision_revision:1,expires_at,updated_at}));await h.hooks.read();
+  const link=h.hooks.state().children[0];
+  h.hooks.rebuild();
+  check(!link.href,"Rebuilt chat card retires the previous coordinate link");
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,expires_at,updated_at}));await h.hooks.read();
+  check(!h.hooks.state().children.length,"Rebuilt viewer rejects the retired fix after consent change");
+  h.hooks.rebuild();
+  h.respond(async()=>h.row({precision_mode:"precise",precision_revision:1,expires_at,updated_at}));await h.hooks.read();
+  check(!h.hooks.state().children.length,"Rebuilt viewer rejects a superseded precision revision");
+  h.advance(1);
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,expires_at}));await h.hooks.read();
+  check(h.hooks.state().children[0]?.href?.includes("#map=12/")&&!h.hooks.state().map,"Fresh fix after rebuild needs its own map choice");
+  h.respond(async()=>[]);await h.hooks.read();
+  h.hooks.rebuild();
+  const reads=h.calls.length;
+  h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,expires_at}));await h.hooks.read();
+  check(h.calls.length===reads&&!h.hooks.state().children.length,"An observed revoked grant remains denied across card rebuilds");
+  h.hooks.reset("alice");h.hooks.rebuild();await h.hooks.read();
+  check(h.calls.length>reads&&h.hooks.state().children[0]?.href,"A new session starts with a fresh server authorization");
+ }
+ {
+  const h=harness();await h.hooks.read();h.hooks.rebuild();
+  h.elapse(60000);h.advance(-3600000);
+  const reads=h.calls.length;await h.hooks.read();
+  check(h.calls.length===reads&&!h.hooks.state().children.length,"Rebuilt viewer cannot extend elapsed grant after wall-clock rollback");
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z";
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const oldTile=h.tileLayers.at(-1),second=h.hooks.second();
+  h.advance(1);h.respond(async()=>h.row({precision_mode:"approximate",precision_revision:2,expires_at}));await second.read();
+  check(second.children()[0]?.href?.includes("#map=12/"),"A second card observes current consent");
+  check(oldTile.getTileUrl({z:16,x:1,y:2}).startsWith("data:image/"),"An older map cannot send tiles after another card sees changed consent");
+  await flush();await h.hooks.read();
+  check(!h.hooks.state().map&&h.hooks.state().children[0]?.href?.includes("#map=12/"),"Existing card needs new map consent even if another card saw the revision first");
+ }
+ {
+  const h=harness();
+  for(let i=0;i<1024;i++)h.hooks.ledger().set("fixture-"+i,{});
+  await h.hooks.read();
+  check(!h.calls.length&&!h.hooks.state().children.length&&h.hooks.ledger().size===1024,"Observation limit fails closed without evicting retired grants");
  }
  // A poll can miss the server's intermediate empty response entirely.
  for(const mode of ["approximate","precise"]){

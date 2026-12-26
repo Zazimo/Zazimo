@@ -2507,7 +2507,7 @@ function invalidateMessageLocation(){
 document.getElementById("messageBody").addEventListener("input",invalidateMessageLocation);
 document.getElementById("messageLocation").onclick=()=>{const user=session?.user?.id,recipient=document.getElementById("messageRecipient").value,field=document.getElementById("messageBody"),status=document.getElementById("messageStatus"),button=document.getElementById("messageLocation");if(!user||!recipient)return;if(!navigator.geolocation){status.textContent=locationText(0);return;}if(!confirm(locationText(1)))return;if(field.value.trim()&&!confirm(locationText(2)))return;const draft=field.value,seq=++messageLocationGeneration;button.disabled=true;navigator.geolocation.getCurrentPosition(pos=>{if(seq!==messageLocationGeneration)return;button.disabled=false;if(session?.user?.id!==user||document.getElementById("messageRecipient").value!==recipient||field.value!==draft)return;field.value="📍 Standort: "+pos.coords.latitude.toFixed(5)+", "+pos.coords.longitude.toFixed(5);field.dispatchEvent(new Event("input",{bubbles:true}));status.textContent=locationText(3);},()=>{if(seq!==messageLocationGeneration)return;button.disabled=false;if(session?.user?.id===user&&document.getElementById("messageRecipient").value===recipient)status.textContent=locationText(4);},{enableHighAccuracy:false,timeout:15000,maximumAge:0});};document.getElementById("messageRecipient").addEventListener("change",invalidateMessageLocation);document.getElementById("logout").addEventListener("click",()=>{invalidateMessageLocation();document.getElementById("messageBody").value="";});
 const livePlanMessages={"de":["Premium: bis 24 Stunden.","Free: 15 Minuten. Längere Freigaben erfordern Premium.","Tarif konnte nicht geprüft werden. Server prüft die Freigabe."],"en":["Premium: up to 24 hours.","Free: 15 minutes. Longer sharing requires Premium.","Plan could not be verified. The server checks sharing eligibility."],"sk":["Premium: až 24 hodín.","Free: 15 minút. Dlhšie zdieľanie vyžaduje Premium.","Tarif sa nepodarilo overiť. Oprávnenie overí server."],"cs":["Premium: až 24 hodin.","Free: 15 minut. Delší sdílení vyžaduje Premium.","Tarif se nepodařilo ověřit. Oprávnění ověří server."],"pl":["Premium: do 24 godzin.","Free: 15 minut. Dłuższe udostępnianie wymaga Premium.","Nie udało się sprawdzić planu. Uprawnienia sprawdzi serwer."],"hu":["Premium: legfeljebb 24 óra.","Free: 15 perc. Hosszabb megosztáshoz Premium szükséges.","A csomag nem ellenőrizhető. A jogosultságot a szerver ellenőrzi."],"fr":["Premium : jusqu’à 24 heures.","Free : 15 minutes. Un partage plus long nécessite Premium.","Impossible de vérifier l’offre. Le serveur vérifiera les droits."],"es":["Premium: hasta 24 horas.","Free: 15 minutos. Compartir durante más tiempo requiere Premium.","No se pudo verificar el plan. El servidor comprobará los permisos."],"pt":["Premium: até 24 horas.","Free: 15 minutos. Uma partilha mais longa requer Premium.","Não foi possível verificar o plano. O servidor verificará a autorização."],"it":["Premium: fino a 24 ore.","Free: 15 minuti. Una condivisione più lunga richiede Premium.","Impossibile verificare il piano. Il server controllerà i permessi."],"tr":["Premium: 24 saate kadar.","Free: 15 dakika. Daha uzun paylaşım için Premium gerekir.","Plan doğrulanamadı. Sunucu paylaşım yetkisini kontrol eder."],"uk":["Premium: до 24 годин.","Free: 15 хвилин. Триваліший доступ потребує Premium.","Не вдалося перевірити тариф. Сервер перевірить дозвіл."],"ru":["Premium: до 24 часов.","Free: 15 минут. Более длительный доступ требует Premium.","Не удалось проверить тариф. Сервер проверит разрешение."],"ar":["Premium: حتى 24 ساعة.","Free: 15 دقيقة. المشاركة الأطول تتطلب Premium.","تعذر التحقق من الخطة. سيتحقق الخادم من صلاحية المشاركة."],"hi":["Premium: 24 घंटे तक।","Free: 15 मिनट। अधिक समय तक साझा करने के लिए Premium चाहिए।","प्लान सत्यापित नहीं हो सका। सर्वर अनुमति जाँचेगा।"],"zh":["Premium：最长 24 小时。","Free：15 分钟。延长共享时间需要 Premium。","无法验证套餐。服务器将检查共享权限。"],"ja":["Premium：最大24時間。","Free：15分。長時間の共有にはPremiumが必要です。","プランを確認できませんでした。サーバーが共有権限を確認します。"],"ko":["Premium: 최대 24시간.","Free: 15분. 더 오래 공유하려면 Premium이 필요합니다.","요금제를 확인하지 못했습니다. 서버에서 공유 권한을 확인합니다."],"id":["Premium: hingga 24 jam.","Free: 15 menit. Berbagi lebih lama memerlukan Premium.","Paket tidak dapat diverifikasi. Server akan memeriksa izin berbagi."]};function livePlanText(i){return (livePlanMessages[currentLanguage]||livePlanMessages.en)[i];}
-let liveShare=null,liveWatch=null,liveExpiryTimer=null,liveStartPending=null;let liveHeartbeatTimer=null;const liveStatus=document.getElementById("liveLocationStatus"),liveStart=document.getElementById("liveLocationStart"),liveStop=document.getElementById("liveLocationStop");let liveDurationRequest=0,liveSessionEpoch=0,liveNetworkEpoch=0,liveVisibilityEpoch=0;function resetLiveSession(){++liveSessionEpoch;clearLiveRecoveryView();recoveredLiveStops=new Map();recoveryObservedDeadlines=new Map();++liveDurationRequest;++liveRecoveryRequest;liveStartPending?.cancelProbe?.();liveStartPending?.releasePermission?.();liveStartPending=null;liveStopPending=null;stopLiveWatch();liveShare=null;clearLivePrecisionChoice();syncLivePrecisionControls();liveStart.disabled=false;liveStop.disabled=true;liveStatus.textContent="";const select=document.getElementById("liveLocationDuration");select.value="15";for(const option of select.options)option.disabled=option.value!=="15";document.getElementById("liveLocationRecovery").replaceChildren();}async function refreshLiveDurationOptions(){syncLivePrecisionControls();const request=++liveDurationRequest,user=session?.user?.id,network=liveNetworkEpoch,select=document.getElementById("liveLocationDuration");if(liveShare||liveStopPending||liveStartPending)return;select.value="15";for(const option of select.options)option.disabled=option.value!=="15";if(!user||logoutInProgress)return;if(!navigator.onLine){liveStatus.textContent=livePlanText(2);return;}const current=()=>request===liveDurationRequest&&session?.user?.id===user&&network===liveNetworkEpoch&&navigator.onLine&&!logoutInProgress&&!liveShare&&!liveStopPending&&!liveStartPending;const controller=new AbortController(),deadline=performance.now()+15000;let timer;const active=()=>current()&&!controller.signal.aborted&&performance.now()<deadline;try{const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("GPS plan request timeout"));},15000);});const rows=await Promise.race([api("/rest/v1/premium_entitlements?select=valid_until&user_id=eq."+encodeURIComponent(user),{signal:controller.signal},active),timeout]);if(!current())return;if(!active())throw Error("GPS plan request timeout");const premium=rows.some(x=>Date.parse(x.valid_until)>Date.now());for(const option of select.options)option.disabled=!premium&&option.value!=="15";// Default stays at the shortest consent window; longer durations require an explicit choice.
+let liveShare=null,liveWatch=null,liveExpiryTimer=null,liveStartPending=null;let liveHeartbeatTimer=null;const liveStatus=document.getElementById("liveLocationStatus"),liveStart=document.getElementById("liveLocationStart"),liveStop=document.getElementById("liveLocationStop");let liveDurationRequest=0,liveSessionEpoch=0,liveNetworkEpoch=0,liveVisibilityEpoch=0;function resetLiveSession(){++liveSessionEpoch;clearLiveRecoveryView();recoveredLiveStops=new Map();recoveryObservedDeadlines=new Map();liveViewerObservations.clear();++liveDurationRequest;++liveRecoveryRequest;liveStartPending?.cancelProbe?.();liveStartPending?.releasePermission?.();liveStartPending=null;liveStopPending=null;stopLiveWatch();liveShare=null;clearLivePrecisionChoice();syncLivePrecisionControls();liveStart.disabled=false;liveStop.disabled=true;liveStatus.textContent="";const select=document.getElementById("liveLocationDuration");select.value="15";for(const option of select.options)option.disabled=option.value!=="15";document.getElementById("liveLocationRecovery").replaceChildren();}async function refreshLiveDurationOptions(){syncLivePrecisionControls();const request=++liveDurationRequest,user=session?.user?.id,network=liveNetworkEpoch,select=document.getElementById("liveLocationDuration");if(liveShare||liveStopPending||liveStartPending)return;select.value="15";for(const option of select.options)option.disabled=option.value!=="15";if(!user||logoutInProgress)return;if(!navigator.onLine){liveStatus.textContent=livePlanText(2);return;}const current=()=>request===liveDurationRequest&&session?.user?.id===user&&network===liveNetworkEpoch&&navigator.onLine&&!logoutInProgress&&!liveShare&&!liveStopPending&&!liveStartPending;const controller=new AbortController(),deadline=performance.now()+15000;let timer;const active=()=>current()&&!controller.signal.aborted&&performance.now()<deadline;try{const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("GPS plan request timeout"));},15000);});const rows=await Promise.race([api("/rest/v1/premium_entitlements?select=valid_until&user_id=eq."+encodeURIComponent(user),{signal:controller.signal},active),timeout]);if(!current())return;if(!active())throw Error("GPS plan request timeout");const premium=rows.some(x=>Date.parse(x.valid_until)>Date.now());for(const option of select.options)option.disabled=!premium&&option.value!=="15";// Default stays at the shortest consent window; longer durations require an explicit choice.
 liveStatus.textContent=premium?livePlanText(0):livePlanText(1);}catch{if(current())liveStatus.textContent=livePlanText(2);}finally{clearTimeout(timer);controller.abort();}}function stopLiveWatch(){liveShare?.releasePermission?.();if(liveHeartbeatTimer!==null){clearTimeout(liveHeartbeatTimer);liveHeartbeatTimer=null;}if(liveWatch!==null){navigator.geolocation?.clearWatch(liveWatch);liveWatch=null;}if(liveExpiryTimer!==null){clearTimeout(liveExpiryTimer);liveExpiryTimer=null;}}let liveStopPending=null;
 const livePrecisionChoice=document.getElementById("liveLocationPrecise"),livePrecisionDowngrade=document.getElementById("liveLocationDowngrade");
 // A checked DOM property can be restored by a browser or survive a silent
@@ -2841,6 +2841,9 @@ async function fetchAllLiveRecovery(current){
  return null;
 }
 let recoveredLiveStops=new Map(),liveRecoveryView=null,recoveryObservedDeadlines=new Map();
+// Session-memory only: retain consent/freshness observations across chat card rebuilds.
+// Never retain coordinates, map objects, links or credentials here.
+const liveViewerObservations=new Map();
 // Keep deadlines from the last complete snapshot across rechecks and failures.
 // A complete snapshot replaces the ledger; no coordinates are retained.
 function rememberLiveRecoveryDeadlines(rows){
@@ -2956,11 +2959,10 @@ async function recoverLiveShares(){
  if(!rows.length){root.textContent=liveRecoveryText(2);return;}const note=document.createElement("p");note.className="small";note.textContent=liveRecoveryText(3);root.append(note);for(const item of rows){const row=document.createElement("div");row.className="card";const name=publicProfiles.find(p=>p.id===item.recipient_id)?.display_name||liveRecoveryText(4);const label=document.createElement("span");const labelText=name+" · "+liveRecoveryText(5)+": "+new Date(item.expires_at).toLocaleString(currentLanguage);label.textContent=labelText;const stop=document.createElement("button");stop.type="button";stop.className="favorite";stop.textContent=liveRecoveryText(6);stop.onclick=async()=>{const current=()=>session?.user?.id===user&&request===liveRecoveryRequest;if(!current())return;stop.disabled=true;try{if(liveShare?.id===item.share_id&&liveShare.user===user){if(!await endLiveShare())throw Error("Stop not confirmed");}else await requestRecoveredLiveStop(item.share_id,user);}catch{if(current()){stop.disabled=false;label.textContent=labelText+" · "+liveStopText(2);}}};row.append(label,stop);view.cards.set(item.share_id,row);const wall=Date.parse(item.expires_at);view.deadlines.set(item.share_id,{wall,elapsed:Math.min(item.recoveryDeadline,performance.now()+Math.max(0,wall-Date.now()))});root.append(row);}scheduleRecoveryExpiry(view);}catch{if(session?.user?.id===user&&request===liveRecoveryRequest)root.textContent=liveRecoveryText(7);}}document.getElementById("liveLocationRecover").onclick=recoverLiveShares;
 function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other) {
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
-  // The grant is immutable: a later response must not extend previously observed consent.
-  let observedExpiry=Infinity,observedExpiryDeadline=Infinity,observedRevision=-1,observedMode=null;
-   let observedFixTime=-Infinity,observedFixDeadline=Infinity,serverDenied=false,expiryObserved=false;
-   const grantExpired=()=>{if(Date.now()>=observedExpiry||performance.now()>=observedExpiryDeadline)expiryObserved=true;return expiryObserved;};
-   const grantRemaining=()=>Math.min(observedExpiry-Date.now(),observedExpiryDeadline-performance.now());
+  // Observation metadata is shared by card instances, never map opt-in.
+  let observation=null,viewRevision=-1;
+   const grantExpired=()=>{if(Date.now()>=observation.observedExpiry||performance.now()>=observation.observedExpiryDeadline)observation.expiryObserved=true;return observation.expiryObserved||observation.serverDenied;};
+   const grantRemaining=()=>Math.min(observation.observedExpiry-Date.now(),observation.observedExpiryDeadline-performance.now());
   const epoch=liveSessionEpoch,shareKey=share.toLowerCase();
   const owned=()=>liveShare?.id?.toLowerCase()===shareKey?liveShare:null;
   let mapAssetsReady=false;
@@ -3007,8 +3009,20 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
   hideLocation.onclick=()=>closeLocation();
   open.onclick=async()=>{
     if(open.disabled)return;
-    if(serverDenied||grantExpired()){closeLocation(expired());return;}
     if(!visible()){closeLocation();return;}
+    // Lazily track only explicitly opened grants. Keep the bounded ledger
+    // until account/session reset instead of evicting retired consent state.
+    if(!observation){
+      const key=JSON.stringify([viewer,other,shareKey]);
+      observation=liveViewerObservations.get(key);
+      if(!observation){
+        if(liveViewerObservations.size>=1024){closeLocation(uiText("Standort nicht verfügbar."));return;}
+        observation={observedExpiry:Infinity,observedExpiryDeadline:Infinity,observedRevision:-1,observedMode:null,
+          observedFixTime:-Infinity,observedFixDeadline:Infinity,serverDenied:false,expiryObserved:false};
+        liveViewerObservations.set(key,observation);
+      }
+    }
+    if(grantExpired()){closeLocation(expired());return;}
     const current=++request;
     // While rechecking permission, retire both the URL and the map. A
     // placeholder keeps the message height stable without retaining tiles.
@@ -3040,38 +3054,41 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid location response");
       // A successful empty read means this immutable grant is no longer
       // authorized. Blocking permanently revokes it on the coordinated server.
-      if(rows.length===0){serverDenied=true;closeLocation(expired());return;}
+      if(rows.length===0){observation.serverDenied=true;closeLocation(expired());return;}
       const loc=rows[0], reportedExpiry=typeof loc?.expires_at==="string"?Date.parse(loc.expires_at):NaN;
       // Allow a small clock skew, but reject implausible durations and never extend
       // an existing grant even across manual close/reopen of this viewer.
       if(!Number.isFinite(reportedExpiry)||reportedExpiry>Date.now()+1440*60000+60000){closeLocation(expired());return;}
       const mode=loc.precision_mode,revision=loc.precision_revision;
-      if(!["approximate","precise"].includes(mode)||!Number.isSafeInteger(revision)||revision<0||revision<observedRevision||(revision===observedRevision&&mode!==observedMode))throw Error("Invalid consent revision");
+      if(!["approximate","precise"].includes(mode)||!Number.isSafeInteger(revision)||revision<0||revision<observation.observedRevision||(revision===observation.observedRevision&&mode!==observation.observedMode))throw Error("Invalid consent revision");
       // Every share starts approximate. Only a later consent decision can
       // authorize an exact fix, including on the viewer's very first read.
       if(mode==="precise"&&revision===0)throw Error("Missing precise consent");
       const local=owned();
       if(local&&(revision<local.revision||(mode==="precise"&&local.precision!=="precise")))throw Error("Superseded sender consent");
-      if(observedRevision>=0&&revision>observedRevision){
-        // Never keep a previously precise marker or third-party map consent
-        // after any newer server-side precision decision.
-        mapOptIn=false;
-        removeCoordinates();
+      if(observation.observedRevision>=0&&revision>observation.observedRevision){
         // The server clears the fix on every precision decision. A viewer
         // may miss that empty response between polls; a new revision alone
         // must not make the previously observed timestamp fresh again.
-        if(Number.isFinite(observedFixTime))
-          observedFixDeadline=Math.min(observedFixDeadline,performance.now());
+        if(Number.isFinite(observation.observedFixTime))
+          observation.observedFixDeadline=Math.min(observation.observedFixDeadline,performance.now());
       }
-      observedRevision=revision;observedMode=mode;
+      // A second card may already have observed the revision. Map consent
+      // belongs to this view, not to the shared observation ledger.
+      if(viewRevision>=0&&revision!==viewRevision){
+        mapOptIn=false;
+        removeCoordinates();
+      }
+      viewRevision=revision;
+      observation.observedRevision=revision;observation.observedMode=mode;
       const precisionLabel=uiText(mode==="approximate"?"Ungefährer Standort (~1 km)":"Exakter Standort");
       const zoom=mode==="approximate"?12:16;
-      const expiry=observedExpiry=Math.min(observedExpiry,reportedExpiry);
+      const expiry=observation.observedExpiry=Math.min(observation.observedExpiry,reportedExpiry);
       // A wall-clock rollback must not extend previously observed authorization.
-      observedExpiryDeadline=Math.min(observedExpiryDeadline,performance.now()+Math.max(0,expiry-Date.now()));
+      observation.observedExpiryDeadline=Math.min(observation.observedExpiryDeadline,performance.now()+Math.max(0,expiry-Date.now()));
       if(grantExpired()){closeLocation(expired());return;}
       if(expiryTimer!==null)clearTimeout(expiryTimer);
-      expiryTimer=setTimeout(()=>{expiryObserved=true;closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
+      expiryTimer=setTimeout(()=>{observation.expiryObserved=true;closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       // A fix cannot be measured at or beyond the immutable authorization deadline.
       if(Number.isFinite(updated)&&updated>=expiry)throw Error("Fix outside grant");
@@ -3083,8 +3100,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
           throw Error("Invalid masked fix");
         // A server-masked fix with a timestamp has failed its freshness check.
         // Never allow that cached sample to return after a local clock change.
-        if(Number.isFinite(updated)&&updated<=expiry&&updated>=observedFixTime){
-          observedFixTime=updated;observedFixDeadline=performance.now();
+        if(Number.isFinite(updated)&&updated<=expiry&&updated>=observation.observedFixTime){
+          observation.observedFixTime=updated;observation.observedFixDeadline=performance.now();
         }
         if(loc.latitude===null&&loc.longitude===null&&Number.isFinite(updated)){
           showStale(updated);
@@ -3092,8 +3109,8 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         }
         // Any observed reset, including one caused by a new consent revision,
         // retires the previous fix. A repeated timestamp must not restore it.
-        if(Number.isFinite(observedFixTime)){
-          observedFixDeadline=Math.min(observedFixDeadline,performance.now());
+        if(Number.isFinite(observation.observedFixTime)){
+          observation.observedFixDeadline=Math.min(observation.observedFixDeadline,performance.now());
           mapOptIn=false;
         }
         removeCoordinates();
@@ -3110,20 +3127,21 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const sampleAge=Date.now()-updated;
       // Once a timestamp is observed stale, a wall-clock correction must
       // not resurrect that cached fix, even if elapsed time has barely moved.
-      if(Number.isFinite(updated)&&sampleAge>=120000&&updated>=observedFixTime){
-        observedFixTime=updated;observedFixDeadline=performance.now();
+      if(Number.isFinite(updated)&&sampleAge>=120000&&updated>=observation.observedFixTime){
+        observation.observedFixTime=updated;observation.observedFixDeadline=performance.now();
       }
-      if(!Number.isFinite(updated)||sampleAge>=120000||sampleAge< -60000||updated<observedFixTime){showStale(updated);return;}
+      if(!Number.isFinite(updated)||sampleAge>=120000||sampleAge< -60000||updated<observation.observedFixTime){showStale(updated);return;}
       const candidateDeadline=performance.now()+Math.max(0,120000-Math.max(0,sampleAge));
       // Re-reading the same cached fix must not renew its freshness budget.
-      if(updated>observedFixTime){observedFixTime=updated;observedFixDeadline=candidateDeadline;}
-      else observedFixDeadline=Math.min(observedFixDeadline,candidateDeadline);
-      const fixDeadline=observedFixDeadline;
+      if(updated>observation.observedFixTime){observation.observedFixTime=updated;observation.observedFixDeadline=candidateDeadline;}
+      else observation.observedFixDeadline=Math.min(observation.observedFixDeadline,candidateDeadline);
+      const fixDeadline=observation.observedFixDeadline;
       const isFresh=()=>{
+        if(revision!==observation.observedRevision||updated!==observation.observedFixTime||observation.serverDenied)return false;
         const age=Date.now()-updated;
-        if(age>=120000&&observedFixTime===updated)
-          observedFixDeadline=Math.min(observedFixDeadline,performance.now());
-        return performance.now()<Math.min(fixDeadline,observedFixDeadline)&&age<120000&&age>=-60000;
+        if(age>=120000&&observation.observedFixTime===updated)
+          observation.observedFixDeadline=Math.min(observation.observedFixDeadline,performance.now());
+        return performance.now()<Math.min(fixDeadline,observation.observedFixDeadline)&&age<120000&&age>=-60000;
       };
       if(!isFresh()){showStale(updated);return;}
       return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh,fixDeadline};
