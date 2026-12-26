@@ -2925,10 +2925,11 @@ const confirmedLiveStops=new Set();
 // Session-memory only: retain consent/freshness observations across chat card rebuilds.
 // Never retain coordinates, map objects, links or credentials here.
 const liveViewerObservations=new Map();
-// Keep deadlines from the last complete snapshot across rechecks and failures.
-// A complete snapshot replaces the ledger; no coordinates are retained.
+// Keep the shortest observed deadlines for this session, even when a grant
+// is absent from an intervening complete snapshot. Grant IDs are never reused.
+// Only IDs and deadlines are retained; resetLiveSession clears the ledger.
 function rememberLiveRecoveryDeadlines(rows){
- const prior=recoveryObservedDeadlines,next=new Map();
+ const prior=recoveryObservedDeadlines,next=new Map(prior);
  const now=Date.now(),elapsed=performance.now();
  const bounded=rows.map(item=>{
   const previous=prior.get(item.share_id);
