@@ -1366,6 +1366,33 @@ async function runGpsReceiverTests(html){
   h.advance(60000);h.fire(60000);
   check(!h.hooks.state().opened&&!second.state().opened&&!h.hooks.state().map&&!second.state().map&&!firstLink.href&&!secondLink.href&&h.removed()===2,"First expiry timer retires all open cards for its grant");
  }
+ // Local freshness guards must retire duplicate coordinates, not only
+ // the card whose timer or link happens to observe staleness first.
+ for(const path of ["wall-link","elapsed-link","timer"]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
+  const old=h.row({expires_at,updated_at});
+  h.respond(async()=>old);await h.hooks.read();await h.hooks.chooseMap();
+  const second=h.hooks.second();await second.read();await second.chooseMap();
+  const firstLink=h.hooks.state().children.find(x=>x.href),secondLink=second.children().find(x=>x.href);
+  if(path==="elapsed-link")h.elapse(120000);else h.advance(120000);
+  let prevented=false;
+  if(path==="timer")h.fire(120000);
+  else firstLink.onclick({preventDefault(){prevented=true;}});
+  check(path==="timer"||prevented,"Stale link activation is prevented: "+path);
+  check(!firstLink.href&&!secondLink.href&&!h.hooks.state().map&&!second.state().map&&!second.state().opened,"Local freshness guard immediately retires sibling coordinates: "+path);
+  if(path!=="elapsed-link")h.advance(-120000);
+  h.respond(async()=>old);await second.read();
+  check(!second.children().length,"Retired cached sample cannot be restored: "+path);
+ }
+ {
+  const h=harness(),expires_at="2026-01-01T00:05:00Z";
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const older=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();
+  h.advance(1000);h.respond(async()=>h.row({expires_at}));await second.read();await second.chooseMap();
+  const newer=second.children().find(x=>x.href);
+  h.advance(119000);older.onclick({preventDefault(){}});
+  check(!!newer.href&&!!second.state().map,"Older local guard cannot retire a newer observed fix");
+ }
  // Clicking the current map choice after the deadline must retire the
  // link even when browser expiry timers have not been delivered.
  for(const shift of [60000,-3600000]){

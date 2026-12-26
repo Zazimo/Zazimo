@@ -3168,9 +3168,15 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       const isFresh=()=>{
         if(revision!==observation.observedRevision||updated!==observation.observedFixTime||observation.serverDenied)return false;
         const age=Date.now()-updated;
-        if(age>=120000&&observation.observedFixTime===updated)
-          observation.observedFixDeadline=Math.min(observation.observedFixDeadline,performance.now());
-        return performance.now()<Math.min(fixDeadline,observation.observedFixDeadline)&&age<120000&&age>=-60000;
+        const elapsed=performance.now();
+        if(age>=120000||elapsed>=Math.min(fixDeadline,observation.observedFixDeadline)){
+          // A link, resize, tile or timer can observe staleness before
+          // another card's timer runs. Retire only this shared measurement.
+          observation.observedFixDeadline=Math.min(observation.observedFixDeadline,elapsed);
+          invalidateOtherViews(false);
+          return false;
+        }
+        return age>=-60000;
       };
       if(!isFresh()){showStale(updated);return;}
       return {lat,lon,updated,expiry,precisionLabel,zoom,isFresh,fixDeadline};
@@ -3279,7 +3285,7 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         body.replaceChildren(link,info,loadMap);
       }
       if(freshnessTimer!==null)clearTimeout(freshnessTimer);
-      freshnessTimer=setTimeout(()=>showStale(updated),Math.max(0,Math.min(fixDeadline-performance.now(),120000-Math.max(0,Date.now()-updated))));
+      freshnessTimer=setTimeout(()=>{isFresh();showStale(updated);},Math.max(0,Math.min(fixDeadline-performance.now(),120000-Math.max(0,Date.now()-updated))));
     }catch{
       if(current===request){
         if(!active())closeLocation(grantExpired()?expired():undefined);
