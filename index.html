@@ -3163,7 +3163,12 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(!Number.isFinite(updated)||sampleAge>=120000||sampleAge< -60000||updated<observation.observedFixTime){showStale(updated);return;}
       const candidateDeadline=performance.now()+Math.max(0,120000-Math.max(0,sampleAge));
       // Re-reading the same cached fix must not renew its freshness budget.
-      if(updated>observation.observedFixTime){observation.observedFixTime=updated;observation.observedFixDeadline=candidateDeadline;}
+      if(updated>observation.observedFixTime){
+        const supersedes=Number.isFinite(observation.observedFixTime);
+        observation.observedFixTime=updated;observation.observedFixDeadline=candidateDeadline;
+        // A newly authorized fix supersedes the older coordinate in sibling cards.
+        if(supersedes)invalidateOtherViews(false);
+      }
       else observation.observedFixDeadline=Math.min(observation.observedFixDeadline,candidateDeadline);
       const fixDeadline=observation.observedFixDeadline;
       const isFresh=()=>{

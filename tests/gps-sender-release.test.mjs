@@ -1390,6 +1390,7 @@ async function runGpsReceiverTests(html){
   const older=h.hooks.state().children.find(x=>x.href),second=h.hooks.second();
   h.advance(1000);h.respond(async()=>h.row({expires_at}));await second.read();await second.chooseMap();
   const newer=second.children().find(x=>x.href);
+  check(!older.href&&!h.hooks.state().map&&!h.hooks.state().opened,"A newer authorized fix immediately retires older sibling map and link");
   h.advance(119000);older.onclick({preventDefault(){}});
   check(!!newer.href&&!!second.state().map,"Older local guard cannot retire a newer observed fix");
  }
