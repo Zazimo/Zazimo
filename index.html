@@ -3267,6 +3267,12 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       if(expiryTimer!==null)clearTimeout(expiryTimer);
       expiryTimer=setTimeout(()=>{markGrantExpired();closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
+      // A nonempty fix requires a valid measurement time. Only an explicit
+      // null triple is a well-formed reset. Do not retain sibling previews
+      // after a structurally invalid timestamp, or advance the sample ledger.
+      if(!Number.isFinite(updated)&&!(loc.updated_at===null&&loc.latitude===null&&loc.longitude===null)){
+        invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
+      }
       // A fix cannot be measured at or beyond the immutable authorization deadline.
       if(Number.isFinite(updated)&&updated>=expiry){
         invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;

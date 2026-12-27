@@ -2000,7 +2000,7 @@ async function runGpsReceiverTests(html){
  }
  // A malformed authorization envelope is not a valid permission refresh.
  // Retire only that grant's copies, without poisoning the consent ledger.
- for(const kind of ["not-array","multiple","missing-expiry","implausible-expiry","unknown-mode","missing-revision","negative-revision","fractional-revision","unsafe-revision","precise-zero","contradictory-mode","partial-mask","missing-coordinate","nonfinite-coordinate","out-of-range-coordinate","fix-outside-grant"]){
+ for(const kind of ["not-array","multiple","missing-expiry","implausible-expiry","unknown-mode","missing-revision","negative-revision","fractional-revision","unsafe-revision","precise-zero","contradictory-mode","partial-mask","missing-coordinate","nonfinite-coordinate","out-of-range-coordinate","fix-outside-grant","missing-fix-time","null-fix-time","invalid-fix-time","invalid-mask-time","missing-mask-time"]){
   const h=harness(),expires_at="2026-01-01T00:05:00Z",late=deferred();
   h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
   const oldLink=h.hooks.state().children.find(x=>x.href),oldTile=h.tileLayers.at(-1);
@@ -2016,7 +2016,10 @@ async function runGpsReceiverTests(html){
    "contradictory-mode":{precision_mode:"approximate"},
    "partial-mask":{latitude:null},"missing-coordinate":{longitude:undefined},
    "nonfinite-coordinate":{latitude:"48"},"out-of-range-coordinate":{longitude:181},
-   "fix-outside-grant":{updated_at:expires_at}};
+   "fix-outside-grant":{updated_at:expires_at},
+   "missing-fix-time":{updated_at:undefined},"null-fix-time":{updated_at:null},
+   "invalid-fix-time":{updated_at:"invalid"},"invalid-mask-time":{latitude:null,longitude:null,updated_at:"invalid"},
+   "missing-mask-time":{latitude:null,longitude:null,updated_at:undefined}};
   const malformed=kind==="not-array"?row:kind==="multiple"?[row,row]:[{...row,...patches[kind]}];
   h.respond(async()=>malformed);await invalidCard.read();
   check(!oldLink.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Malformed grant envelope retires sibling map/link: "+kind);
