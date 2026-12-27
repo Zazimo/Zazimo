@@ -436,3 +436,56 @@ Deno.test('final Storage response disposal cannot hand off a path after deadline
   assert.deepEqual(await r.json(),message?{message}:{object_path:path});
  }
 });
+
+// These are malformed structural mutations of the existing synthetic JPEG,
+// never actual member photos. The decoder must not see them at all.
+function invalidBaselineHeaders(bytes){
+ const marker=m=>bytes.findIndex((value,i)=>value===255&&bytes[i+1]===m);
+ const sof=marker(192),sos=marker(218);
+ assert.ok(sof>=0&&sos>sof);
+ assert.equal(bytes[sof+9],3);
+ assert.equal(bytes[sos+4],3);
+ const scanEnd=sos+2+bytes[sos+2]*256+bytes[sos+3];
+ const frameEnd=sof+2+bytes[sof+2]*256+bytes[sof+3];
+ const patch=(at,value)=>{const copy=bytes.slice();copy[at]=value;return copy;};
+ return [
+  ['duplicate frame component',patch(sof+13,bytes[sof+10])],
+  ['zero horizontal sampling',patch(sof+11,1)],
+  ['zero vertical sampling',patch(sof+11,16)],
+  ['oversized sampling',patch(sof+11,81)],
+  ['too many interleaved MCU blocks',patch(sof+11,68)],
+  ['invalid quantization table',patch(sof+12,4)],
+  ['unknown scan component',patch(sos+5,99)],
+  ['duplicate scan component',patch(sos+7,bytes[sos+5])],
+  ['invalid Huffman table selector',patch(sos+6,64)],
+  ['invalid baseline spectral start',patch(scanEnd-3,1)],
+  ['invalid baseline spectral end',patch(scanEnd-2,62)],
+  ['invalid baseline approximation',patch(scanEnd-1,1)],
+  ['missing scan component',Uint8Array.from([...bytes.slice(0,sos),255,218,0,10,2,
+   ...bytes.slice(sos+5,sos+9),0,63,0,...bytes.slice(scanEnd)])],
+  ['early EOI with appended bytes',Uint8Array.from([...bytes,1,255,217])],
+  ['second frame after scan',Uint8Array.from([...bytes.slice(0,-2),...bytes.slice(sof,frameEnd),255,217])],
+ ];
+}
+Deno.test('malformed baseline frame and scan headers are rejected before decode or Storage',async()=>{
+ for(const [name,bad] of invalidBaselineHeaders(valid)){
+  let decodes=0;
+  const codec={decode(){decodes++;throw Error('Decoder must not be called');}};
+  assert.throws(()=>inspectJpeg(bad),/Invalid JPEG/,name);
+  assert.throws(()=>canonicalizeJpeg(bad,codec),/Invalid JPEG/,name);
+  const f=fixture({codec});
+  const response=await f.send(bad);
+  assert.equal(response.status,422,name);
+  assert.deepEqual(await response.json(),{message:'invalid_jpeg'},name);
+  assert.equal(f.calls.length,2,name);
+  assert.equal(decodes,0,name);
+ }
+});
+Deno.test('metadata after the first scan is detected, including on canonical output',()=>{
+ const late=Uint8Array.from([...valid.slice(0,-2),255,254,0,3,65,255,217]);
+ assert.equal(inspectJpeg(late).metadata,true);
+ const lateApp=Uint8Array.from([...valid.slice(0,-2),255,225,0,3,65,255,217]);
+ assert.equal(inspectJpeg(lateApp).metadata,true);
+ assert.throws(()=>canonicalizeJpeg(valid,{decode:jpeg.decode,encode:()=>({data:late})}),/Invalid JPEG/);
+ assert.throws(()=>canonicalizeJpeg(valid,{decode:jpeg.decode,encode:()=>({data:lateApp})}),/Invalid JPEG/);
+});

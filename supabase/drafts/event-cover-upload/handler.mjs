@@ -12,28 +12,58 @@ const fail=()=>{throw Error('Invalid JPEG')};
 export function inspectJpeg(bytes){
  if(!(bytes instanceof Uint8Array)||bytes.length<12||bytes.length>MAX_BYTES||
     bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)fail();
- let pos=2,frame=null,scan=false,metadata=false;
- while(pos<bytes.length-2){
-  if(bytes[pos++]!==255)fail();
+ // Walk every scan, not only the first SOS: malformed component references
+ // and sampling factors must not enter the decoder, and an early EOI must
+ // not hide appended data or metadata from the canonical-output check.
+ let pos=2,frame=null,components=null,metadata=false,inScan=false;
+ const scanned=new Set();
+ while(pos<bytes.length){
+  if(inScan)while(pos<bytes.length&&bytes[pos]!==255)pos++;
+  if(pos>=bytes.length||bytes[pos++]!==255)fail();
   while(pos<bytes.length&&bytes[pos]===255)pos++;
   if(pos>=bytes.length)fail();
   const marker=bytes[pos++];
-  if(marker===217||marker===216||marker===0||marker===1||(marker>=208&&marker<=215))fail();
-  if(pos+2>bytes.length)fail();
+  if(inScan&&(marker===0||(marker>=208&&marker<=215)))continue;
+  inScan=false;
+  if(marker===217){
+   if(!frame||scanned.size!==components.size||pos!==bytes.length)fail();
+   return {...frame,metadata};
+  }
+  if(marker===216||marker===0||marker===1||(marker>=208&&marker<=215)||pos+2>bytes.length)fail();
   const length=bytes[pos]*256+bytes[pos+1],end=pos+length;
   if(length<2||end>bytes.length-2)fail();
   if(marker===192){
    if(frame||length<8||bytes[pos+2]!==8)fail();
-   const height=bytes[pos+3]*256+bytes[pos+4],width=bytes[pos+5]*256+bytes[pos+6],components=bytes[pos+7];
-   if(!width||!height||width>MAX_SIDE||height>MAX_SIDE||![1,3].includes(components)||length!==8+3*components)fail();
+   const height=bytes[pos+3]*256+bytes[pos+4],width=bytes[pos+5]*256+bytes[pos+6],count=bytes[pos+7];
+   if(!width||!height||width>MAX_SIDE||height>MAX_SIDE||![1,3].includes(count)||length!==8+3*count)fail();
+   components=new Map();
+   for(let i=pos+8;i<end;i+=3){
+    const id=bytes[i],h=bytes[i+1]>>4,v=bytes[i+1]&15;
+    if(components.has(id)||h<1||h>4||v<1||v>4||bytes[i+2]>3)fail();
+    components.set(id,h*v);
+   }
    frame={width,height};
-  }else if(marker>=193&&marker<=207&&![196,200,204].includes(marker))fail();
+  }else if(marker===218){
+   if(!frame||length<6)fail();
+   const count=bytes[pos+2];
+   if(count<1||count>components.size||length!==6+2*count)fail();
+   let blocks=0;
+   for(let i=pos+3;i<pos+3+2*count;i+=2){
+    const id=bytes[i],tables=bytes[i+1];
+    if(!components.has(id)||scanned.has(id)||(tables>>4)>3||(tables&15)>3)fail();
+    scanned.add(id);blocks+=components.get(id);
+   }
+   // Sequential baseline scans encode each component once with these
+   // spectral parameters; interleaved MCUs are bounded to ten blocks.
+   if((count>1&&blocks>10)||bytes[end-3]!==0||bytes[end-2]!==63||bytes[end-1]!==0)fail();
+   inScan=true;
+  }else if(marker===221){
+   if(length!==4)fail();
+  }else if(marker!==196&&marker!==219&&marker!==254&&!(marker>=224&&marker<=239))fail();
   if((marker>=225&&marker<=239)||marker===254)metadata=true;
-  if(marker===218){if(!frame)fail();scan=true;break;}
   pos=end;
  }
- if(!frame||!scan)fail();
- return {...frame,metadata};
+ fail();
 }
 export function canonicalizeJpeg(bytes,codec){
  const expected=inspectJpeg(bytes);
