@@ -3268,13 +3268,17 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       expiryTimer=setTimeout(()=>{markGrantExpired();closeLocation(expired());},Math.min(1440*60000,Math.max(0,grantRemaining())));
       const updated=typeof loc.updated_at==="string"?Date.parse(loc.updated_at):NaN;
       // A fix cannot be measured at or beyond the immutable authorization deadline.
-      if(Number.isFinite(updated)&&updated>=expiry)throw Error("Fix outside grant");
+      if(Number.isFinite(updated)&&updated>=expiry){
+        invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
+      }
       if(loc.latitude==null||loc.longitude==null){
         // Only a complete, plausible masked fix may advance freshness state.
         // A malformed partial or unknown far-future sample must not poison later reads.
         // A mask of the exact known timestamp still retires it after clock rollback.
-        if(loc.latitude!==null||loc.longitude!==null||
-           (loc.updated_at!==null&&(!Number.isFinite(updated)||(updated>Date.now()+60000&&updated!==observation.observedFixTime))))
+        if(loc.latitude!==null||loc.longitude!==null){
+          invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
+        }
+        if(loc.updated_at!==null&&(!Number.isFinite(updated)||(updated>Date.now()+60000&&updated!==observation.observedFixTime)))
           throw Error("Invalid masked fix");
         // A server-masked fix with a timestamp has failed its freshness check.
         // Never allow that cached sample to return after a local clock change.
@@ -3300,8 +3304,11 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         return;
       }
       const {latitude:rawLat,longitude:rawLon}=loc;
-      if(!Number.isFinite(rawLat)||!Number.isFinite(rawLon)||Math.abs(rawLat)>90||Math.abs(rawLon)>180)
-        throw Error("Invalid coordinates");
+      if(!Number.isFinite(rawLat)||!Number.isFinite(rawLon)||Math.abs(rawLat)>90||Math.abs(rawLon)>180){
+        // A malformed measurement cannot refresh authorization for a map.
+        // Retire all copies, without marking the grant or timestamp revoked.
+        invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
+      }
       // Defense in depth: approximate responses must never put an exact
       // point into a rendered link, map marker or third-party tile request.
       // The server still has to quantize before persistence and HTTP reads.
