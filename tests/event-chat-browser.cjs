@@ -321,15 +321,18 @@ async function checkPhotos(browser, organizer = false) {
   // A byte lookup can confirm revocation even while chat metadata still
   // advertises the photo. The other copy must not remain visible.
   for(const denial of [204,403]){
+    const beforeDenial=transfers;
     photoReadStatus=denial;
     await chat.locator('[role="region"] [data-event-photo="download"]').click();
     await page.waitForFunction(()=>!document.querySelector('[data-event-chat] [role=log] img[src^="blob:"], [data-event-chat] [role=region] img[src^="blob:"]'));
     assert.equal(await control('show').count(),0);
+    assert.equal(transfers,beforeDenial+1);
     photoReadStatus=200;
     await refresh();
     await list.locator('[data-event-photo="show"]').click();
     await chat.locator('[role="region"] [data-event-photo="show"]').click();
     await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=log] img[src^="blob:"]')?.naturalWidth===3&&document.querySelector('[data-event-chat] [role=region] img[src^="blob:"]')?.naturalWidth===3);
+    assert.equal(transfers,beforeDenial+3);
   }
   assert.equal(transfers,10);
   await page.evaluate(()=>{
@@ -395,7 +398,7 @@ async function checkPhotos(browser, organizer = false) {
   await refresh();
   assert.equal(await control('download').count(),0);
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
-  assert.equal(transfers,4);
+  assert.equal(transfers,10);
   // A quota response may resolve after signing out. It must not send the file.
   full=false;
   await page.evaluate(() => {
