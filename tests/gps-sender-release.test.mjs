@@ -762,18 +762,18 @@ async function runGpsSenderTests(html){
  {
   // Each individual page may finish within 15s while the full snapshot
   // has already exhausted its budget. Never reconcile a partial list.
-  for(const lastElapsed of [2999,3000]){
+  for(const clock of ["elapsed","wall","both"])for(const lastElapsed of [2999,3000]){
    const h=harness(),ids=Array.from({length:90},(_,i)=>"12345678-1234-1234-1234-"+String(i).padStart(12,"0"));
    let page=0,lateDispatch,shortTimer;
    h.responses.set("recover",async call=>{
     const i=page++;
     if(i<3){
-     h.elapse(14000);
+     if(clock!=="wall")h.elapse(14000);if(clock!=="elapsed")h.advance(14000);
      return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"}));
     }
     await Promise.resolve();
     shortTimer=[...h.timers.values()].some(t=>t.ms===3000);
-    h.elapse(lastElapsed);
+    if(clock!=="wall")h.elapse(lastElapsed);if(clock!=="elapsed")h.advance(lastElapsed);
     lateDispatch=call.canSend();
     return [];
    });
@@ -782,13 +782,13 @@ async function runGpsSenderTests(html){
    check(page===4&&shortTimer,"Last recovery page uses the remaining overall budget");
    check(lastElapsed===2999?(!rejected&&result.length===90&&lateDispatch):(rejected&&!lateDispatch),"Recovery snapshot must finish strictly before its overall deadline");
   }
-  {
+  for(const clock of ["elapsed","wall"]){
    const h=harness(),root=h.document.getElementById("liveLocationRecovery");
    await h.api.start();
    const ids=Array.from({length:90},(_,i)=>"12345678-1234-1234-1234-"+String(i).padStart(12,"0"));
    let page=0;
    h.responses.set("recover",async()=>{
-    const i=page++;h.elapse(i<3?14000:3000);
+    const i=page++;if(clock==="wall")h.advance(i<3?14000:3000);else h.elapse(i<3?14000:3000);
     return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"}));
    });
    await h.api.recover();

@@ -2905,10 +2905,11 @@ async function fetchAllLiveRecovery(current){
  const all=[];let cursor="";
  // Bound the complete snapshot, not only each page. An incomplete list
  // cannot establish that an existing grant has disappeared.
- const deadline=performance.now()+45000;
- const withinBudget=()=>performance.now()<deadline;
+ const deadline=performance.now()+45000,wallDeadline=Date.now()+45000;
+ const remainingBudget=()=>Math.min(deadline-performance.now(),wallDeadline-Date.now());
+ const withinBudget=()=>remainingBudget()>0;
  while(current()){
-  const remaining=deadline-performance.now();
+  const remaining=remainingBudget();
   if(remaining<=0)throw Error("GPS recovery timeout");
   const page=await boundedLiveRequest("/rest/v1/rpc/my_active_live_locations?order=share_id.asc&limit=30"+(cursor?"&share_id=gt."+encodeURIComponent(cursor):""),{},current,undefined,withinBudget,Math.min(15000,remaining));
   if(!current())return null;
