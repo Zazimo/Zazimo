@@ -274,15 +274,18 @@ async function runGpsSenderTests(html){
  {
   // A stalled entitlement fetch must fail closed even when token renewal
   // has not yet dispatched the GET. A late Premium response cannot reopen durations.
+  // Wall time can advance independently on suspended mobile platforms.
+  for(const clock of ["elapsed","wall"]){
   const h=harness(),d=deferred();h.responses.set("premium",()=>d.promise);
   const pending=h.api.refreshPlan();await flush();
   const old=h.calls.find(x=>x.key==="premium");
-  h.elapse(15000);
-  check(!old.canSend(),"Entitlement deadline prevents late dispatch even before timer delivery");
+  if(clock==="wall")h.advance(15000);else h.elapse(15000);
+  check(!old.canSend(),"Entitlement deadline prevents late dispatch even before timer delivery: "+clock);
   d.resolve([{valid_until:"2099-01-01T00:00:00Z"}]);await pending;
   check(h.api.state().status==="plan:2","Late entitlement response is reported as unavailable");
   check(h.document.getElementById("liveLocationDuration").options.filter(x=>!x.disabled).map(x=>x.value).join(",")==="15","Late Premium response never unlocks longer consent");
   check(old.options.signal.aborted&&!h.timers.size,"Completed deadline cleans up request and timer");
+  }
  }
  {
   const h=harness(),d=deferred();h.responses.set("premium",()=>d.promise);
