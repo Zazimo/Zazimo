@@ -555,6 +555,23 @@ async function runGpsSenderTests(html){
   check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Elapsed start deadline sends no invitation or GPS fix");
  }
  {
+  const h=harness(),d=deferred();h.responses.set("start_live_location",()=>d.promise);
+  const pending=h.api.start();await flush();
+  const request=h.calls.find(x=>x.key==="start_live_location");
+  // Some platforms pause performance.now() during system sleep.
+  h.advance(14999);check(request.canSend(),"Start dispatch is valid inside wall budget");
+  h.advance(1);check(!request.canSend(),"Start dispatch must fail after wall deadline even with paused monotonic clock");
+  d.resolve(uuid);await pending;await flush();
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Wall-expired confirmed start acknowledgement revokes grant without GPS");
+  check(!h.calls.some(x=>x.key==="direct_messages"||x.key==="update_live_location_v2"),"Wall-expired start sends no invitation or fix");
+ }
+ {
+  const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
+  const pending=h.api.start();await flush();
+  h.advance(15000);d.resolve(null);await pending;
+  check(!h.watch()&&!h.api.state().share&&h.calls.some(x=>x.key==="stop_live_location"),"Wall-expired invitation acknowledgement revokes grant without GPS");
+ }
+ {
   const h=harness(),d=deferred();h.responses.set("direct_messages",()=>d.promise);
   const pending=h.api.start();await flush();
   h.elapse(15000);d.resolve(null);await pending;

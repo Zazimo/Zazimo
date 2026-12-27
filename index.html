@@ -2650,22 +2650,26 @@ async function downgradeLivePrecision(){
 livePrecisionDowngrade.onclick=downgradeLivePrecision;
 // Initial label sync runs after currentLanguage has been initialized.
 const liveStopMessages={"de":["Freigabe wird beendet…","Live-Standort beendet.","Beenden nicht bestätigt. Bitte erneut versuchen."],"en":["Stopping sharing…","Live location sharing stopped.","Stop not confirmed. Please try again."],"sk":["Ukončujem zdieľanie…","Živé zdieľanie polohy ukončené.","Ukončenie nepotvrdené. Skús znova."],"cs":["Ukončuji sdílení…","Živé sdílení polohy ukončeno.","Ukončení nepotvrzeno. Zkus to znovu."],"pl":["Kończenie udostępniania…","Udostępnianie lokalizacji zakończone.","Zakończenie niepotwierdzone. Spróbuj ponownie."],"hu":["Megosztás leállítása…","Élő helymegosztás leállítva.","A leállítás nincs megerősítve. Próbáld újra."],"fr":["Arrêt du partage…","Partage de position en direct arrêté.","Arrêt non confirmé. Réessayez."],"es":["Deteniendo el uso compartido…","Ubicación en directo desactivada.","Detención sin confirmar. Inténtalo de nuevo."],"pt":["A terminar a partilha…","Partilha de localização em tempo real terminada.","Fim não confirmado. Tente novamente."],"it":["Interruzione della condivisione…","Condivisione della posizione in tempo reale terminata.","Interruzione non confermata. Riprova."],"tr":["Paylaşım durduruluyor…","Canlı konum paylaşımı durduruldu.","Durdurma doğrulanmadı. Tekrar deneyin."],"uk":["Припинення поширення…","Поширення геолокації наживо припинено.","Припинення не підтверджено. Спробуйте ще раз."],"ru":["Остановка передачи…","Передача геолокации остановлена.","Остановка не подтверждена. Повторите попытку."],"ar":["جارٍ إيقاف المشاركة…","تم إيقاف مشاركة الموقع المباشر.","لم يتم تأكيد الإيقاف. حاول مرة أخرى."],"hi":["साझा करना बंद किया जा रहा है…","लाइव स्थान साझा करना बंद हो गया।","बंद होने की पुष्टि नहीं हुई। फिर प्रयास करें।"],"zh":["正在停止共享…","实时位置共享已停止。","尚未确认停止。请重试。"],"ja":["共有を停止しています…","現在地のリアルタイム共有を停止しました。","停止を確認できませんでした。再試行してください。"],"ko":["공유 중지 중…","실시간 위치 공유가 중지되었습니다.","중지가 확인되지 않았습니다. 다시 시도하세요."],"id":["Menghentikan berbagi…","Berbagi lokasi langsung dihentikan.","Penghentian belum dikonfirmasi. Coba lagi."]};function liveStopText(i){return (liveStopMessages[currentLanguage]||liveStopMessages.en)[i];}
-async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortController(),canDispatch=()=>true,timeoutMs=15000){
+async function boundedLiveRequest(path,payload,isCurrent,controller=new AbortController(),canDispatch=()=>true,timeoutMs=15000,onLateWallAcknowledgement=null){
  let timer;
- const deadline=performance.now()+timeoutMs;
+ const deadline=performance.now()+timeoutMs,wallDeadline=Date.now()+timeoutMs;
  const elapsed=()=>performance.now()>=deadline;
+ const wallExpired=()=>Date.now()>=wallDeadline;
  const timeoutError=()=>{const error=Error("GPS request timeout");error.name="TimeoutError";return error;};
  const active=()=>!controller.signal.aborted&&isCurrent();
  try{
   // Dispatch may be cancelled during token renewal without discarding the ID
   // of a grant already sent before the deadline. Reject late acknowledgements
   // even when a suspended or busy event loop has not delivered the timer.
-  const dispatchActive=()=>!elapsed()&&active()&&canDispatch();
+  const dispatchActive=()=>!elapsed()&&!wallExpired()&&active()&&canDispatch();
   if(!dispatchActive())throw Error("GPS request context changed");
   const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(timeoutError());controller.abort();},timeoutMs);});
   const result=await Promise.race([api(path,{method:"POST",body:JSON.stringify(payload),signal:controller.signal},dispatchActive),timeout]);
   if(elapsed())throw timeoutError();
   if(!active())throw Error("GPS request context changed");
+  // Retain a confirmed start ID only to revoke it; never start sampling
+  // after a suspended platform has exceeded its wall-clock request budget.
+  if(wallExpired()){if(!onLateWallAcknowledgement)throw timeoutError();onLateWallAcknowledgement();}
   return result;
  }catch(error){if(elapsed()&&error?.name!=="TimeoutError")throw timeoutError();throw error;}
  finally{clearTimeout(timer);controller.abort();}
@@ -2756,7 +2760,7 @@ try{
    if(startedShare)delete startedShare.releasePermission;
   };
  }
- const candidate=await boundedLiveRequest("/rest/v1/rpc/start_live_location",{target:recipient,duration_minutes:duration},()=>current()&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch,undefined,()=>stillChosen()&&permitted());if(!current())return;if(typeof candidate!=="string"||candidate.length!==36||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(candidate)){const error=Error("Invalid share ID");error.name="UnconfirmedShareError";throw error;}id=candidate;liveShare={id,user,recipient,expires:start.expires,deadline:start.deadline,precision:"approximate",revision:0,precisionChanging:false};syncLivePrecisionControls();
+ const candidate=await boundedLiveRequest("/rest/v1/rpc/start_live_location",{target:recipient,duration_minutes:duration},()=>current()&&navigator.onLine&&liveNetworkEpoch===start.networkEpoch,undefined,()=>stillChosen()&&permitted(),15000,()=>{start.cancelled=true;});if(!current())return;if(typeof candidate!=="string"||candidate.length!==36||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(candidate)){const error=Error("Invalid share ID");error.name="UnconfirmedShareError";throw error;}id=candidate;liveShare={id,user,recipient,expires:start.expires,deadline:start.deadline,precision:"approximate",revision:0,precisionChanging:false};syncLivePrecisionControls();
  startedShare=liveShare;
  if(start.releasePermission){
   startedShare.releasePermission=start.releasePermission;
