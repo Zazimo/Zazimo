@@ -528,7 +528,7 @@ async function runGpsSenderTests(html){
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   h.responses.set("start_live_location",async()=>{throw Error("Connection reset after commit");});
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);
   await h.api.start();await flush();
   check(h.api.state().status.includes("not confirmed")&&!!root.querySelector(".card"),"Lost response displays recovered grant and unconfirmed status");
   check(!h.watch()&&!h.calls.some(x=>["direct_messages","update_live_location_v2","stop_live_location"].includes(x.key)),"Recovery never resumes GPS or revokes an unidentified grant automatically");
@@ -548,7 +548,7 @@ async function runGpsSenderTests(html){
  {
   const h=harness(),d=deferred(),root=h.document.getElementById("liveLocationRecovery");
   h.responses.set("start_live_location",()=>d.promise);
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);
   const pending=h.api.start();await flush();
   const request=h.calls.find(x=>x.key==="start_live_location");
   h.elapse(14999);check(request.canSend(),"Start dispatch is valid inside request budget");
@@ -741,11 +741,11 @@ async function runGpsSenderTests(html){
  }
  {
   const h=harness();const ids=Array.from({length:31},(_,i)=>"12345678-1234-1234-1234-"+String(i).padStart(12,"0"));
-  h.responses.set("recover",async call=>(call.path.includes("share_id=gt.")?ids.slice(30):ids.slice(0,30)).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"})));
+  h.responses.set("recover",async call=>(call.path.includes("share_id=gt.")?ids.slice(30):ids.slice(0,30)).map(share_id=>({share_id,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"})));
   const all=await h.api.fetchRecovery(()=>true);check(all.length===31,"Recovery paginates all rows");
   check(h.calls[1].path.includes(encodeURIComponent(ids[29])),"Cursor advances");
   h.responses.set("recover",async()=>[{share_id:"invalid"}]);let rejected=false;try{await h.api.fetchRecovery(()=>true);}catch{rejected=true;}check(rejected,"Invalid recovery cursor rejected");
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await h.api.recover();check(!h.watch(),"Recovery never auto-resumes GPS");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);await h.api.recover();check(!h.watch(),"Recovery never auto-resumes GPS");
  }
  for(const active of [false,true]){
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
@@ -772,7 +772,7 @@ async function runGpsSenderTests(html){
     const i=page++;
     if(i<3){
      if(clock!=="wall")h.elapse(14000);if(clock!=="elapsed")h.advance(14000);
-     return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"}));
+     return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}));
     }
     await Promise.resolve();
     shortTimer=[...h.timers.values()].some(t=>t.ms===3000);
@@ -792,7 +792,7 @@ async function runGpsSenderTests(html){
    let page=0;
    h.responses.set("recover",async()=>{
     const i=page++;if(clock==="wall")h.advance(i<3?14000:3000);else h.elapse(i<3?14000:3000);
-    return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"}));
+    return ids.slice(i*30,i*30+30).map(share_id=>({share_id,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}));
    });
    await h.api.recover();
    check(!root.querySelector(".card")&&root.textContent.includes("Could not load"),"Expired recovery snapshot publishes no partial grants");
@@ -805,8 +805,8 @@ async function runGpsSenderTests(html){
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   await h.api.start();
-  for(const patch of [{recipient_id:null},{recipient_id:"invalid"},{expires_at:null},{expires_at:"invalid"},{expires_at:4102444800000}]){
-   h.responses.set("recover",async()=>[{share_id:peer,recipient_id:peer,expires_at:"2099-01-01",...patch}]);
+  for(const patch of [{recipient_id:null},{recipient_id:"invalid"},{expires_at:null},{expires_at:"invalid"},{expires_at:4102444800000},{expires_at:"2099-01-01"},{expires_at:new Date(100000+1440*60000+60001).toISOString()}]){
+   h.responses.set("recover",async()=>[{share_id:peer,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z",...patch}]);
    let rejected=false;try{await h.api.fetchRecovery(()=>true);}catch{rejected=true;}
    check(rejected,"Malformed recovery metadata rejects snapshot");
    await h.api.recover();
@@ -814,7 +814,10 @@ async function runGpsSenderTests(html){
    check(h.watch()&&h.api.state().share?.id===uuid,"Malformed snapshot cannot revoke running GPS");
   }
   check(!h.calls.some(x=>x.key==="stop_live_location"),"Malformed recovery never initiates revocation");
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  const maxExpiry=new Date(100000+1440*60000+60000).toISOString();
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:maxExpiry}]);
+  check((await h.api.fetchRecovery(()=>true))[0].expires_at===maxExpiry,"Recovery accepts the maximum Premium duration plus clock tolerance");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);
   await h.api.recover();
   check(!!root.querySelector(".card")&&h.watch(),"Valid retry restores list without restarting GPS");
   await h.api.stop();
@@ -823,7 +826,7 @@ async function runGpsSenderTests(html){
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   await h.api.start();
   const lateFix=h.watch().success;
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"2099-01-01"}]);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"1970-01-01T01:00:00Z"}]);
   await h.api.recover();
   check(!h.watch()&&!h.api.state().share,"Conflicting recovered recipient revokes running GPS");
   check(h.calls.filter(x=>x.key==="stop_live_location").length===1&&!root.querySelector(".card"),"Conflicting grant is removed after confirmed revocation");
@@ -836,7 +839,7 @@ async function runGpsSenderTests(html){
   const pending=h.api.start();await flush();
   const invite=h.calls.find(x=>x.key==="direct_messages");
   check(!!invite&&!h.watch(),"Invitation pending before conflicting recovery");
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"2099-01-01"}]);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:uuid,expires_at:"1970-01-01T01:00:00Z"}]);
   await h.api.recover();
   check(!invite.canSend()&&!h.watch(),"Recipient mismatch invalidates pending invitation");
   d.resolve(null);await pending;
@@ -849,7 +852,7 @@ async function runGpsSenderTests(html){
   await h.api.recover();
   check(h.watch()&&h.api.state().share.expires===160000,"Earlier server expiry shortens local GPS consent");
   check(![...h.timers.values()].some(t=>t.ms===original-100000),"Original expiry timer replaced");
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);
   await h.api.recover();
   check(h.api.state().share.expires===160000,"Later recovery cannot extend shortened consent");
   const lateFix=h.watch().success;
@@ -918,7 +921,7 @@ async function runGpsSenderTests(html){
   late.resolve([]);await pending;
   check(h.watch()&&h.api.state().share?.id===uuid,"Stale empty recovery cannot revoke a valid share");
   check(!h.calls.some(x=>x.key==="stop_live_location"),"Outage does not initiate a stop from stale recovery");
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);
   await h.api.recover();check(!!root.querySelector(".card"),"New online recovery renders current grant");
   await h.api.stop();
  }
@@ -927,7 +930,7 @@ async function runGpsSenderTests(html){
   h.responses.set("recover",()=>late.promise);const pending=h.api.recover();await flush();
   h.navigator.onLine=false;
   check(!h.calls.at(-1).canSend(),"Offline flag alone invalidates recovery read");
-  late.resolve([{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await pending;
+  late.resolve([{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);await pending;
   check(!root.querySelector(".card"),"Offline recovery result cannot render a stale grant");
  }
  {
@@ -937,7 +940,7 @@ async function runGpsSenderTests(html){
   const reading=h.api.recover();await flush();
   check(h.calls.at(-1).key==="recover","Recovery already in flight before stop");
   check(await h.api.stop(),"Confirmed stop while listing active shares");
-  late.resolve([uuid,peer].map(share_id=>({share_id,recipient_id:peer,expires_at:"2099-01-01"})));
+  late.resolve([uuid,peer].map(share_id=>({share_id,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"})));
   await reading;
   const cards=root.children.filter(row=>row.className==="card");
   check(cards.length===1,"Old recovery cannot restore the stopped card");
@@ -948,7 +951,7 @@ async function runGpsSenderTests(html){
  {
   const h=harness(),root=h.document.getElementById("liveLocationRecovery");
   await h.api.start();
-  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);
   await h.api.recover();
   h.responses.set("stop_live_location",async()=>{throw Error("offline");});
   check(!await h.api.stop()&&!!root.querySelector(".card"),"Unconfirmed stop remains actionable");
@@ -956,7 +959,7 @@ async function runGpsSenderTests(html){
   check(await h.api.stop()&&!root.querySelector(".card"),"Primary stop removes the existing recovery card");
   const late=deferred();h.responses.set("recover",()=>late.promise);
   const pending=h.api.recover();await flush();h.api.reset("bob");h.api.reset("alice");
-  late.resolve([{share_id:peer,recipient_id:uuid,expires_at:"2099-01-01"}]);await pending;
+  late.resolve([{share_id:peer,recipient_id:uuid,expires_at:"1970-01-01T01:00:00Z"}]);await pending;
   check(!root.querySelector(".card")&&!root.textContent,"A-B-A discards old recovery results");
  }
  {
@@ -984,8 +987,8 @@ async function runGpsSenderTests(html){
   for(const running of [false,true]){
    const h=harness(),root=h.document.getElementById("liveLocationRecovery");
    if(running)await h.api.start();
-   const row={share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"};
-   const unrelated={share_id:peer,recipient_id:uuid,expires_at:"2099-01-01"};
+   const row={share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"};
+   const unrelated={share_id:peer,recipient_id:uuid,expires_at:"1970-01-01T01:00:00Z"};
    h.responses.set("recover",async()=>[row,unrelated]);
    await h.api.recover();
    h.responses.set("stop_live_location",async()=>false);
@@ -1008,7 +1011,7 @@ async function runGpsSenderTests(html){
   for(const running of [false,true]){
    const h=harness(),root=h.document.getElementById("liveLocationRecovery");
    if(running)await h.api.start();
-   const row={share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"};
+   const row={share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"};
    h.responses.set("recover",async()=>[row]);
    await h.api.recover();
    h.responses.set("stop_live_location",async()=>{throw Error("Offline");});
@@ -1288,7 +1291,7 @@ async function runGpsSenderTests(html){
   check(!old.canSend(),"Pagehide invalidates the old recovery read");
   h.responses.set("recover",async()=>[]);
   h.handlers.pageshow({persisted:true});await flush();
-  d.resolve([{share_id:uuid,recipient_id:peer,expires_at:"2099-01-01"}]);await pending;await flush();
+  d.resolve([{share_id:uuid,recipient_id:peer,expires_at:"1970-01-01T01:00:00Z"}]);await pending;await flush();
   check(!root.querySelector(".card"),"A stale pre-navigation recovery cannot render after BFCache restoration");
   check(!h.watch(),"Restored page never automatically starts GPS");
  }
