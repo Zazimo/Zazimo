@@ -1998,6 +1998,28 @@ async function runGpsReceiverTests(html){
   late.resolve(h.row({expires_at}));await pending;
   check(!second.state().opened&&!second.children().length&&second.state().text==="Freigabe abgelaufen oder beendet.","Late sibling response cannot restore a denied grant");
  }
+ // A malformed authorization envelope is not a valid permission refresh.
+ // Retire only that grant's copies, without poisoning the consent ledger.
+ for(const kind of ["not-array","multiple","missing-expiry","implausible-expiry"]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",late=deferred();
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const oldLink=h.hooks.state().children.find(x=>x.href),oldTile=h.tileLayers.at(-1);
+  const pendingCard=h.hooks.second(),invalidCard=h.hooks.second(),unrelated=h.hooks.second("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  await unrelated.read();await unrelated.chooseMap();
+  const unrelatedLink=unrelated.children().find(x=>x.href);
+  h.respond(()=>late.promise);const pending=pendingCard.read();await flush();
+  const row=h.row({expires_at})[0];
+  const malformed=kind==="not-array"?row:kind==="multiple"?[row,row]:kind==="missing-expiry"?[{...row,expires_at:null}]:[{...row,expires_at:"2026-01-03T00:00:00Z"}];
+  h.respond(async()=>malformed);await invalidCard.read();
+  check(!oldLink.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Malformed grant envelope retires sibling map/link: "+kind);
+  check(!invalidCard.state().opened&&!pendingCard.state().opened,"Malformed grant envelope retires current and pending copies: "+kind);
+  check(oldTile.getTileUrl({z:16,x:1,y:2}).startsWith("data:image/"),"Old tile cannot transmit after malformed grant envelope: "+kind);
+  check(!!unrelatedLink.href&&unrelated.state().opened==="yes","Malformed grant envelope leaves unrelated grants untouched: "+kind);
+  late.resolve(h.row({expires_at}));await pending;
+  check(!pendingCard.state().opened&&!pendingCard.children().length,"Late response cannot restore invalidated grant view: "+kind);
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&!!h.hooks.state().children[0]?.href,"Fresh explicit authorization recovers without restoring map consent: "+kind);
+ }
  // An HTTP access denial must retire already open copies and outstanding reads.
  // 401 affects the whole current chat; 403 affects this grant, not unrelated grants.
  for(const status of [401,403]){

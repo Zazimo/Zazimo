@@ -3209,14 +3209,20 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       controller=new AbortController();
       const rows=await boundedLiveRequest("/rest/v1/rpc/read_live_location_v2",{share},active,controller);
       if(!active())return;
-      if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid location response");
+      if(!Array.isArray(rows)||rows.length>1){
+        // A malformed grant envelope cannot authorize any copy of this grant.
+        // Do not mark it permanently revoked: a later explicit read may recover.
+        invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
+      }
       // A successful empty read means this immutable grant is no longer
       // authorized. Blocking permanently revokes it on the coordinated server.
       if(rows.length===0){observation.serverDenied=true;invalidateOtherViews(true);closeLocation(expired());return;}
       const loc=rows[0], reportedExpiry=typeof loc?.expires_at==="string"?Date.parse(loc.expires_at):NaN;
       // Allow a small clock skew, but reject implausible durations and never extend
       // an existing grant even across manual close/reopen of this viewer.
-      if(!Number.isFinite(reportedExpiry)||reportedExpiry>Date.now()+1440*60000+60000){closeLocation(expired());return;}
+      if(!Number.isFinite(reportedExpiry)||reportedExpiry>Date.now()+1440*60000+60000){
+        invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
+      }
       const mode=loc.precision_mode,revision=loc.precision_revision;
       if(!["approximate","precise"].includes(mode)||!Number.isSafeInteger(revision)||revision<0||revision<observation.observedRevision||(revision===observation.observedRevision&&mode!==observation.observedMode))throw Error("Invalid consent revision");
       // Every share starts approximate. Only a later consent decision can
