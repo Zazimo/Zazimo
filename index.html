@@ -1655,12 +1655,14 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
    if(!download&&entry.url){
     URL.revokeObjectURL(entry.url);entry.url=null;img.removeAttribute("src");img.hidden=true;toggle.textContent=label.show;return;
    }
-   const ctl=entry.controller=new AbortController(),timer=setTimeout(()=>ctl.abort(),20000);
+   const ctl=entry.controller=new AbortController();
    const current=()=>valid()&&!ctl.signal.aborted;
    save.disabled=toggle.disabled=true;
    try{
-    const rows=await api("/rest/v1/event_chat_photos?message_id=eq."+encodeURIComponent(m.id)+"&select=message_id,mime,image_base64",
-     {signal:ctl.signal,cache:"no-store",redirect:"error"},current);
+    // Reject even if a body reader or a suspended transport ignores abort.
+    const rows=await readEventAttachmentMetadata((signal,activeRead)=>
+     api("/rest/v1/event_chat_photos?message_id=eq."+encodeURIComponent(m.id)+"&select=message_id,mime,image_base64",
+      {signal,cache:"no-store",redirect:"error"},activeRead),ctl,current,20000);
     if(!current())return;
     const row=rows?.[0],encoded=row?.image_base64;
     if(!Array.isArray(rows)||rows.length!==1||row?.message_id!==m.id||row.mime!=="image/jpeg"||
@@ -1684,7 +1686,7 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
      hint.textContent=label.fail;
     }
    }finally{
-    clearTimeout(timer);entry.controller=null;save.disabled=toggle.disabled=false;
+    entry.controller=null;save.disabled=toggle.disabled=false;
     if(!valid()&&reads.get(id)===entry)retire(entry);
    }
   }
@@ -1738,28 +1740,33 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   // token is pending. Recheck both clocks before dispatching any bytes.
   const lease=eventAttachmentLease(45000);
   const guard=()=>current()&&navigator.onLine&&!ctl.signal.aborted&&lease.remaining()>0;
-  const options={method:"POST",signal:ctl.signal,redirect:"error",cache:"no-store"};
+  const options={method:"POST",redirect:"error",cache:"no-store"};
+  // Each transport stage races cancellation as well as respecting the same
+  // total send lease. A stalled body must not lock the composer forever.
+  const bounded=task=>readEventAttachmentMetadata(task,ctl,guard,lease.remaining());
   try{
-   fingerprint=await readEventAttachmentMetadata(
-    ()=>activityPhotoFingerprint(draft.blob,caption,user,a.id,epoch),ctl,guard,45000);
+   fingerprint=await bounded(
+    ()=>activityPhotoFingerprint(draft.blob,caption,user,a.id,epoch));
    if(!guard())throw Error();
    prior=draft.pending.get(caption)||pendingActivityPhotos.get(fingerprint);
    key=prior||crypto.randomUUID();
    if(!prior){
-    const quota=await api("/rest/v1/rpc/my_event_chat_photo_quota",{...options,body:JSON.stringify({p_event_id:a.id})},guard);
+    const quota=await bounded((signal,valid)=>api("/rest/v1/rpc/my_event_chat_photo_quota",
+     {...options,signal,body:JSON.stringify({p_event_id:a.id})},valid));
     if(!guard())throw Error();
     if(!Number.isSafeInteger(quota?.used)||quota.used<0||![5,20].includes(quota.max_photos))throw Error();
     if(quota.used>=quota.max_photos)throw Error("chat_photo_limit");
    }
    const headers={"Content-Type":"image/jpeg","x-zazimo-event-id":a.id,"x-zazimo-request-id":key,"x-zazimo-caption":encodeURIComponent(caption)};
-   const result=await api("/functions/v1/activity-chat-photo",{...options,headers,body:draft.blob},()=>{
-    if(!guard())return false;
-    // Another dialog could have dispatched while quota or auth was pending.
-    const pending=pendingActivityPhotos.get(fingerprint);
-    if(pending&&pending!==key)return false;
-    rememberActivityPhoto(fingerprint,key);
-    draft.pending.set(caption,key);return true;
-   });
+   const result=await bounded((signal,valid)=>api("/functions/v1/activity-chat-photo",
+    {...options,signal,headers,body:draft.blob},()=>{
+     if(!valid())return false;
+     // Another dialog could have dispatched while quota or auth was pending.
+     const pending=pendingActivityPhotos.get(fingerprint);
+     if(pending&&pending!==key)return false;
+     rememberActivityPhoto(fingerprint,key);
+     draft.pending.set(caption,key);return true;
+    }));
    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result?.id)||result.event_id!==a.id||result.author_id!==user)throw Error();
    if(!active()||selection!==draft)return;
    forget();
