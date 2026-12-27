@@ -1998,6 +1998,26 @@ async function runGpsReceiverTests(html){
   late.resolve(h.row({expires_at}));await pending;
   check(!second.state().opened&&!second.children().length&&second.state().text==="Freigabe abgelaufen oder beendet.","Late sibling response cannot restore a denied grant");
  }
+ // An HTTP access denial must retire already open copies and outstanding reads.
+ // 401 affects the whole current chat; 403 affects this grant, not unrelated grants.
+ for(const status of [401,403]){
+  const h=harness(),expires_at="2026-01-01T00:05:00Z",late=deferred();
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
+  const firstLink=h.hooks.state().children.find(x=>x.href),oldTile=h.tileLayers.at(-1);
+  const pendingCard=h.hooks.second(),deniedCard=h.hooks.second(),unrelated=h.hooks.second("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  await unrelated.read();await unrelated.chooseMap();
+  const unrelatedLink=unrelated.children().find(x=>x.href);
+  h.respond(()=>late.promise);const pending=pendingCard.read();await flush();
+  h.respond(async()=>{throw Object.assign(Error("Denied"),{status});});await deniedCard.read();
+  check(!firstLink.href&&!h.hooks.state().map&&!h.hooks.state().opened,"HTTP "+status+" immediately retires sibling map/link");
+  check(!deniedCard.state().opened&&!pendingCard.state().opened,"HTTP "+status+" closes current and pending copies");
+  check(oldTile.getTileUrl({z:16,x:1,y:2}).startsWith("data:image/"),"Denied old map cannot request tiles");
+  check(status===401?!unrelatedLink.href&&!unrelated.state().opened:!!unrelatedLink.href&&unrelated.state().opened==="yes","HTTP "+status+" has correct retirement scope");
+  late.resolve(h.row({expires_at}));await pending;
+  check(!pendingCard.state().opened&&!pendingCard.children().length,"Late positive read cannot restore HTTP-denied view");
+  h.respond(async()=>h.row({expires_at}));await h.hooks.read();
+  check(!h.hooks.state().map&&!!h.hooks.state().children[0]?.href,"Fresh explicit authorization can recover HTTP "+status+" without restoring map consent");
+ }
  {
   const h=harness(),expires_at="2026-01-01T00:05:00Z",updated_at="2026-01-01T00:00:00Z";
   const old=h.row({expires_at,updated_at});

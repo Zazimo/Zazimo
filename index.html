@@ -3441,9 +3441,16 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
       }
       if(freshnessTimer!==null)clearTimeout(freshnessTimer);
       freshnessTimer=setTimeout(()=>{isFresh();showStale(updated);},Math.max(0,Math.min(fixDeadline-performance.now(),120000-Math.max(0,Date.now()-updated))));
-    }catch{
+    }catch(error){
       if(current===request){
         if(!active())closeLocation(grantExpired()?expired():undefined);
+        else if(error?.status===401||error?.status===403){
+          // A current authentication failure invalidates the chat's open views.
+          // A grant-level denial invalidates every copy of that grant. Neither
+          // status proves immutable revocation: require a fresh explicit read.
+          if(error.status===401)closeChatLocations();
+          else{invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));}
+        }
         else {mapOptIn=false;removeCoordinates();body.textContent=uiText("Standort nicht verfügbar.");}
       }
     }finally{
