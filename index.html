@@ -1702,6 +1702,12 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
      api("/rest/v1/event_chat_photos?message_id=eq."+encodeURIComponent(m.id)+"&select=message_id,mime,image_base64",
       {signal,cache:"no-store",redirect:"error"},activeRead),ctl,current,20000);
     if(!current())return;
+    // An empty authorized lookup confirms this attachment is no longer visible.
+    // Retire both the pinned and thread copies, including any pending reads.
+    if(Array.isArray(rows)&&rows.length===0){
+     for(const copy of reads.values())if(copy.messageId===m.id)retire(copy);
+     return;
+    }
     const row=rows?.[0],encoded=row?.image_base64;
     if(!Array.isArray(rows)||rows.length!==1||row?.message_id!==m.id||row.mime!=="image/jpeg"||
        typeof encoded!=="string"||!encoded.startsWith("/9j/")||encoded.length>682668)throw Error();
@@ -1715,7 +1721,13 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
     }else{
      entry.url=url;img.src=url;img.hidden=false;toggle.textContent=label.hide;
     }
-   }catch{
+   }catch(error){
+    if(current()&&(error.status===401||error.status===403)){
+     // Authentication or access denial is not a transient decoder error.
+     // Existing previews must not outlive the rejected byte request.
+     prune(true);
+     return;
+    }
     if(valid()){
      if(entry.url){URL.revokeObjectURL(entry.url);entry.url=null;img.removeAttribute("src");img.hidden=true;toggle.textContent=label.show;}
      hint.textContent=label.fail;

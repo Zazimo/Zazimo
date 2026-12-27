@@ -90,7 +90,7 @@ async function checkPhotos(browser, organizer = false) {
   const row = {id,author_id:author,body:'Lake',created_at:'2026-01-01T10:00:00Z'};
   const errors = [], uploads = [];
   let embedded = organizer, transfers = 0, checks = 0, full = !organizer, published = false, deletes = 0;
-  let photoAttached = true, pinActive = false;
+  let photoAttached = true, pinActive = false, photoReadStatus = 200;
   const expectedToken = organizer ? 'Bearer renewed' : 'Bearer offline';
   let resumeRefresh, renewals = 0;
   const refreshGate = new Promise(resolve => { resumeRefresh = resolve; });
@@ -126,6 +126,8 @@ async function checkPhotos(browser, organizer = false) {
       transfers++;
       if (req.headers().authorization !== 'Bearer offline' || url.searchParams.get('message_id') !== 'eq.'+id)
         errors.push('Wrong photo access');
+      if(photoReadStatus===204)return reply([]);
+      if(photoReadStatus===403)return reply({message:'Photo access denied'},403);
       return reply([{message_id:id,mime:'image/jpeg',image_base64:jpeg}]);
     }
     if (url.pathname === '/rest/v1/rpc/my_event_chat_photo_quota') {
@@ -316,6 +318,20 @@ async function checkPhotos(browser, organizer = false) {
   await chat.locator('[role="region"] [data-event-photo="show"]').click();
   await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=region] img[src^="blob:"]')?.naturalWidth===3);
   assert.equal(transfers,4);
+  // A byte lookup can confirm revocation even while chat metadata still
+  // advertises the photo. The other copy must not remain visible.
+  for(const denial of [204,403]){
+    photoReadStatus=denial;
+    await chat.locator('[role="region"] [data-event-photo="download"]').click();
+    await page.waitForFunction(()=>!document.querySelector('[data-event-chat] [role=log] img[src^="blob:"], [data-event-chat] [role=region] img[src^="blob:"]'));
+    assert.equal(await control('show').count(),0);
+    photoReadStatus=200;
+    await refresh();
+    await list.locator('[data-event-photo="show"]').click();
+    await chat.locator('[role="region"] [data-event-photo="show"]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=log] img[src^="blob:"]')?.naturalWidth===3&&document.querySelector('[data-event-chat] [role=region] img[src^="blob:"]')?.naturalWidth===3);
+  }
+  assert.equal(transfers,10);
   await page.evaluate(()=>{
     const before=window.fetch;
     window.fetch=async (...args)=>{
@@ -344,7 +360,7 @@ async function checkPhotos(browser, organizer = false) {
   await refresh();
   assert.equal(await control('show').count(),1);
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
-  assert.equal(transfers,4);
+  assert.equal(transfers,10);
   await selectPhoto();
   const submit=()=>chat.locator('form').evaluate(form=>form.onsubmit({preventDefault(){}}));
   await submit();
