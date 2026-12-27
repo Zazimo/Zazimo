@@ -162,11 +162,11 @@ async function runGpsSenderTests(html){
   probe.resolve({state:"granted"});await pending;await flush();
   check(!h.calls.length&&!h.watch()&&!h.timers.size&&!h.fixes.length,"Late permission cannot start sharing: "+reason);
  }
- for(const [ms,reject] of [[2999,false],[3000,false],[3001,false],[3000,true]]){
+ for(const clock of ['elapsed','wall'])for(const [ms,reject] of [[2999,false],[3000,false],[3001,false],[3000,true]]){
   const h=harness(),probe=deferred();
   h.navigator.permissions={query:()=>probe.promise};
   const pending=h.api.start();await flush();
-  h.elapse(ms); // Deliberately do not deliver the scheduled timeout callback.
+  if(clock==='wall')h.advance(ms);else h.elapse(ms); // Deliberately do not deliver the scheduled timeout callback.
   if(reject)probe.reject(new TypeError("Unsupported"));else probe.resolve({state:"granted"});
   await pending;await flush();
   if(ms<3000){
@@ -1147,7 +1147,7 @@ async function runGpsSenderTests(html){
   check(h.fixes.length===0,"Offline share does not request heartbeat");
   h.navigator.onLine=true;h.advance(30000);h.fire(30000);
   check(h.fixes.length===1,"Foreground online share resumes heartbeat");
-  h.advance(30000);h.fire(30000);check(h.fixes.length===1,"Pending heartbeat is not duplicated");
+  h.advance(14999);h.fire(30000);check(h.fixes.length===1,"Pending heartbeat is not duplicated within its wall budget");
   h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;
   h.fixes[0].success(h.pos());await flush();
   check(!h.calls.some(x=>x.key==="update_live_location_v2"),"Pre-outage heartbeat callback cannot transmit after reconnect");
@@ -1172,9 +1172,9 @@ async function runGpsSenderTests(html){
   }
  }
  {
-  for(const denial of [false,true]){
+  for(const clock of ['elapsed','wall'])for(const denial of [false,true]){
    const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
-   h.elapse(15000);
+   if(clock==='wall')h.advance(15000);else h.elapse(15000);
    if(denial)h.fixes[0].error({code:1});else h.fixes[0].success(h.pos());
    await flush();
    check(!!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"||x.key==="stop_live_location"),"Expired heartbeat result cannot transmit or revoke");
@@ -1186,16 +1186,18 @@ async function runGpsSenderTests(html){
   }
  }
  {
+  for(const clock of ['both','wall']){
   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
-  h.advance(30000);h.elapse(30000);h.fire(30000);
+  h.advance(30000);if(clock==='both')h.elapse(30000);h.fire(30000);
   check(h.fixes.length===2,"Missing callback cannot stall heartbeat indefinitely");
   h.fixes[0].success(h.pos());h.fixes[0].error({code:1});await flush();
   check(!!h.watch()&&!h.calls.some(x=>x.key==="update_live_location_v2"||x.key==="stop_live_location"),"Superseded callback cannot transmit or revoke");
-  h.advance(30000);h.fire(30000);
+  h.advance(14999);h.fire(30000);
   check(h.fixes.length===2,"Superseded callback cannot clear the pending replacement");
   h.fixes[1].success(h.pos());await flush();
   check(h.calls.filter(x=>x.key==="update_live_location_v2").length===1,"Current heartbeat remains usable");
   await h.api.stop();
+  }
  }
  {
   const h=harness();await h.api.start();h.advance(30000);h.fire(30000);
