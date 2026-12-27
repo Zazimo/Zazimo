@@ -1116,6 +1116,45 @@ async function runGpsSenderTests(html){
    await h.api.stop();
   }
  }
+ // An authoritative authentication/authorization denial for a current
+ // coordinate write retires acquisition immediately. No implicit restart.
+ for(const precise of [false,true])for(const status of [401,403])for(const stopFails of [false,true]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const oldWatch=h.watch();
+  h.responses.set("update_live_location_v2",async()=>{throw Object.assign(Error("Denied"),{status});});
+  if(stopFails)h.responses.set("stop_live_location",async()=>{throw Object.assign(Error("Denied"),{status});});
+  await oldWatch.success(h.pos());await flush();
+  const context=" HTTP "+status+" precise="+precise+" stopFails="+stopFails;
+  check(!h.watch()&&![...h.timers.values()].some(t=>t.ms===30000),"Current GPS authorization denial retires watch and heartbeat:"+context);
+  check(h.calls.filter(c=>c.key==="stop_live_location").length===1,"Denial attempts exact grant revocation once:"+context);
+  h.advance(30000);h.elapse(30000);await oldWatch.success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Queued position cannot transmit after denial:"+context);
+  if(stopFails){
+   check(h.api.state().share?.stopRequested&&h.api.state().startDisabled&&!h.api.state().stopDisabled&&h.api.state().status.includes("not confirmed"),"Unconfirmed revoke is retryable without sampling:"+context);
+   h.responses.set("stop_live_location",async()=>true);check(await h.api.stop(),"Confirmed retry after authorization recovery:"+context);
+  }
+  check(!h.api.state().share&&!h.api.state().startDisabled&&h.api.state().stopDisabled,"Only fresh explicit start after confirmed stop:"+context);
+ }
+ {
+  const h=harness();await h.api.start();
+  h.responses.set("update_live_location_v2",async()=>{throw Object.assign(Error("Transient failure"),{status:500});});
+  await h.watch().success(h.pos());await flush();
+  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Non-authorization server error remains retryable");
+  h.responses.set("update_live_location_v2",async()=>true);
+  await h.watch().success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===2,"Transient error permits fresh coordinate retry");
+  await h.api.stop();
+ }
+ for(const status of [401,403]){
+  const h=harness(),late=deferred();await h.api.start();
+  h.responses.set("update_live_location_v2",()=>late.promise);
+  const old=h.watch().success(h.pos());await flush();
+  h.api.reset("bob");h.api.reset("alice");await h.api.start();
+  late.reject(Object.assign(Error("Obsolete denial"),{status}));await old;await flush();
+  check(!!h.watch()&&!!h.api.state().share&&!h.calls.some(c=>c.key==="stop_live_location"),"Obsolete account-context denial cannot revoke replacement grant");
+  await h.api.stop();
+ }
  // Rate limits measure elapsed time, not the user-adjustable system clock.
  for(const precise of [false,true]){
   const h=harness();
