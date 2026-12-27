@@ -1986,7 +1986,7 @@ function activityResultCount(locale,n){
 
 /* Private event covers: only non-group online activities; no persistent signed URLs. */
 var eventCoverReads=new Map(),eventCoverObserver=null,coverReadQueue=[],coverReadRunning=0;
-const renderedEventCoverDisposers=new Set();
+const renderedEventCoverDisposers=new Set(),eventCoverEditorDisposers=new Set();
 let eventCoverPageSuspended=false,eventCoverPageEpoch=0;
 const eventCoverBucket="event-cover-photos";
 const COVER_READ_CONCURRENCY=4,COVER_READ_QUEUE_LIMIT=48,COVER_READ_CLIENT_TIMEOUT=15000;
@@ -2238,14 +2238,16 @@ function appendEventCover(card,a,manage=false){
   label.textContent=coverText("Neanimovaný JPG, PNG alebo WebP do 5 MB a 40 megapixelov. Pridávaj len fotografie, ktoré smieš zverejniť.","Nicht animierte JPG-, PNG- oder WebP-Bilder bis 5 MB und 40 Megapixel. Nur Bilder verwenden, die du veröffentlichen darfst.","Non-animated JPG, PNG or WebP up to 5 MB and 40 megapixels. Only use photos you have permission to publish.");
   file.type="file";file.accept="image/jpeg,image/png,image/webp";label.append(file);status.setAttribute("role","status");save.textContent=coverText("Uložiť fotku","Foto speichern","Save photo");remove.textContent=coverText("Odstrániť fotku","Foto entfernen","Remove photo");close.textContent=coverText("Zavrieť","Schließen","Close");
   let busy=false,ready=false,expected=null;
-  const alive=()=>d.open&&coverContext(user,epoch);
+  const editorPageEpoch=eventCoverPageEpoch;
+  const alive=()=>d.open&&coverContext(user,epoch)&&!eventCoverPageSuspended&&eventCoverPageEpoch===editorPageEpoch;
+  const retire=()=>{eventCoverEditorDisposers.delete(retire);ready=false;file.value="";if(d.open)d.close();d.remove();};
   const sync=()=>{file.disabled=!ready||busy;save.disabled=!ready||busy||!file.files.length;remove.disabled=!ready||busy||!expected;close.disabled=busy;};
   const work=async chosen=>{
    if(busy||!ready||!alive()||(!chosen&&!expected))return;
    busy=true;sync();status.textContent=coverText("Ukladám fotografiu…","Foto wird gespeichert…","Saving photo…");
    try{
-    await coverSave(a.id,chosen,user,epoch,expected);
-    if(coverContext(user,epoch)){if(d.open)d.close();render();}
+    await coverSave(a.id,chosen,user,epoch,expected,editorPageEpoch);
+    if(alive()){retire();render();}
    }catch(error){
     if(alive()){
      if(error?.message==="Cover request timed out; refresh and retry"){
@@ -2254,12 +2256,12 @@ function appendEventCover(card,a,manage=false){
       ready=false;status.textContent=coverText("Fotografia sa medzitým zmenila. Zavri a znovu otvor správu fotografie.","Das Foto wurde inzwischen geändert. Bitte die Fotoverwaltung schließen und erneut öffnen.","The photo has changed. Close and reopen the photo manager.");
      }else status.textContent=error?.message==="upload_not_allowed_or_limit"?coverText("Nahrávanie nie je povolené alebo bol dosiahnutý limit. Skús neskôr.","Upload nicht erlaubt oder Limit erreicht. Bitte später erneut versuchen.","Upload not allowed or limit reached. Try again later."):coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.","The photo could not be saved. Try again.");
     }
-   }finally{busy=false;sync();}
+   }finally{busy=false;if(alive())sync();}
   };
   file.addEventListener("change",sync);save.onclick=()=>{if(file.files[0])work(file.files[0]);};
   remove.onclick=()=>{if(ready&&!busy&&expected&&confirm(coverText("Odstrániť fotku?","Foto entfernen?","Remove photo?")))work(null);};
   close.onclick=()=>{if(!busy)d.close();};d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
-  d.addEventListener("close",()=>d.remove(),{once:true});d.append(heading,label,status,save,remove,close);document.body.append(d);d.showModal();
+  d.addEventListener("close",retire,{once:true});d.append(heading,label,status,save,remove,close);document.body.append(d);d.showModal();eventCoverEditorDisposers.add(retire);
   sync();status.textContent=coverText("Načítavam stav fotografie…","Fotostatus wird geladen…","Loading photo status…");
   void coverMetadata(a.id,alive).then(path=>{
    if(!alive())return;expected=path;ready=true;
@@ -2274,6 +2276,9 @@ function appendEventCover(card,a,manage=false){
 function suspendEventCoverPage(){
  ++eventCoverPageEpoch;
  eventCoverPageSuspended=true;
+ // A restored page must never retain an old editor or its selected file.
+ for(const retire of eventCoverEditorDisposers)retire();
+ eventCoverEditorDisposers.clear();
  clearRenderedEventCovers();
  if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
  invalidateCoverReads();

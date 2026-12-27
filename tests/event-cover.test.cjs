@@ -644,12 +644,14 @@ test('page lifecycle clears rendered sources, disconnects observer and invalidat
  const start=html.indexOf('function suspendEventCoverPage()');
  const end=html.indexOf('window.addEventListener("pagehide",suspendEventCoverPage)',start);
  assert(start>=0&&end>start);
- let disposed=0,disconnected=0,invalidated=0,renders=0;
- const page=new Function('clearRenderedEventCovers','invalidateCoverReads','render','disconnect',
+ let disposed=0,disconnected=0,invalidated=0,renders=0,retired=0;
+ const editors=new Set();const retire=()=>{retired++;editors.delete(retire);};editors.add(retire);
+ const page=new Function('clearRenderedEventCovers','invalidateCoverReads','render','disconnect','eventCoverEditorDisposers',
   'let eventCoverPageSuspended=false,eventCoverPageEpoch=0,eventCoverObserver={disconnect};'+html.slice(start,end)+
   ';return {suspend:suspendEventCoverPage,resume:resumeEventCoverPage,state:()=>({suspended:eventCoverPageSuspended,epoch:eventCoverPageEpoch,observer:eventCoverObserver})};'
- )(()=>disposed++,()=>invalidated++,()=>renders++,()=>disconnected++);
+ )(()=>disposed++,()=>invalidated++,()=>renders++,()=>disconnected++,editors);
  page.suspend();
+ assert.equal(retired,1);assert.equal(editors.size,0);
  assert.deepEqual(page.state(),{suspended:true,epoch:1,observer:null});
  assert.deepEqual([disposed,disconnected,invalidated,renders],[1,1,1,0]);
  page.resume({persisted:false});assert(page.state().suspended);assert.equal(renders,0);

@@ -167,6 +167,21 @@ async function run(browser,viewport,engine,validateJpeg){
   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
   assert.equal(await page.getByRole('dialog',{name:'Spravovať fotku'}).count(),1);
   assert.match(await page.locator('dialog label').innerText(),/40 megapixelov/);
+  // Navigation retires an open editor and its selected file, even for the same account.
+  await page.locator('dialog input').setInputFiles(file);
+  const retiredEditor=await page.evaluate(()=>{
+   const d=document.querySelector('dialog'),input=d.querySelector('input');
+   window.dispatchEvent(new Event('pagehide'));
+   const result={open:d.open,connected:d.isConnected,files:input.files.length};
+   window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+   showCard({id:'event',organizer_id:'owner'});
+   return result;
+  });
+  assert.deepEqual(retiredEditor,{open:false,connected:false,files:0});
+  await page.getByRole('button',{name:'Spravovať fotku'}).click();
+  await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
+  assert.equal(await page.locator('dialog input').evaluate(p=>p.files.length),0);
+  assert.equal(await page.getByRole('button',{name:'Uložiť fotku'}).isDisabled(),true);
   await page.getByRole('button',{name:'Zavrieť'}).click();
   await page.waitForFunction(()=>!document.querySelector('dialog'));
   for(const [language,label,manage,close,help] of [['de','Foto zur Aktivität','Foto verwalten','Schließen','40 Megapixel'],['en','Activity photo','Manage photo','Close','40 megapixels'],['pl','Activity photo','Manage photo','Close','40 megapixels']]){
