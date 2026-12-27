@@ -1663,11 +1663,18 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
    (Array.isArray(rel)?rel:[rel]).some(p=>p?.message_id===m.id)?
    slot+":"+m.id+":"+m.author_id:null;
  }
- function reconcileAttachments(slot,rows){
+ function reconcileAttachments(slot,rows,denied){
   if(!Array.isArray(rows))throw Error("Invalid chat metadata");
-  const present=new Set(rows.map(m=>attachmentKey(m,slot)).filter(Boolean));
+  const present=new Set();
+  for(const m of rows){
+   const key=attachmentKey(m,slot);
+   if(key)present.add(key);
+   else if(m?.id!=null)denied.add(m.id);
+  }
+  // An explicit negative for the same message invalidates every copy.
+  // Absence from the bounded thread page alone says nothing about a pin.
   for(const entry of reads.values())
-   if(entry.slot===slot&&!present.has(entry.id))retire(entry);
+   if(denied.has(entry.messageId)||(entry.slot===slot&&!present.has(entry.id)))retire(entry);
  }
  // Keep a visible photo open across a poll while the attachment still exists.
  function attach(item,m,slot){
@@ -1736,7 +1743,8 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
    }
    const rows=await messages(event+"&order=created_at.desc,id.desc&limit=100","id,author_id,body,created_at");
    if(!valid())throw Error("Chat closed");
-   reconcileAttachments("thread",rows);
+   const denied=new Set();
+   reconcileAttachments("thread",rows,denied);
    async function pinSnapshot(){
     const pins=await get("event_chat_pins?"+event+"&select=message_id");
     if(!valid()||!Array.isArray(pins))throw Error("Invalid pin metadata");
@@ -1745,7 +1753,8 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
      if(entry.slot==="pin"&&entry.messageId!==pinId)retire(entry);
     const pinRows=pinId?await messages("id=eq."+encodeURIComponent(pinId)+"&"+event,"id,body,author_id,created_at"):[];
     if(!valid())throw Error("Chat closed");
-    reconcileAttachments("pin",pinRows);
+    if(pinId&&Array.isArray(pinRows)&&!pinRows.some(m=>m?.id===pinId))denied.add(pinId);
+    reconcileAttachments("pin",pinRows,denied);
     return {pinId,pinRows};
    }
    const [{pinId,pinRows},coordinators]=await Promise.all([
@@ -1753,7 +1762,9 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
     get("event_coordinators?"+event+"&select=user_id").catch(()=>[])
    ]);
    if(!valid())throw Error("Chat closed");
-   return {rows,pinId,pinRows,coordinatorIds:new Set(coordinators.map(c=>c.user_id))};
+   // Do not recreate a control from conflicting snapshots in this poll.
+   const safe=rows=>rows.map(m=>denied.has(m?.id)?{...m,event_chat_photos:null}:m);
+   return {rows:safe(rows),pinId,pinRows:safe(pinRows),coordinatorIds:new Set(coordinators.map(c=>c.user_id))};
   },lifetime,active,20000).catch(error=>{
    if(error.status===401||error.status===403)prune(true);
    throw error;

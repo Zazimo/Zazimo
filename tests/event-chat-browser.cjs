@@ -309,8 +309,8 @@ async function checkPhotos(browser, organizer = false) {
   const file=await download;
   assert.equal(file.suggestedFilename(),'ZAZIMO-'+id+'.jpg');
   assert.equal(require('node:fs').readFileSync(await file.path()).toString('base64'),jpeg);
-  // A confirmed removal must retire both copies before an unrelated
-  // coordinator response finishes, not only after a complete repaint.
+  // A confirmed removal must retire both copies before either the
+  // pin lookup or the unrelated coordinator response finishes.
   pinActive=true;
   await refresh();
   await chat.locator('[role="region"] [data-event-photo="show"]').click();
@@ -320,6 +320,9 @@ async function checkPhotos(browser, organizer = false) {
     const before=window.fetch;
     window.fetch=async (...args)=>{
       const result=await before(...args);
+      if(result.url.includes('/rest/v1/event_chat_pins?')){
+        await new Promise(resolve=>{window.releasePhotoPin=resolve;});
+      }
       if(!result.url.includes('/rest/v1/event_coordinators?'))return result;
       window.fetch=before;
       await new Promise(resolve=>{window.releasePhotoCoordinator=resolve;});
@@ -329,12 +332,12 @@ async function checkPhotos(browser, organizer = false) {
   photoAttached=false;pinActive=false;
   const pendingRefresh=refresh();
   try{
-    await page.waitForFunction(()=>!!window.releasePhotoCoordinator);
+    await page.waitForFunction(()=>!!window.releasePhotoCoordinator&&!!window.releasePhotoPin);
     await page.waitForFunction(()=>!document.querySelector('[data-event-chat] [role=log] img[src^="blob:"], [data-event-chat] [role=region] img[src^="blob:"]'));
     assert.equal(await control('show').count(),0);
     assert.ok(await list.getByText('Lake').isVisible());
   }finally{
-    await page.evaluate(()=>window.releasePhotoCoordinator?.());
+    await page.evaluate(()=>{window.releasePhotoPin?.();window.releasePhotoCoordinator?.();});
     await pendingRefresh;
   }
   photoAttached=true;
