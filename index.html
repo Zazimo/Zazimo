@@ -3224,10 +3224,16 @@ function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other
         invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
       }
       const mode=loc.precision_mode,revision=loc.precision_revision;
-      if(!["approximate","precise"].includes(mode)||!Number.isSafeInteger(revision)||revision<0||revision<observation.observedRevision||(revision===observation.observedRevision&&mode!==observation.observedMode))throw Error("Invalid consent revision");
-      // Every share starts approximate. Only a later consent decision can
-      // authorize an exact fix, including on the viewer's very first read.
-      if(mode==="precise"&&revision===0)throw Error("Missing precise consent");
+      // A malformed or contradictory consent envelope cannot authorize any
+      // copy of this grant. Do not poison the revision ledger or treat it as
+      // permanent revocation; require a fresh explicit read and map choice.
+      if(!["approximate","precise"].includes(mode)||!Number.isSafeInteger(revision)||revision<0||
+         (mode==="precise"&&revision===0)||(revision===observation.observedRevision&&mode!==observation.observedMode)){
+        invalidateOtherViews(false);closeLocation(uiText("Standort nicht verfügbar."));return;
+      }
+      // A delayed but structurally valid older revision cannot invalidate
+      // siblings that have already observed a newer consent decision.
+      if(revision<observation.observedRevision)throw Error("Superseded consent revision");
       const local=owned();
       if(local&&(revision<local.revision||(mode==="precise"&&local.precision!=="precise")))throw Error("Superseded sender consent");
       const consentChanged=observation.observedRevision>=0&&revision>observation.observedRevision;

@@ -2000,7 +2000,7 @@ async function runGpsReceiverTests(html){
  }
  // A malformed authorization envelope is not a valid permission refresh.
  // Retire only that grant's copies, without poisoning the consent ledger.
- for(const kind of ["not-array","multiple","missing-expiry","implausible-expiry"]){
+ for(const kind of ["not-array","multiple","missing-expiry","implausible-expiry","unknown-mode","missing-revision","negative-revision","fractional-revision","unsafe-revision","precise-zero","contradictory-mode"]){
   const h=harness(),expires_at="2026-01-01T00:05:00Z",late=deferred();
   h.respond(async()=>h.row({expires_at}));await h.hooks.read();await h.hooks.chooseMap();
   const oldLink=h.hooks.state().children.find(x=>x.href),oldTile=h.tileLayers.at(-1);
@@ -2009,7 +2009,12 @@ async function runGpsReceiverTests(html){
   const unrelatedLink=unrelated.children().find(x=>x.href);
   h.respond(()=>late.promise);const pending=pendingCard.read();await flush();
   const row=h.row({expires_at})[0];
-  const malformed=kind==="not-array"?row:kind==="multiple"?[row,row]:kind==="missing-expiry"?[{...row,expires_at:null}]:[{...row,expires_at:"2026-01-03T00:00:00Z"}];
+  const patches={"missing-expiry":{expires_at:null},"implausible-expiry":{expires_at:"2026-01-03T00:00:00Z"},
+   "unknown-mode":{precision_mode:"unknown"},"missing-revision":{precision_revision:null},
+   "negative-revision":{precision_revision:-1},"fractional-revision":{precision_revision:1.5},
+   "unsafe-revision":{precision_revision:Number.MAX_SAFE_INTEGER+1},"precise-zero":{precision_revision:0},
+   "contradictory-mode":{precision_mode:"approximate"}};
+  const malformed=kind==="not-array"?row:kind==="multiple"?[row,row]:[{...row,...patches[kind]}];
   h.respond(async()=>malformed);await invalidCard.read();
   check(!oldLink.href&&!h.hooks.state().map&&!h.hooks.state().opened,"Malformed grant envelope retires sibling map/link: "+kind);
   check(!invalidCard.state().opened&&!pendingCard.state().opened,"Malformed grant envelope retires current and pending copies: "+kind);
