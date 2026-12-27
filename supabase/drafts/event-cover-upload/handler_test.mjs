@@ -489,3 +489,47 @@ Deno.test('metadata after the first scan is detected, including on canonical out
  assert.throws(()=>canonicalizeJpeg(valid,{decode:jpeg.decode,encode:()=>({data:late})}),/Invalid JPEG/);
  assert.throws(()=>canonicalizeJpeg(valid,{decode:jpeg.decode,encode:()=>({data:lateApp})}),/Invalid JPEG/);
 });
+
+
+Deno.test('malformed baseline coding tables never reach decoder or Storage',async()=>{
+ const marker=m=>valid.findIndex((value,i)=>value===255&&valid[i+1]===m);
+ const dqt=marker(219),dht=marker(196),sos=marker(218);
+ assert.ok(dqt>0&&dht>0&&sos>dht);
+ const patch=(at,value)=>{const copy=valid.slice();copy[at]=value;return copy;};
+ function removeTables(kind){
+  const out=[255,216];
+  for(let i=2;i<sos;){
+   assert.equal(valid[i],255);
+   const end=i+2+valid[i+2]*256+valid[i+3];
+   assert.ok(end>i&&end<=sos);
+   if(valid[i+1]!==kind)out.push(...valid.slice(i,end));
+   i=end;
+  }
+  return Uint8Array.from([...out,...valid.slice(sos)]);
+ }
+ const cases=[
+  ['nonbaseline quantizer precision',patch(dqt+4,16)],
+  ['zero quantizer',patch(dqt+5,0)],
+  ['invalid quantizer id',patch(dqt+4,4)],
+  ['invalid Huffman class',patch(dht+4,32)],
+  ['invalid Huffman id',patch(dht+4,4)],
+  ['oversubscribed prefix tree',patch(dht+5,3)],
+  ['all-ones prefix code',patch(dht+5,2)],
+  ['invalid DC symbol',patch(dht+21,12)],
+  ['missing quantization tables',removeTables(219)],
+  ['missing Huffman tables',removeTables(196)],
+ ];
+ assert.deepEqual(inspectJpeg(valid),{width:8,height:4,metadata:false});
+ for(const [name,bad] of cases){
+  let decodes=0;
+  const codec={decode(){decodes++;throw Error('Decoder must not be called');}};
+  assert.throws(()=>inspectJpeg(bad),/Invalid JPEG/,name);
+  assert.throws(()=>canonicalizeJpeg(bad,codec),/Invalid JPEG/,name);
+  const f=fixture({codec});
+  const response=await f.send(bad);
+  assert.equal(response.status,422,name);
+  assert.deepEqual(await response.json(),{message:'invalid_jpeg'},name);
+  assert.equal(f.calls.length,2,name);
+  assert.equal(decodes,0,name);
+ }
+});
