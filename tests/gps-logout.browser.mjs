@@ -276,8 +276,11 @@ async function exerciseReceiverLinks(){
  document.body.append(wrapper);
  attachLiveLocationViewer(open,hide,body,share,viewer,other);
  const expires_at=new Date(Date.now()+900000).toISOString();
- const row=(revision,mode)=>({latitude:48.12345,longitude:11.54321,accuracy_m:5,
-  updated_at:new Date().toISOString(),expires_at,precision_mode:mode,precision_revision:revision});
+ // Use explicit server sample times. A fast browser can complete both reads
+ // within one millisecond, which is a replay, not a fresh downgraded fix.
+ const originalSample=Date.now()-1000;
+ const row=(revision,mode,sample=originalSample)=>({latitude:48.12345,longitude:11.54321,accuracy_m:5,
+  updated_at:new Date(sample).toISOString(),expires_at,precision_mode:mode,precision_revision:revision});
  try{
   state.holdRead=false;
   // No opt-in has occurred at revision zero. An inconsistent response must
@@ -314,6 +317,12 @@ async function exerciseReceiverLinks(){
   state.liveReadRows=[row(2,"approximate")];
   state.releaseRead();
   await refresh;
+  check(!body.querySelector("a[href]")&&!open._liveMap&&!old.hasAttribute("href"),"A new consent revision restored the old measurement");
+  const newer=open.onclick();
+  await wait(()=>!!state.releaseRead);
+  state.liveReadRows=[row(2,"approximate",originalSample+500)];
+  state.releaseRead();
+  await newer;
   const fresh=body.querySelector("a[href]");
   check(fresh&&fresh!==old&&!old.hasAttribute("href")&&!fresh.href.includes("48.12345"),"Downgrade failed to retire precise link");
   check(!open._liveMap&&!body.querySelector("[data-test-map]")&&body.querySelector("button"),"Downgrade did not require a separate map choice");
