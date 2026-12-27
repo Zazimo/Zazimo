@@ -86,7 +86,7 @@ async function checkPhotos(browser, organizer = false) {
   const id = 'a4d6ff57-f7f2-4cbd-961f-9f69760853dc';
   const sent = 'd40cedbc-38df-4dc9-b390-2413dad29acb';
   const jpeg = smallJpeg;
-  let servedPhoto=jpeg;
+  let servedPhoto=jpeg, photoAttached=true, pinActive=false, photoReadStatus=200;
   const caption = 'Večer pri jazere 🌄';
   const row = {id,author_id:author,body:'Lake',created_at:'2026-01-01T10:00:00Z'};
   const errors = [], uploads = [];
@@ -118,14 +118,17 @@ async function checkPhotos(browser, organizer = false) {
       const fields=url.searchParams.get('select');
       if (fields.includes('image_base64')) errors.push('Eager byte download');
       if (!embedded && fields.includes('event_chat_photos')) return reply({code:'PGRST200'},400);
-      const rows = organizer ? [] : [embedded ? {...row,event_chat_photos:{message_id:id}} : row];
+      const rows = organizer ? [] : [embedded && photoAttached ? {...row,event_chat_photos:{message_id:id}} : row];
       if (published) rows.unshift({...row,id:sent,author_id:viewer,body:caption,event_chat_photos:[{message_id:sent}]});
       return reply(rows);
     }
+    if (url.pathname === '/rest/v1/event_chat_pins') return reply(pinActive ? [{message_id:id}] : []);
     if (url.pathname === '/rest/v1/event_chat_photos') {
       transfers++;
       if (req.headers().authorization !== 'Bearer offline' || url.searchParams.get('message_id') !== 'eq.'+id)
         errors.push('Wrong photo access');
+      if(photoReadStatus===204)return reply([]);
+      if(photoReadStatus===403)return reply({message:'Photo access denied'},403);
       return reply([{message_id:id,mime:'image/jpeg',image_base64:servedPhoto}]);
     }
     if (url.pathname === '/rest/v1/rpc/my_event_chat_photo_quota') {
@@ -342,6 +345,61 @@ async function checkPhotos(browser, organizer = false) {
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
   assert.equal(await editor.inputValue(),'');
   assert.equal(transfers,5);
+  // A confirmed removal must retire both copies before either the
+  // pin lookup or the unrelated coordinator response finishes.
+  await list.locator('[data-event-photo="show"]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=log] img[src^="blob:"]')?.naturalWidth===3);
+  pinActive=true;
+  await refresh();
+  await chat.locator('[role="region"] [data-event-photo="show"]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=region] img[src^="blob:"]')?.naturalWidth===3);
+  assert.equal(transfers,7);
+  // A byte lookup can confirm revocation even while chat metadata still
+  // advertises the photo. The other copy must not remain visible.
+  for(const denial of [204,403]){
+    const beforeDenial=transfers;
+    photoReadStatus=denial;
+    await chat.locator('[role="region"] [data-event-photo="download"]').click();
+    await page.waitForFunction(()=>!document.querySelector('[data-event-chat] [role=log] img[src^="blob:"], [data-event-chat] [role=region] img[src^="blob:"]'));
+    assert.equal(await control('show').count(),0);
+    assert.equal(transfers,beforeDenial+1);
+    photoReadStatus=200;
+    await refresh();
+    await list.locator('[data-event-photo="show"]').click();
+    await chat.locator('[role="region"] [data-event-photo="show"]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-event-chat] [role=log] img[src^="blob:"]')?.naturalWidth===3&&document.querySelector('[data-event-chat] [role=region] img[src^="blob:"]')?.naturalWidth===3);
+    assert.equal(transfers,beforeDenial+3);
+  }
+  assert.equal(transfers,13);
+  await page.evaluate(()=>{
+    const before=window.fetch;
+    window.fetch=async (...args)=>{
+      const result=await before(...args);
+      if(result.url.includes('/rest/v1/event_chat_pins?')){
+        await new Promise(resolve=>{window.releasePhotoPin=resolve;});
+      }
+      if(!result.url.includes('/rest/v1/event_coordinators?'))return result;
+      window.fetch=before;
+      await new Promise(resolve=>{window.releasePhotoCoordinator=resolve;});
+      return result;
+    };
+  });
+  photoAttached=false;pinActive=false;
+  const pendingRefresh=refresh();
+  try{
+    await page.waitForFunction(()=>!!window.releasePhotoCoordinator&&!!window.releasePhotoPin);
+    await page.waitForFunction(()=>!document.querySelector('[data-event-chat] [role=log] img[src^="blob:"], [data-event-chat] [role=region] img[src^="blob:"]'));
+    assert.equal(await control('show').count(),0);
+    assert.ok(await list.getByText('Lake').isVisible());
+  }finally{
+    await page.evaluate(()=>{window.releasePhotoPin?.();window.releasePhotoCoordinator?.();});
+    await pendingRefresh;
+  }
+  photoAttached=true;
+  await refresh();
+  assert.equal(await control('show').count(),1);
+  assert.equal(await list.locator('img[src^="blob:"]').count(),0);
+  assert.equal(transfers,13);
   await selectPhoto();
   const submit=()=>chat.locator('form').evaluate(form=>form.onsubmit({preventDefault(){}}));
   await submit();
@@ -376,7 +434,7 @@ async function checkPhotos(browser, organizer = false) {
   await refresh();
   assert.equal(await control('download').count(),0);
   assert.equal(await list.locator('img[src^="blob:"]').count(),0);
-  assert.equal(transfers,5);
+  assert.equal(transfers,13);
   // A quota response may resolve after signing out. It must not send the file.
   full=false;
   await page.evaluate(() => {
