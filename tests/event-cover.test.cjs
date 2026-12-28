@@ -633,6 +633,27 @@ test('a new card cannot revive a signing request after all original consumers de
  }
 });
 
+test('new cards start a fresh read when an attached signing request has already expired',async()=>{
+ for(const wallOnly of [false,true])for(const ignoreAbort of [false,true]){
+  const q=queueFixture({ignoreAbort});
+  const old=q.read('event','owner',1);
+  const oldOutcome=old.then(value=>({value}),error=>({error}));
+  await tick();q.advance(15000,wallOnly);
+  assert.equal(q.calls[0].active(),false);
+  const fresh=q.read('event','owner',1);
+  const freshOutcome=fresh.then(value=>({value}),error=>({error}));
+  await tick();
+  // Settle the obsolete transport even if it did not obey abort.
+  q.calls[0].resolve('stale');await tick();
+  if(q.calls.length>1)q.calls[1].resolve('fresh');
+  assert.match((await oldOutcome).error?.message||'',/timed out/);
+  assert.deepEqual(await freshOutcome,{value:'fresh'});
+  assert.notEqual(fresh,old);assert(q.calls[0].signal.aborted);
+  assert.equal(q.calls.length,2);
+  await tick();assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+ }
+});
+
 function coverImageFixture(){
  let attached=true,timer=null,ms=null,elapsed=0,wallElapsed=0;const removed=[];
  const img={hidden:true,naturalWidth:8,src:'',onload:null,onerror:null,removeAttribute(k){removed.push(k);if(k==='src')this.src='';}};

@@ -2064,7 +2064,7 @@ function drainCoverReads(){
  while(coverReadRunning<COVER_READ_CONCURRENCY&&coverReadQueue.length){
   const entry=coverReadQueue.shift();coverReadRunning++;
   const controller=entry.controller=new AbortController();
-  const expiresAt=performance.now()+COVER_READ_CLIENT_TIMEOUT,wallExpiresAt=Date.now()+COVER_READ_CLIENT_TIMEOUT;
+  const expiresAt=entry.expiresAt=performance.now()+COVER_READ_CLIENT_TIMEOUT,wallExpiresAt=entry.wallExpiresAt=Date.now()+COVER_READ_CLIENT_TIMEOUT;
   const current=()=>performance.now()<expiresAt&&Date.now()<wallExpiresAt&&!eventCoverPageSuspended&&eventCoverReads.get(entry.key)===entry&&coverContext(entry.user,entry.epoch)&&!controller.signal.aborted&&entry.consumers.some(f=>f());
   void(async()=>{
    let timer;
@@ -2092,13 +2092,18 @@ function coverRead(eventId,user,epoch,consumer=()=>coverContext(user,epoch)){
  const prior=eventCoverReads.get(key);
  if(prior){
   prior.consumers=prior.consumers.filter(f=>f());
-  if(prior.consumers.length){
+  if(prior.controller&&(performance.now()>=prior.expiresAt||Date.now()>=prior.wallExpiresAt)){
+   // Timer delivery can lag behind a device resume. A newly attached card
+   // must not inherit an already expired signing request.
+   cancelCoverRead(prior,"Cover request timed out");
+  }else if(prior.consumers.length){
    prior.consumers.push(consumer);return prior.promise;
+  }else{
+   // Do not revive a signing request whose last original card was disposed.
+   // A new card needs a fresh authorization check; an old response may arrive
+   // even after abort, but it no longer owns this key.
+   cancelCoverRead(prior);
   }
-  // Do not revive a signing request whose last original card was disposed.
-  // A new card needs a fresh authorization check; an old response may arrive
-  // even after abort, but it no longer owns this key.
-  cancelCoverRead(prior);
  }
  if(coverReadQueue.length>=COVER_READ_QUEUE_LIMIT)return Promise.reject(Error("Cover read queue full"));
  const entry={key,eventId,user,epoch,consumers:[consumer],queueExpiresAt:performance.now()+COVER_READ_QUEUE_TIMEOUT,queueWallExpiresAt:Date.now()+COVER_READ_QUEUE_TIMEOUT};
