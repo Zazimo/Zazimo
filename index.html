@@ -2036,19 +2036,22 @@ var eventCoverReads=new Map(),eventCoverObserver=null,coverReadQueue=[],coverRea
 const renderedEventCoverDisposers=new Set(),eventCoverEditorDisposers=new Set();
 let eventCoverPageSuspended=false,eventCoverPageEpoch=0;
 const eventCoverBucket="event-cover-photos";
-const COVER_READ_CONCURRENCY=4,COVER_READ_QUEUE_LIMIT=48,COVER_READ_CLIENT_TIMEOUT=15000;
+const COVER_READ_CONCURRENCY=4,COVER_READ_QUEUE_LIMIT=48,COVER_READ_CLIENT_TIMEOUT=15000,COVER_READ_QUEUE_TIMEOUT=30000;
 function coverText(sk,de,en){return currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;}
 function coverObjectPath(path){return path.split("/").map(encodeURIComponent).join("/");}
 function coverContext(user,epoch){return session?.user?.id===user&&avatarAccountEpoch===epoch;}
-function cancelCoverRead(entry){
+function cancelCoverRead(entry,reason="Cover request canceled"){
  if(eventCoverReads.get(entry.key)===entry)eventCoverReads.delete(entry.key);
- entry.controller?.abort();entry.reject(Error("Cover request canceled"));
+ entry.controller?.abort();entry.reject(Error(reason));
 }
 function pruneCoverReadQueue(){
  for(let i=coverReadQueue.length-1;i>=0;i--){
   const entry=coverReadQueue[i];
   if(eventCoverReads.get(entry.key)!==entry||!coverContext(entry.user,entry.epoch)||!entry.consumers.some(f=>f())){
    coverReadQueue.splice(i,1);cancelCoverRead(entry);
+  }else if(performance.now()>=entry.queueExpiresAt||Date.now()>=entry.queueWallExpiresAt){
+   // Do not turn old queued card work into fresh signing requests after device sleep.
+   coverReadQueue.splice(i,1);cancelCoverRead(entry,"Cover queue timed out");
   }
  }
 }
@@ -2085,14 +2088,14 @@ function drainCoverReads(){
 function coverRead(eventId,user,epoch,consumer=()=>coverContext(user,epoch)){
  if(eventCoverPageSuspended||!coverContext(user,epoch)||!consumer())return Promise.reject(Error("Cover request canceled"));
  const key=user+"|"+epoch+"|"+eventId;
+ pruneCoverReadQueue();
  const prior=eventCoverReads.get(key);
  if(prior){
   prior.consumers=prior.consumers.filter(f=>f());prior.consumers.push(consumer);
   return prior.promise;
  }
- pruneCoverReadQueue();
  if(coverReadQueue.length>=COVER_READ_QUEUE_LIMIT)return Promise.reject(Error("Cover read queue full"));
- const entry={key,eventId,user,epoch,consumers:[consumer]};
+ const entry={key,eventId,user,epoch,consumers:[consumer],queueExpiresAt:performance.now()+COVER_READ_QUEUE_TIMEOUT,queueWallExpiresAt:Date.now()+COVER_READ_QUEUE_TIMEOUT};
  entry.promise=new Promise((resolve,reject)=>{entry.resolve=resolve;entry.reject=reject;});
  eventCoverReads.set(key,entry);coverReadQueue.push(entry);drainCoverReads();
  return entry.promise;

@@ -185,6 +185,32 @@ test('gateway response after elapsed budget is discarded before timeout callback
   const fresh=q.read('event','owner',1);await tick();q.calls.at(-1).resolve('fresh');assert.equal(await fresh,'fresh');
  }
 });
+test('expired queued cards do not request new signed links after sleep or delayed dispatch',async()=>{
+ for(const wallOnly of [false,true]){
+  const q=queueFixture();
+  const busy=Array.from({length:4},(_,i)=>q.read('busy-'+i,'owner',1));
+  const settled=Promise.all(busy.map(p=>assert.rejects(p,/timed out/)));
+  const stale=q.read('stale','owner',1),other=q.read('other','owner',1);
+  const staleRejected=Promise.all([stale,other].map(p=>assert.rejects(p,/queue timed out/)));
+  await tick();q.advance(30000,wallOnly);
+  // A fresh consumer must not coalesce with an expired queued request.
+  const fresh=q.read('stale','owner',1);assert.notEqual(fresh,stale);
+  await staleRejected;
+  q.calls.slice().forEach(c=>c.resolve('late'));await settled;await tick();
+  assert.deepEqual(q.calls.map(c=>c.id),['busy-0','busy-1','busy-2','busy-3','stale']);
+  q.calls.at(-1).resolve('fresh');assert.equal(await fresh,'fresh');
+  assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+ }
+});
+test('draining without another caller rejects a queued card that outlived its budget',async()=>{
+ const q=queueFixture();
+ const busy=Array.from({length:4},(_,i)=>q.read('busy-'+i,'owner',1));
+ const settled=Promise.all(busy.map(p=>assert.rejects(p,/timed out/)));
+ const stale=q.read('stale','owner',1),rejected=assert.rejects(stale,/queue timed out/);
+ await tick();q.advance(30000,true);
+ q.calls.slice().forEach(c=>c.resolve('late'));await settled;await rejected;await tick();
+ assert.equal(q.calls.length,4);assert.deepEqual(q.state(),{running:0,pending:0,entries:0});
+});
 test('detached queued cards are discarded before making gateway requests',async()=>{
  const q=queueFixture();let attached=true;
  const busy=Array.from({length:4},(_,i)=>q.read('busy-'+i,'owner',1));
