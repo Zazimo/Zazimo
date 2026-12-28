@@ -142,6 +142,30 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Only the replacement watch may transmit fresh fixes");
   await h.api.stop();
  }
+ // An online event may arrive after navigator.onLine becomes true, without an
+ // observed offline event. A queued heartbeat write must not become eligible
+ // again when the recovered watch has the same network epoch and sample floor.
+ for(const precise of [false,true]){
+  const h=harness(),write=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const retired=h.watch();
+  h.responses.set("update_live_location_v2",()=>write.promise);
+  h.advance(30000);h.elapse(30000);h.fire(30000);
+  check(h.fixes.length===1,"Heartbeat fix acquired before delayed online event");
+  h.fixes[0].success(h.pos());await flush();
+  const update=h.calls.find(c=>c.key==="update_live_location_v2");
+  check(update&&update.canSend(),"Heartbeat write awaiting transport");
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+  h.handlers.online();await flush();
+  check(h.watch()&&h.watch()!==retired&&!h.api.state().share.awaitingRecovery,"Online recovery rotates watch without an offline event");
+  check(!update.canSend(),"Retired heartbeat cannot dispatch after same-tick recovered authorization");
+  write.resolve(true);await flush();
+  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Retired heartbeat acknowledgement cannot revoke the recovered grant");
+  h.responses.set("update_live_location_v2",async()=>true);
+  h.advance(10000);h.elapse(10000);await h.watch().success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===2,"Current watch may transmit after retired write settles");
+  await h.api.stop();
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){
