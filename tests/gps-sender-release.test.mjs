@@ -1526,6 +1526,25 @@ async function runGpsSenderTests(html){
   check(await h.api.stop(),"Explicit stop remains available during downgrade");
   ack.resolve(true);check(!await pending&&!h.watch()&&!h.api.state().share,"Late downgrade acknowledgement cannot restart a stopped grant");
  }
+ // A downgrade requested after foreground/reconnect begins is still allowed
+ // to clear precise server data, but cannot restart sampling from that ack.
+ for(const transition of ["foreground","reconnect"])for(const completed of [false,true]){
+  const h=harness();choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
+  const recovery=deferred();h.responses.set("recover",()=>recovery.promise);
+  if(transition==="foreground"){h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();}
+  else{h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;h.handlers.online();}
+  await flush();check(h.api.state().share.awaitingRecovery,"Resume authorization pending before downgrade");
+  const ack=deferred();h.responses.set("set_live_location_precision",()=>ack.promise);
+  const pending=h.document.getElementById("liveLocationDowngrade").onclick();await flush();
+  check(!h.watch(),"Downgrade during recovery stops precise acquisition");
+  const rows=[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}];
+  if(completed){recovery.resolve(rows);await flush();}
+  ack.resolve(true);
+  check(!await pending&&!h.watch()&&!h.api.state().share,"Downgrade cannot resume from pre-existing recovery: "+transition+" completed="+completed);
+  check(h.calls.some(c=>c.key==="stop_live_location"),"Interrupted downgrade revokes the grant");
+  if(!completed){recovery.resolve(rows);await flush();}
+  check(!h.watch()&&!h.api.state().share&&!h.calls.some(c=>c.key==="update_live_location_v2"),"Late recovery cannot restore interrupted downgrade");
+ }
  for(const transition of ["hidden","foreground during downgrade","foreground with completed recovery","watch failure"]){
   const h=harness();choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
   const ack=deferred();h.responses.set("set_live_location_precision",()=>ack.promise);

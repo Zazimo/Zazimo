@@ -2686,8 +2686,8 @@ async function downgradeLivePrecision(){
   // grant, with a new low-accuracy watch and no cached pre-downgrade samples.
   // A foreground round trip while the downgrade was in flight makes the old
   // acknowledgement insufficient to restart sampling. Revoke instead of
-  // bypassing the resumed-grant authorization check.
-  if(liveDeadlineExpired(share)||document.hidden||liveVisibilityEpoch!==visibility||!navigator.onLine){await endLiveShare();return false;}
+  // bypassing the resumed-grant authorization check, including one already pending.
+  if(liveDeadlineExpired(share)||document.hidden||liveVisibilityEpoch!==visibility||share.awaitingRecovery||!navigator.onLine){await endLiveShare();return false;}
   share.resumeSampling();
   liveStatus.textContent=livePrecisionText(4);
   return true;
