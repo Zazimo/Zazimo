@@ -30,6 +30,68 @@ end $$;
 reset role;
 select 'Activity cover read gateway restrictive policy assertions passed' as result;
 
+-- The gateway relies on metadata RLS for its service-signed read. A new
+-- permissive policy must not make blocked/group metadata visible, nor let
+-- an eligible viewer remove another member's cover. All deliberate policy,
+-- grant and data changes in this disposable fixture are rolled back.
+begin;
+create policy fixture_broad_metadata on public.event_cover_photos
+  for all to authenticated,anon using(true) with check(true);
+grant select,insert,update,delete on public.event_cover_photos to anon;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+do $ declare affected integer; begin
+ if not exists(select 1 from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001') then
+  raise exception 'Eligible viewer lost metadata access under broad policy'; end if;
+ update public.event_cover_photos set object_path=object_path;
+ get diagnostics affected=row_count;
+ if affected<>0 then raise exception 'Viewer updated cover metadata under broad policy'; end if;
+ delete from public.event_cover_photos;
+ get diagnostics affected=row_count;
+ if affected<>0 then raise exception 'Viewer deleted cover metadata under broad policy'; end if;
+end $;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',true);
+do $ begin
+ if exists(select 1 from public.event_cover_photos) then raise exception 'Blocked viewer read cover metadata under broad policy'; end if;
+end $;
+select set_config('request.jwt.claim.sub','',true);
+do $ begin
+ if exists(select 1 from public.event_cover_photos) then raise exception 'Authenticated role without subject read cover metadata'; end if;
+end $;
+set local role anon;
+do $ declare affected integer; begin
+ if exists(select 1 from public.event_cover_photos) then raise exception 'Guest read cover metadata under accidental grant'; end if;
+ delete from public.event_cover_photos;
+ get diagnostics affected=row_count;
+ if affected<>0 then raise exception 'Guest deleted cover metadata under accidental grant'; end if;
+end $;
+reset role;
+-- Simulate later group scope on the existing event; no new identities.
+update public.events set group_id='20000000-0000-4000-8000-000000000001'
+ where id='10000000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $ declare affected integer; begin
+ if exists(select 1 from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001') then
+  raise exception 'Group cover metadata visible under broad policy'; end if;
+ delete from public.event_cover_photos;
+ get diagnostics affected=row_count;
+ if affected<>0 then raise exception 'Group cover deleted through broad policy'; end if;
+end $;
+reset role;
+update public.events set group_id=null where id='10000000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $ declare affected integer; begin
+ if not exists(select 1 from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001') then
+  raise exception 'Owner lost eligible cover metadata'; end if;
+ delete from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001';
+ get diagnostics affected=row_count;
+ if affected<>1 then raise exception 'Owner could not remove own cover metadata'; end if;
+end $;
+rollback;
+select 'Activity cover metadata broad policy isolation assertions passed' as result;
+
 -- Even a broad permissive DELETE policy must not permit cross-account or
 -- guest removal. Use unqualified DELETE so SELECT-policy filtering cannot
 -- accidentally mask a missing DELETE guard. All test writes roll back.

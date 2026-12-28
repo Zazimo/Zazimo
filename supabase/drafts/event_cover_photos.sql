@@ -24,18 +24,25 @@ revoke all on public.event_cover_photos from public, anon, authenticated;
 grant select,insert,delete on public.event_cover_photos to authenticated;
 -- Cover identity is immutable; only its object pointer can be replaced.
 grant update (object_path) on public.event_cover_photos to authenticated;
-create policy event_cover_read on public.event_cover_photos for select to authenticated using (
-  exists (select 1 from public.events e where e.id=event_id and e.group_id is null)
+-- Keep the scope/ownership boundaries mandatory even if a future permissive
+-- policy is added to this metadata table. The authenticated grant alone is
+-- not authorization; all four command-specific restrictive policies apply.
+create policy event_cover_member_access on public.event_cover_photos for all to authenticated
+  using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
+create policy event_cover_guest_metadata_denied on public.event_cover_photos as restrictive
+  for all to anon using (false) with check (false);
+create policy event_cover_read on public.event_cover_photos as restrictive for select to authenticated using (
+  (select auth.uid()) is not null and exists (select 1 from public.events e where e.id=event_id and e.group_id is null)
 );
-create policy event_cover_insert on public.event_cover_photos for insert to authenticated with check (
+create policy event_cover_insert on public.event_cover_photos as restrictive for insert to authenticated with check (
   exists (select 1 from public.events e where e.id=event_id and e.group_id is null and e.organizer_id=(select auth.uid()))
 );
-create policy event_cover_update on public.event_cover_photos for update to authenticated using (
+create policy event_cover_update on public.event_cover_photos as restrictive for update to authenticated using (
   exists (select 1 from public.events e where e.id=event_id and e.group_id is null and e.organizer_id=(select auth.uid()))
 ) with check (
   exists (select 1 from public.events e where e.id=event_id and e.group_id is null and e.organizer_id=(select auth.uid()))
 );
-create policy event_cover_delete on public.event_cover_photos for delete to authenticated using (
+create policy event_cover_delete on public.event_cover_photos as restrictive for delete to authenticated using (
   exists (select 1 from public.events e where e.id=event_id and e.group_id is null and e.organizer_id=(select auth.uid()))
 );
 create policy event_cover_object_read on storage.objects for select to authenticated using (
