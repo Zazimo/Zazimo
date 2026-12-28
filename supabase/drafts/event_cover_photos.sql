@@ -29,6 +29,12 @@ grant update (object_path) on public.event_cover_photos to authenticated;
 -- not authorization; all four command-specific restrictive policies apply.
 create policy event_cover_member_access on public.event_cover_photos for all to authenticated
   using ((select auth.uid()) is not null) with check ((select auth.uid()) is not null);
+-- Supabase anonymous sign-ins also use the authenticated role. Match the
+-- Edge gateways: explicit false or an absent legacy claim is permitted;
+-- true, null and malformed claim values are not. Keep this restrictive.
+create policy event_cover_permanent_member on public.event_cover_photos as restrictive
+  for all to authenticated using ((select auth.uid()) is not null and coalesce((select auth.jwt()) -> 'is_anonymous', 'false'::jsonb) = 'false'::jsonb)
+  with check ((select auth.uid()) is not null and coalesce((select auth.jwt()) -> 'is_anonymous', 'false'::jsonb) = 'false'::jsonb);
 create policy event_cover_guest_metadata_denied on public.event_cover_photos as restrictive
   for all to anon using (false) with check (false);
 create policy event_cover_read on public.event_cover_photos as restrictive for select to authenticated using (
@@ -167,6 +173,7 @@ revoke all on function private.event_cover_try_retire(text) from public, anon, a
 create function public.retire_event_cover(p_path text) returns boolean
 language plpgsql security definer set search_path='' as $$
 begin
+  if not ((select auth.uid()) is not null and coalesce((select auth.jwt()) -> 'is_anonymous', 'false'::jsonb) = 'false'::jsonb) then return false; end if;
   if not private.event_cover_path_valid(p_path) then return false; end if;
   -- Keep ownership/scope valid through the retirement transaction.
   perform 1 from public.events e where e.id=split_part(p_path,'/',1)::uuid
@@ -178,6 +185,12 @@ begin
 end $$;
 revoke all on function public.retire_event_cover(text) from public, anon, authenticated, service_role;
 grant execute on function public.retire_event_cover(text) to authenticated;
+
+-- The direct owner management path must enforce the same member boundary.
+-- Other buckets and the service-only gateway remain unaffected.
+create policy event_cover_storage_permanent_member on storage.objects as restrictive
+  for all to authenticated using (bucket_id<>'event-cover-photos' or ((select auth.uid()) is not null and coalesce((select auth.jwt()) -> 'is_anonymous', 'false'::jsonb) = 'false'::jsonb))
+  with check (bucket_id<>'event-cover-photos' or ((select auth.uid()) is not null and coalesce((select auth.jwt()) -> 'is_anonymous', 'false'::jsonb) = 'false'::jsonb));
 
 -- Restrictive guards apply only to the new bucket, and also protect it if a
 -- broader permissive Storage policy is added later. No changes to other buckets.

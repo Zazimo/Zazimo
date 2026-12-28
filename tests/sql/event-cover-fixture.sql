@@ -13,6 +13,11 @@ create schema storage;
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
 $$;
+-- Match the signed-claim interface used by the cover member restriction.
+create function auth.jwt() returns jsonb language sql stable as $jwt$
+  select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb)
+$jwt$;
+grant execute on function auth.jwt() to anon,authenticated;
 create function storage.foldername(name text) returns text[] language sql immutable as $$
   select (string_to_array(name,'/'))[1:cardinality(string_to_array(name,'/'))-1]
 $$;

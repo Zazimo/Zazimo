@@ -92,6 +92,61 @@ end $cover_metadata_assert$;
 rollback;
 select 'Activity cover metadata broad policy isolation assertions passed' as result;
 
+-- Anonymous Auth sessions carry a real subject and the authenticated role.
+-- Model that claim on existing identities, never create hosted accounts.
+begin;
+create policy fixture_broad_member_metadata on public.event_cover_photos
+  for all to authenticated using(true) with check(true);
+create policy fixture_broad_member_delete on storage.objects
+  for delete to authenticated using(true);
+insert into storage.objects(bucket_id,name) values
+ ('event-cover-photos','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000013.jpg'),
+ ('event-cover-photos','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000014.jpg');
+insert into private.event_cover_path_state(object_path,state) values
+ ('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000014.jpg','retired');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+do $cover_anonymous_claim$ declare claim text; affected integer; begin
+ for claim in select unnest(array['{"is_anonymous":true}','{"is_anonymous":null}','{"is_anonymous":"false"}']) loop
+  perform set_config('request.jwt.claims',claim,true);
+  if exists(select 1 from public.event_cover_photos) then raise exception 'Non-permanent owner read cover metadata'; end if;
+  if exists(select 1 from storage.objects where bucket_id='event-cover-photos') then raise exception 'Non-permanent owner read cover Storage'; end if;
+  if not exists(select 1 from storage.objects where bucket_id='event-attachments' and name='synthetic-file.pdf') then raise exception 'Unrelated bucket unexpectedly restricted'; end if;
+  update public.event_cover_photos set object_path=object_path;
+  get diagnostics affected=row_count;
+  if affected<>0 then raise exception 'Non-permanent owner updated metadata'; end if;
+  delete from public.event_cover_photos;
+  get diagnostics affected=row_count;
+  if affected<>0 then raise exception 'Non-permanent owner deleted metadata'; end if;
+  begin
+   insert into public.event_cover_photos values ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000013.jpg');
+   raise exception 'Non-permanent owner published metadata';
+  exception when insufficient_privilege then null; end;
+  if public.retire_event_cover('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000013.jpg') then raise exception 'Non-permanent owner retired object'; end if;
+  delete from storage.objects where bucket_id='event-cover-photos' and name like '%/aaaaaaaa-0000-4000-8000-000000000014.jpg';
+  get diagnostics affected=row_count;
+  if affected<>0 then raise exception 'Non-permanent owner removed retired object'; end if;
+ end loop;
+ perform set_config('request.jwt.claims','{"is_anonymous":false}',true);
+ if not exists(select 1 from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001') then raise exception 'Permanent owner lost metadata'; end if;
+ if not exists(select 1 from storage.objects where name like '%/aaaaaaaa-0000-4000-8000-000000000013.jpg') then raise exception 'Permanent owner lost Storage access'; end if;
+ if not public.retire_event_cover('10000000-0000-4000-8000-000000000001/aaaaaaaa-0000-4000-8000-000000000013.jpg') then raise exception 'Permanent owner could not retire object'; end if;
+ delete from storage.objects where bucket_id='event-cover-photos' and name like '%/aaaaaaaa-0000-4000-8000-000000000014.jpg';
+ get diagnostics affected=row_count;
+ if affected<>1 then raise exception 'Permanent owner could not remove retired object'; end if;
+end $cover_anonymous_claim$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+select set_config('request.jwt.claims','{"is_anonymous":true}',true);
+do $cover_anonymous_claim$ begin
+ if exists(select 1 from public.event_cover_photos) then raise exception 'Anonymous viewer read cover metadata'; end if;
+end $cover_anonymous_claim$;
+select set_config('request.jwt.claims','{"is_anonymous":false}',true);
+do $cover_anonymous_claim$ begin
+ if not exists(select 1 from public.event_cover_photos where event_id='10000000-0000-4000-8000-000000000001') then raise exception 'Permanent viewer lost metadata'; end if;
+end $cover_anonymous_claim$;
+rollback;
+select 'Activity cover permanent member boundary assertions passed' as result;
+
 -- Even a broad permissive DELETE policy must not permit cross-account or
 -- guest removal. Use unqualified DELETE so SELECT-policy filtering cannot
 -- accidentally mask a missing DELETE guard. All test writes roll back.
