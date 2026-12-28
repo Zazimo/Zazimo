@@ -89,6 +89,37 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Fresh fix can transmit after verified recovery");
   await h.api.stop();
  }
+ // Retry a transient resumed authorization failure at the next heartbeat.
+ // Never sample while waiting, including when a retry takes longer than one beat.
+ for(const precise of [false,true]){
+  const h=harness(),retry=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  h.responses.set("recover",async()=>{throw Object.assign(Error("Temporary failure"),{status:503});});
+  h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();
+  await flush();
+  check(h.api.state().share.awaitingRecovery,"Failed recovery keeps consent paused");
+  const count=()=>h.calls.filter(c=>c.key==="recover").length;
+  const before=count();
+  h.responses.set("recover",()=>retry.promise);
+  h.advance(30000);h.fire(30000);await flush();
+  check(count()===before+1,"Paused sender retries authorization automatically on heartbeat");
+  check(!h.fixes.length,"Retry cannot acquire GPS");
+  // Exercise an overlapping beat without advancing the simulated clocks past
+  // the request deadline: the heartbeat must not supersede a pending read.
+  h.fire(30000);await flush();
+  check(count()===before+1&&!h.fixes.length,"Heartbeat does not duplicate pending recovery");
+  await h.watch().success(h.pos());await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"No GPS transport during automatic recovery");
+  const stale=h.pos();h.advance(1000);
+  retry.resolve([{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);await flush();
+  check(!h.api.state().share.awaitingRecovery,"Automatic recovery reauthorizes only on complete response");
+  await h.watch().success(stale);await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Automatic retry retires prior GPS fix");
+  await h.watch().success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Automatic recovery permits only fresh fix");
+  await h.api.stop();
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){
