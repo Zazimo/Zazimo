@@ -62,6 +62,37 @@ async function runGpsSenderTests(html){
   }};
   return {permission,listeners,change(next){permission.state=next;for(const listener of listeners)listener();}};
  }
+
+ // An authorization denial from the current recovery read must stop local
+ // sampling just like an authorization denial from the coordinate writer.
+ for(const status of [401,403])for(const confirmed of [true,false]){
+  const h=harness();await h.api.start();const late=h.watch().success;
+  h.responses.set("recover",async()=>{throw Object.assign(Error("Denied"),{status});});
+  if(!confirmed)h.responses.set("stop_live_location",async()=>{throw Error("Offline");});
+  await h.api.recover();await flush();
+  check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Current recovery denial stops sampling: "+status);
+  check(![...h.timers.values()].some(t=>t.ms===30000),"Recovery denial retires heartbeat");
+  await late(h.pos());await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Queued fixes cannot transmit after recovery denial");
+  check(confirmed?!h.api.state().share:h.api.state().share?.stopRequested&&!h.api.state().stopDisabled,"Failed revocation remains explicitly retryable");
+  if(!confirmed){h.responses.set("stop_live_location",async()=>true);await h.api.stop();check(!h.api.state().share,"Explicit retry confirms stop");}
+ }
+ for(const status of [429,503]){
+  const h=harness();await h.api.start();
+  h.responses.set("recover",async()=>{throw Object.assign(Error("Temporary failure"),{status});});
+  await h.api.recover();
+  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Temporary recovery errors do not revoke consent");
+ }
+ for(const reason of ["superseded","account","offline"]){
+  const h=harness(),late=deferred();await h.api.start();
+  h.responses.set("recover",()=>late.promise);const pending=h.api.recover();await flush();
+  if(reason==="superseded"){
+   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(100000+900000).toISOString()}]);await h.api.recover();
+  }else if(reason==="account"){h.api.reset("charlie");h.api.reset("alice");await h.api.start();}
+  else{h.navigator.onLine=false;h.handlers.offline();}
+  late.reject(Object.assign(Error("Old denial"),{status:401}));await pending;await flush();
+  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Stale recovery denial cannot stop a newer context: "+reason);
+ }
  // Resuming a suspended page can precede delayed timers and recovery requests.
  for(const precise of [false,true])for(const transition of ["foreground","reconnect"])for(const clock of ["wall","elapsed"]){
   const h=harness(),stop=deferred();
