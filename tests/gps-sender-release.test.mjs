@@ -63,6 +63,32 @@ async function runGpsSenderTests(html){
   return {permission,listeners,change(next){permission.state=next;for(const listener of listeners)listener();}};
  }
 
+ // On foreground/reconnect, no position may leave the device while the
+ // server is checking the resumed grant. A transient failure keeps it paused.
+ for(const precise of [false,true])for(const transition of ["foreground","reconnect"]){
+  const h=harness(),read=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  h.responses.set("recover",()=>read.promise);
+  if(transition==="foreground"){h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();}
+  else{h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;h.handlers.online();}
+  await flush();h.advance(1000);
+  await h.watch().success(h.pos());await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"No GPS dispatch during resumed authorization: "+transition+" precise="+precise);
+  h.advance(30000);h.fire(30000);
+  check(!h.fixes.length,"No heartbeat acquisition while recovery is pending");
+  read.reject(Object.assign(Error("Temporary failure"),{status:503}));await flush();
+  check(!!h.watch()&&h.api.state().share.awaitingRecovery,"Temporary recovery failure pauses without revoking");
+  await h.watch().success(h.pos());await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Failed recovery cannot authorize a fresh fix");
+  const stale=h.pos();h.advance(1000);
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+  await h.api.recover();await h.watch().success(stale);await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Pre-authorization sample is retired");
+  await h.watch().success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Fresh fix can transmit after verified recovery");
+  await h.api.stop();
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){
@@ -1100,7 +1126,7 @@ async function runGpsSenderTests(html){
    check(!req.canSend(),"Watch transport queued before hide cannot resume after foregrounding");
    d.resolve(false);await pending;
    check(!!h.watch()&&!!h.api.state().share,"Obsolete watch response must not revoke consented share");
-   h.responses.set(route,async()=>true);await h.watch().success(h.pos());
+   h.responses.set(route,async()=>true);await flush();await h.watch().success(h.pos());
    check(h.calls.filter(x=>x.key===route).length===2,"Fresh foreground watch fix can transmit without stale throttle");
    await h.api.stop();
   }
