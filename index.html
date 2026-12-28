@@ -2091,8 +2091,14 @@ function coverRead(eventId,user,epoch,consumer=()=>coverContext(user,epoch)){
  pruneCoverReadQueue();
  const prior=eventCoverReads.get(key);
  if(prior){
-  prior.consumers=prior.consumers.filter(f=>f());prior.consumers.push(consumer);
-  return prior.promise;
+  prior.consumers=prior.consumers.filter(f=>f());
+  if(prior.consumers.length){
+   prior.consumers.push(consumer);return prior.promise;
+  }
+  // Do not revive a signing request whose last original card was disposed.
+  // A new card needs a fresh authorization check; an old response may arrive
+  // even after abort, but it no longer owns this key.
+  cancelCoverRead(prior);
  }
  if(coverReadQueue.length>=COVER_READ_QUEUE_LIMIT)return Promise.reject(Error("Cover read queue full"));
  const entry={key,eventId,user,epoch,consumers:[consumer],queueExpiresAt:performance.now()+COVER_READ_QUEUE_TIMEOUT,queueWallExpiresAt:Date.now()+COVER_READ_QUEUE_TIMEOUT};
@@ -2344,7 +2350,7 @@ window.addEventListener("pageshow",resumeEventCoverPage);
 
 function render(){
  clearRenderedEventCovers();
- // In-flight cover reads can be shared by newly rendered cards; completed URLs are never cached.
+ // Concurrent attached cards can share a signing request; disposed consumers cannot revive it.
  if(eventCoverObserver){eventCoverObserver.disconnect();eventCoverObserver=null;}
 syncCategoryLabels();renderRecommendations();
 const favoriteOwner=favoriteViewer(),favorites=readFavorites(favoriteOwner);

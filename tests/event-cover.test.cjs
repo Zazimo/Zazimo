@@ -154,11 +154,11 @@ test('foreign, malformed and stale gateway responses cannot publish a cover',asy
 const queueStart=html.indexOf('var eventCoverReads=new Map()');
 const queueEnd=html.indexOf('async function coverJpeg(',queueStart);
 assert(queueStart>=0&&queueEnd>queueStart);
-function queueFixture(){
+function queueFixture({ignoreAbort=false}={}){
  const calls=[];let elapsed=0,wallElapsed=0;
  const api=(path,options,active)=>new Promise((resolve,reject)=>{
   assert(active());const call={id:options.headers['x-event-id'],signal:options.signal,active,resolve,reject};calls.push(call);
-  options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+  if(!ignoreAbort)options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
  });
  const make=new Function('api','AbortController','setTimeout','clearTimeout','performance','Date',
   'let session={user:{id:"owner"}},avatarAccountEpoch=1;'+html.slice(queueStart,queueEnd)+
@@ -611,6 +611,26 @@ test('new attached coalesced consumer keeps a pending cover request valid',async
  const fresh=q.read('event','owner',1,()=>true);oldAttached=false;
  assert.equal(fresh,old);assert(q.calls[0].active());q.calls[0].resolve('fresh');
  assert.equal(await fresh,'fresh');await tick();assert.equal(q.state().entries,0);
+});
+
+test('a new card cannot revive a signing request after all original consumers detach',async()=>{
+ for(const ignoreAbort of [false,true]){
+  const q=queueFixture({ignoreAbort});let attached=true;
+  const old=q.read('event','owner',1,()=>attached);
+  const oldSettled=old.then(()=>false,()=>true);
+  await tick();attached=false;
+  assert.equal(q.calls[0].active(),false);
+  const fresh=q.read('event','owner',1);await tick();
+  // Even an abort-ignoring transport must not hand the old result to the new card.
+  const independent=fresh!==old,aborted=q.calls[0].signal.aborted;
+  if(ignoreAbort||!independent)q.calls[0].resolve('stale');
+  await tick();
+  if(q.calls.length>1)q.calls[1].resolve('fresh');
+  assert.equal(await fresh,'fresh');
+  assert(independent&&aborted&&await oldSettled);
+  assert.equal(q.calls.length,2);
+  assert.equal(q.state().entries,0);
+ }
 });
 
 function coverImageFixture(){
