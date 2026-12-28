@@ -1526,15 +1526,26 @@ async function runGpsSenderTests(html){
   check(await h.api.stop(),"Explicit stop remains available during downgrade");
   ack.resolve(true);check(!await pending&&!h.watch()&&!h.api.state().share,"Late downgrade acknowledgement cannot restart a stopped grant");
  }
- for(const transition of ["hidden","watch failure"]){
+ for(const transition of ["hidden","foreground during downgrade","foreground with completed recovery","watch failure"]){
   const h=harness();choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
   const ack=deferred();h.responses.set("set_live_location_precision",()=>ack.promise);
   const pending=h.document.getElementById("liveLocationDowngrade").onclick();await flush();
-  if(transition==="hidden"){h.document.hidden=true;h.handlers.visibilitychange();}
-  else h.navigator.geolocation.watchPosition=()=>{throw Error("Watch unavailable");};
+  const recovery=deferred();
+  if(transition!=="watch failure"){
+   h.responses.set("recover",()=>recovery.promise);
+   h.document.hidden=true;h.handlers.visibilitychange();
+   if(transition!=="hidden"){h.document.hidden=false;h.handlers.visibilitychange();await flush();}
+   if(transition==="foreground with completed recovery"){
+    recovery.resolve([{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);await flush();
+   }
+  }else h.navigator.geolocation.watchPosition=()=>{throw Error("Watch unavailable");};
   ack.resolve(true);
   check(!await pending&&!h.watch()&&!h.api.state().share,"Downgrade fails closed if sampling cannot safely resume: "+transition);
   check(h.calls.some(x=>x.key==="stop_live_location"),"Failed resume revokes server share: "+transition);
+  if(transition==="foreground during downgrade"){
+   recovery.resolve([{share_id:uuid,recipient_id:peer,expires_at:new Date(100000+15*60000).toISOString()}]);await flush();
+   check(!h.watch()&&!h.api.state().share&&!h.calls.some(x=>x.key==="update_live_location_v2"),"Late recovery cannot restore sampling after interrupted downgrade");
+  }
  }
  {
   const h=harness();choosePrecise(h);

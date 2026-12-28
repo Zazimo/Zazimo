@@ -2670,7 +2670,7 @@ async function downgradeLivePrecision(){
  if(liveDeadlineExpired(share)){await endLiveShare();return false;}
  share.precisionChanging=true;
  syncLivePrecisionControls();
- const epoch=liveNetworkEpoch,revision=share.revision;
+ const epoch=liveNetworkEpoch,visibility=liveVisibilityEpoch,revision=share.revision;
  const current=()=>liveShare===share&&session?.user?.id===share.user&&!share.stopRequested&&!liveStopPending&&!logoutInProgress;
  try{
   // Stop high-accuracy acquisition as soon as the user requests less precision.
@@ -2684,7 +2684,10 @@ async function downgradeLivePrecision(){
   share.precision="approximate";share.revision=revision+1;
   // Consent changed while awaiting the RPC. Resume only this still-active
   // grant, with a new low-accuracy watch and no cached pre-downgrade samples.
-  if(liveDeadlineExpired(share)||document.hidden||!navigator.onLine){await endLiveShare();return false;}
+  // A foreground round trip while the downgrade was in flight makes the old
+  // acknowledgement insufficient to restart sampling. Revoke instead of
+  // bypassing the resumed-grant authorization check.
+  if(liveDeadlineExpired(share)||document.hidden||liveVisibilityEpoch!==visibility||!navigator.onLine){await endLiveShare();return false;}
   share.resumeSampling();
   liveStatus.textContent=livePrecisionText(4);
   return true;
