@@ -58,6 +58,50 @@ jobs:
               """], text=True, timeout=10)
           before = snapshot()
           assert "AFTER INSERT" in before and "clock_timestamp" in before
+          # Exercise unsafe catalog drift without any hosted database or
+          # actual members. Check that each rejected rerun leaves the exact
+          # guard and trigger unchanged, then restore the fixture's ACLs.
+          def execute(statement):
+              subprocess.run(psql + ["-c", statement], check=True, timeout=10)
+          def refuse_authority():
+              denied = subprocess.run(migration, capture_output=True, text=True, timeout=10)
+              assert denied.returncode != 0, "Unsafe quota authority accepted"
+              assert "Unexpected photo-like quota authority" in denied.stderr, denied.stderr
+              assert snapshot() == before, "Refusal changed quota catalog"
+          for grant, revoke in [
+              ("grant truncate on public.profile_photo_likes to authenticated",
+               "revoke truncate on public.profile_photo_likes from authenticated"),
+              ("grant delete on private.photo_like_log to authenticated",
+               "revoke delete on private.photo_like_log from authenticated"),
+              ("grant update(created_at) on private.photo_like_log to anon",
+               "revoke update(created_at) on private.photo_like_log from anon"),
+              ("grant insert(user_id) on public.premium_entitlements to authenticated",
+               "revoke insert(user_id) on public.premium_entitlements from authenticated"),
+              ("grant set on parameter session_replication_role to authenticated",
+               "revoke set on parameter session_replication_role from authenticated"),
+          ]:
+              execute(grant)
+              try:
+                  refuse_authority()
+              finally:
+                  execute(revoke)
+          execute("create role photo_quota_drift nologin")
+          execute("grant photo_quota_drift to authenticated with inherit false")
+          try:
+              execute("grant set on parameter session_replication_role to photo_quota_drift")
+              try:
+                  refuse_authority()
+              finally:
+                  execute("revoke set on parameter session_replication_role from photo_quota_drift")
+              execute("grant update(valid_until) on public.premium_entitlements to photo_quota_drift")
+              try:
+                  refuse_authority()
+              finally:
+                  execute("revoke update(valid_until) on public.premium_entitlements from photo_quota_drift")
+          finally:
+              execute("revoke photo_quota_drift from authenticated")
+              execute("drop role photo_quota_drift")
+          print("PASS: direct and delegated quota authority drift refused without catalog changes")
           with subprocess.Popen(psql, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 text=True) as holder:
               try:

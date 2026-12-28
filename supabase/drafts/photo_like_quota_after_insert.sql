@@ -28,6 +28,36 @@ begin
      or pg_catalog.has_any_column_privilege('anon','public.profile_photo_likes','UPDATE') then
     raise exception 'Unexpected client UPDATE privilege; review like permissions';
   end if;
+  -- A quota cannot be authoritative if the app can suppress ordinary
+  -- triggers, mutate its private ledger or grant itself Premium. Include
+  -- non-inherited membership: SET ROLE can reach grants missed by a direct
+  -- has_table_privilege('authenticated', ...) check. Fail closed on drift;
+  -- this migration deliberately does not repair unrelated role grants.
+  if pg_catalog.current_setting('session_replication_role') not in ('origin','local')
+     or exists (
+       select 1
+       from pg_catalog.pg_roles a cross join pg_catalog.pg_roles p
+       where a.rolname in ('anon','authenticated')
+         and pg_catalog.pg_has_role(a.oid,p.oid,'MEMBER')
+         and (
+           p.rolsuper or p.rolbypassrls or p.rolcreaterole
+           or pg_catalog.has_parameter_privilege(p.oid,'session_replication_role','SET')
+           or exists (
+             select 1 from pg_catalog.pg_class c
+             where c.oid in ('public.profile_photo_likes'::regclass,
+               'private.photo_like_log'::regclass,'public.premium_entitlements'::regclass)
+               and c.relowner=p.oid
+           )
+           or pg_catalog.has_table_privilege(p.oid,'public.profile_photo_likes','UPDATE,TRUNCATE,TRIGGER')
+           or pg_catalog.has_any_column_privilege(p.oid,'public.profile_photo_likes','UPDATE')
+           or pg_catalog.has_table_privilege(p.oid,'private.photo_like_log','INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+           or pg_catalog.has_any_column_privilege(p.oid,'private.photo_like_log','INSERT,UPDATE')
+           or pg_catalog.has_table_privilege(p.oid,'public.premium_entitlements','INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+           or pg_catalog.has_any_column_privilege(p.oid,'public.premium_entitlements','INSERT,UPDATE')
+         )
+     ) then
+    raise exception 'Unexpected photo-like quota authority; review app role grants';
+  end if;
   -- Do not overwrite an independently changed guard. Accept only the inspected
   -- original body or this exact candidate (ignoring formatting whitespace).
   if not exists (
