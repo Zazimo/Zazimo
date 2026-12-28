@@ -3454,7 +3454,7 @@ async function manageProfilePhotos(action="list",path=null){
  }catch(error){
   if(!valid())return;
   if(!withinBudget()){
-   albumState={error:true};status.textContent=t("Časový limit vypršal. Obnov zoznam fotografií pred opakovaním.","Zeitlimit überschritten. Aktualisiere die Fotoliste vor einem erneuten Versuch.","Request timed out. Refresh the photo list before retrying.");
+   albumState={error:true};status.textContent=t("Zeitlimit überschritten. Aktualisiere die Fotoliste vor einem erneuten Versuch.","Časový limit vypršal. Obnov zoznam fotografií pred opakovaním.","Request timed out. Refresh the photo list before retrying.");
   }else if(error?.message==="profile_changed"&&activeEditor(editor)){
    editor.ready=false;profileRetry.hidden=false;status.textContent=visibilityCopy().changed;
    albumState=null;albumPanel.open=false;
