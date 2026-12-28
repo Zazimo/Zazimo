@@ -533,3 +533,46 @@ Deno.test('malformed baseline coding tables never reach decoder or Storage',asyn
   assert.equal(decodes,0,name);
  }
 });
+
+
+// A tiny baseline grayscale JPEG: DC zero and EOB each have one-bit code
+// zero. Two 8x8 MCUs, restart interval one, with all-one padding bits.
+function restartFixture(interval=1,entropy=[63,255,208,63]){
+ const lengths=[1,...Array(15).fill(0)];
+ return Uint8Array.from([255,216,
+  255,219,0,67,0,...Array(64).fill(1),
+  255,192,0,11,8,0,8,0,16,1,1,17,0,
+  255,196,0,38,0,...lengths,0,16,...lengths,0,
+  255,221,0,4,interval>>8,interval&255,
+  255,218,0,8,1,1,0,0,63,0,...entropy,255,217]);
+}
+Deno.test('valid restart-coded baseline is decoded and canonicalized',async()=>{
+ const input=restartFixture();
+ assert.deepEqual(inspectJpeg(input),{width:16,height:8,metadata:false});
+ assert.equal(jpeg.decode(input,{useTArray:true,tolerantDecoding:false}).width,16);
+ const f=fixture();
+ const r=await f.send(input);
+ assert.equal(r.status,201);assert.equal(f.calls.length,3);
+ assert.deepEqual(inspectJpeg(f.calls[2].opt.body),{width:16,height:8,metadata:false});
+});
+Deno.test('invalid restart sequence and empty entropy never reach decoder or Storage',async()=>{
+ const cases=[
+  ['restart with zero interval',restartFixture(0)],
+  ['wrong first restart index',restartFixture(1,[63,255,209,63])],
+  ['missing restart marker',restartFixture(1,[63,63])],
+  ['extra restart marker',restartFixture(1,[63,255,208,63,255,209,63])],
+  ['restart too early for declared interval',restartFixture(2)],
+  ['empty before restart',restartFixture(1,[255,208,63])],
+  ['empty after restart',restartFixture(1,[63,255,208])],
+  ['empty scan',restartFixture(0,[])],
+ ];
+ for(const [name,bad] of cases){
+  let decodes=0;
+  const codec={decode(){decodes++;throw Error('Decoder must not be called');}};
+  assert.throws(()=>inspectJpeg(bad),/Invalid JPEG/,name);
+  assert.throws(()=>canonicalizeJpeg(bad,codec),/Invalid JPEG/,name);
+  const f=fixture({codec});const r=await f.send(bad);
+  assert.equal(r.status,422,name);assert.deepEqual(await r.json(),{message:'invalid_jpeg'},name);
+  assert.equal(f.calls.length,2,name);assert.equal(decodes,0,name);
+ }
+});

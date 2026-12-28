@@ -16,14 +16,22 @@ export function inspectJpeg(bytes){
  // and sampling factors must not enter the decoder, and an early EOI must
  // not hide appended data or metadata from the canonical-output check.
  let pos=2,frame=null,components=null,metadata=false,inScan=false;
+ let restartInterval=0,restarts=0,expectedRestarts=0,hasEntropy=false,maxH=1,maxV=1;
  const scanned=new Set(),quantization=new Set(),huffman=new Set();
  while(pos<bytes.length){
-  if(inScan)while(pos<bytes.length&&bytes[pos]!==255)pos++;
+  if(inScan)while(pos<bytes.length&&bytes[pos]!==255){hasEntropy=true;pos++;}
   if(pos>=bytes.length||bytes[pos++]!==255)fail();
   while(pos<bytes.length&&bytes[pos]===255)pos++;
   if(pos>=bytes.length)fail();
   const marker=bytes[pos++];
-  if(inScan&&(marker===0||(marker>=208&&marker<=215)))continue;
+  if(inScan&&marker===0){hasEntropy=true;continue;}
+  if(inScan&&marker>=208&&marker<=215){
+   // Restart markers must follow the declared MCU interval and cycle RST0–7.
+   // Reject an empty segment, a missing DRI, or extra/out-of-order markers.
+   if(!hasEntropy||restarts>=expectedRestarts||marker!==208+(restarts%8))fail();
+   restarts++;hasEntropy=false;continue;
+  }
+  if(inScan&&(!hasEntropy||restarts!==expectedRestarts))fail();
   inScan=false;
   if(marker===217){
    if(!frame||scanned.size!==components.size||pos!==bytes.length)fail();
@@ -40,25 +48,30 @@ export function inspectJpeg(bytes){
    for(let i=pos+8;i<end;i+=3){
     const id=bytes[i],h=bytes[i+1]>>4,v=bytes[i+1]&15;
     if(components.has(id)||h<1||h>4||v<1||v>4||bytes[i+2]>3)fail();
-    components.set(id,{blocks:h*v,quantization:bytes[i+2]});
+    components.set(id,{h,v,blocks:h*v,quantization:bytes[i+2]});
+    maxH=Math.max(maxH,h);maxV=Math.max(maxV,v);
    }
    frame={width,height};
   }else if(marker===218){
    if(!frame||length<6)fail();
    const count=bytes[pos+2];
    if(count<1||count>components.size||length!==6+2*count)fail();
-   let blocks=0;
+   let blocks=0,single=null;
    for(let i=pos+3;i<pos+3+2*count;i+=2){
     const id=bytes[i],tables=bytes[i+1];
     if(!components.has(id)||scanned.has(id)||(tables>>4)>3||(tables&15)>3)fail();
     const component=components.get(id);
     if(!quantization.has(component.quantization)||!huffman.has(tables>>4)||!huffman.has(16+(tables&15)))fail();
-    scanned.add(id);blocks+=component.blocks;
+    scanned.add(id);blocks+=component.blocks;single=component;
    }
    // Sequential baseline scans encode each component once with these
    // spectral parameters; interleaved MCUs are bounded to ten blocks.
    if((count>1&&blocks>10)||bytes[end-3]!==0||bytes[end-2]!==63||bytes[end-1]!==0)fail();
-   inScan=true;
+   const mcus=count===1?
+    Math.ceil(frame.width*single.h/(8*maxH))*Math.ceil(frame.height*single.v/(8*maxV)):
+    Math.ceil(frame.width/(8*maxH))*Math.ceil(frame.height/(8*maxV));
+   expectedRestarts=restartInterval?Math.floor((mcus-1)/restartInterval):0;
+   restarts=0;hasEntropy=false;inScan=true;
   }else if(marker===219){
    // Baseline JPEG uses 8-bit, nonzero quantizers. Parse each complete
    // table before passing attacker-controlled bytes to the codec.
@@ -90,6 +103,7 @@ export function inspectJpeg(bytes){
    }
   }else if(marker===221){
    if(length!==4)fail();
+   restartInterval=bytes[pos+2]*256+bytes[pos+3];
   }else if(marker!==254&&!(marker>=224&&marker<=239))fail();
   if((marker>=225&&marker<=239)||marker===254)metadata=true;
   pos=end;
