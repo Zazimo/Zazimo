@@ -13,7 +13,9 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Browser dependency downloads can exhaust 15 minutes on a slow runner mirror.
+    # Keep both browser engines mandatory and bound installation independently.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,7 +23,12 @@ jobs:
           node-version: '22'
       - run: node --test tests/member-directory.cjs
       - run: npm install --no-save --ignore-scripts playwright@1.51.1 jpeg-js@0.4.4
-      - run: npx playwright install --with-deps chromium webkit
+      - name: Install Chromium and WebKit system dependencies
+        timeout-minutes: 25
+        run: npx playwright install-deps chromium webkit
+      - name: Install pinned Chromium and WebKit browser builds
+        timeout-minutes: 8
+        run: npx playwright install chromium webkit
       - name: Test activity cover UI and real JPEG codec in Chromium and WebKit
         run: node tests/event-cover-browser.cjs
       - name: Test guest access and activity invitations
