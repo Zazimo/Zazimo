@@ -3373,7 +3373,19 @@ async function manageProfilePhotos(action="list",path=null){
  const op=albumOperation={controller:new AbortController()};
  const signal=op.controller.signal;
  const valid=()=>albumOperation===op&&avatarAccountEpoch===epoch&&session?.user?.id===owner&&!logoutInProgress;
- const request=(url,options={})=>api(url,{...options,signal,cache:"no-store",redirect:"error"},()=>valid()&&!signal.aborted);
+ // A suspended mobile tab can resume network continuations before its
+ // abort timer. Never dispatch another mutation under an expired operation.
+ const lease=eventAttachmentLease(30000);
+ const withinBudget=()=>!signal.aborted&&lease.remaining()>0;
+ const ensure=()=>{
+  if(!valid())throw Error("Profile photo context changed");
+  if(!withinBudget()){op.controller.abort();throw Error("Profile photo operation timed out");}
+ };
+ const request=async(url,options={})=>{
+  ensure();
+  const result=await api(url,{...options,signal,cache:"no-store",redirect:"error"},()=>valid()&&withinBudget());
+  ensure();return result;
+ };
  const timer=setTimeout(()=>op.controller.abort(),30000);
  const read=async()=>{
   const [results,limit]=await Promise.all([
@@ -3381,6 +3393,7 @@ async function manageProfilePhotos(action="list",path=null){
    request("/rest/v1/rpc/my_profile_photo_limit").catch(()=>null)
   ]);
   if(!valid())return null;
+  ensure();
   profileLimitUnknown=limit!==freeProfilePhotoLimit&&limit!==maxProfilePhotoLimit;
   profilePhotoLimit=profileLimitUnknown?freeProfilePhotoLimit:limit;
   const seen=new Set();
@@ -3404,7 +3417,7 @@ async function manageProfilePhotos(action="list",path=null){
   phase=action;
   if(action==="upload"){
    if(rows.length>=profilePhotoLimit){status.textContent=profileLimitUnknown?albumText().quotaRetry:albumText().full;return;}
-   const current=()=>valid()&&!signal.aborted&&input.files[0]===file&&activeEditor(editor);
+   const current=()=>valid()&&withinBudget()&&input.files[0]===file&&activeEditor(editor);
    if(!current())return;
    phase="prepare";status.textContent=copy.preparing;
    const jpeg=await prepareProfilePhoto(file,current);
@@ -3440,7 +3453,9 @@ async function manageProfilePhotos(action="list",path=null){
   if(rows)albumState={rows};
  }catch(error){
   if(!valid())return;
-  if(error?.message==="profile_changed"&&activeEditor(editor)){
+  if(!withinBudget()){
+   albumState={error:true};status.textContent=t("Časový limit vypršal. Obnov zoznam fotografií pred opakovaním.","Zeitlimit überschritten. Aktualisiere die Fotoliste vor einem erneuten Versuch.","Request timed out. Refresh the photo list before retrying.");
+  }else if(error?.message==="profile_changed"&&activeEditor(editor)){
    editor.ready=false;profileRetry.hidden=false;status.textContent=visibilityCopy().changed;
    albumState=null;albumPanel.open=false;
   }else if(phase==="read"){albumState={error:true};status.textContent=copy.error;}

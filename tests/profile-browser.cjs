@@ -494,3 +494,34 @@ test("a corrupt JPEG never reaches Storage or changes the current photo", async 
   assert.deepEqual([state.uploads, state.updates, state.deletes], [[], [], []]);
   assert.equal(owner.current, current);
 });
+
+for (const phase of ["reserve", "storage"]) {
+  test("expired mobile album operation cannot dispatch the next mutation after " + phase, async t => {
+    const { owner, state, page, upload, expand, expectCount } = await setup(t, "ok", 1, 10);
+    const current = owner.current;
+    await expand();
+    await expectCount(1, 10);
+    await page.evaluate(({phase,bucket})=>{
+      const original=window.fetch, realNow=Date.now.bind(Date);
+      let offset=0;
+      Date.now=()=>realNow()+offset;
+      window.fetch=async(target,options)=>{
+        const response=await original(target,options);
+        const path=new URL(target,location.href).pathname;
+        if(options?.method==="POST"&&response.ok&&
+          (phase==="reserve"?path==="/rest/v1/rpc/reserve_profile_photo":path.startsWith(bucket+"/"))){
+          offset=31000;
+        }
+        return response;
+      };
+    },{phase,bucket});
+    await page.locator("#avatarFile").setInputFiles({name:"photo.jpg",mimeType:"image/jpeg",buffer:jpeg});
+    await upload.tap();
+    await page.waitForFunction(()=>/Časový limit vypršal/.test(document.getElementById("profileStatus").textContent));
+    assert.equal(state.reservations,1);
+    assert.equal(state.uploads.length,phase==="reserve"?0:1);
+    assert.deepEqual(state.updates,[]);
+    assert.deepEqual(state.deletes,[]);
+    assert.equal(owner.current,current);
+  });
+}
