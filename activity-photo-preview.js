@@ -151,7 +151,7 @@ function attachActivityPhotoPreview(input,preview,status){
   clear();const file=input.files?.[0];if(!file||input.disabled)return;
   const token=generation;
   const active=()=>token===generation&&input.files?.[0]===file&&!input.disabled;
-  const expiresAt=performance.now()+activityPhotoPreviewTimeout;
+  const expiresAt=performance.now()+activityPhotoPreviewTimeout,wallExpiresAt=Date.now()+activityPhotoPreviewTimeout;
   let timer,expired=false,phase='inspect',detach=()=>{};
   const deadline=new Promise((_,reject)=>{
    cancelPending=()=>reject(Error('Preview canceled'));
@@ -160,7 +160,8 @@ function attachActivityPhotoPreview(input,preview,status){
   const ensure=()=>{
    if(!active())throw Error('Preview canceled');
    // Promise completions can run before a delayed timeout callback.
-   if(expired||performance.now()>=expiresAt){expired=true;throw Error('Preview timed out');}
+   // The monotonic clock can pause during device sleep.
+   if(expired||performance.now()>=expiresAt||Date.now()>=wallExpiresAt){expired=true;throw Error('Preview timed out');}
   };
   status.textContent=t('Kontrolujem fotografiu…','Foto wird geprüft…','Checking photo…');
   try{

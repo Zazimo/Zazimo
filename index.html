@@ -3309,10 +3309,11 @@ function renderProfilePhotos(){
 const PROFILE_PHOTO_TIMEOUT=20000;
 async function prepareProfilePhoto(file,current){
  let expired=false,timer,bitmap=null,canvas=null;
- const expiresAt=performance.now()+PROFILE_PHOTO_TIMEOUT;
+ const expiresAt=performance.now()+PROFILE_PHOTO_TIMEOUT,wallExpiresAt=Date.now()+PROFILE_PHOTO_TIMEOUT;
  const check=()=>{
   if(!current())throw Error("Photo changed");
-  if(expired||performance.now()>=expiresAt){expired=true;throw Error("Photo processing timed out");}
+  // The monotonic clock can pause during device sleep.
+  if(expired||performance.now()>=expiresAt||Date.now()>=wallExpiresAt){expired=true;throw Error("Photo processing timed out");}
  };
  const release=()=>{
   if(bitmap){bitmap.close();bitmap=null;}

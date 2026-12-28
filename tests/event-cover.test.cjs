@@ -512,7 +512,7 @@ test('inactive account never starts local processing',async()=>{
  function previewLifecycleFixture({fallback=false,objectUrlFailure=false}={}){
   const handlers={},formHandlers={},windowHandlers={},imageHandlers=new Map();
   const inspections=[],decodes=[],revoked=[];
-  let timer=null,created=0,elapsed=0;
+  let timer=null,created=0,elapsed=0,wallElapsed=0;
   const input={files:[],disabled:false,addEventListener:(k,fn)=>handlers[k]=fn,form:{addEventListener:(k,fn)=>formHandlers[k]=fn},set value(v){if(v==='')this.files=[];}};
   const preview={hidden:true,naturalWidth:8,naturalHeight:4,src:'',removeAttribute(k){if(k==='src')this.src='';},addEventListener(k,fn){imageHandlers.set(k,fn);},removeEventListener(k,fn){if(imageHandlers.get(k)===fn)imageHandlers.delete(k);}};
   if(!fallback)preview.decode=()=>new Promise((resolve,reject)=>decodes.push({resolve,reject}));
@@ -520,12 +520,12 @@ test('inactive account never starts local processing',async()=>{
   const inspect=()=>new Promise((resolve,reject)=>inspections.push({resolve,reject}));
   const url={createObjectURL:()=>{if(objectUrlFailure)throw Error('URL unavailable');return 'blob:'+ ++created;},revokeObjectURL:x=>revoked.push(x)};
   const source=photoPreview.slice(photoPreview.indexOf('const activityPhotoPreviewTimeout='));
-  const attach=new Function('document','window','URL','setTimeout','clearTimeout','inspectActivityPhoto','activityPhotoMaxSide','activityPhotoMaxPixels','performance',source+';return attachActivityPhotoPreview;')(
+  const attach=new Function('document','window','URL','setTimeout','clearTimeout','inspectActivityPhoto','activityPhotoMaxSide','activityPhotoMaxPixels','performance','Date',source+';return attachActivityPhotoPreview;')(
    {addEventListener(){}},{addEventListener:(k,fn)=>windowHandlers[k]=fn},url,
-   (fn,ms)=>{assert.equal(ms,15000);timer=fn;return fn;},fn=>{if(timer===fn)timer=null;},inspect,16384,40000000,{now:()=>elapsed}
+   (fn,ms)=>{assert.equal(ms,15000);timer=fn;return fn;},fn=>{if(timer===fn)timer=null;},inspect,16384,40000000,{now:()=>elapsed},{now:()=>wallElapsed}
   );
   attach(input,preview,status);
-  return {input,preview,status,revoked,inspections,decodes,imageHandlers,select(){input.files=[{}];return handlers.change();},expire:()=>{assert(timer);timer();},reset:()=>formHandlers.reset(),hide:()=>windowHandlers.pagehide(),created:()=>created,advance:()=>{elapsed=15000;},hasTimer:()=>Boolean(timer)};
+  return {input,preview,status,revoked,inspections,decodes,imageHandlers,select(){input.files=[{}];return handlers.change();},expire:()=>{assert(timer);timer();},reset:()=>formHandlers.reset(),hide:()=>windowHandlers.pagehide(),created:()=>created,advance:(wallOnly=false)=>{if(wallOnly)wallElapsed=15000;else elapsed=15000;},hasTimer:()=>Boolean(timer)};
  }
  test('preview stays hidden until successful decode and revokes URL on reset',async()=>{
   const f=previewLifecycleFixture();const pending=f.select();f.inspections[0].resolve();await tick();
@@ -543,11 +543,11 @@ test('inactive account never starts local processing',async()=>{
   assert(f.preview.hidden);assert.deepEqual(f.revoked,['blob:1']);assert(!f.hasTimer());
  });
  test('elapsed preview budget rejects late inspection and decode before timer delivery',async()=>{
-  for(const phase of ['inspect','decode','fallback']){
+  for(const wallOnly of [false,true])for(const phase of ['inspect','decode','fallback']){
    const f=previewLifecycleFixture({fallback:phase==='fallback'});const pending=f.select();
-   if(phase==='inspect'){f.advance();f.inspections[0].resolve();}
+   if(phase==='inspect'){f.advance(wallOnly);f.inspections[0].resolve();}
    else{
-    f.inspections[0].resolve();await tick();f.advance();
+    f.inspections[0].resolve();await tick();f.advance(wallOnly);
     if(phase==='fallback')f.imageHandlers.get('load')();else f.decodes[0].resolve();
    }
    await pending;assert(f.preview.hidden);assert.equal(f.input.files.length,0);
@@ -737,17 +737,17 @@ test('page lifecycle clears rendered sources, disconnects observer and invalidat
 
 // Profile and activity-chat conversion share the same bounded decoder.
 function sharedPhotoFixture({inspect=preflight.inspect,decode,encode,active=()=>true}={}){
- let closed=0,drawn=0,decodes=0,timer=null,elapsed=0,canvas;
+ let closed=0,drawn=0,decodes=0,timer=null,elapsed=0,wallElapsed=0,canvas;
  const bitmap={width:8,height:4,close(){closed++;}};
  const start=html.indexOf('const PROFILE_PHOTO_TIMEOUT='),end=html.indexOf('async function manageProfilePhotos(',start);
  assert(start>=0&&end>start);
- const convert=new Function('inspectActivityPhoto','createImageBitmap','document','activityPhotoMaxSide','activityPhotoMaxPixels','setTimeout','clearTimeout','performance',html.slice(start,end)+';return prepareProfilePhoto;')(
+ const convert=new Function('inspectActivityPhoto','createImageBitmap','document','activityPhotoMaxSide','activityPhotoMaxPixels','setTimeout','clearTimeout','performance','Date',html.slice(start,end)+';return prepareProfilePhoto;')(
   inspect,()=>{decodes++;return decode?decode(bitmap):Promise.resolve(bitmap);},
   {createElement:()=>canvas={width:0,height:0,getContext:()=>({fillRect(){},drawImage(){drawn++;}}),toBlob:cb=>encode?encode(cb):cb({type:'image/jpeg',size:5})}},
-  16384,40000000,(cb,ms)=>{assert.equal(ms,20000);timer=cb;return 1;},()=>{timer=null;},{now:()=>elapsed}
+  16384,40000000,(cb,ms)=>{assert.equal(ms,20000);timer=cb;return 1;},()=>{timer=null;},{now:()=>elapsed},{now:()=>wallElapsed}
  );
  const file=new Blob([jpegHeader(8,4)],{type:'image/jpeg'});
- return {run:(input=file)=>convert(input,active),expire:()=>{assert(timer);timer();},advance:()=>{elapsed=20000;},stats:()=>({closed,drawn,decodes,canvasWidth:canvas?.width??0}),hasTimer:()=>Boolean(timer)};
+ return {run:(input=file)=>convert(input,active),expire:()=>{assert(timer);timer();},advance:(wallOnly=false)=>{if(wallOnly)wallElapsed=20000;else elapsed=20000;},stats:()=>({closed,drawn,decodes,canvasWidth:canvas?.width??0}),hasTimer:()=>Boolean(timer)};
 }
 test('shared photo conversion preserves the 12 MiB source allowance and 500 KiB JPEG output',async()=>{
  const source=new Blob([jpegHeader(8,4),new Uint8Array(6*1024*1024)],{type:'image/jpeg'});
@@ -786,5 +786,21 @@ test('shared photo checks monotonic time and account changes before drawing',asy
   if(elapsed)f.advance();else active=false;
   release();await assert.rejects(pending,elapsed?/timed out/:/Photo changed/);
   assert.deepEqual(f.stats(),{closed:1,drawn:0,decodes:1,canvasWidth:0});assert(!f.hasTimer());
+ }
+});
+
+// A device may suspend performance.now() and defer timer callbacks during sleep.
+test('shared photo refuses late inspection, bitmap and encode completions on either elapsed clock',async()=>{
+ for(const wallOnly of [false,true])for(const phase of ['inspect','decode','encode']){
+  let release;
+  const f=sharedPhotoFixture(phase==='inspect'?{inspect:()=>new Promise(r=>release=r)}:
+   phase==='decode'?{decode:b=>new Promise(r=>release=()=>r(b))}:
+   {encode:cb=>release=()=>cb({type:'image/jpeg',size:5})});
+  const pending=f.run();const denied=assert.rejects(pending,/timed out/);
+  for(let i=0;i<20&&!release;i++)await tick();
+  assert(release);f.advance(wallOnly);release();await denied;await tick();
+  assert.deepEqual(f.stats(),phase==='inspect'?{closed:0,drawn:0,decodes:0,canvasWidth:0}:
+   phase==='decode'?{closed:1,drawn:0,decodes:1,canvasWidth:0}:{closed:1,drawn:1,decodes:1,canvasWidth:0});
+  assert(!f.hasTimer());
  }
 });
