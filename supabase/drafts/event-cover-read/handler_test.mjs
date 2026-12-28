@@ -110,7 +110,7 @@ Deno.test('cancellation between upstream response and JSON parsing stops every s
 });
 
 Deno.test('elapsed read deadline stops each upstream response or JSON phase before issuing or returning a link',async()=>{
- for(const phase of ['response','json']){
+ for(const clock of ['now','wallNow'])for(const phase of ['response','json']){
   for(const stopAt of [1,2,3,4,5]){
    let elapsed=0,calls=0;
    const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
@@ -119,7 +119,7 @@ Deno.test('elapsed read deadline stops each upstream response or JSON phase befo
     if(phase==='response'&&n===stopAt)elapsed=READ_TIMEOUT_MS;
     return delayedJson(payloads[n-1],()=>{if(phase==='json'&&n===stopAt)elapsed=READ_TIMEOUT_MS;});
    };
-   const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,now:()=>elapsed});
+   const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,[clock]:()=>elapsed});
    const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
    assert.equal(r.status,503,phase+' '+stopAt);assert.equal(calls,stopAt);
    assert.deepEqual(await r.json(),{message:'cover_unavailable'});
@@ -127,11 +127,11 @@ Deno.test('elapsed read deadline stops each upstream response or JSON phase befo
  }
 });
 Deno.test('read deadline is shared, not restarted for each operation',async()=>{
- for(const step of [1999,2000]){
+ for(const clock of ['now','wallNow'])for(const step of [1999,2000]){
   let elapsed=0,calls=0;
   const payloads=[{id:user,role:'authenticated'},true,[{object_path:path}],{signedURL:prefix+'synthetic.jwt'},[{object_path:path}]];
   const request=async()=>{const n=++calls;return delayedJson(payloads[n-1],()=>{elapsed+=step;});};
-  const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,now:()=>elapsed});
+  const handler=createReadHandler({baseUrl:base,anonKey:'anon',serviceKey:'service',origins:[origin],request,[clock]:()=>elapsed});
   const r=await handler(new Request('https://gateway.invalid/',{method:'POST',headers:{Authorization:'Bearer caller','x-event-id':event}}));
   assert.equal(calls,5);
   assert.equal(r.status,step===1999?200:503);

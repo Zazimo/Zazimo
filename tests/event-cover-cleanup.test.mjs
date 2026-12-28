@@ -50,6 +50,7 @@ test('failed Storage deletion is recorded without retrying unclaimed paths',asyn
 });
 
 test('shared budget stops new claims and physical deletion after a slow claim response',async()=>{
+ for(const source of ['now','wallNow']){
  const calls=[];let clock=0;
  const second=path.replace('11111111','22222222');
  const request=async(url,o)=>{
@@ -59,8 +60,9 @@ test('shared budget stops new claims and physical deletion after a slow claim re
   clock=120001;
   return Response.json(true);
  };
- const result=await cleanup(cleanupConfig({...env,ZAZIMO_ALLOW_EVENT_COVER_CLEANUP:'true'},['--apply']),{request,now:()=>clock});
+ const result=await cleanup(cleanupConfig({...env,ZAZIMO_ALLOW_EVENT_COVER_CLEANUP:'true'},['--apply']),{request,[source]:()=>clock});
  assert.equal(result.deleteRequestsSucceeded,0);assert.equal(result.deferred,2);assert.equal(result.errors,1);assert.deepEqual(calls.map(x=>x.method),['POST','POST']);
+ }
 });
 test('invalid overall budget is rejected before contacting staging',async()=>{
  for(const budgetMs of [0,120001,NaN])await assert.rejects(cleanup(cleanupConfig(env,[]),{budgetMs,request:()=>{throw Error('unexpected network');}}),/Invalid cleanup budget/);
@@ -97,11 +99,11 @@ test('oversized claim response cannot authorize physical deletion',async()=>{
  assert.equal(result.deleteRequestsSucceeded,0);assert.equal(calls.length,2);
  assert.equal(item.cancelled(),1);
 });
-test('per-call monotonic deadline rejects late claim headers and EOF before delete',async()=>{
- for(const stage of ['headers','eof']){
+test('per-call dual-clock deadline rejects late claim headers and EOF before delete',async()=>{
+ for(const source of ['now','wallNow'])for(const stage of ['headers','eof']){
   let clock=0,calls=0;
   const item=streamResponse([new TextEncoder().encode('true')],{onPull:n=>{if(stage==='eof'&&n===2)clock=CLEANUP_CALL_TIMEOUT_MS;}});
-  const result=await cleanup(applyConfig(),{now:()=>clock,request:async()=>{
+  const result=await cleanup(applyConfig(),{[source]:()=>clock,request:async()=>{
    if(++calls===1)return Response.json([{object_path:path}]);
    assert.equal(calls,2);
    if(stage==='headers')clock=CLEANUP_CALL_TIMEOUT_MS;

@@ -11,7 +11,7 @@ const bucket='event-cover-photos';
 function discardResponse(response){
  void response.body?.cancel().catch(()=>{});
 }
-export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fetch,now=()=>performance.now()}){
+export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fetch,now=()=>performance.now(),wallNow=()=>Date.now()}){
  requireIndependentCoverUrl(baseUrl);
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
@@ -32,11 +32,11 @@ export function createReadHandler({baseUrl,anonKey,serviceKey,origins,request=fe
   try{
    // One end-to-end upstream deadline, including both metadata checks. A
    // disconnected caller must not keep the authorization/signing chain alive.
-   const deadline=now()+READ_TIMEOUT_MS;
+   const deadline=now()+READ_TIMEOUT_MS,wallDeadline=wallNow()+READ_TIMEOUT_MS;
    const signal=AbortSignal.any([req.signal,AbortSignal.timeout(READ_TIMEOUT_MS)]);
    // A resolved response or synchronous JSON work can delay timer delivery.
-   // Never sign or return a link after the monotonic request budget expires.
-   const ensureActive=()=>{if(signal.aborted||now()>=deadline)throw Error('Read interrupted');};
+   // A suspended runtime may pause the monotonic clock. Either clock may expire the budget.
+   const ensureActive=()=>{if(signal.aborted||now()>=deadline||wallNow()>=wallDeadline)throw Error('Read interrupted');};
    const fetchInternal=async(path,options)=>{
     ensureActive();
     const response=await waitForCoverOperation(signal,()=>request(baseUrl+path,{...options,redirect:'error',signal}),discardResponse);

@@ -10,9 +10,9 @@ const makeJpeg=(width=8,height=4)=>{
  return Uint8Array.from(jpeg.encode({width,height,data},80).data);
 };
 const valid=makeJpeg();
-function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg,bodyTimeoutMs,requestTimeoutMs,onCall,now,respond}={}){
+function fixture({auth={id:user,role:'authenticated'},authStatus=200,reservation=path,storageStatus=200,codec=jpeg,bodyTimeoutMs,requestTimeoutMs,onCall,now,wallNow,respond}={}){
  const calls=[];
- const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,bodyTimeoutMs,requestTimeoutMs,now,request:async(url,opt)=>{
+ const handler=createHandler({baseUrl,anonKey:'synthetic-anon',serviceKey:'synthetic-service',origins:[origin],codec,bodyTimeoutMs,requestTimeoutMs,now,wallNow,request:async(url,opt)=>{
   calls.push({url,opt});assert.equal(opt.redirect,'error');
   if(onCall)await onCall(url,opt,calls.length);
   const override=respond?.(calls.length);
@@ -190,18 +190,20 @@ Deno.test('disconnect during Auth or reservation JSON parsing fails closed',asyn
 });
 
 Deno.test('elapsed synchronous codec budget cannot dispatch a Storage write before timer fires',async()=>{
- for(const fail of [false,true]){
+ for(const clock of ['now','wallNow'])for(const fail of [false,true]){
   let tick=0;
   const codec={decode(...args){const result=jpeg.decode(...args);tick=30000;if(fail)throw Error('codec failed after deadline');return result;},encode:jpeg.encode};
-  const f=fixture({codec,now:()=>tick});
+  const f=fixture({codec,[clock]:()=>tick});
   const r=await f.send();assert.equal(r.status,408);assert.deepEqual(await r.json(),{message:'upload_timeout'});assert.equal(f.calls.length,2);
   assert.equal(f.calls[1].opt.signal.aborted,false,'elapsed deadline checked even before timeout signal');
  }
 });
 Deno.test('elapsed budget after Storage response never returns a successful path',async()=>{
+ for(const clock of ['now','wallNow']){
  let tick=0;
- const f=fixture({now:()=>tick,onCall:(_url,_opt,n)=>{if(n===3)tick=30000;}});
+ const f=fixture({[clock]:()=>tick,onCall:(_url,_opt,n)=>{if(n===3)tick=30000;}});
  const r=await f.send();assert.equal(r.status,408);assert.deepEqual(await r.json(),{message:'upload_timeout'});assert.equal(f.calls.length,3);
+ }
 });
 
 Deno.test('oversized upstream Auth or reservation streams fail closed and cancel',async()=>{
@@ -258,11 +260,11 @@ Deno.test('unused upstream error, late and successful Storage response bodies ar
  }
 });
 
-Deno.test('monotonic body deadline applies even when immediate reads delay timer delivery',async()=>{
- for(const lateAt of ['chunk','eof']){
+Deno.test('dual-clock body deadline applies even when immediate reads delay timer delivery',async()=>{
+ for(const clock of ['now','wallNow'])for(const lateAt of ['chunk','eof']){
   for(const [initial,step,expected] of [[0,999,201],[0,1000,408],[29500,499,201],[29500,500,408]]){
    let tick=0,pulls=0,canceled=false;
-   const f=fixture({bodyTimeoutMs:1000,now:()=>tick,onCall:(_url,_opt,n)=>{if(n===2)tick=initial;}});
+   const f=fixture({bodyTimeoutMs:1000,[clock]:()=>tick,onCall:(_url,_opt,n)=>{if(n===2)tick=initial;}});
    const body=new ReadableStream({
     pull(controller){
      pulls++;

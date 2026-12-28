@@ -29,17 +29,18 @@ export function cleanupConfig(env=process.env,args=process.argv.slice(2)){
 export const CLEANUP_BUDGET_MS=120000;
 export const CLEANUP_CALL_TIMEOUT_MS=15000;
 export const MAX_CLEANUP_JSON_BYTES=128*1024;
-export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,now=()=>performance.now()}={}){
+export async function cleanup(config,{request=fetch,budgetMs=CLEANUP_BUDGET_MS,now=()=>performance.now(),wallNow=()=>Date.now()}={}){
  if(!validatedConfigs.has(config))throw Error('Validated staging cleanup configuration required');
  if(!Number.isInteger(budgetMs)||budgetMs<1||budgetMs>CLEANUP_BUDGET_MS)throw Error('Invalid cleanup budget');
  const budget=AbortSignal.timeout(budgetMs);
- const deadline=now()+budgetMs;
- const expired=()=>budget.aborted||now()>=deadline;
+ const deadline=now()+budgetMs,wallDeadline=wallNow()+budgetMs;
+ const expired=()=>budget.aborted||now()>=deadline||wallNow()>=wallDeadline;
  const call=async(path,method,body)=>{
   if(expired())throw Error('Cleanup budget exceeded');
   const callDeadline=Math.min(deadline,now()+CLEANUP_CALL_TIMEOUT_MS);
+  const wallCallDeadline=Math.min(wallDeadline,wallNow()+CLEANUP_CALL_TIMEOUT_MS);
   const signal=AbortSignal.any([budget,AbortSignal.timeout(CLEANUP_CALL_TIMEOUT_MS)]);
-  const ensureActive=()=>{if(expired()||signal.aborted||now()>=callDeadline)throw Error('Cleanup endpoint deadline exceeded');};
+  const ensureActive=()=>{if(expired()||signal.aborted||now()>=callDeadline||wallNow()>=wallCallDeadline)throw Error('Cleanup endpoint deadline exceeded');};
   // A transport may fail to settle even when its deadline signal aborts.
   const discard=response=>{void response.body?.cancel().catch(()=>{});};
   const response=await waitForCoverOperation(signal,()=>request(config.url+path,{method,headers:{apikey:config.key,Authorization:'Bearer '+config.key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal}),discard);

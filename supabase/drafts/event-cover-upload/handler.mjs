@@ -132,23 +132,24 @@ export const MAX_UPLOAD_JSON_BYTES=128*1024;
 function discardResponse(response){
  void response.body?.cancel().catch(()=>{});
 }
-async function boundedBody(req,timeoutMs,signal,now,requestDeadline){
+async function boundedBody(req,timeoutMs,signal,now,requestDeadline,wallNow,requestWallDeadline){
  const length=req.headers.get('content-length');
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)<1))throw new RequestError(400,'invalid_length');
  if(length!==null&&Number(length)>MAX_BYTES)throw new RequestError(413,'image_too_large');
  if(!req.body)throw new RequestError(400,'image_required');
  const reader=req.body.getReader(),out=new Uint8Array(MAX_BYTES);
  const bodyDeadline=Math.min(now()+timeoutMs,requestDeadline);
+ const wallBodyDeadline=Math.min(wallNow()+timeoutMs,requestWallDeadline);
  let used=0, timer, rejectDeadline, stopped=false;
  const deadline=new Promise((_,reject)=>{rejectDeadline=reject;});
  const abort=()=>rejectDeadline(req.signal.aborted?new RequestError(400,'upload_interrupted'):new RequestError(408,'upload_timeout'));
  timer=setTimeout(()=>rejectDeadline(new RequestError(408,'upload_timeout')),timeoutMs);
  signal.addEventListener('abort',abort,{once:true});
  // A stream of immediately resolved reads can delay timer callbacks. Enforce
- // both monotonic budgets at every read boundary, including the final EOF.
+ // both clock budgets at every read boundary, including the final EOF.
  const ensureBodyActive=()=>{
   if(stopped||req.signal.aborted)throw new RequestError(400,'upload_interrupted');
-  if(signal.aborted||now()>=bodyDeadline)throw new RequestError(408,'upload_timeout');
+  if(signal.aborted||now()>=bodyDeadline||wallNow()>=wallBodyDeadline)throw new RequestError(408,'upload_timeout');
  };
  const readAll=async()=>{
   while(!stopped){
@@ -180,7 +181,7 @@ async function boundedBody(req,timeoutMs,signal,now,requestDeadline){
   reader.releaseLock();
  }
 }
-export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS,requestTimeoutMs=REQUEST_TIMEOUT_MS,now=()=>performance.now()}){
+export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=fetch,bodyTimeoutMs=BODY_TIMEOUT_MS,requestTimeoutMs=REQUEST_TIMEOUT_MS,now=()=>performance.now(),wallNow=()=>Date.now()}){
  requireIndependentCoverUrl(baseUrl);
  if(typeof anonKey!=='string'||!anonKey||typeof serviceKey!=='string'||!serviceKey||anonKey===serviceKey)throw Error('Server configuration missing');
  if(!Array.isArray(origins)||origins.some(x=>typeof x!=='string'||!/^https:\/\//.test(x)||new URL(x).origin!==x))throw Error('Exact HTTPS origins required');
@@ -204,11 +205,11 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
   const declared=req.headers.get('content-length');
   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)<1))return reply(400,'invalid_length');
   if(declared!==null&&Number(declared)>MAX_BYTES)return reply(413,'image_too_large');
-  const deadline=now()+requestTimeoutMs;
+  const deadline=now()+requestTimeoutMs,wallDeadline=wallNow()+requestTimeoutMs;
   const signal=AbortSignal.any([req.signal,AbortSignal.timeout(requestTimeoutMs)]);
   // Synchronous JPEG decoding/encoding can delay the timeout event itself.
-  // Check monotonic elapsed time before dispatching any subsequent write.
-  const ensureActive=()=>{if(req.signal.aborted)throw new RequestError(400,'upload_interrupted');if(signal.aborted||now()>=deadline)throw new RequestError(408,'upload_timeout');};
+  // Check both clocks before dispatching any subsequent write, even after suspension.
+  const ensureActive=()=>{if(req.signal.aborted)throw new RequestError(400,'upload_interrupted');if(signal.aborted||now()>=deadline||wallNow()>=wallDeadline)throw new RequestError(408,'upload_timeout');};
   const fetchInternal=async(path,options,discardBody=false)=>{
    ensureActive();
    const response=await waitForCoverOperation(signal,()=>request(baseUrl+path,{...options,redirect:'error',signal}),discardResponse);
@@ -260,7 +261,7 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    const path=await readJson(reserved);
    if(path===null)return reply(403,'upload_not_allowed_or_limit');
    if(!validPath(path,eventId))return reply(503,'upload_unavailable');
-   const bytes=await boundedBody(req,bodyTimeoutMs,signal,now,deadline);
+   const bytes=await boundedBody(req,bodyTimeoutMs,signal,now,deadline,wallNow,wallDeadline);
    ensureActive();
    let canonical;
    try{canonical=canonicalizeJpeg(bytes,codec);}catch{ensureActive();return reply(422,'invalid_jpeg');}
@@ -277,6 +278,6 @@ export function createHandler({baseUrl,anonKey,serviceKey,origins,codec,request=
    // Publication remains a separate owner-checked compare-and-set operation;
    // an account/ownership change or lost response leaves only a private orphan.
    return Response.json({object_path:path},{status:201,headers});
-  }catch(e){if(req.signal.aborted)return reply(400,'upload_interrupted');if(signal.aborted||now()>=deadline)return reply(408,'upload_timeout');if(e instanceof RequestError)return reply(e.status,e.message);return reply(503,'upload_unavailable');}
+  }catch(e){if(req.signal.aborted)return reply(400,'upload_interrupted');if(signal.aborted||now()>=deadline||wallNow()>=wallDeadline)return reply(408,'upload_timeout');if(e instanceof RequestError)return reply(e.status,e.message);return reply(503,'upload_unavailable');}
  };
 }
