@@ -120,6 +120,28 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Automatic recovery permits only fresh fix");
   await h.api.stop();
  }
+ // A queued watch callback from before authorization can have the same wall
+ // timestamp as the new consent floor (coarse clock or clock correction).
+ // Rotate the watch generation and reject old successes AND errors.
+ for(const precise of [false,true])for(const transition of ["foreground","reconnect"]){
+  const h=harness(),read=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const retired=h.watch();
+  h.responses.set("recover",()=>read.promise);
+  if(transition==="foreground"){h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();}
+  else{h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;h.handlers.online();}
+  await flush();const sameTick=h.pos();
+  read.resolve([{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);await flush();
+  check(!h.api.state().share.awaitingRecovery,"Server confirmed resumed authorization");
+  await retired.success(sameTick);await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Retired watch cannot transmit same-tick pre-recovery sample");
+  retired.error({code:1});await flush();
+  check(!!h.watch()&&h.watch()!==retired&&!h.calls.some(c=>c.key==="stop_live_location"),"Retired watch error cannot revoke the replacement generation");
+  check(h.watch().options.enableHighAccuracy===precise,"Recovery retains the consented precision");
+  await h.watch().success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Only the replacement watch may transmit fresh fixes");
+  await h.api.stop();
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){

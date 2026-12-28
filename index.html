@@ -3111,9 +3111,17 @@ async function recoverLiveShares(){
  rows=rememberLiveRecoveryDeadlines(rows);
  if(!retryStop)await reconcileRecoveredLiveShare(rows,expected);
  if(!readCurrent())throw Error("Recovery context changed");
- if(expected?.awaitingRecovery&&liveShare===expected&&!expected.stopRequested&&rows.some(item=>item.share_id===expected.id&&item.recipient_id===expected.recipient)&&!liveDeadlineExpired(expected)){
-  expected.awaitingRecovery=false;expected.resumeSampleFloor=Date.now();
-  liveStatus.textContent=livePrecisionText(expected.precision==="precise"?2:3)+" · "+new Date(expected.expires).toLocaleTimeString(currentLanguage);
+ if(expected?.awaitingRecovery&&liveShare===expected&&!expected.stopRequested&&!expected.precisionChanging&&liveWatch!==null&&rows.some(item=>item.share_id===expected.id&&item.recipient_id===expected.recipient)&&!liveDeadlineExpired(expected)){
+  // Retire the pre-recovery watch generation and pending heartbeat callbacks.
+  // Position timestamps alone cannot distinguish samples taken in the same
+  // clock tick, or after a wall-clock correction, from newly authorized fixes.
+  try{
+   expected.pauseSampling();
+   expected.awaitingRecovery=false;
+   expected.resumeSampling();
+   liveStatus.textContent=livePrecisionText(expected.precision==="precise"?2:3)+" · "+new Date(expected.expires).toLocaleTimeString(currentLanguage);
+  }catch{await endLiveShare();}
+  if(!readCurrent())throw Error("Recovery context changed");
  }
  // A paginated snapshot can contain grants that expired during the read.
  rows=rows.filter(item=>!confirmedLiveStops.has(item.share_id)&&!view.stopped.has(item.share_id)&&Date.parse(item.expires_at)>Date.now()&&item.recoveryDeadline>performance.now());
