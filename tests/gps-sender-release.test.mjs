@@ -1587,6 +1587,32 @@ async function runGpsSenderTests(html){
   h.fixes[0].error({code:1});await flush();
   check(!h.watch()&&!h.api.state().share,"Heartbeat permission denial stops and revokes sharing");
  }
+ // Browser cleanup failures cannot prevent server-side withdrawal or keep
+ // queued callbacks authorized. Test with both acquisition precision modes.
+ for(const precise of [false,true])for(const kind of ["watch","permission","both"]){
+  const h=harness(),p=mockPermission(h,"granted");
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const stale=h.watch();
+  if(kind!=="permission")h.navigator.geolocation.clearWatch=()=>{throw Error("Provider cleanup failed");};
+  if(kind!=="watch")p.permission.removeEventListener=()=>{throw Error("Listener cleanup failed");};
+  const removed=await h.api.stop();
+  check(removed===true&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Cleanup failure must not prevent server revocation: "+kind);
+  check(h.api.state().watch===null&&!h.api.state().share,"Cleanup failure invalidates the local grant and watch");
+  const count=h.calls.length;
+  await stale.success(h.pos());stale.error({code:1});p.change("denied");await flush();
+  check(h.calls.length===count,"Old provider callbacks cannot transmit or revoke after cleanup failure");
+ }
+ {
+  const h=harness();await h.api.start();const stale=h.watch();
+  h.navigator.geolocation.clearWatch=()=>{throw Error("Provider cleanup failed");};
+  h.responses.set("stop_live_location",async()=>{throw Error("Network unavailable");});
+  check(await h.api.stop()===false,"Failed server withdrawal remains unconfirmed after provider failure");
+  check(h.api.state().watch===null&&h.api.state().share.stopRequested&&!h.api.state().stopDisabled,"Retry remains available; local sampling stays stopped");
+  const count=h.calls.length;await stale.success(h.pos());
+  check(h.calls.length===count,"No queued position can transmit while stop awaits retry");
+  h.responses.set("stop_live_location",async()=>true);
+  check(await h.api.stop()===true&&!h.api.state().share,"Explicit retry confirms server withdrawal");
+ }
  // Timely transient heartbeat errors must be visible, but stale acquisition
  // errors must not overwrite a newer successful or failed GPS write.
  for(const precise of [false,true])for(const kind of ["unavailable","timeout","throw","newer-success","newer-failure","newer-pending","obsolete"]){
