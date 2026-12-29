@@ -24,13 +24,14 @@ class Element{
  contains(node){return this===node||this.children.some(child=>child.contains(node));}
 }
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
  const calls=[],session={user:{id:"A"}};
  let remaining=total;
  const context={
   API:"",session,avatarAccountEpoch:0,currentLanguage:"sk",blockedIds:[],remoteActivities:[],headers:()=>({}),
+  AbortController,setTimeout:clock?.setTimeout||setTimeout,clearTimeout:clock?.clearTimeout||clearTimeout,
   document:{hidden:false,createElement:()=>new Element(),getElementById:id=>nodes[id]},
   syncNotificationPrefs:async()=>{},syncFriendReads:async()=>{},friendNotificationSeen:()=>({}),
   recentGroupNotifications:async()=>{if(failCategory('groups'))throw Error('offline');return [];},
@@ -260,4 +261,55 @@ test("an unknown optional count is not presented as an empty inbox, including qu
   assert.match(h.list.textContent,/Skús znova/);
   assert.doesNotMatch(h.list.textContent,/Žiadne nové/);
  }
+});
+
+function notificationClock(){
+ const pending=new Map();let sequence=0;
+ return {
+  setTimeout(fn,ms){assert.equal(ms,20000);const id=++sequence;pending.set(id,fn);return id;},
+  clearTimeout(id){pending.delete(id);},
+  expire(){assert.equal(pending.size,1);[...pending.values()][0]();},
+  size:()=>pending.size
+ };
+}
+test("a stalled notification poll expires, preserves known pages, and ignores its late response",async()=>{
+ const clock=notificationClock();let hold=false,release;
+ const paused=new Promise(resolve=>{release=resolve;});
+ const h=inbox({clock,pause:()=>hold?paused:undefined});
+ await h.load();await h.more().onclick();const expanded=h.entries();
+ hold=true;const stale=h.load();await new Promise(resolve=>setImmediate(resolve));
+ const signal=h.calls.at(-1).options.signal;assert.equal(signal.aborted,false);
+ clock.expire();await stale;
+ assert.equal(signal.aborted,true);assert.equal(clock.size(),0);
+ assert.equal(h.bell.textContent,"🔔 ?");assert.equal(h.entries(),expanded);
+ assert.match(h.list.textContent,/Skús znova/);
+ hold=false;await h.load();assert.equal(h.bell.textContent,"🔔 101");
+ assert.equal(h.entries(),expanded);
+ release();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.bell.textContent,"🔔 101");assert.equal(h.entries(),expanded);
+ assert.equal(clock.size(),0);
+});
+test("a queued poll runs after the deadline and does not inherit the retired request",async()=>{
+ const clock=notificationClock();let hold=true,release;
+ const paused=new Promise(resolve=>{release=resolve;});
+ const h=inbox({clock,pause:()=>hold?paused:undefined});
+ const stalled=h.load();await new Promise(resolve=>setImmediate(resolve));await h.load();
+ assert.equal(h.calls.length,1);const firstSignal=h.calls[0].options.signal;
+ hold=false;clock.expire();await stalled;await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(firstSignal.aborted,true);assert.equal(h.calls.length,2);
+ assert.notEqual(h.calls[1].options.signal,firstSignal);
+ assert.equal(h.bell.textContent,"🔔 101");assert.equal(clock.size(),0);
+ release();await new Promise(resolve=>setImmediate(resolve));assert.equal(h.calls.length,2);
+});
+test("account reset aborts the poll immediately, even when signing back in as the same member",async()=>{
+ const clock=notificationClock();let hold=true,release;
+ const paused=new Promise(resolve=>{release=resolve;});
+ const h=inbox({clock,pause:()=>hold?paused:undefined});
+ const old=h.load();await new Promise(resolve=>setImmediate(resolve));
+ const signal=h.calls[0].options.signal;
+ h.reset();h.context.avatarAccountEpoch++;
+ hold=false;await h.load();await old;
+ assert.equal(signal.aborted,true);assert.equal(h.bell.textContent,"🔔 101");
+ const newer=h.entries();release();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.entries(),newer);assert.equal(clock.size(),0);
 });
