@@ -114,6 +114,16 @@ async function scenario(browser,width){
   });
   assert.deepEqual(isolation.retiredCalls,[]);
   assert.ok(isolation.freshCalls.some(x=>x.path.endsWith("community_post_reactions")&&x.method==="POST"));
+  // The actual account transition must synchronously retire feed cards.
+  const reset=await page.evaluate(async()=>{
+   const oldFeed=document.getElementById("feedPosts");
+   const count=oldFeed.children.length;
+   const completion=setSession(null);
+   const cleared=oldFeed.children.length===0&&document.getElementById("socialFeed").classList.contains("hidden");
+   await completion;
+   return {count,cleared};
+  });
+  assert.ok(reset.count>0);assert.equal(reset.cleared,true);
   assert.deepEqual(mapRequests,[]);assert.deepEqual(errors,[]);
   console.log("Group meeting point checks passed at "+width+" px");
  }finally{await page.close();}
