@@ -28,7 +28,7 @@ async function runGpsSenderTests(html){
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  const uuid="12345678-1234-1234-1234-123456789abc",peer="abcdefab-1234-1234-1234-123456789abc";
  function choosePrecise(h){const choice=h.document.getElementById("liveLocationPrecise");choice.checked=true;choice.dispatchEvent({type:"change"});}
- function harness(){
+ function harness(language="en"){
   const nodes=new Map(),timers=new Map(),calls=[],handlers={},responses=new Map();
   let nextTimer=0,watch=null,cleared=0,now=100000,monotonic=0;const fixes=[];
   function element(){const listeners=new Map();return {disabled:false,textContent:"",value:"",children:[],options:[],classList:{contains:()=>false},replaceChildren(){this.children=[];this.textContent="";},append(...a){for(const node of a)node.remove=()=>{this.children=this.children.filter(child=>child!==node);};this.children.push(...a);},addEventListener(name,fn){listeners.set(name,fn);},dispatchEvent(event){listeners.get(event.type)?.(event);},querySelector(){return this.children.find(x=>x.className==="card")||null;},remove(){}};}
@@ -39,12 +39,12 @@ async function runGpsSenderTests(html){
   const navigator={onLine:true,geolocation:{watchPosition(success,error,options){watch={success,error,options};return 0;},clearWatch(){watch=null;cleared++;},getCurrentPosition(success,error,options){fixes.push({success,error,options});}}};
   const window={addEventListener(name,fn){handlers[name]=fn;}};
   const Controller=globalThis.AbortController||class {signal={aborted:false};abort(){this.signal.aborted=true;}};
-  const env={document,window,navigator,confirm:()=>true,AbortController:Controller,now:()=>now,performance:{now:()=>monotonic},
+  const env={document,window,navigator,language,confirm:()=>true,AbortController:Controller,now:()=>now,performance:{now:()=>monotonic},
    setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},
    api:async(path,options,canSend)=>{const key=path.includes("premium_entitlements")?"premium":path.includes("my_active_live_locations")?"recover":path.split("/").pop();
     const item={key,path,options,canSend};calls.push(item);const answer=responses.get(key);if(!answer)throw Error("Unexpected request "+path);return await answer(item);},
    loadMessages:async()=>{},refreshDailyQuotas:async()=>{},quotaRejection:e=>e?.message==="Free: daily new contact limit reached"?"contact quota reached":"",livePlanText:i=>"plan:"+i};
-  const api=new Function("env", "const {document,window,navigator,confirm,AbortController,setTimeout,clearTimeout,api,loadMessages,refreshDailyQuotas,quotaRejection,livePlanText,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,publicProfiles=[],currentLanguage='en';\n"+source+"\nreturn {start:()=>liveStart.onclick(),stop:endLiveShare,recover:recoverLiveShares,refreshPlan:refreshLiveDurationOptions,fetchRecovery:fetchAllLiveRecovery,reset(user){resetLiveSession();session=user?{user:{id:user}}:null;},state:()=>({share:liveShare,watch:liveWatch,start:liveStartPending,stop:liveStopPending,epoch:liveSessionEpoch,recovered:recoveredLiveStops.size,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled}),requestRecoveredLiveStop,retryRecoveredLiveStops,block(id){blockedIds=[id];observeLiveBlock(id);},unblock(){blockedIds=[];},setBlocked(id){blockedIds=[id];},setLogout(){logoutInProgress=true;}};")(env);
+  const api=new Function("env", "const {document,window,navigator,confirm,AbortController,setTimeout,clearTimeout,api,loadMessages,refreshDailyQuotas,quotaRejection,livePlanText,performance}=env;const Date=class extends globalThis.Date{static now(){return env.now();}};let session={user:{id:'alice'}},logoutInProgress=false,blockedIds=[],pendingLocationBlock=null,publicProfiles=[],currentLanguage=env.language;\n"+source+"\nreturn {start:()=>liveStart.onclick(),stop:endLiveShare,recover:recoverLiveShares,refreshPlan:refreshLiveDurationOptions,fetchRecovery:fetchAllLiveRecovery,reset(user){resetLiveSession();session=user?{user:{id:user}}:null;},state:()=>({share:liveShare,watch:liveWatch,start:liveStartPending,stop:liveStopPending,epoch:liveSessionEpoch,recovered:recoveredLiveStops.size,status:liveStatus.textContent,startDisabled:liveStart.disabled,stopDisabled:liveStop.disabled}),requestRecoveredLiveStop,retryRecoveredLiveStops,block(id){blockedIds=[id];observeLiveBlock(id);},unblock(){blockedIds=[];},setBlocked(id){blockedIds=[id];},setLogout(){logoutInProgress=true;}};")(env);
   responses.set("start_live_location",async()=>uuid);
   responses.set("direct_messages",async()=>null);
   responses.set("stop_live_location",async()=>true);
@@ -205,10 +205,38 @@ async function runGpsSenderTests(html){
    check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Switch must retire expired sender before reporting active: "+context);
   }else{
    check(h.api.state().share?.recipient===peer&&!!h.watch(),"Switch cannot retarget active grant: "+context);
-   check(context==="active"?h.api.state().status.includes("zuvor gewählten Kontakt"):h.api.state().status===status,"Switch must preserve paused warning: "+context);
+   check(context==="active"?h.api.state().status==="Live location is still shared with the previously selected contact.":h.api.state().status===status,"Switch must preserve paused warning: "+context);
    await h.api.stop();
   }
   read.resolve([]);await flush();
+ }
+ // Consent warnings must be readable in the selected language. Changing
+ // chat never changes the recipient, and backgrounding does not revoke a grant.
+ {
+  const expected={"en":["Live location is still shared with the previously selected contact.","App in background: GPS transmission may pause. Sharing remains active until expiry or revocation."],"sk":["Živú polohu naďalej zdieľaš s predtým vybraným kontaktom.","Aplikácia je na pozadí: prenos GPS sa môže pozastaviť. Zdieľanie zostáva aktívne až do vypršania alebo zrušenia."],"de":["Live-Standort läuft für den zuvor gewählten Kontakt.","App im Hintergrund: GPS-Übertragung kann pausieren. Die Freigabe bleibt bis zum Ablauf oder Widerruf aktiv."]};
+  for(const [lang,copy] of Object.entries(expected)){
+   const h=harness(lang);await h.api.start();
+   const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});await flush();
+   check(h.api.state().status===copy[0]&&h.api.state().share.recipient===peer,"Recipient binding warning in "+lang);
+   h.document.hidden=true;h.handlers.visibilitychange();
+   check(h.api.state().status===copy[1]&&!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Background sharing warning in "+lang);
+   await h.api.stop();
+  }
+  const catalog=new Function(source.slice(source.indexOf("const liveContextMessages="),source.indexOf("function liveContextText"))+"\nreturn liveContextMessages;")();
+  const marker="const liveStopMessages=";
+  const langs=Object.keys(new Function(source.slice(source.indexOf(marker),source.indexOf(";function liveStopText"))+"\nreturn liveStopMessages;")()).sort();
+  check(Object.keys(catalog).sort().join(",")===langs.join(","),"GPS context copy covers supported locales");
+  for(const lang of langs){
+   const h=harness(lang);await h.api.start();
+   const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});
+   check(catalog[lang].length===2&&catalog[lang].every(x=>typeof x==="string"&&x.trim().length>0)&&h.api.state().status===catalog[lang][0],"Selected locale recipient warning: "+lang);
+   h.document.hidden=true;h.handlers.visibilitychange();
+   check(h.api.state().status===catalog[lang][1],"Selected locale background warning: "+lang);
+   if(lang!=="en")check(catalog[lang].every((x,i)=>x!==catalog.en[i]),"No unintended English context fallback: "+lang);
+   await h.api.stop();
+  }
+  const h=harness("unknown");await h.api.start();h.document.hidden=true;h.handlers.visibilitychange();
+  check(h.api.state().status===expected.en[1],"Unknown locale uses English background warning");await h.api.stop();
  }
  // A throttled expiry timer must not keep an expired watch collecting fixes.
  // Background/network events and current-watch callbacks observe both clocks.
