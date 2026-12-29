@@ -96,13 +96,14 @@ async function runGpsSenderTests(html){
  // An active-list response omits precision consent. Another signed-in
  // device can change it while this sender is suspended. Check the exact
  // server mode/revision without requesting coordinates before any new fix.
- for(const precise of [false,true])for(const trigger of ["reconnect","manual"])for(const result of ["match","changed-mode","changed-revision","denied","malformed","extra-fields","transport","stopped"]){
+ for(const precise of [false,true])for(const trigger of ["reconnect","manual","panel"])for(const result of ["match","changed-mode","changed-revision","denied","malformed","extra-fields","transport","stopped"]){
   const h=harness(),gate=deferred(),key="read_live_location_v2?select=precision_mode,precision_revision";
   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
   await h.api.start();const old=h.watch(),share=h.api.state().share;
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(share.expires).toISOString()}]);
   h.responses.set(key,()=>gate.promise);
   if(trigger==="manual")void h.document.getElementById("liveLocationRecover").onclick();
+  else if(trigger==="panel")void h.api.recover();
   else h.handlers.online();
   await flush();
   const checkCall=h.calls.find(c=>c.key===key);
@@ -1244,6 +1245,8 @@ async function runGpsSenderTests(html){
   await h.api.recover();
   h.advance(-5000);h.elapse(49999);
   await h.watch().success(h.pos());
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Clock rollback below the reauthorized sample floor cannot transmit");
+  h.advance(5000);await h.watch().success(h.pos());
   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Valid fix before recovered elapsed expiry is allowed");
   h.elapse(1);
   // No expiry timer delivery; a subsequent recovery cannot revive the grant.

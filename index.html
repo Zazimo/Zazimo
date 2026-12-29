@@ -3179,6 +3179,12 @@ async function recoverLiveShares(){
  // A delayed expiry timer must not keep an owned watch alive while manual
  // recovery is unavailable or waiting for the server.
  if(expected&&expected.user===user&&!expected.stopRequested&&liveDeadlineExpired(expected))void endLiveShare();
+ // Every entry point (including reopening Messages) must suspend active
+ // sampling before reconciling the grant list, which omits consent revision.
+ if(expected&&liveShare===expected&&expected.user===user&&!expected.stopRequested&&!expected.precisionChanging&&!liveStopPending&&liveWatch!==null&&!expected.awaitingRecovery){
+  expected.awaitingRecovery=true;expected.resumeSampleFloor=Date.now();
+  liveStatus.textContent=navigator.onLine?liveRecoveryText(1):liveActiveText(3);
+ }
  if(!readCurrent()){root.textContent=liveRecoveryText(7);return;}
  if(expected)expected.recoveryRequest=request;
  root.textContent=liveRecoveryText(1);try{const retryStop=expected?.stopRequested===true&&liveShare===expected&&expected.user===user;if(retryStop)await endLiveShare();if(!readCurrent())throw Error("Recovery context changed");await retryRecoveredLiveStops();if(!readCurrent())throw Error("Recovery context changed");let rows=await fetchAllLiveRecovery(readCurrent);if(rows===null||!readCurrent())throw Error("Recovery context changed");root.replaceChildren();if(!Array.isArray(rows))throw Error("Invalid recovery response");
