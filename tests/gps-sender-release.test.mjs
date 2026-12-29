@@ -1695,6 +1695,26 @@ async function runGpsSenderTests(html){
   h.responses.set("stop_live_location",async()=>true);
   check(await h.api.stop()===true&&!h.api.state().share,"Explicit retry confirms server withdrawal");
  }
+ // A failed preview teardown cannot prevent withdrawal or leave sibling
+ // cards open. The fallback removes the affected card, including map/link.
+ for(const mode of ["approximate","precise","recovered"]){
+  const h=harness();
+  if(mode==="precise"){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  if(mode!=="recovered")await h.api.start();
+  let detached=0,closed=0,unrelated=0;
+  h.document.querySelectorAll=()=>[
+   {dataset:{liveShare:uuid},_closeLocation(){throw Error("Preview cleanup failed");},closest:()=>({remove(){detached++;}})},
+   {dataset:{liveShare:uuid},_closeLocation(){closed++;}},
+   {dataset:{liveShare:peer},_closeLocation(){unrelated++;}}
+  ];
+  const pending=deferred();h.responses.set("stop_live_location",()=>pending.promise);
+  const stopped=mode==="recovered"?h.api.requestRecoveredLiveStop(uuid,"alice"):h.api.stop();
+  await flush();
+  check(detached===1&&closed===1&&unrelated===0,"Broken preview removed; matching sibling closed before stop: "+mode);
+  check(h.calls.filter(c=>c.key==="stop_live_location").length===1,"Preview failure cannot prevent withdrawal: "+mode);
+  pending.resolve(true);await stopped;
+  check(!h.api.state().share&&h.api.state().recovered===0,"Server withdrawal confirmed after preview failure: "+mode);
+ }
  // Timely transient heartbeat errors must be visible, but stale acquisition
  // errors must not overwrite a newer successful or failed GPS write.
  for(const precise of [false,true])for(const kind of ["unavailable","timeout","throw","newer-success","newer-failure","newer-pending","obsolete"]){

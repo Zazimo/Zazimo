@@ -2656,7 +2656,15 @@ function syncLivePrecisionControls(){
 function closeOwnLivePreviews(id){
  const key=id.toLowerCase();
  for(const button of document.querySelectorAll("#messageThread button[data-live-share]")){
-  if(button.dataset.liveShare.toLowerCase()===key)button._closeLocation?.();
+  if(button.dataset.liveShare.toLowerCase()!==key)continue;
+  // A broken preview must not block server withdrawal or leave its sibling
+  // previews open. The message card contains the coordinate link and map.
+  try{
+   if(typeof button._closeLocation!=="function")throw Error("Location preview cleanup unavailable");
+   button._closeLocation();
+  }catch{
+   try{button.closest(".card")?.remove();}catch{/* Continue the server withdrawal even if the UI cannot be repaired. */}
+  }
  }
 }
 function approximateLiveFix(lat,lon){
