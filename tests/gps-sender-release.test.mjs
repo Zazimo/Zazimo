@@ -249,6 +249,24 @@ async function runGpsSenderTests(html){
   const count=h.calls.length;fix.success(h.pos());fix.error({code:1});await flush();
   check(h.calls.length===count,"Retired heartbeat cannot revoke or transmit twice");
  }
+ // A coordinate write may settle after the grant expires but before its
+ // expiry timer runs. Ordinary rejection and a stale acknowledgement must
+ // both retire the current watch, not merely display a transport warning.
+ for(const precise of [false,true])for(const clock of ["wall","elapsed"])for(const outcome of ["success","error"])for(const late of [false,true]){
+  const h=harness(),write=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  h.advance(late?880000:890000);h.elapse(late?880000:890000);
+  h.responses.set("update_live_location_v2",()=>write.promise);
+  const watch=h.watch(),pending=watch.success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Write dispatched before consent expiry");
+  if(clock==="wall")h.advance(late?20000:10000);else h.elapse(late?20000:10000);
+  if(outcome==="success")write.resolve(true);else write.reject(Error("Network unavailable"));
+  await pending;await flush();
+  check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Expired write completion retires current watch: "+clock+" / "+outcome+" / late="+late+" / precise="+precise);
+  const count=h.calls.length;await watch.success(h.pos());watch.error({code:1});await flush();
+  check(h.calls.length===count,"Retired write generation cannot send or revoke twice");
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){
