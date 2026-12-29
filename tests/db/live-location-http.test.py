@@ -241,6 +241,9 @@ def run_precision_cases():
     lat, lon = 48.137154, 11.576124
     def read_v2(share, jwt):
         return rpc("read_live_location_v2", {"share": share}, jwt)
+    def read_consent(share, jwt):
+        return rpc("read_live_location_v2", {"share": share}, jwt,
+                   "?select=precision_mode,precision_revision")
     def consent(share, precise, revision, jwt):
         return rpc("set_live_location_precision", {
             "share": share, "precise": precise, "expected_revision": revision}, jwt)
@@ -260,6 +263,8 @@ def run_precision_cases():
                 "Exact v2 response shape")
         require(row["precision_mode"] == mode and row["precision_revision"] == revision,
                 "Expected server consent epoch and mode")
+        require(read_consent(share, jwt) == [{"precision_mode": mode, "precision_revision": revision}],
+                "Consent-only projection must never include coordinates")
         if exact is None:
             require(all(row[k] is None for k in ("latitude", "longitude", "accuracy_m")),
                     "No coordinates before a fix or after consent change")
@@ -298,8 +303,13 @@ def run_precision_cases():
                 f"from public.live_location_shares where id='{share}'") == "t", "Free duration")
     for jwt in (a, b):
         assert_row(share, jwt, "approximate", 0)
+    for jwt in (None, invalid):
+        status, _ = request("/rpc/read_live_location_v2?select=precision_mode,precision_revision",
+                            {"share": share}, jwt)
+        require(status in (401, 403, 404), "Projected RPC must not bypass authentication")
     for jwt in (c, missing):
         require(read_v2(share, jwt) == [], "Unrelated or missing identity cannot read v2")
+        require(read_consent(share, jwt) == [], "Projection must not bypass authorization")
         require(consent(share, True, 0, jwt) is False, "Unrelated or missing identity cannot consent")
     for jwt in (b, c):
         require(consent(share, True, 0, jwt) is False and fix(share, 0, jwt) is False,
@@ -355,6 +365,7 @@ def run_precision_cases():
     require(rpc("stop_live_location", {"share": share}, a) is True, "Sender stops precise grant")
     require(read_v2(share, b) == [] and read(share, b) == [] and share not in recovery(a),
             "Stopped grant hidden from both read APIs and recovery")
+    require(read_consent(share, a) == [] and read_consent(share, b) == [], "Stopped consent projection denied")
     require(fix(share, 3, a) is False and consent(share, True, 3, a) is False,
             "Stopped share cannot accept updates or consent")
     require(sql(f"select latitude is null and longitude is null and accuracy_m is null "
@@ -364,6 +375,7 @@ def run_precision_cases():
     require(consent(expired, True, 0, a) is True and fix(expired, 1, a) is True, "Expiry fixture")
     sql(f"update public.live_location_shares set expires_at=clock_timestamp() where id='{expired}'")
     require(read_v2(expired, b) == [] and expired not in recovery(a), "Expiry hides exact fix")
+    require(read_consent(expired, a) == [] and read_consent(expired, b) == [], "Expired consent projection denied")
     require(fix(expired, 1, a) is False and consent(expired, False, 1, a) is False,
             "Expired consent and update denied")
 
@@ -372,10 +384,12 @@ def run_precision_cases():
     status, _ = request("/user_blocks", {"blocker_id": B, "blocked_id": A}, b)
     require(status == 201, "Recipient can block via authenticated REST")
     require(read_v2(blocked, b) == [] and read_v2(blocked, a) == [], "Block revokes both reads")
+    require(read_consent(blocked, a) == [] and read_consent(blocked, b) == [], "Blocked consent projection denied")
     require(fix(blocked, 1, a) is False and consent(blocked, True, 1, a) is False, "Blocked writes denied")
     status, _ = request("/user_blocks?blocker_id=eq." + B + "&blocked_id=eq." + A, jwt=b, method="DELETE")
     require(status == 204, "Recipient can unblock")
     require(read_v2(blocked, b) == [] and blocked not in recovery(a), "Unblock does not restore exact fix")
+    require(read_consent(blocked, a) == [] and read_consent(blocked, b) == [], "Unblock never restores old consent")
     require(sql(f"select latitude is null and longitude is null and accuracy_m is null "
                 f"from public.live_location_shares where id='{blocked}'") == "t", "Block clears exact fix")
     sql("select private.purge_expired_live_locations()")

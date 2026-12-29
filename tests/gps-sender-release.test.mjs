@@ -50,6 +50,10 @@ async function runGpsSenderTests(html){
   responses.set("stop_live_location",async()=>true);
   responses.set("update_live_location_v2",async()=>true);
   responses.set("recover",async()=>[]);
+  responses.set("read_live_location_v2?select=precision_mode,precision_revision",async()=>{
+   const share=api.state().share;
+   return share?[{precision_mode:share.precision,precision_revision:share.revision}]:[];
+  });
   responses.set("premium",async()=>[]);
   return {api,calls,responses,document,navigator,handlers,watch:()=>watch,cleared:()=>cleared,timers,fixes,fire(ms){const entry=[...timers.entries()].find(([,v])=>v.ms===ms);if(!entry)throw Error('Missing timer '+ms);timers.delete(entry[0]);entry[1].fn();},advance(ms){now+=ms;},elapse(ms){monotonic+=ms;},timeout(){const timer=[...timers.values()].find(x=>x.ms===15000);if(!timer)throw Error("No 15s request timer");timer.fn();},pos:()=>({timestamp:now,coords:{latitude:48,longitude:11,accuracy:4}})};
  }
@@ -87,6 +91,42 @@ async function runGpsSenderTests(html){
   check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Pre-authorization sample is retired");
   await h.watch().success(h.pos());await flush();
   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Fresh fix can transmit after verified recovery");
+  await h.api.stop();
+ }
+ // An active-list response omits precision consent. Another signed-in
+ // device can change it while this sender is suspended. Check the exact
+ // server mode/revision without requesting coordinates before any new fix.
+ for(const precise of [false,true])for(const result of ["match","changed-mode","changed-revision","denied","malformed","extra-fields","transport","stopped"]){
+  const h=harness(),gate=deferred(),key="read_live_location_v2?select=precision_mode,precision_revision";
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const old=h.watch(),share=h.api.state().share;
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(share.expires).toISOString()}]);
+  h.responses.set(key,()=>gate.promise);
+  h.handlers.online();await flush();
+  const checkCall=h.calls.find(c=>c.key===key);
+  check(checkCall&&JSON.parse(checkCall.options.body).share===uuid,"Resume requires versioned consent-only read");
+  await old.success(h.pos());await flush();
+  check(h.api.state().share.awaitingRecovery&&!h.calls.some(c=>c.key==="update_live_location_v2"),"No GPS while consent check is pending");
+  const mode=share.precision,revision=share.revision;
+  if(result==="stopped")await h.api.stop();
+  if(result==="transport")gate.reject(Object.assign(Error("Temporary failure"),{status:503}));
+  else gate.resolve(result==="denied"?[]:result==="malformed"?[{precision_mode:mode,precision_revision:String(revision)}]:result==="extra-fields"?[{precision_mode:mode,precision_revision:revision,latitude:48}]:[{precision_mode:result==="changed-mode"?(precise?"approximate":"precise"):mode,precision_revision:result.startsWith("changed")?revision+1:revision}]);
+  await flush();
+  if(result==="match"){
+   check(h.watch()!==old&&!h.api.state().share.awaitingRecovery,"Matching consent permits a fresh watch");
+   await old.success(h.pos());await flush();
+   check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Old watch cannot transmit after consent confirmation");
+   await h.watch().success(h.pos());await flush();
+   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Fresh watch transmits only after matching consent");
+  }else if(["transport","malformed","extra-fields"].includes(result)){
+   check(h.api.state().share.awaitingRecovery&&h.watch()===old,"Unconfirmed consent keeps sender paused");
+   await old.success(h.pos());await flush();
+   check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Malformed or failed consent cannot authorize transport");
+  }else{
+   check(!h.api.state().share&&!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Changed, denied or stopped consent cannot revive the local grant");
+   await old.success(h.pos());await flush();
+   check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Obsolete watch cannot transmit after consent changed");
+  }
   await h.api.stop();
  }
  // Retry a transient resumed authorization failure at the next heartbeat.

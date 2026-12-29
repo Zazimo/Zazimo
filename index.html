@@ -3186,15 +3186,34 @@ async function recoverLiveShares(){
  if(!retryStop)await reconcileRecoveredLiveShare(rows,expected);
  if(!readCurrent())throw Error("Recovery context changed");
  if(expected?.awaitingRecovery&&liveShare===expected&&!expected.stopRequested&&!expected.precisionChanging&&liveWatch!==null&&rows.some(item=>item.share_id===expected.id&&item.recipient_id===expected.recipient)&&!liveDeadlineExpired(expected)){
-  // Retire the pre-recovery watch generation and pending heartbeat callbacks.
-  // Position timestamps alone cannot distinguish samples taken in the same
-  // clock tick, or after a wall-clock correction, from newly authorized fixes.
-  try{
-   expected.pauseSampling();
-   expected.awaitingRecovery=false;
-   expected.resumeSampling();
-   liveStatus.textContent=liveSenderStatus(expected);
-  }catch{await endLiveShare();}
+  // A grant ID and recipient alone do not prove that the local precision
+  // consent is still current. Recheck only versioned consent metadata, never
+  // coordinates, before reactivating a watch after foreground/reconnect.
+  const mode=expected.precision,revision=expected.revision;
+  const consentCurrent=()=>readCurrent()&&liveShare===expected&&expected.awaitingRecovery&&
+   !expected.stopRequested&&!expected.precisionChanging&&!liveStopPending&&liveWatch!==null&&
+   expected.precision===mode&&expected.revision===revision&&!liveDeadlineExpired(expected);
+  const consent=await boundedLiveRequest("/rest/v1/rpc/read_live_location_v2?select=precision_mode,precision_revision",{share:expected.id},consentCurrent);
+  if(!consentCurrent())throw Error("Recovery consent changed");
+  if(!Array.isArray(consent)||consent.length>1)throw Error("Invalid recovery consent");
+  const row=consent[0];
+  if(consent.length===1&&(!row||!["approximate","precise"].includes(row.precision_mode)||
+   !Number.isSafeInteger(row.precision_revision)||row.precision_revision<0||
+   (row.precision_mode==="precise"&&row.precision_revision===0)||Object.keys(row).length!==2))throw Error("Invalid recovery consent");
+  if(!row||row.precision_mode!==mode||row.precision_revision!==revision){
+   // A second session may have changed or revoked consent. Never infer new
+   // permission or send a fix using the stale local revision.
+   await endLiveShare();
+  }else{
+   // Retire old watch generations: timestamps alone cannot distinguish
+   // samples in the same clock tick from newly authorized fixes.
+   try{
+    expected.pauseSampling();
+    expected.awaitingRecovery=false;
+    expected.resumeSampling();
+    liveStatus.textContent=liveSenderStatus(expected);
+   }catch{await endLiveShare();}
+  }
   if(!readCurrent())throw Error("Recovery context changed");
  }
  // A paginated snapshot can contain grants that expired during the read.

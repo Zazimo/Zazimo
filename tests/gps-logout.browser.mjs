@@ -28,7 +28,7 @@ function installMocks(){
   register:async()=>({}),getRegistration:async()=>null,ready:Promise.resolve(new EventTarget()),addEventListener(){}
  }});
  window.fetch=async(url,options={})=>{
-  const path=new URL(url,location.href).pathname;
+  const parsed=new URL(url,location.href),path=parsed.pathname;
   let payload;try{payload=JSON.parse(options.body);}catch{}
   state.calls.push([path.split("/").pop(),options.headers?.Authorization,payload]);
   let result=[];
@@ -42,10 +42,18 @@ function installMocks(){
   if(path.endsWith("/update_live_location_v2"))result=payload.expected_revision===state.revision;
   if(path.endsWith("/stop_live_location"))result=state.failStop?null:true;
   if(path.endsWith("/read_live_location_v2")){
-   result=state.liveReadRows??[];
-   if(state.holdRead)result=await new Promise(resolve=>{
-    state.releaseRead=()=>{state.releaseRead=null;resolve(state.liveReadRows??[]);};
-   });
+   if(parsed.searchParams.get("select")==="precision_mode,precision_revision"){
+    const consent=()=>[{precision_mode:state.precision,precision_revision:state.revision}];
+    state.consentRead=true;
+    result=state.holdConsent?await new Promise(resolve=>{
+     state.releaseConsent=()=>{state.releaseConsent=null;resolve(consent());};
+    }):consent();
+   }else{
+    result=state.liveReadRows??[];
+    if(state.holdRead)result=await new Promise(resolve=>{
+     state.releaseRead=()=>{state.releaseRead=null;resolve(state.liveReadRows??[]);};
+    });
+   }
   }
   if(path.endsWith("/my_active_live_locations"))result=await new Promise(resolve=>{
    const share_id=state.shareId;
@@ -209,6 +217,34 @@ async function exerciseLogout(){
  check(!state.watching&&state.calls.filter(([p])=>p==="stop_live_location").length===2,
   "Restoration must retry the exact stopped grant without restarting the watch");
  delete state.recoveryRows;
+
+ // Foreground/reconnect cannot resume a stale precision grant from a second
+ // signed-in session. Exercise the real event and watch wiring in Chromium.
+ for(const precise of [false,true]){
+  await start(precise);
+  state.calls.length=0;
+  state.holdConsent=true;
+  state.consentRead=false;
+  state.recoveryRows=[{share_id:liveShare.id,recipient_id:state.peer,expires_at:new Date(liveShare.expires).toISOString()}];
+  const priorFix=state.oldFix;
+  window.dispatchEvent(new Event("online"));
+  await wait(()=>!!state.sendList);
+  state.sendList();
+  await wait(()=>!!state.releaseConsent);
+  check(state.consentRead&&liveShare.awaitingRecovery,"Reconnect must check projected consent");
+  await priorFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
+  check(!state.calls.some(([p])=>p==="update_live_location_v2"),"Fix transmitted before consent confirmation");
+  state.precision=precise?"approximate":"precise";
+  state.revision++;
+  state.releaseConsent();
+  await wait(()=>!liveShare&&!liveStopPending);
+  await priorFix({timestamp:Date.now(),coords:{latitude:0,longitude:0,accuracy:2}});
+  check(!state.watching&&state.calls.filter(([p])=>p==="stop_live_location").length===1&&
+   !state.calls.some(([p])=>p==="update_live_location_v2"),"Changed consent was not safely revoked");
+  delete state.recoveryRows;
+  state.holdConsent=false;
+ }
+ state.calls.length=0;
 
  await start();
  byId("notificationsList").textContent="private";
