@@ -251,6 +251,24 @@ async function runGpsSenderTests(html){
   const h=harness("unknown");await h.api.start();h.document.hidden=true;h.handlers.visibilitychange();
   check(h.api.state().status===expected.en[1],"Unknown locale uses English background warning");await h.api.stop();
  }
+ // The original recipient warning also survives recoverable GPS errors.
+ for(const precise of [false,true])for(const context of ["acquisition","transport"])for(const switchFirst of [false,true]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  const select=h.document.getElementById("messageRecipient"),warning="Live location is still shared with the previously selected contact.";
+  const switchChat=()=>{select.value="other";select.dispatchEvent({type:"change"});};
+  if(switchFirst)switchChat();
+  if(context==="acquisition"){h.watch().error({code:2});await flush();}
+  else{h.responses.set("update_live_location_v2",async()=>{throw Object.assign(Error("Temporary failure"),{status:503});});await h.watch().success(h.pos());await flush();}
+  if(!switchFirst)switchChat();
+  const errorText=context==="acquisition"?"GPS temporarily unavailable. You can stop sharing at any time.":"GPS update failed. Retrying with the next position.";
+  check(h.api.state().status.includes(errorText)&&h.api.state().status.includes(warning),"Recoverable error and recipient warning coexist: "+precise+" / "+context+" / "+switchFirst);
+  select.value=peer;select.dispatchEvent({type:"change"});
+  check(h.api.state().status===errorText&&h.api.state().share.recipient===peer,"Returning to recipient preserves recoverable error: "+context);
+  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Temporary error does not revoke or retarget GPS");
+  await h.api.stop();
+ }
  // A throttled expiry timer must not keep an expired watch collecting fixes.
  // Background/network events and current-watch callbacks observe both clocks.
  for(const precise of [false,true])for(const clock of ["wall","elapsed"])for(const event of ["hide","offline","fix","error","hidden-fix","offline-error"]){
