@@ -33,9 +33,9 @@ async function api(path,options={},active=()=>true){
  if(url.pathname==='/rest/v1/event_cover_photos'){
   const id=url.searchParams.get('event_id')?.slice(3);
   if(method==='GET')return state.records.has(id)?[{object_path:state.records.get(id)}]:[];
-  if(method==='PATCH'){const p=JSON.parse(options.body);state.records.set(id,p.object_path);if(state.mutationFailure==='publish-loss')throw Error('response lost after publication');if(state.mutationFailure==='publish-malformed')return [null];return [p];}
+  if(method==='PATCH'){const p=JSON.parse(options.body);state.records.set(id,p.object_path);if(state.mutationFailure==='publish-loss')throw Error('response lost after publication');if(state.mutationFailure==='publish-malformed')return [null];if(state.mutationFailure==='publish-mismatch')return [{object_path:'event/bbbbbbbb-0000-4000-8000-000000000002.jpg'}];return [p];}
   if(method==='POST'){const p=JSON.parse(options.body);state.records.set(p.event_id,p.object_path);return [p];}
-  if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);if(state.mutationFailure==='delete-loss')throw Error('response lost after removal');if(state.mutationFailure==='delete-malformed')return [null];return p?[{object_path:p}]:[];}
+  if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);if(state.mutationFailure==='delete-loss')throw Error('response lost after removal');if(state.mutationFailure==='delete-malformed')return [null];if(state.mutationFailure==='delete-mismatch')return [{object_path:'event/bbbbbbbb-0000-4000-8000-000000000002.jpg'}];return p?[{object_path:p}]:[];}
  }
  if(url.pathname==='/functions/v1/event-cover-upload'){
   if(state.mutationFailure==='upload-loss')throw Error('upload response lost');
@@ -227,7 +227,7 @@ async function run(browser,viewport,engine,validateJpeg){
   await page.waitForFunction(()=>!document.querySelector('dialog'));
   // An unacknowledged mutation must lock the old editor even if the request
   // completed before the response was lost. Reopening must read current metadata.
-  for(const mode of ['upload-loss','upload-malformed','publish-loss','publish-malformed','delete-loss','delete-malformed']){
+  for(const mode of ['upload-loss','upload-malformed','publish-loss','publish-malformed','publish-mismatch','delete-loss','delete-malformed','delete-mismatch']){
    const deleting=mode.startsWith('delete-');
    await page.evaluate(mode=>{
     if(mode.startsWith('delete-')&&!coverTest.records.has('event'))coverTest.records.set('event','event/00000000-0000-4000-8000-000000000009.jpg');

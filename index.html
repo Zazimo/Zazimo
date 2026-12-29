@@ -2210,9 +2210,8 @@ async function coverMetadata(eventId,active){
 // fresh editor snapshot. In particular, a null row must not throw TypeError.
 function assertCoverMutationResult(rows,expected){
  if(Array.isArray(rows)&&rows.length===0)throw Error("Cover changed; refresh and retry");
- if(!Array.isArray(rows)||rows.length!==1||typeof rows[0]?.object_path!=="string")
+ if(!Array.isArray(rows)||rows.length!==1||rows[0]?.object_path!==expected)
   throw unconfirmedCoverMutation(Error("Invalid cover mutation response"));
- if(rows[0].object_path!==expected)throw Error("Cover changed; refresh and retry");
 }
 async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch=eventCoverPageEpoch){
  // A pagehide invalidates the original save even if BFCache later restores

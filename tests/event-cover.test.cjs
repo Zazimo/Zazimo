@@ -84,7 +84,7 @@ test('malformed gateway upload result is an unconfirmed mutation and cannot publ
  }
 });
 test('malformed mutation representations fail closed for create, replace and remove',async()=>{
- for(const mutationResponse of [null,{},[null],[{}],[{object_path:null}],[{object_path:42}],[{},{}]])
+ for(const mutationResponse of [null,{},[null],[{}],[{object_path:null}],[{object_path:42}],[{},{}],[{object_path:''}],[{object_path:'other/aaaaaaaa-0000-4000-8000-000000000001.jpg'}],[{object_path:'event/bbbbbbbb-0000-4000-8000-000000000002.jpg'}]])
   for(const [old,file,methods] of [
    [null,{},['GET','POST','POST']],
    ['event/00000000-0000-4000-8000-000000000001.jpg',{},['GET','POST','PATCH']],
