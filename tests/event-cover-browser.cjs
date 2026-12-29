@@ -33,9 +33,9 @@ async function api(path,options={},active=()=>true){
  if(url.pathname==='/rest/v1/event_cover_photos'){
   const id=url.searchParams.get('event_id')?.slice(3);
   if(method==='GET')return state.records.has(id)?[{object_path:state.records.get(id)}]:[];
-  if(method==='PATCH'){const p=JSON.parse(options.body);state.records.set(id,p.object_path);if(state.mutationFailure==='publish-loss')throw Error('response lost after publication');return [p];}
+  if(method==='PATCH'){const p=JSON.parse(options.body);state.records.set(id,p.object_path);if(state.mutationFailure==='publish-loss')throw Error('response lost after publication');if(state.mutationFailure==='publish-malformed')return [null];return [p];}
   if(method==='POST'){const p=JSON.parse(options.body);state.records.set(p.event_id,p.object_path);return [p];}
-  if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);if(state.mutationFailure==='delete-loss')throw Error('response lost after removal');return p?[{object_path:p}]:[];}
+  if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);if(state.mutationFailure==='delete-loss')throw Error('response lost after removal');if(state.mutationFailure==='delete-malformed')return [null];return p?[{object_path:p}]:[];}
  }
  if(url.pathname==='/functions/v1/event-cover-upload'){
   if(state.mutationFailure==='upload-loss')throw Error('upload response lost');
@@ -227,12 +227,16 @@ async function run(browser,viewport,engine,validateJpeg){
   await page.waitForFunction(()=>!document.querySelector('dialog'));
   // An unacknowledged mutation must lock the old editor even if the request
   // completed before the response was lost. Reopening must read current metadata.
-  for(const mode of ['upload-loss','upload-malformed','publish-loss','delete-loss']){
-   await page.evaluate(mode=>{coverTest.mutationFailure=mode;},mode);
+  for(const mode of ['upload-loss','upload-malformed','publish-loss','publish-malformed','delete-loss','delete-malformed']){
+   const deleting=mode.startsWith('delete-');
+   await page.evaluate(mode=>{
+    if(mode.startsWith('delete-')&&!coverTest.records.has('event'))coverTest.records.set('event','event/00000000-0000-4000-8000-000000000009.jpg');
+    coverTest.mutationFailure=mode;
+   },mode);
    const before=await page.evaluate(()=>({calls:coverTest.calls.length,path:coverTest.records.get('event')}));
    await page.getByRole('button',{name:'Spravovať fotku'}).click();
    await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
-   if(mode==='delete-loss'){
+   if(deleting){
     page.once('dialog',prompt=>prompt.accept());
     await page.getByRole('button',{name:'Odstrániť fotku'}).click();
    }else{
@@ -244,10 +248,10 @@ async function run(browser,viewport,engine,validateJpeg){
    assert.equal(await page.getByRole('button',{name:'Uložiť fotku'}).isDisabled(),true);
    assert.equal(await page.getByRole('button',{name:'Odstrániť fotku'}).isDisabled(),true);
    const after=await page.evaluate(n=>({calls:coverTest.calls.slice(n),path:coverTest.records.get('event')}),before.calls);
-   assert.equal(after.calls.filter(c=>c.path==='/functions/v1/event-cover-upload').length,mode==='delete-loss'?0:1);
+   assert.equal(after.calls.filter(c=>c.path==='/functions/v1/event-cover-upload').length,deleting?0:1);
    assert(!after.calls.some(c=>c.path==='/rest/v1/rpc/retire_event_cover'||c.path==='/storage/v1/object/event-cover-photos'));
-   if(mode==='publish-loss')assert.notEqual(after.path,before.path);
-   else if(mode==='delete-loss')assert.equal(after.path,undefined);
+   if(mode.startsWith('publish-'))assert.notEqual(after.path,before.path);
+   else if(deleting)assert.equal(after.path,undefined);
    else assert.equal(after.path,before.path);
    await page.getByRole('button',{name:'Zavrieť'}).click();
    await page.waitForFunction(()=>!document.querySelector('dialog'));
@@ -256,7 +260,7 @@ async function run(browser,viewport,engine,validateJpeg){
    await page.getByRole('button',{name:'Spravovať fotku'}).click();
    await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
    assert.equal(await page.evaluate(()=>coverTest.calls.filter(c=>c.method==='GET'&&c.path.startsWith('/rest/v1/event_cover_photos')).length),readsBefore+1);
-   assert.equal(await page.getByRole('button',{name:'Odstrániť fotku'}).isDisabled(),mode==='delete-loss');
+   assert.equal(await page.getByRole('button',{name:'Odstrániť fotku'}).isDisabled(),deleting);
    await page.getByRole('button',{name:'Zavrieť'}).click();
    await page.waitForFunction(()=>!document.querySelector('dialog'));
   }

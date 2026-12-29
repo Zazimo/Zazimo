@@ -2205,6 +2205,15 @@ async function coverMetadata(eventId,active){
  if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw Error("Invalid cover metadata");
  return path;
 }
+// An empty compare-and-set result is a conflict. An invalid representation
+// may instead follow a committed write; retire neither object and require a
+// fresh editor snapshot. In particular, a null row must not throw TypeError.
+function assertCoverMutationResult(rows,expected){
+ if(Array.isArray(rows)&&rows.length===0)throw Error("Cover changed; refresh and retry");
+ if(!Array.isArray(rows)||rows.length!==1||typeof rows[0]?.object_path!=="string")
+  throw unconfirmedCoverMutation(Error("Invalid cover mutation response"));
+ if(rows[0].object_path!==expected)throw Error("Cover changed; refresh and retry");
+}
 async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch=eventCoverPageEpoch){
  // A pagehide invalidates the original save even if BFCache later restores
  // the same account. Do not start new mutations with a pre-navigation file
@@ -2220,7 +2229,7 @@ async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch
  if(!file){
   if(!old)return;
   const rows=await coverRequest(previous,{method:"DELETE",headers:{Prefer:"return=representation"}},active);
-  if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==old)throw Error("Cover changed; refresh and retry");
+  assertCoverMutationResult(rows,old);
  }else{
   const blob=await coverJpeg(file,active);
   if(!active())throw Error("Request context changed");
@@ -2229,7 +2238,7 @@ async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch
   if(!active())throw Error("Request context changed");
   if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw unconfirmedCoverMutation(Error("Invalid cover upload response"));
   const rows=await coverRequest(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
-  if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==path)throw Error("Cover changed; refresh and retry");
+  assertCoverMutationResult(rows,path);
  }
  if(active())invalidateCoverReads(eventId);
  // Retire the obsolete path atomically before Storage deletion. Never delete on an

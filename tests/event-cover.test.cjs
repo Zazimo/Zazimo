@@ -8,7 +8,7 @@ const start=html.indexOf('function unconfirmedCoverMutation(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
-function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,stallClaim=false,stallDelete=false,stallRequest=null,hideAt=null,expireAt=null,wallOnly=false}={}){
+function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetadata=false,active=true,stale=false,switchAfterRead=false,claim=true,switchAfterClaim=false,failClaim=false,uploadPath='event/aaaaaaaa-0000-4000-8000-000000000001.jpg',switchAfterUpload=false,metadataResponse=undefined,mutationResponse=undefined,stallClaim=false,stallDelete=false,stallRequest=null,hideAt=null,expireAt=null,wallOnly=false}={}){
  const calls=[];let releaseClaim,releaseDelete,releaseRequest,elapsed=0,wallElapsed=0;
  const transition=stage=>{if(hideAt===stage){page.suspend();page.resume();}if(expireAt===stage){const ms=stage==='retire'?5000:stage==='upload'?45000:15000;if(wallOnly)wallElapsed+=ms;else elapsed+=ms;}};
  const api=async(path,opt={},guard=()=>true)=>{
@@ -23,6 +23,7 @@ function fixture({old='event/00000000-0000-4000-8000-000000000001.jpg',failMetad
    transition('publish');
    if(failMetadata)throw Error('metadata');
    if(stale)return [];
+   if(mutationResponse!==undefined)return mutationResponse;
    if(opt.method==='DELETE')return [{object_path:old}];
    return [JSON.parse(opt.body)];
   }
@@ -81,6 +82,19 @@ test('malformed gateway upload result is an unconfirmed mutation and cannot publ
   const {calls,save}=fixture({uploadPath});await assert.rejects(save('event',{},'user',1),e=>e.coverOutcomeUnconfirmed===true);
   assert.deepEqual(calls.map(c=>c.method),['GET','POST']);
  }
+});
+test('malformed mutation representations fail closed for create, replace and remove',async()=>{
+ for(const mutationResponse of [null,{},[null],[{}],[{object_path:null}],[{object_path:42}],[{},{}]])
+  for(const [old,file,methods] of [
+   [null,{},['GET','POST','POST']],
+   ['event/00000000-0000-4000-8000-000000000001.jpg',{},['GET','POST','PATCH']],
+   ['event/00000000-0000-4000-8000-000000000001.jpg',null,['GET','DELETE']]
+  ]){
+   const {calls,save}=fixture({old,mutationResponse});
+   await assert.rejects(save('event',file,'user',1),e=>e.coverOutcomeUnconfirmed===true);
+   assert.deepEqual(calls.map(c=>c.method),methods);
+   assert(!calls.some(c=>c.path==='/rest/v1/rpc/retire_event_cover'||c.path==='/storage/v1/object/event-cover-photos'));
+  }
 });
 test('stale account context sends no request',async()=>{
  const {calls,save}=fixture({active:false});await assert.rejects(save('event',{},'user',1));
