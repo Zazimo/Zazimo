@@ -2984,7 +2984,7 @@ function resumeLiveSender(status){
    liveStatus.textContent=navigator.onLine?(liveShare.awaitingRecovery?liveRecoveryText(1):status):liveActiveText(3);
   }
  }
- void recoverLiveShares();
+ return recoverLiveShares();
 }
 document.addEventListener("visibilitychange",()=>{
  ++liveVisibilityEpoch;
@@ -3229,7 +3229,13 @@ async function recoverLiveShares(){
  }finally{
   if(expected?.recoveryRequest===request)expected.recoveryRequest=null;
  }
-}document.getElementById("liveLocationRecover").onclick=recoverLiveShares;
+}document.getElementById("liveLocationRecover").onclick=()=>{
+ // A user-requested authorization check must pause an active sender too.
+ // The active-list response alone cannot attest its current precision consent.
+ if(liveShare&&!liveShare.stopRequested&&!liveShare.precisionChanging&&liveWatch!==null)
+  return resumeLiveSender(liveRecoveryText(1));
+ return recoverLiveShares();
+};
 function attachLiveLocationViewer(open, hideLocation, body, share, viewer, other) {
   let request=0, controller=null, expiryTimer=null, freshnessTimer=null, mapOptIn=false, activeLink=null;
   // Observation metadata is shared by card instances, never map opt-in.

@@ -96,13 +96,15 @@ async function runGpsSenderTests(html){
  // An active-list response omits precision consent. Another signed-in
  // device can change it while this sender is suspended. Check the exact
  // server mode/revision without requesting coordinates before any new fix.
- for(const precise of [false,true])for(const result of ["match","changed-mode","changed-revision","denied","malformed","extra-fields","transport","stopped"]){
+ for(const precise of [false,true])for(const trigger of ["reconnect","manual"])for(const result of ["match","changed-mode","changed-revision","denied","malformed","extra-fields","transport","stopped"]){
   const h=harness(),gate=deferred(),key="read_live_location_v2?select=precision_mode,precision_revision";
   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
   await h.api.start();const old=h.watch(),share=h.api.state().share;
   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(share.expires).toISOString()}]);
   h.responses.set(key,()=>gate.promise);
-  h.handlers.online();await flush();
+  if(trigger==="manual")void h.document.getElementById("liveLocationRecover").onclick();
+  else h.handlers.online();
+  await flush();
   const checkCall=h.calls.find(c=>c.key===key);
   check(checkCall&&JSON.parse(checkCall.options.body).share===uuid,"Resume requires versioned consent-only read");
   await old.success(h.pos());await flush();
