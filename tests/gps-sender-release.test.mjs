@@ -132,6 +132,43 @@ async function runGpsSenderTests(html){
   }
   await h.api.stop();
  }
+ // Consent-only responses can complete after another Messages-panel entry.
+ // They must neither resume the previous watch nor revoke a newer authorization.
+ for(const precise of [false,true])for(const order of ["old-first","new-first"])for(const staleResult of ["match","changed","denied","http-denied"]){
+  const h=harness(),oldGate=deferred(),newGate=deferred(),key="read_live_location_v2?select=precision_mode,precision_revision";
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const oldWatch=h.watch(),share=h.api.state().share;
+  const matching=[{precision_mode:share.precision,precision_revision:share.revision}];
+  h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(share.expires).toISOString()}]);
+  h.responses.set(key,()=>oldGate.promise);
+  const oldRecovery=h.api.recover();await flush();
+  const oldCall=h.calls.find(c=>c.key===key);
+  check(oldCall&&oldCall.canSend(),"Old consent check reached transport");
+  h.responses.set(key,()=>newGate.promise);
+  const newRecovery=h.api.recover();await flush();
+  check(h.calls.filter(c=>c.key===key).length===2&&!oldCall.canSend(),"New recovery invalidates older consent transport");
+  const finishOld=async()=>{
+   if(staleResult==="http-denied")oldGate.reject(Object.assign(Error("Obsolete denial"),{status:403}));
+   else oldGate.resolve(staleResult==="denied"?[]:staleResult==="changed"?[{precision_mode:share.precision,precision_revision:share.revision+1}]:matching);
+   await oldRecovery;await flush();
+  };
+  if(order==="old-first"){
+   await finishOld();
+   check(h.watch()===oldWatch&&share.awaitingRecovery,"Obsolete response cannot resume pending newer authorization");
+   await oldWatch.success(h.pos());await flush();
+   check(!h.calls.some(c=>c.key==="update_live_location_v2"||c.key==="stop_live_location"),"Obsolete response cannot authorize or revoke while newer check is pending");
+  }
+  newGate.resolve(matching);await newRecovery;await flush();
+  const resumed=h.watch();
+  check(resumed&&resumed!==oldWatch&&!share.awaitingRecovery,"Only latest matching response may rotate the watch");
+  if(order==="new-first")await finishOld();
+  check(h.watch()===resumed&&h.api.state().share===share&&!share.awaitingRecovery&&!h.calls.some(c=>c.key==="stop_live_location"),"Obsolete consent result cannot affect current watch");
+  await oldWatch.success(h.pos());await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Obsolete watch cannot send after overlapping recovery");
+  await resumed.success(h.pos());await flush();
+  check(h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Latest watch sends exactly one fresh fix");
+  await h.api.stop();
+ }
  // Retry a transient resumed authorization failure at the next heartbeat.
  // Never sample while waiting, including when a retry takes longer than one beat.
  for(const precise of [false,true]){
