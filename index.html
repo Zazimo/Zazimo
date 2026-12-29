@@ -2852,8 +2852,8 @@ startedShare.resumeSampling=()=>{
  const currentWatch=()=>generation===watchGeneration&&liveShare===startedShare&&liveWatch!==null;
  startedShare.resumeSampleFloor=Date.now();
  liveWatch=navigator.geolocation.watchPosition(
-  pos=>{if(currentWatch())return handleFix(pos,currentWatch);},
-  error=>{if(currentWatch())handleGpsError(error);},
+  pos=>{if(currentWatch()){if(liveDeadlineExpired(startedShare))return endLiveShare();return handleFix(pos,currentWatch);}},
+  error=>{if(currentWatch()){if(liveDeadlineExpired(startedShare)){void endLiveShare();return;}handleGpsError(error);}},
   {enableHighAccuracy:startedShare.precision==="precise",maximumAge:0,timeout:20000});
  syncLivePrecisionControls();scheduleHeartbeat();
 };
@@ -2936,12 +2936,14 @@ document.addEventListener("visibilitychange",()=>{
   return;
  }
  if(document.hidden){
+  if(!liveShare.stopRequested&&liveDeadlineExpired(liveShare)){void endLiveShare();return;}
   if(!liveShare.stopRequested)liveStatus.textContent="App im Hintergrund: GPS-Übertragung kann pausieren. Die Freigabe bleibt bis zum Ablauf oder Widerruf aktiv.";
  }else resumeLiveSender("App wieder geöffnet. Prüfe GPS und aktive Freigabe.");
 });
 window.addEventListener("offline",()=>{
  clearLivePrecisionChoice();++liveNetworkEpoch;
  if(liveShare){
+  if(!liveShare.stopRequested&&liveDeadlineExpired(liveShare)){void endLiveShare();return;}
   if(!liveShare.stopRequested)liveStatus.textContent=liveActiveText(3);
  }else if(!liveStartPending&&!liveStopPending&&shouldRecoverLiveList())void refreshLiveDurationOptions();
 });

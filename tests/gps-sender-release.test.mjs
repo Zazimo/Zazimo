@@ -210,6 +210,27 @@ async function runGpsSenderTests(html){
   }
   read.resolve([]);await flush();
  }
+ // A throttled expiry timer must not keep an expired watch collecting fixes.
+ // Background/network events and current-watch callbacks observe both clocks.
+ for(const precise of [false,true])for(const clock of ["wall","elapsed"])for(const event of ["hide","offline","fix","error","hidden-fix","offline-error"]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  if(event==="hidden-fix"){h.document.hidden=true;h.handlers.visibilitychange();}
+  if(event==="offline-error"){h.navigator.onLine=false;h.handlers.offline();}
+  if(clock==="wall")h.advance(900000);else h.elapse(900000);
+  const watch=h.watch();
+  if(event==="hide"){h.document.hidden=true;h.handlers.visibilitychange();}
+  else if(event==="offline"){h.navigator.onLine=false;h.handlers.offline();}
+  else if(event.endsWith("fix"))await watch.success(h.pos());
+  else watch.error({code:2});
+  // Local collection stops synchronously even if the server is unreachable.
+  check(!h.watch(),"Expired watch must retire on "+event+" / "+clock+" / precise="+precise);
+  await flush();
+  check(!h.calls.some(c=>c.key==="update_live_location_v2"),"Expired watch cannot transmit after "+event);
+  const before=h.calls.length;await watch.success(h.pos());watch.error({code:1});await flush();
+  check(h.calls.length===before,"Retired callbacks must not restart or revoke again");
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){
