@@ -4335,6 +4335,7 @@ async function loadProfileEditor(owner,epoch){
   editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
   editor.revision=row.revision;editor.ready=true;
   visibilityPanel.disabled=profileSave.disabled=false;
+  syncInterestPickerSelection();
   if(albumPanel.open&&!albumOperation)void manageProfilePhotos();
  }catch{
   if(activeEditor(editor)){profileRetry.hidden=false;status.textContent=visibilityCopy().failed;}
@@ -4378,7 +4379,7 @@ async function saveProfileEditor(interests){
  }finally{
   clearTimeout(timer);
   if(activeEditor(editor)){
-   editor.saving=false;visibilityPanel.disabled=profileSave.disabled=!editor.ready;albumButtons();
+   editor.saving=false;visibilityPanel.disabled=profileSave.disabled=!editor.ready;albumButtons();syncInterestPickerSelection();
   }
  }
 }
@@ -6043,33 +6044,67 @@ async function loadReceivedLikes(){
  more.onclick=nextPage;
  await nextPage();
 }
-let interestCatalogCache = null;
+let interestCatalogCache = null, interestCatalogFlight = null, interestCatalogGeneration = 0;
+const interestField = document.getElementById("interests");
+const interestRoot = document.getElementById("interestCatalog");
+function selectedInterestValues() {
+  return new Set(interestField.value.split(",").map(x => x.trim()).filter(Boolean));
+}
+function interestPickerEditable() {
+  return activeEditor(profileEditor) && profileEditor.ready && !profileEditor.readOnly && !interestField.disabled;
+}
+function syncInterestPickerSelection() {
+  const selected = selectedInterestValues();
+  const editable = interestPickerEditable();
+  for (const cb of interestRoot.querySelectorAll("input[data-interest]")) {
+    cb.checked = selected.has(cb.dataset.interest);
+    cb.disabled = !editable;
+  }
+}
+interestField.addEventListener("input", syncInterestPickerSelection);
+async function loadInterestCatalog() {
+  if (interestCatalogCache) return interestCatalogCache;
+  if (!interestCatalogFlight) {
+    interestCatalogFlight = (async () => {
+      const res = await fetch("./data/interest-catalog.json");
+      if (!res.ok) throw Error("Catalog");
+      const data = await res.json();
+      if (!Array.isArray(data) || !data.length || !data.every(c =>
+        typeof c?.id === "string" && Array.isArray(c.subcategories) &&
+        c.subcategories.every(s => typeof s?.de === "string" && s.de.trim() && !s.de.includes(",")))) throw Error("Catalog");
+      interestCatalogCache = data;
+      return data;
+    })();
+  }
+  const pending = interestCatalogFlight;
+  try { return await pending; }
+  finally { if (interestCatalogFlight === pending) interestCatalogFlight = null; }
+}
 document.getElementById("interestPicker").addEventListener("toggle", async () => {
+  const generation = ++interestCatalogGeneration;
   const picker = document.getElementById("interestPicker");
   if (!picker.open) return;
   const epoch=avatarAccountEpoch,editor=profileEditor;
-  const currentPicker=()=>picker.open&&epoch===avatarAccountEpoch&&editor===profileEditor;
-  const root = document.getElementById("interestCatalog");
-  const field = document.getElementById("interests");
+  const currentPicker=()=>picker.open&&generation===interestCatalogGeneration&&epoch===avatarAccountEpoch&&editor===profileEditor&&activeEditor(editor);
+  if (!currentPicker()) return;
+  const root = interestRoot;
+  const queryBefore = root.querySelector('input[type="search"]')?.value || "";
   try {
-    if (!interestCatalogCache) {
-      const res = await fetch("./data/interest-catalog.json");
-      if (!res.ok) throw Error("Catalog");
-      interestCatalogCache = await res.json();
-    }
+    const catalog = await loadInterestCatalog();
     if (!currentPicker()) return;
     root.replaceChildren();
-    const selected = new Set(field.value.split(",").map(x => x.trim()).filter(Boolean));
     const labels={"hiking":"Wandern & Berge","sport":"Sport & Fitness","cycling":"Radfahren","winter":"Wintersport","water":"Wassersport","nature":"Natur & Camping","travel":"Reisen","social":"Kaffee & Treffen","food":"Gastronomie","music":"Musik & Konzerte","nightlife":"Nachtleben","culture":"Kultur & Theater","film":"Kino & Filme","games":"Spiele & Gaming","darts":"Darts & Billard","photo":"Fotografie","creative":"Kunst & Kreativität","animals":"Tiere","wellness":"Wellness","education":"Bildung","languages":"Sprachen","volunteer":"Ehrenamt","tech":"Technologie","other":"Sonstiges"};
     const localized = row => Object.hasOwn(row, currentLanguage) && typeof row[currentLanguage] === "string"
       ? row[currentLanguage] : "";
     const interestName = sub => localized(sub) || sub.en || sub.de;
     const collator = new Intl.Collator(currentLanguage);
-    for (const category of interestCatalogCache) {
+    for (const category of catalog) {
       const group = document.createElement("details");
       const heading = document.createElement("summary");
       heading.textContent = localized(category) || (currentLanguage === "de" ? labels[category.id] : category.en) || labels[category.id] || category.sk;
       group.append(heading);
+      const categoryTerms = [heading.textContent, labels[category.id], ...Object.entries(category)
+        .filter(([key,value])=>key!=="id"&&typeof value==="string").map(([,value])=>value)];
       const choices = category.id === "sport"
         ? [...category.subcategories].sort((a,b) => collator.compare(interestName(a), interestName(b)))
         : category.subcategories;
@@ -6079,16 +6114,19 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.style.width = "auto";
-        cb.checked = selected.has(sub.de);
+        cb.dataset.interest = sub.de;
         cb.onchange = () => {
-          if(!currentPicker()||!cb.isConnected)return;
-          const current = new Set(field.value.split(",").map(x => x.trim()).filter(Boolean));
+          if(!currentPicker()||!cb.isConnected||!interestPickerEditable()){syncInterestPickerSelection();return;}
+          const current = selectedInterestValues();
           if (cb.checked) current.add(sub.de);
           else current.delete(sub.de);
-          field.value = [...current].join(", ");
+          interestField.value = [...current].join(", ");
+          // Brunch and Picknick appear in multiple categories but share the same stored label.
+          syncInterestPickerSelection();
         };
         label.append(cb, document.createTextNode(interestName(sub)));
-        label.dataset.search = normalizeMemberText([interestName(sub), sub.de, sub.sk].join(" "));
+        const aliases = Object.entries(sub).filter(([key,value])=>key!=="id"&&typeof value==="string").map(([,value])=>value);
+        label.dataset.search = normalizeMemberText([...categoryTerms,...aliases].filter(Boolean).join(" "));
         group.append(label);
       }
       root.append(group);
@@ -6097,26 +6135,30 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
     search.type = "search";
     search.placeholder = ({sk:"Hľadať záujmy",de:"Interessen suchen",cs:"Hledat zájmy",pl:"Szukaj zainteresowań",hu:"Érdeklődési körök keresése"})[currentLanguage] || "Search interests";
     search.setAttribute("aria-label", search.placeholder);
+    search.value = queryBefore;
     root.prepend(search);
-    search.addEventListener("input", () => {
+    const applySearch = () => {
       if(!currentPicker()||!search.isConnected)return;
-      const query = normalizeMemberText(search.value);
+      const terms = normalizeMemberText(search.value).split(" ").filter(Boolean);
       for (const group of root.querySelectorAll("details")) {
-        const categoryMatch = normalizeMemberText(group.querySelector("summary").textContent).includes(query);
         let matches = 0;
         for (const label of group.querySelectorAll("label")) {
-          const match = categoryMatch || label.dataset.search.includes(query);
+          const match = terms.every(term=>label.dataset.search.includes(term));
           label.style.display = match ? "inline-flex" : "none";
           if (match) matches++;
         }
         group.hidden = matches === 0;
-        if (query && matches) group.open = true;
+        if (terms.length && matches) group.open = true;
       }
-    });
+    };
+    search.addEventListener("input", applySearch);
+    syncInterestPickerSelection();
+    applySearch();
   } catch {
     if(!currentPicker())return;
     root.textContent = currentLanguage === "sk" ? "Katalóg nie je dostupný. Záujmy môžeš zadať ručne."
-      : "Katalog nicht verfügbar. Interessen können weiterhin manuell eingegeben werden.";
+      : currentLanguage === "de" ? "Katalog nicht verfügbar. Interessen können weiterhin manuell eingegeben werden."
+      : "Interest catalog unavailable. You can still enter interests manually.";
   }
 });
 function activityHistoryButton(userId){const b=document.createElement("button");b.type="button";b.textContent="Aktivitäten · Verlauf";b.onclick=()=>openActivityHistory(userId);return b;}

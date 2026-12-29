@@ -15,6 +15,7 @@ const html = readFileSync(join(__dirname, "../index.html"), "utf8")
   .replace(/const API="[^"]+";/, 'const API="' + api + '";')
   .replace(/const KEY="[^"]+";/, 'const KEY="offline-test";');
 assert.ok(html.includes('const API="' + api + '";') && html.includes('const KEY="offline-test";'));
+const interestCatalog = readFileSync(join(__dirname, "../data/interest-catalog.json"), "utf8");
 const rpc = "/rest/v1/rpc/my_profile_photos";
 const bucket = "/storage/v1/object/avatars", download = "/storage/v1/object/authenticated/avatars/";
 // One pixel for the second account. A blob URL cannot tell us whose image was decoded.
@@ -38,7 +39,7 @@ async function setup(t, mode = "ok", total = 50, limit = 50) {
   owner.limit = limit;
   other.limit = 10;
   other.hidden_fields = ["city", "avatar_path"];
-  const state = { mode, reads: 0, reservations: 0, deletes: [], uploads: [], updates: [], writes: [], ownerReads: 0, fallback: [], errors: [] };
+  const state = { mode, reads: 0, reservations: 0, deletes: [], uploads: [], updates: [], writes: [], ownerReads: 0, fallback: [], errors: [], catalogRequests: 0, catalogFailures: 0 };
   const details = ({ id, current, display_name, city, bio, interests, hidden_fields, revision }) =>
     ({ id, avatar_path: current, display_name, city, bio, interests, hidden_fields, revision });
   const page = await browser.newPage({
@@ -51,6 +52,11 @@ async function setup(t, mode = "ok", total = 50, limit = 50) {
     const req = route.request(), method = req.method(), url = new URL(req.url()), path = url.pathname;
     if (url.origin === site && path === "/Zazimo/" && method === "GET")
       return route.fulfill({ contentType: "text/html", body: html });
+    if (url.origin === site && path === "/Zazimo/data/interest-catalog.json" && method === "GET") {
+      state.catalogRequests++;
+      if (state.catalogFailures > 0) { state.catalogFailures--; return route.fulfill({ status: 503, body: "Unavailable" }); }
+      return route.fulfill({ contentType: "application/json", body: interestCatalog });
+    }
     if (url.origin !== api) return route.abort();
     if (path.startsWith("/storage/v1/object/sign/") || path.startsWith("/storage/v1/object/public/")) {
       state.errors.push("Avatar access must use an authenticated download");
@@ -491,4 +497,104 @@ test("a corrupt JPEG never reaches Storage or changes the current photo", async 
     !document.getElementById("uploadAvatar").disabled);
   assert.deepEqual([state.uploads, state.updates, state.deletes], [[], [], []]);
   assert.equal(owner.current, current);
+});
+
+
+const interestBox=(page,value)=>page.locator('#interestCatalog input[data-interest="'+value+'"]');
+const interestSearch=page=>page.locator('#interestCatalog input[type="search"]');
+async function openInterests(page) {
+ const picker=page.locator("#interestPicker");
+ if(!await picker.evaluate(node=>node.open))await picker.locator("summary").first().tap();
+}
+async function checkedInterests(page,value) {
+ return interestBox(page,value).evaluateAll(nodes=>nodes.map(node=>node.checked));
+}
+test("interest catalog: exact duplicate selections, multilingual search and saved custom values on mobile",async t=>{
+ const {owner,state,page}=await setup(t,"ok",1,10);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await openInterests(page);
+ await interestSearch(page).waitFor();
+ assert.equal(state.catalogRequests,1);
+ await interestSearch(page).fill("brunch");
+ assert.equal(await interestBox(page,"Brunch").count(),2);
+ await interestBox(page,"Brunch").first().check();
+ assert.deepEqual(await checkedInterests(page,"Brunch"),[true,true]);
+ assert.equal(await page.locator("#interests").inputValue(),"Hiking, Alex, Brunch");
+ await interestBox(page,"Brunch").last().uncheck();
+ assert.deepEqual(await checkedInterests(page,"Brunch"),[false,false]);
+ await page.locator("#interests").fill("Hiking, Custom, Brunch, Picknick");
+ assert.deepEqual(await checkedInterests(page,"Brunch"),[true,true]);
+ assert.deepEqual(await checkedInterests(page,"Picknick"),[true,true]);
+ await interestSearch(page).fill("turystyka gorska");
+ assert.ok(await interestBox(page,"Bergwandern").isVisible());
+ assert.equal(await interestBox(page,"Brunch").first().isVisible(),false);
+ await page.locator("#languageSelect").selectOption("en");
+ await page.waitForFunction(()=>document.querySelector('#interestCatalog input[type="search"]')?.placeholder==="Search interests");
+ assert.equal(await interestSearch(page).inputValue(),"turystyka gorska");
+ assert.ok(await interestBox(page,"Bergwandern").isVisible());
+ await interestBox(page,"Bergwandern").check();
+ const response=page.waitForResponse(r=>r.url()===api+save&&r.request().method()==="POST");
+ await page.locator("#profileSaveButton").tap();
+ assert.equal((await response).status(),200);
+ assert.equal(state.writes.length,1);
+ assert.deepEqual(state.writes[0].body.p_interests,["Hiking","Custom","Brunch","Picknick","Bergwandern"]);
+ assert.equal(state.writes[0].owner,owner.id);
+ assert.equal(state.catalogRequests,1);
+});
+test("interest catalog: failure can retry; read-only editor cannot alter selections",async t=>{
+ const {page,state}=await setup(t,"missing",1,10);
+ await page.locator("#profileReload:visible").waitFor();
+ state.catalogFailures=1;
+ await openInterests(page);
+ await page.locator("#interestCatalog").filter({hasText:"Katalóg nie je dostupný"}).waitFor();
+ await page.locator("#interestPicker summary").first().tap();
+ await openInterests(page);
+ await interestSearch(page).waitFor();
+ await interestSearch(page).fill("brunch");
+ assert.equal(state.catalogRequests,2);
+ assert.ok(await interestBox(page,"Brunch").first().isDisabled());
+ const before=await page.locator("#interests").inputValue();
+ await interestBox(page,"Brunch").first().evaluate(cb=>{cb.checked=true;cb.dispatchEvent(new Event("change"));});
+ assert.equal(await page.locator("#interests").inputValue(),before);
+ assert.deepEqual(await checkedInterests(page,"Brunch"),[false,false]);
+ state.mode="ok";
+ await page.locator("#profileReload").tap();
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await openInterests(page);
+ await interestSearch(page).waitFor();
+ await interestSearch(page).fill("brunch");
+ assert.equal(await interestBox(page,"Brunch").first().isDisabled(),false);
+ assert.equal(state.catalogRequests,2);
+ assert.deepEqual(state.writes,[]);
+});
+test("interest catalog: an in-flight public catalog cannot restore old profile selections after account switch",async t=>{
+ const {page,state,other,login}=await setup(t,"ok",1,10);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await page.evaluate(()=>{
+  const original=window.fetch;
+  window.fetch=async(...args)=>{
+   const response=await original(...args);
+   if(!new URL(args[0],location.href).pathname.endsWith("/data/interest-catalog.json"))return response;
+   window.fetch=original;
+   const data=await response.json();
+   await new Promise(resolve=>{window.releaseInterestCatalog=resolve;});
+   return Response.json(data);
+  };
+ });
+ await openInterests(page);
+ await page.waitForFunction(()=>typeof window.releaseInterestCatalog==="function");
+ await page.locator("#interests").fill("Brunch, Alex private draft");
+ await login(other);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await openInterests(page);
+ await page.evaluate(()=>window.releaseInterestCatalog());
+ await interestSearch(page).waitFor();
+ assert.equal(state.catalogRequests,1);
+ assert.equal(await page.locator("#interests").inputValue(),other.interests.join(", "));
+ assert.deepEqual(await checkedInterests(page,"Brunch"),[false,false]);
+ await interestSearch(page).fill("brunch");
+ await interestBox(page,"Brunch").first().check();
+ assert.deepEqual(await checkedInterests(page,"Brunch"),[true,true]);
+ assert.equal(await page.locator("#interests").inputValue(),other.interests.join(", ")+", Brunch");
+ assert.deepEqual(state.writes,[]);
 });

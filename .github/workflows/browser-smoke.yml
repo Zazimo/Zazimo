@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -82,6 +82,8 @@ jobs:
           JS
       - name: Check members on desktop and mobile in Chromium
         run: node tests/member-browser.cjs
+      - name: Check exact interest selection on a mobile browser
+        run: node --test --test-name-pattern='interest catalog:' tests/profile-browser.cjs
 
       - name: Check GPS logout and account switching with simulated responses in Chrome
         run: node tests/gps-logout.browser.mjs
