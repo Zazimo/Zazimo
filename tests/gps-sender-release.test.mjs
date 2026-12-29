@@ -267,6 +267,25 @@ async function runGpsSenderTests(html){
   const count=h.calls.length;await watch.success(h.pos());watch.error({code:1});await flush();
   check(h.calls.length===count,"Retired write generation cannot send or revoke twice");
  }
+ // Manual recovery itself must retire an already expired local watch, before
+ // an unavailable or pending recovery read. Never stop an unexpired grant.
+ for(const precise of [false,true])for(const clock of ["wall","elapsed"])for(const context of ["offline","hidden","online"])for(const expired of [false,true]){
+  const h=harness(),read=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const watch=h.watch();
+  if(context==="offline"){h.navigator.onLine=false;h.handlers.offline();}
+  if(context==="hidden"){h.document.hidden=true;h.handlers.visibilitychange();}
+  const delta=expired?900000:899999;
+  if(clock==="wall")h.advance(delta);else h.elapse(delta);
+  h.responses.set("recover",()=>read.promise);
+  const pending=h.api.recover();await flush();
+  if(expired){
+   check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Manual recovery retires expired watch before reading: "+context+" / "+clock+" / "+precise);
+   const count=h.calls.length;await watch.success(h.pos());watch.error({code:1});await flush();
+   check(h.calls.length===count,"Expired manual recovery watch cannot send or stop twice");
+  }else check(h.watch()===watch&&!h.calls.some(c=>c.key==="stop_live_location"),"Manual recovery does not stop unexpired watch: "+context+" / "+clock+" / "+precise);
+  read.resolve(expired?[]:[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);await pending;
+ }
  // A recovery read can fail after local consent expires but before its
  // expiry timer fires. A transient failure must not leave the watch sampling.
  for(const precise of [false,true])for(const clock of ["wall","elapsed"])for(const transition of ["foreground","reconnect","manual"]){
