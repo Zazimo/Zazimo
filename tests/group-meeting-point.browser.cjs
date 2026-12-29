@@ -1,0 +1,101 @@
+'use strict';
+const assert=require("node:assert/strict");
+const { chromium }=require("playwright");
+const html=require("node:fs").readFileSync(require.resolve("../index.html"),"utf8");
+
+async function scenario(browser,width){
+ const page=await browser.newPage({viewport:{width,height:844},locale:"sk-SK",serviceWorkers:"block"});
+ const errors=[],mapRequests=[];
+ page.on("pageerror",e=>errors.push(e.message));
+ await page.route("**/*",route=>{
+  const url=new URL(route.request().url());
+  if(url.hostname==="app.invalid"&&route.request().isNavigationRequest())return route.fulfill({contentType:"text/html",body:html});
+  if(/openstreetmap|nominatim|leaflet/i.test(url.href))mapRequests.push(url.href);
+  return route.abort();
+ });
+ await page.addInitScript(()=>{
+  const group={id:"test-group",name:"Synthetic group",owner_id:"member"};
+  const state=window.groupTest={group,posts:[],writes:[],gpsCalls:0};
+  Object.defineProperty(navigator,"geolocation",{configurable:true,value:{getCurrentPosition(success){
+   state.gpsCalls++;
+   success({coords:{latitude:48.2,longitude:17.1}});
+  }}});
+  window.fetch=async (url,options={})=>{
+   const path=new URL(url,location.href).pathname;
+   if(path==="/rest/v1/community_posts"){
+    if(options.method==="POST"){
+     const post=JSON.parse(options.body);state.writes.push(post);
+     state.posts.unshift({...post,id:"test-post-"+state.writes.length,created_at:"2026-12-29T12:00:00Z"});
+     return Response.json(null);
+    }
+    return Response.json(state.posts);
+   }
+   if(path==="/rest/v1/community_groups")return Response.json([group]);
+   if(path.endsWith("/is_platform_admin"))return Response.json(false);
+   return Response.json([]);
+  };
+ });
+ await page.goto("https://app.invalid/");
+ await page.locator("#languageSelect").selectOption("sk");
+ await page.evaluate(async ()=>{
+  session={user:{id:"member"},access_token:"fixture-only"};
+  const discussion=document.getElementById("groupDiscussion");
+  for(let p=discussion.parentElement;p&&p!==document.body;p=p.parentElement)p.classList.remove("hidden");
+  await openDiscussion(groupTest.group);
+ });
+ const field=page.locator("#groupPostBody"),map=page.locator("#groupLocation + button"),dialog=page.locator("#manualLocationDialog");
+ const footer="📍 Standort: 48.13715, 11.57549";
+ async function consent(button,accepted){
+  const confirmed=page.waitForEvent("dialog").then(async prompt=>{
+   assert.equal(prompt.type(),"confirm");assert.match(prompt.message(),/súradnice/i);
+   if(accepted)await prompt.accept();else await prompt.dismiss();
+  });
+  await Promise.all([button.click(),confirmed]);
+ }
+ async function point(lat,lon){
+  await page.locator("#manualLat").fill(lat);await page.locator("#manualLon").fill(lon);
+  await page.locator('#manualLocationForm button[type="submit"]').click();
+ }
+ try{
+  await field.fill("Stretneme sa pri vchode.");
+  await consent(map,false);
+  assert.equal(await dialog.isVisible(),false);assert.equal(await field.inputValue(),"Stretneme sa pri vchode.");
+  await consent(map,true);await dialog.waitFor();
+  await point("48.13715","11.57549");
+  assert.equal(await field.inputValue(),"Stretneme sa pri vchode.\n\n"+footer);
+  assert.equal(await dialog.isVisible(),false);
+  assert.equal(await page.evaluate(()=>groupTest.writes.length),0);
+  assert.equal(await page.evaluate(()=>groupTest.gpsCalls),0);
+  await consent(page.locator("#groupLocation"),true);
+  assert.equal(await field.inputValue(),"Stretneme sa pri vchode.\n\n📍 Standort: 48.20000, 17.10000");
+  assert.equal(await page.evaluate(()=>groupTest.gpsCalls),1);
+  assert.equal(await page.evaluate(()=>groupTest.writes.length),0);
+  await field.fill("x".repeat(1990));
+  await consent(map,true);await point("48.13715","11.57549");
+  assert.equal(await dialog.isVisible(),true);assert.equal(await field.inputValue(),"x".repeat(1990));
+  assert.match(await page.locator("#locationMapStatus").textContent(),/nie je dosť miesta/);
+  await page.locator("#manualLocationCancel").click();
+  await field.fill("Stale draft");
+  await consent(map,true);
+  await page.evaluate(async ()=>{closeDiscussion();await openDiscussion(groupTest.group);document.getElementById("groupPostBody").value="Fresh draft";});
+  await point("48.13715","11.57549");
+  assert.equal(await field.inputValue(),"Fresh draft");
+  assert.equal(await dialog.isVisible(),false);
+  await field.fill("Stretneme sa pri vchode.");
+  await consent(map,true);await point("48.13715","11.57549");
+  await page.locator('#groupPostForm button[type="submit"]').click();
+  await page.waitForFunction(()=>groupTest.writes.length===1);
+  assert.equal(await page.evaluate(()=>groupTest.writes[0].body),"Stretneme sa pri vchode.\n\n"+footer);
+  const link=page.locator("#groupPosts a").filter({hasText:"Otvoriť na mape"});
+  await link.waitFor();
+  assert.equal(await link.getAttribute("href"),"https://www.openstreetmap.org/?mlat=48.13715&mlon=11.57549#map=16/48.13715/11.57549");
+  assert.equal(await link.getAttribute("rel"),"noopener noreferrer");
+  await page.evaluate(()=>refreshSocialFeed());
+  const feedLink=page.locator("#feedPosts a").filter({hasText:"Otvoriť na mape"});
+  assert.equal(await feedLink.count(),1);
+  assert.equal(await feedLink.getAttribute("href"),await link.getAttribute("href"));
+  assert.deepEqual(mapRequests,[]);assert.deepEqual(errors,[]);
+  console.log("Group meeting point checks passed at "+width+" px");
+ }finally{await page.close();}
+}
+(async()=>{const browser=await chromium.launch();try{for(const width of [390,1280])await scenario(browser,width);}finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
