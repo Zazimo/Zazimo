@@ -24,7 +24,7 @@ class Element{
  contains(node){return this===node||this.children.some(child=>child.contains(node));}
 }
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
  const calls=[],session={user:{id:"A"}};
@@ -33,10 +33,15 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   API:"",session,avatarAccountEpoch:0,currentLanguage:"sk",blockedIds:[],remoteActivities:[],headers:()=>({}),
   document:{hidden:false,createElement:()=>new Element(),getElementById:id=>nodes[id]},
   syncNotificationPrefs:async()=>{},syncFriendReads:async()=>{},friendNotificationSeen:()=>({}),
-  recentGroupNotifications:async()=>[],notificationPrefs:()=>({messages:!!other}),isNotificationQuiet:()=>quiet,
-  localStorage:{getItem:key=>key==="zazimo.eventChanges.A"&&disabled?"false":null},
+  recentGroupNotifications:async()=>{if(failCategory('groups'))throw Error('offline');return [];},
+  recentFriendEvents:async(user,posts)=>{if(failCategory(posts?'friendPosts':'friendEvents'))throw Error('offline');return [];},
+  upcomingNotificationEvents:async()=>{if(failCategory('reminders'))throw Error('offline');return [];},
+  notificationPrefs:()=>({messages:!!other,...prefs}),isNotificationQuiet:()=>quiet,
+  localStorage:{getItem:key=>key==="zazimo.eventChanges.A"&&disabled?"false":key==="zazimo.reminders.A"&&reminders?"true":null},
   fetch:async(path,options)=>{
    if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>Array(other).fill({})};
+   const category=Object.entries({eventChat:"/rest/v1/rpc/event_chat_unread",mutes:"/rest/v1/event_chat_mutes",transfers:"/rest/v1/ownership_transfer_requests",pins:"/rest/v1/event_chat_pins",reads:"/rest/v1/event_announcement_reads"}).find(([,prefix])=>path.startsWith(prefix))?.[0];
+   if(category)return {ok:!failCategory(category),status:503,json:async()=>[]};
    const url=new URL(path,"https://mock.invalid"),params=url.searchParams;
    calls.push({params,options,url});
    if(pause)await pause(params);
@@ -223,4 +228,36 @@ test("notification reads stop during GPS logout cleanup and can resume after a f
  assert.equal(h.calls.length,1);
  assert.equal(h.bell.textContent,"🔔 1");
  assert.equal(h.entries().length,1);
+});
+
+
+test("unavailable optional notification categories mark the bell partial and retry without discarding known changes",async()=>{
+ for(const category of ["eventChat","transfers","friendEvents","friendPosts","reminders","groups","pins","reads"]){
+  let unavailable=true;
+  const h=inbox({total:101,other:2,prefs:{chats:true,transfers:true,friendEvents:true,friendPosts:true},reminders:true,
+   failCategory:name=>unavailable&&name===category});
+  await h.load();
+  assert.equal(h.bell.textContent,"🔔 103+",category);
+  assert.match(h.bell["aria-label"],/^103\+ /,category);
+  assert.equal(h.entries().length,100,category);
+  await h.more().onclick();
+  const expanded=h.entries(),retry=h.list.children.find(x=>x.textContent==="Skús znova");
+  assert.ok(retry,category);
+  unavailable=false;retry.onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.bell.textContent,"🔔 103",category);
+  assert.equal(h.entries()===expanded,true,category);
+  assert.equal(h.entries().length,101,category);
+  assert.doesNotMatch(h.list.textContent,/Skús znova/,category);
+ }
+});
+test("an unknown optional count is not presented as an empty inbox, including quiet hours",async()=>{
+ for(const quiet of [false,true]){
+  const h=inbox({total:0,quiet,prefs:{chats:true},failCategory:name=>name==="eventChat"});
+  await h.load();
+  assert.equal(h.bell.textContent,quiet?"🔔":"🔔 ?");
+  assert.match(h.bell["aria-label"],/^\? /);
+  assert.match(h.list.textContent,/Skús znova/);
+  assert.doesNotMatch(h.list.textContent,/Žiadne nové/);
+ }
 });
