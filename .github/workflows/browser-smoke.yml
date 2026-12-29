@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/event-cover-browser.cjs', 'activity-photo-preview.js', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/event-cover-browser.cjs', 'activity-photo-preview.js', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,15 +13,24 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Browser dependency downloads can exhaust 15 minutes on a slow runner mirror.
+    # Keep both browser engines mandatory and bound installation independently.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: node --test tests/member-directory.cjs
-      - run: npm install --no-save --ignore-scripts playwright@1.51.1
-      - run: npx playwright install --with-deps chromium
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1 jpeg-js@0.4.4
+      - name: Install Chromium and WebKit system dependencies
+        timeout-minutes: 25
+        run: npx playwright install-deps chromium webkit
+      - name: Install pinned Chromium and WebKit browser builds
+        timeout-minutes: 8
+        run: npx playwright install chromium webkit
+      - name: Test activity cover UI and real JPEG codec in Chromium and WebKit
+        run: node tests/event-cover-browser.cjs
       - name: Test guest access and activity invitations
         run: |
           node --test tests/activity-invite.cjs

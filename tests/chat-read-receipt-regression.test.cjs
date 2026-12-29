@@ -48,7 +48,8 @@ function chat({write, messages, intercept, hidden = false} = {}) {
     hidden, body: new Element(), createElement: () => new Element()
   });
   const session = {user: {id: 'viewer'}, access_token:'fixture'};
-  const state = {writes: [], notifications: 0, rows: [message(2), message(1)], document, session};
+  const window = new EventTarget();
+  const state = {writes: [], notifications: 0, rows: [message(2), message(1)], document, session, window};
   const timers = new Map();
   state.expire = ms => {
     const timer = [...timers].find(([,delay]) => delay === ms)?.[0];
@@ -59,7 +60,7 @@ function chat({write, messages, intercept, hidden = false} = {}) {
   state.timers = timers;
   const context = {
     performance, setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
-    document, session, URLSearchParams, queueMicrotask, currentLanguage: "sk",
+    document, window, session, URLSearchParams, queueMicrotask, currentLanguage: "sk",
     avatarAccountEpoch: 0, logoutInProgress: false, blockedIds: [], AbortController,
     console: {warn() {}}, recentChatReports: [], pendingChatReports: new Map(),
     publicProfiles: [], presenceAvatar: () => new Element(),
@@ -279,3 +280,21 @@ test('closing the activity chat cancels a stalled metadata read without posting 
   assert.equal(c.writes.length, 0);
   assert.equal(c.timers.size, 0);
 });
+
+// The same tab can be restored after its access has changed. A suspended
+// chat must close before a pending response can paint or acknowledge rows.
+for (const event of ['pagehide', 'pageshow']) {
+  test('retire a pending activity chat on ' + event, async () => {
+    const pending = Promise.withResolvers();
+    const c = chat({messages: () => pending.promise});
+    const lifecycle = new Event(event);
+    Object.defineProperty(lifecycle, 'persisted', {value: true});
+    c.window.dispatchEvent(lifecycle);
+    assert.equal(c.dialog.open, false);
+    pending.resolve([message(3)]);
+    await settle();
+    assert.equal(c.list.childNodes.length, 0);
+    assert.equal(c.writes.length, 0);
+    assert.equal(c.notifications, 0);
+  });
+}

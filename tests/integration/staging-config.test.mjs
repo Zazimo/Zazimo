@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {stagingConfig} from './staging-config.mjs';
+import {stagingConfig,coverFixtureConfig,authenticateCoverFixtures} from './staging-config.mjs';
 
 const ref='abcdefghijklmnopqrst';
 const valid={
@@ -131,5 +131,92 @@ test('rejects URL fragments and query parameters containing sensitive values',()
   'https://'+ref+'.supabase.co/?redirect=https://example.org'
  ]){
   assert.throws(()=>stagingConfig({...valid,ZAZIMO_STAGING_URL:url}),/Dedicated staging/);
+ }
+});
+
+const coverEnv={...valid,ZAZIMO_STAGING_ANON_KEY:'sb_publishable_offline_fixture_not_a_real_key',ZAZIMO_COVER_FIXTURES_EXCLUSIVE:'true',
+ ZAZIMO_STAGING_A_ID:'11111111-1111-4111-8111-111111111111',ZAZIMO_STAGING_B_ID:'22222222-2222-4222-8222-222222222222',
+ ZAZIMO_STAGING_A_EMAIL:'a@example.test',ZAZIMO_STAGING_B_EMAIL:'b@example.test',ZAZIMO_STAGING_A_PASSWORD:'fixture-a',ZAZIMO_STAGING_B_PASSWORD:'fixture-b'};
+const fakeJwt=(role,project)=>'e30.'+Buffer.from(JSON.stringify({role,ref:project})).toString('base64url')+'.fixture';
+test('cover fixture opt-in accepts distinct pinned identities and only client keys',()=>{
+ const c=coverFixtureConfig(coverEnv);
+ assert.deepEqual(c.fixtures.map(f=>f.id),[coverEnv.ZAZIMO_STAGING_A_ID,coverEnv.ZAZIMO_STAGING_B_ID]);
+ assert(Object.isFrozen(c)&&Object.isFrozen(c.fixtures)&&c.fixtures.every(Object.isFrozen));
+ assert.equal(coverFixtureConfig({...coverEnv,ZAZIMO_STAGING_ANON_KEY:fakeJwt('anon',ref)}).key,fakeJwt('anon',ref));
+ for(const key of ['sb_secret_offline_fixture_not_a_real_key',fakeJwt('service_role',ref),fakeJwt('anon','bbbbbbbbbbbbbbbbbbbb'),'bad',' '+coverEnv.ZAZIMO_STAGING_ANON_KEY])
+  assert.throws(()=>coverFixtureConfig({...coverEnv,ZAZIMO_STAGING_ANON_KEY:key}),/Staging (public API key|anon key)/);
+});
+test('cover fixture guard fails before network on missing or ambiguous identity',()=>{
+ for(const patch of [{ZAZIMO_COVER_FIXTURES_EXCLUSIVE:'false'},{ZAZIMO_COVER_FIXTURES_EXCLUSIVE:undefined},
+  {ZAZIMO_STAGING_A_ID:''},{ZAZIMO_STAGING_A_ID:'bad'},{ZAZIMO_STAGING_A_PASSWORD:''},
+  {ZAZIMO_STAGING_B_ID:coverEnv.ZAZIMO_STAGING_A_ID},{ZAZIMO_STAGING_B_EMAIL:'A@example.test'}]){
+  assert.throws(()=>coverFixtureConfig({...coverEnv,...patch}),/cover fixture/i);
+ }
+});
+test('cover authentication independently verifies both tokens before mutations',async()=>{
+ for(const fault of ['none','wrong-login','wrong-user','second-wrong-user','failed-user']){
+  const config=coverFixtureConfig(coverEnv),sessions=[],calls=[];
+  let index=0;
+  const call=async(path,token,options)=>{
+   calls.push(path);
+   if(path==='/auth/v1/token?grant_type=password'){
+    const f=config.fixtures[index++];
+    assert.deepEqual(JSON.parse(options.body),{email:f.email,password:f.password});
+    return {ok:true,json:async()=>({access_token:'token-'+index,user:{id:fault==='wrong-login'?'wrong':f.id}})};
+   }
+   assert.equal(path,'/auth/v1/user');
+   assert.equal(token,'token-'+index);
+   const id=(fault==='wrong-user'||(fault==='second-wrong-user'&&index===2))?'wrong':config.fixtures[index-1].id;
+   return {ok:fault!=='failed-user',json:async()=>({id})};
+  };
+  if(fault==='none'){
+   await authenticateCoverFixtures(config,call,sessions);
+   assert.equal(sessions.length,2);
+   assert.equal(calls.length,4);
+  }else{
+   await assert.rejects(authenticateCoverFixtures(config,call,sessions),/fixture identity/i);
+   assert.equal(sessions.length,fault==='second-wrong-user'?2:1,'issued tokens retained for scoped logout');
+   assert.equal(calls.length,fault==='wrong-login'?1:fault==='second-wrong-user'?4:2);
+  }
+  assert(calls.every(path=>path.startsWith('/auth/')));
+ }
+});
+
+test('cover fixture reconciliation is scoped to the exact owner and independent nonce',async()=>{
+ const {lookupOwnedCoverEvent,ownedCoverEventDeletePath}=await import('./event-cover-fixture.mjs');
+ const scope={owner:coverEnv.ZAZIMO_STAGING_A_ID,title:'Synthetic cover 33333333-3333-4333-8333-333333333333'};
+ const row={id:'44444444-4444-4444-8444-444444444444',organizer_id:scope.owner,title:scope.title};
+ for(const [data,expected] of [[[],null],[[row],row.id],[[row,row],'reject'],[[{...row,organizer_id:coverEnv.ZAZIMO_STAGING_B_ID}],'reject'],[[{...row,title:'Other event'}],'reject'],[[{...row,id:'invalid'}],'reject']]){
+  let count=0;
+  const call=async(path,token,options)=>{
+   count++;const u=new URL(path,'https://fixture.invalid');
+   assert.equal(u.pathname,'/rest/v1/events');assert.equal(token,'synthetic-token');assert.equal(options.method,'GET');
+   assert.equal(u.searchParams.get('organizer_id'),'eq.'+scope.owner);assert.equal(u.searchParams.get('title'),'eq.'+scope.title);
+   assert.equal(u.searchParams.get('limit'),'2');
+   return {ok:true,json:async()=>data};
+  };
+  if(expected==='reject')await assert.rejects(lookupOwnedCoverEvent(call,'synthetic-token',scope),/fixture event identity/i);
+  else assert.equal(await lookupOwnedCoverEvent(call,'synthetic-token',scope),expected);
+  assert.equal(count,1);
+ }
+ const u=new URL(ownedCoverEventDeletePath(scope,row.id),'https://fixture.invalid');
+ assert.equal(u.searchParams.get('id'),'eq.'+row.id);
+ assert.equal(u.searchParams.get('organizer_id'),'eq.'+scope.owner);
+ assert.equal(u.searchParams.get('title'),'eq.'+scope.title);
+ await assert.rejects(lookupOwnedCoverEvent(async()=>{throw Error('Must not call network');},'synthetic-token',{...scope,title:'Other event'}),/Exact synthetic event/);
+ assert.throws(()=>ownedCoverEventDeletePath(scope,'invalid'),/Confirmed event ID/);
+});
+test('cover fixture logout checks each local session even after one fails',async()=>{
+ const {logoutCoverFixtures}=await import('./event-cover-fixture.mjs');
+ for(const fault of ['none','http','transport']){
+  const seen=[];
+  const call=async(path,token,options)=>{
+   assert.equal(path,'/auth/v1/logout?scope=local');assert.equal(options.method,'POST');seen.push(token);
+   if(token==='a'&&fault==='transport')throw Error('Synthetic transport failure');
+   return {status:token==='a'&&fault==='http'?503:204};
+  };
+  const logout=logoutCoverFixtures(call,[{access_token:'a'},{access_token:'b'}]);
+  if(fault==='none')await logout;else await assert.rejects(logout,/logouts not confirmed/);
+  assert.deepEqual(seen,['a','b']);
  }
 });
