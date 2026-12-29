@@ -3145,7 +3145,8 @@ async function recoverLiveShares(){
  // A current recovery authorization denial is also a stop signal. Do not
  // continue acquiring fixes until another coordinate write is refused.
  // Superseded reads and stale sessions cannot stop a replacement grant.
- if(readCurrent()&&expected&&liveShare===expected&&expected.user===user&&!expected.stopRequested&&(error?.status===401||error?.status===403))await endLiveShare();
+ // An expired owned grant must also stop if the recovery transport fails.
+ if(sameView()&&expected&&liveShare===expected&&expected.user===user&&!expected.stopRequested&&(liveDeadlineExpired(expected)||(readCurrent()&&(error?.status===401||error?.status===403))))await endLiveShare();
  if(readCurrent()&&expected?.awaitingRecovery&&liveShare===expected&&!expected.stopRequested)liveStatus.textContent=liveRecoveryText(7);
  if(session?.user?.id===user&&request===liveRecoveryRequest)root.textContent=liveRecoveryText(7);
  }finally{

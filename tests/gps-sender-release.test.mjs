@@ -267,6 +267,25 @@ async function runGpsSenderTests(html){
   const count=h.calls.length;await watch.success(h.pos());watch.error({code:1});await flush();
   check(h.calls.length===count,"Retired write generation cannot send or revoke twice");
  }
+ // A recovery read can fail after local consent expires but before its
+ // expiry timer fires. A transient failure must not leave the watch sampling.
+ for(const precise of [false,true])for(const clock of ["wall","elapsed"])for(const transition of ["foreground","reconnect","manual"]){
+  const h=harness(),read=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();const watch=h.watch();
+  h.advance(890000);h.elapse(890000);
+  h.responses.set("recover",()=>read.promise);
+  if(transition==="foreground"){h.document.hidden=true;h.handlers.visibilitychange();h.document.hidden=false;h.handlers.visibilitychange();}
+  else if(transition==="reconnect"){h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;h.handlers.online();}
+  else void h.api.recover();
+  await flush();
+  check(h.calls.some(c=>c.key==="recover"),"Recovery dispatched before expiry");
+  if(clock==="wall")h.advance(10000);else h.elapse(10000);
+  read.reject(Object.assign(Error("Temporary failure"),{status:503}));await flush();
+  check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Expired failed recovery must retire watch: "+clock+" / "+transition+" / "+precise);
+  const count=h.calls.length;await watch.success(h.pos());watch.error({code:1});await flush();
+  check(h.calls.length===count,"Retired recovery watch cannot send or revoke twice");
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){
