@@ -15,7 +15,7 @@ async function scenario(browser,width){
  });
  await page.addInitScript(()=>{
   const group={id:"test-group",name:"Synthetic group",owner_id:"member"};
-  const state=window.groupTest={group,posts:[],writes:[],gpsCalls:0};
+  const state=window.groupTest={group,posts:[],writes:[],gpsCalls:0,interactionCalls:[]};
   Object.defineProperty(navigator,"geolocation",{configurable:true,value:{getCurrentPosition(success){
    state.gpsCalls++;
    success({coords:{latitude:48.2,longitude:17.1}});
@@ -31,6 +31,7 @@ async function scenario(browser,width){
     return Response.json(state.posts);
    }
    if(path==="/rest/v1/community_groups")return Response.json([group]);
+   if(path==="/rest/v1/community_post_reactions"||path==="/rest/v1/community_post_comments"){state.interactionCalls.push({path,method:options.method||"GET"});return Response.json([]);}
    if(path.endsWith("/is_platform_admin"))return Response.json(false);
    return Response.json([]);
   };
@@ -94,6 +95,25 @@ async function scenario(browser,width){
   const feedLink=page.locator("#feedPosts a").filter({hasText:"Otvoriť na mape"});
   assert.equal(await feedLink.count(),1);
   assert.equal(await feedLink.getAttribute("href"),await link.getAttribute("href"));
+  // Retain the old controls to simulate a queued event after reopening.
+  const isolation=await page.evaluate(async ()=>{
+   const old=document.querySelector("#groupPosts article"),reaction=old.querySelector('button[aria-label="Gefällt mir"]'),details=old.querySelector("details"),form=details.querySelector("form");
+   await new Promise(resolve=>setTimeout(resolve,30));
+   details.open=true;await new Promise(resolve=>setTimeout(resolve,30));
+   form.querySelector("textarea").value="Retired draft";
+   const oldSubmit=form.onsubmit,oldReaction=reaction.onclick,oldToggle=details.ontoggle;
+   closeDiscussion();await openDiscussion(groupTest.group);
+   await new Promise(resolve=>setTimeout(resolve,30));
+   const before=groupTest.interactionCalls.length;
+   await oldReaction();await oldSubmit({preventDefault(){}});await oldToggle();
+   await new Promise(resolve=>setTimeout(resolve,30));
+   const retiredCalls=groupTest.interactionCalls.slice(before);
+   const fresh=document.querySelector("#groupPosts article"),freshReaction=fresh.querySelector('button[aria-label="Gefällt mir"]');
+   await freshReaction.onclick();
+   return {retiredCalls,freshCalls:groupTest.interactionCalls.slice(before+retiredCalls.length)};
+  });
+  assert.deepEqual(isolation.retiredCalls,[]);
+  assert.ok(isolation.freshCalls.some(x=>x.path.endsWith("community_post_reactions")&&x.method==="POST"));
   assert.deepEqual(mapRequests,[]);assert.deepEqual(errors,[]);
   console.log("Group meeting point checks passed at "+width+" px");
  }finally{await page.close();}
