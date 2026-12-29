@@ -215,9 +215,22 @@ async function runGpsSenderTests(html){
  {
   const expected={"en":["Live location is still shared with the previously selected contact.","App in background: GPS transmission may pause. Sharing remains active until expiry or revocation."],"sk":["Živú polohu naďalej zdieľaš s predtým vybraným kontaktom.","Aplikácia je na pozadí: prenos GPS sa môže pozastaviť. Zdieľanie zostáva aktívne až do vypršania alebo zrušenia."],"de":["Live-Standort läuft für den zuvor gewählten Kontakt.","App im Hintergrund: GPS-Übertragung kann pausieren. Die Freigabe bleibt bis zum Ablauf oder Widerruf aktiv."]};
   for(const [lang,copy] of Object.entries(expected)){
-   const h=harness(lang);await h.api.start();
+   const h=harness(lang);choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);await h.api.start();
    const select=h.document.getElementById("messageRecipient");select.value="other";select.dispatchEvent({type:"change"});await flush();
    check(h.api.state().status===copy[0]&&h.api.state().share.recipient===peer,"Recipient binding warning in "+lang);
+   await h.watch().success(h.pos());await flush();
+   check(h.api.state().status.includes(copy[0])&&h.calls.filter(c=>c.key==="update_live_location_v2").length===1,"Successful GPS update preserves recipient warning in "+lang);
+   select.value=peer;select.dispatchEvent({type:"change"});
+   check(!h.api.state().status.includes(copy[0])&&h.api.state().share.recipient===peer,"Returning to original chat clears recipient warning in "+lang);
+   select.value="other";select.dispatchEvent({type:"change"});
+   h.responses.set("recover",async()=>[{share_id:uuid,recipient_id:peer,expires_at:new Date(h.api.state().share.expires).toISOString()}]);
+   h.navigator.onLine=false;h.handlers.offline();h.navigator.onLine=true;h.handlers.online();await flush();
+   check(!h.api.state().share.awaitingRecovery&&h.api.state().status.includes(copy[0]),"Successful reconnect preserves recipient warning in "+lang);
+   select.value=peer;select.dispatchEvent({type:"change"});
+   check(!h.api.state().status.includes(copy[0]),"Returning to recipient after reconnect clears warning in "+lang);
+   select.value="other";select.dispatchEvent({type:"change"});
+   await h.document.getElementById("liveLocationDowngrade").onclick();await flush();
+   check(h.api.state().share.precision==="approximate"&&h.api.state().status.includes(copy[0]),"Successful downgrade preserves recipient warning in "+lang);
    h.document.hidden=true;h.handlers.visibilitychange();
    check(h.api.state().status===copy[1]&&!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Background sharing warning in "+lang);
    await h.api.stop();
