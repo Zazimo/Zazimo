@@ -1587,6 +1587,38 @@ async function runGpsSenderTests(html){
   h.fixes[0].error({code:1});await flush();
   check(!h.watch()&&!h.api.state().share,"Heartbeat permission denial stops and revokes sharing");
  }
+ // Timely transient heartbeat errors must be visible, but stale acquisition
+ // errors must not overwrite a newer successful or failed GPS write.
+ for(const precise of [false,true])for(const kind of ["unavailable","timeout","throw","newer-success","newer-failure","newer-pending","obsolete"]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();await h.watch().success(h.pos());
+  const recipient=h.document.getElementById("messageRecipient");
+  recipient.value="another";recipient.dispatchEvent({type:"change"});
+  h.advance(30000);h.elapse(30000);
+  if(kind==="throw")h.navigator.geolocation.getCurrentPosition=()=>{throw Error("GPS provider unavailable");};
+  h.fire(30000);
+  let before=h.api.state().status;
+  const newer=deferred();
+  let pending;
+  if(kind.startsWith("newer-")){
+   if(kind==="newer-failure")h.responses.set("update_live_location_v2",async()=>{throw Error("Transport failed");});
+   if(kind==="newer-pending")h.responses.set("update_live_location_v2",()=>newer.promise);
+   pending=h.watch().success(h.pos());await flush();
+   if(kind!=="newer-pending")await pending;
+   before=h.api.state().status;
+  }
+  if(kind==="obsolete"){h.elapse(15000);before=h.api.state().status;}
+  if(kind!=="throw")h.fixes[0].error({code:kind==="timeout"?3:2});
+  await flush();
+  if(["unavailable","timeout","throw"].includes(kind)){
+   check(h.api.state().status.includes("GPS temporarily unavailable"),"Heartbeat acquisition failure must be visible: "+kind+" precise="+precise);
+   check(h.api.state().status.includes("previously selected contact"),"Heartbeat warning preserves original recipient context");
+  }else check(h.api.state().status===before,"Obsolete heartbeat error preserves newer status: "+kind);
+  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Transient heartbeat error does not revoke grant");
+  if(kind==="newer-pending"){newer.resolve(true);await pending;}
+  await h.api.stop();
+ }
  {
   const h=harness(),d=deferred();await h.api.start();h.advance(30000);h.fire(30000);
   h.responses.set("update_live_location_v2",()=>d.promise);h.fixes[0].success(h.pos());await flush();
