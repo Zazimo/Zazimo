@@ -2168,6 +2168,11 @@ async function coverJpeg(file,active=()=>true){
 // Bound each cover request, including time spent waiting on a shared token refresh.
 // A timed-out mutation may have reached the server; do not retry or retire paths
 // until a fresh metadata snapshot has established the outcome.
+function unconfirmedCoverMutation(error){
+ const outcome=Error(error?.message||"Cover mutation outcome unconfirmed");
+ outcome.coverOutcomeUnconfirmed=true;
+ return outcome;
+}
 async function coverRequest(path,options,active,timeout=15000){
  const controller=new AbortController();
  const expiresAt=performance.now()+timeout,wallExpiresAt=Date.now()+timeout;
@@ -2179,7 +2184,15 @@ async function coverRequest(path,options,active,timeout=15000){
   const result=await Promise.race([deadline,Promise.resolve().then(()=>{if(!current())throw Error("Request context changed");return api(path,{...options,signal:controller.signal},current);})]);
   if(!current())throw Error("Request context changed");
   return result;
- }catch(error){if(timedOut||performance.now()>=expiresAt||Date.now()>=wallExpiresAt)throw Error("Cover request timed out; refresh and retry");throw error;}
+ }catch(error){
+  if(timedOut||performance.now()>=expiresAt||Date.now()>=wallExpiresAt)throw Error("Cover request timed out; refresh and retry");
+  // A lost response, gateway failure or conflicting mutation may leave the
+  // server changed. Require a fresh editor snapshot, not another upload.
+  if(["POST","PATCH","DELETE"].includes(options.method)&&
+     (!Number.isInteger(error?.status)||error.status>=500||error.status===408||error.status===409))
+   throw unconfirmedCoverMutation(error);
+  throw error;
+ }
  finally{clearTimeout(timer);controller.abort();}
 }
 async function coverMetadata(eventId,active){
@@ -2214,7 +2227,7 @@ async function coverSave(eventId,file,user,epoch,expectedOld=undefined,pageEpoch
   const upload=await coverRequest("/functions/v1/event-cover-upload",{method:"POST",headers:{"Content-Type":"image/jpeg","x-event-id":eventId},body:blob},active,45000);
   const path=upload?.object_path;
   if(!active())throw Error("Request context changed");
-  if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw Error("Invalid cover upload response");
+  if(typeof path!=="string"||!path.startsWith(eventId+"/")||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/.test(path.slice(eventId.length+1)))throw unconfirmedCoverMutation(Error("Invalid cover upload response"));
   const rows=await coverRequest(previous||"/rest/v1/event_cover_photos",{method:previous?"PATCH":"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(previous?{object_path:path}:{event_id:eventId,object_path:path})},active);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].object_path!==path)throw Error("Cover changed; refresh and retry");
  }
@@ -2313,6 +2326,8 @@ function appendEventCover(card,a,manage=false){
     if(alive()){
      if(error?.message==="Cover request timed out; refresh and retry"){
       ready=false;status.textContent=coverText("Časový limit vypršal. Zavri a znovu otvor správu fotografie, aby si overil stav pred opakovaním.","Zeitlimit überschritten. Bitte die Fotoverwaltung schließen und erneut öffnen, um den Status vor einem erneuten Versuch zu prüfen.","Request timed out. Close and reopen the photo manager to check the status before retrying.");
+     }else if(error?.coverOutcomeUnconfirmed===true){
+      ready=false;status.textContent=coverText("Výsledok zmeny nie je potvrdený. Zavri a znovu otvor správu fotografie, aby si overil stav pred opakovaním.","Ergebnis der Änderung nicht bestätigt. Bitte die Fotoverwaltung schließen und erneut öffnen, um den Status vor einem erneuten Versuch zu prüfen.","Change not confirmed. Close and reopen the photo manager to check the status before retrying.");
      }else if(error?.message==="Cover changed; refresh and retry"){
       ready=false;status.textContent=coverText("Fotografia sa medzitým zmenila. Zavri a znovu otvor správu fotografie.","Das Foto wurde inzwischen geändert. Bitte die Fotoverwaltung schließen und erneut öffnen.","The photo has changed. Close and reopen the photo manager.");
      }else status.textContent=error?.message==="upload_not_allowed_or_limit"?coverText("Nahrávanie nie je povolené alebo bol dosiahnutý limit. Skús neskôr.","Upload nicht erlaubt oder Limit erreicht. Bitte später erneut versuchen.","Upload not allowed or limit reached. Try again later."):coverText("Fotografiu sa nepodarilo uložiť. Skús znova.","Das Foto konnte nicht gespeichert werden. Bitte erneut versuchen.","The photo could not be saved. Try again.");

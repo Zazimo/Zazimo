@@ -4,7 +4,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const html=readFileSync('index.html','utf8');
 const sql=readFileSync('supabase/drafts/event_cover_photos.sql','utf8');
-const start=html.indexOf('async function coverRequest(');
+const start=html.indexOf('function unconfirmedCoverMutation(');
 const end=html.indexOf('function appendEventCover(',start);
 assert(start>=0&&end>start,'coverSave must exist');
 const fn=html.slice(start,end);
@@ -59,8 +59,28 @@ test('remove: clear metadata before cleaning old object',async()=>{
  assert.match(calls[1].path,/object_path=eq\.event%2F00000000-0000-4000-8000-000000000001\.jpg/);
 });
 test('ambiguous metadata error does not delete previous or uploaded object',async()=>{
- const {calls,save}=fixture({failMetadata:true});await assert.rejects(save('event',{},'user',1));
+ const {calls,save}=fixture({failMetadata:true});await assert.rejects(save('event',{},'user',1),e=>e.coverOutcomeUnconfirmed===true);
  assert.equal(calls.some(c=>c.method==='DELETE'),false);
+});
+test('unconfirmed write transport responses require a fresh editor snapshot; definitive rejections remain distinct',async()=>{
+ const source=html.slice(start,html.indexOf('async function coverMetadata(',start));
+ for(const method of ['GET','POST','PATCH','DELETE'])for(const status of [undefined,408,409,500,502,503,400,403,429]){
+  const failure=Object.assign(Error('simulated response failure'),{status});
+  const request=new Function('api',source+';return coverRequest;')(async()=>{throw failure;});
+  await assert.rejects(request('/fixture',{method},()=>true),error=>{
+   const uncertain=method!=='GET'&&(status===undefined||status===408||status===409||status>=500);
+   assert.equal(error.coverOutcomeUnconfirmed===true,uncertain,method+' '+status);
+   assert.equal(error.message,failure.message);
+   if(!uncertain)assert.equal(error,failure);
+   return true;
+  });
+ }
+});
+test('malformed gateway upload result is an unconfirmed mutation and cannot publish or delete',async()=>{
+ for(const uploadPath of [null,'other/aaaaaaaa-0000-4000-8000-000000000001.jpg','event/../avatar.jpg']){
+  const {calls,save}=fixture({uploadPath});await assert.rejects(save('event',{},'user',1),e=>e.coverOutcomeUnconfirmed===true);
+  assert.deepEqual(calls.map(c=>c.method),['GET','POST']);
+ }
 });
 test('stale account context sends no request',async()=>{
  const {calls,save}=fixture({active:false});await assert.rejects(save('event',{},'user',1));

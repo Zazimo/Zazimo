@@ -18,7 +18,7 @@ const fixture=String.raw`
 let currentLanguage='sk',session={user:{id:'owner'}},avatarAccountEpoch=1;
 const API='https://cover-test.invalid';
 const old='event/00000000-0000-4000-8000-000000000001.jpg';
-const state=window.coverTest={calls:[],renders:0,records:new Map([['event',old]]),signMode:'valid',resolveSign:null};
+const state=window.coverTest={calls:[],renders:0,records:new Map([['event',old]]),signMode:'valid',resolveSign:null,mutationFailure:null};
 function render(){state.renders++;}
 function setAccount(id){session=id?{user:{id}}:null;avatarAccountEpoch++;invalidateCoverReads();}
 function showCard(event,manage=true){
@@ -33,11 +33,16 @@ async function api(path,options={},active=()=>true){
  if(url.pathname==='/rest/v1/event_cover_photos'){
   const id=url.searchParams.get('event_id')?.slice(3);
   if(method==='GET')return state.records.has(id)?[{object_path:state.records.get(id)}]:[];
-  if(method==='PATCH'){const p=JSON.parse(options.body);state.records.set(id,p.object_path);return [p];}
+  if(method==='PATCH'){const p=JSON.parse(options.body);state.records.set(id,p.object_path);if(state.mutationFailure==='publish-loss')throw Error('response lost after publication');return [p];}
   if(method==='POST'){const p=JSON.parse(options.body);state.records.set(p.event_id,p.object_path);return [p];}
-  if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);return p?[{object_path:p}]:[];}
+  if(method==='DELETE'){const p=state.records.get(id);state.records.delete(id);if(state.mutationFailure==='delete-loss')throw Error('response lost after removal');return p?[{object_path:p}]:[];}
  }
- if(url.pathname==='/functions/v1/event-cover-upload')return {object_path:options.headers['x-event-id']+'/'+crypto.randomUUID()+'.jpg'};
+ if(url.pathname==='/functions/v1/event-cover-upload'){
+  if(state.mutationFailure==='upload-loss')throw Error('upload response lost');
+  if(state.mutationFailure==='upload-malformed')return {};
+  if(state.mutationFailure==='upload-refused')throw Object.assign(Error('upload_not_allowed_or_limit'),{status:403});
+  return {object_path:options.headers['x-event-id']+'/'+crypto.randomUUID()+'.jpg'};
+ }
  if(url.pathname==='/rest/v1/rpc/retire_event_cover')return true;
  if(url.pathname==='/functions/v1/event-cover-read'){
   const p=state.records.get(options.headers['x-event-id']);
@@ -219,7 +224,54 @@ async function run(browser,viewport,engine,validateJpeg){
   assert.equal(await page.evaluate(()=>coverTest.calls.filter(c=>c.path==='/functions/v1/event-cover-upload').length),uploadCount);
   assert.equal(await page.getByRole('button',{name:'Uložiť fotku'}).isDisabled(),true);
   await page.getByRole('button',{name:'Zavrieť'}).click();
-  await page.evaluate(()=>{setAccount('viewer');showCard({id:'event',organizer_id:'owner'});});
+  await page.waitForFunction(()=>!document.querySelector('dialog'));
+  // An unacknowledged mutation must lock the old editor even if the request
+  // completed before the response was lost. Reopening must read current metadata.
+  for(const mode of ['upload-loss','upload-malformed','publish-loss','delete-loss']){
+   await page.evaluate(mode=>{coverTest.mutationFailure=mode;},mode);
+   const before=await page.evaluate(()=>({calls:coverTest.calls.length,path:coverTest.records.get('event')}));
+   await page.getByRole('button',{name:'Spravovať fotku'}).click();
+   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
+   if(mode==='delete-loss'){
+    page.once('dialog',prompt=>prompt.accept());
+    await page.getByRole('button',{name:'Odstrániť fotku'}).click();
+   }else{
+    await page.locator('dialog input').setInputFiles(file);
+    await page.getByRole('button',{name:'Uložiť fotku'}).click();
+   }
+   await page.waitForFunction(()=>document.querySelector('dialog [role=status]').textContent.includes('Výsledok zmeny nie je potvrdený'));
+   assert.equal(await page.locator('dialog input').isDisabled(),true);
+   assert.equal(await page.getByRole('button',{name:'Uložiť fotku'}).isDisabled(),true);
+   assert.equal(await page.getByRole('button',{name:'Odstrániť fotku'}).isDisabled(),true);
+   const after=await page.evaluate(n=>({calls:coverTest.calls.slice(n),path:coverTest.records.get('event')}),before.calls);
+   assert.equal(after.calls.filter(c=>c.path==='/functions/v1/event-cover-upload').length,mode==='delete-loss'?0:1);
+   assert(!after.calls.some(c=>c.path==='/rest/v1/rpc/retire_event_cover'||c.path==='/storage/v1/object/event-cover-photos'));
+   if(mode==='publish-loss')assert.notEqual(after.path,before.path);
+   else if(mode==='delete-loss')assert.equal(after.path,undefined);
+   else assert.equal(after.path,before.path);
+   await page.getByRole('button',{name:'Zavrieť'}).click();
+   await page.waitForFunction(()=>!document.querySelector('dialog'));
+   await page.evaluate(()=>{coverTest.mutationFailure=null;});
+   const readsBefore=await page.evaluate(()=>coverTest.calls.filter(c=>c.method==='GET'&&c.path.startsWith('/rest/v1/event_cover_photos')).length);
+   await page.getByRole('button',{name:'Spravovať fotku'}).click();
+   await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
+   assert.equal(await page.evaluate(()=>coverTest.calls.filter(c=>c.method==='GET'&&c.path.startsWith('/rest/v1/event_cover_photos')).length),readsBefore+1);
+   assert.equal(await page.getByRole('button',{name:'Odstrániť fotku'}).isDisabled(),mode==='delete-loss');
+   await page.getByRole('button',{name:'Zavrieť'}).click();
+   await page.waitForFunction(()=>!document.querySelector('dialog'));
+  }
+  // An explicit quota rejection is not an ambiguous write and retains the
+  // normal recovery guidance instead of misreporting a lost acknowledgement.
+  await page.evaluate(()=>{coverTest.records.set('event','event/00000000-0000-4000-8000-000000000009.jpg');coverTest.mutationFailure='upload-refused';});
+  await page.getByRole('button',{name:'Spravovať fotku'}).click();
+  await page.waitForFunction(()=>!document.querySelector('dialog input').disabled);
+  await page.locator('dialog input').setInputFiles(file);
+  await page.getByRole('button',{name:'Uložiť fotku'}).click();
+  await page.waitForFunction(()=>document.querySelector('dialog [role=status]').textContent.includes('Nahrávanie nie je povolené'));
+  assert.equal(await page.getByRole('button',{name:'Uložiť fotku'}).isDisabled(),false);
+  await page.getByRole('button',{name:'Zavrieť'}).click();
+  await page.waitForFunction(()=>!document.querySelector('dialog'));
+  await page.evaluate(()=>{coverTest.mutationFailure=null;setAccount('viewer');showCard({id:'event',organizer_id:'owner'});});
   await coverImage.waitFor({state:'visible'});
   assert.equal(await page.getByRole('button',{name:'Spravovať fotku'}).count(),0);
   await page.evaluate(()=>{setAccount(null);showCard({id:'event',organizer_id:'owner'});});
