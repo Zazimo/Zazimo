@@ -231,6 +231,24 @@ async function runGpsSenderTests(html){
   const before=h.calls.length;await watch.success(h.pos());watch.error({code:1});await flush();
   check(h.calls.length===before,"Retired callbacks must not restart or revoke again");
  }
+ // A one-shot heartbeat callback can outlive consent while the expiry timer
+ // is throttled. Even a timed-out fix or ordinary error must retire the watch.
+ for(const precise of [false,true])for(const clock of ["wall","elapsed"])for(const outcome of ["success","unavailable","timeout"])for(const late of [false,true]){
+  const h=harness();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  h.advance(late?880000:890000);h.elapse(late?880000:890000);h.fire(30000);
+  check(h.fixes.length===1,"One-shot heartbeat requested before expiry");
+  const delta=late?20000:10000;
+  if(clock==="wall")h.advance(delta);else h.elapse(delta);
+  const fix=h.fixes[0];
+  if(outcome==="success")fix.success(h.pos());else fix.error({code:outcome==="unavailable"?2:3});
+  check(!h.watch(),"Expired heartbeat must retire watch: "+clock+" / "+outcome+" / late="+late+" / precise="+precise);
+  await flush();
+  check(h.calls.filter(c=>c.key==="stop_live_location").length===1&&!h.calls.some(c=>c.key==="update_live_location_v2"),"Expired heartbeat revokes without transmitting");
+  const count=h.calls.length;fix.success(h.pos());fix.error({code:1});await flush();
+  check(h.calls.length===count,"Retired heartbeat cannot revoke or transmit twice");
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){

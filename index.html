@@ -2887,6 +2887,9 @@ function scheduleHeartbeat(){
   const finish=()=>{
    if(heartbeatPending!==pending)return false;
    heartbeatPending=null;
+   // A delayed callback can arrive after consent expires but before its timer.
+   // Only the still-owned generation may retire the watch, even if this fix timed out.
+   if(generation===watchGeneration&&heartbeatActive()&&liveDeadlineExpired(startedShare)){void endLiveShare();return false;}
    return performance.now()<pending.deadline&&Date.now()<pending.wallDeadline&&current();
   };
   try{
