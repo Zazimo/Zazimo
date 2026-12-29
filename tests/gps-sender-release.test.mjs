@@ -169,6 +169,26 @@ async function runGpsSenderTests(html){
   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===2,"Current watch may transmit after retired write settles");
   await h.api.stop();
  }
+ // A watch may report an ordinary location acquisition error while the
+ // sender is offline, backgrounded or awaiting resumed server authorization.
+ // Preserve the more important status; an actual permission denial still stops.
+ for(const precise of [false,true])for(const context of ["hidden","offline","recovering"]){
+  const h=harness(),read=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  if(context==="hidden"){h.document.hidden=true;h.handlers.visibilitychange();}
+  else if(context==="offline"){h.navigator.onLine=false;h.handlers.offline();}
+  else{h.responses.set("recover",()=>read.promise);h.handlers.online();await flush();}
+  const status=h.api.state().status;
+  for(const code of [2,3]){
+   h.watch().error({code});await flush();
+   check(h.api.state().status===status,"Ordinary watch error must preserve paused sender status: "+context+" / "+code);
+   check(!h.calls.some(c=>c.key==="stop_live_location"),"Temporary watch error must not revoke sharing: "+context);
+  }
+  h.watch().error({code:1});await flush();
+  check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Permission denial still revokes while "+context);
+  read.resolve([]);await flush();
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){
