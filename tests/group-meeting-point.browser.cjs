@@ -15,7 +15,7 @@ async function scenario(browser,width){
  });
  await page.addInitScript(()=>{
   const group={id:"test-group",name:"Synthetic group",owner_id:"member"};
-  const state=window.groupTest={group,posts:[],writes:[],gpsCalls:0,interactionCalls:[]};
+  const other={id:"test-other",name:"Synthetic other",owner_id:"other",city:"",description:""};const state=window.groupTest={group,other,posts:[],writes:[],gpsCalls:0,interactionCalls:[],directoryCalls:[]};
   Object.defineProperty(navigator,"geolocation",{configurable:true,value:{getCurrentPosition(success){
    state.gpsCalls++;
    success({coords:{latitude:48.2,longitude:17.1}});
@@ -30,7 +30,7 @@ async function scenario(browser,width){
     }
     return Response.json(state.posts);
    }
-   if(path==="/rest/v1/community_groups")return Response.json([group]);
+   if(path==="/rest/v1/community_groups"||path==="/rest/v1/community_members"){state.directoryCalls.push({path,method:options.method||"GET",body:options.body||null});if(path.endsWith("community_groups")&&!options.method)return Response.json([group,other]);return Response.json([]);}
    if(path==="/rest/v1/community_post_reactions"||path==="/rest/v1/community_post_comments"){state.interactionCalls.push({path,method:options.method||"GET"});return Response.json([]);}
    if(path.endsWith("/is_platform_admin"))return Response.json(false);
    return Response.json([]);
@@ -114,6 +114,49 @@ async function scenario(browser,width){
   });
   assert.deepEqual(isolation.retiredCalls,[]);
   assert.ok(isolation.freshCalls.some(x=>x.path.endsWith("community_post_reactions")&&x.method==="POST"));
+  // Group directory cards and pending reads belong to the account that loaded them.
+  const directory=await page.evaluate(async()=>{
+   const panel=document.getElementById("groupsPanel"),root=document.getElementById("groupResults");
+   panel.classList.remove("hidden");await loadGroups();
+   const old=[...root.querySelectorAll("article")].find(card=>card.querySelector("h3")?.textContent===groupTest.other.name);
+   const retiredJoin=old.querySelector("button").onclick;
+   const before=groupTest.directoryCalls.length;
+   renderGroups();
+   await retiredJoin();
+   const retired=groupTest.directoryCalls.slice(before);
+   const fresh=[...root.querySelectorAll("article")].find(card=>card.querySelector("h3")?.textContent===groupTest.other.name);
+   await fresh.querySelector("button").onclick();
+   const freshCalls=groupTest.directoryCalls.slice(before+retired.length);
+   // Simulate the shared renewal wait at the actual API dispatch boundary.
+   const apiOriginal=api;let entered,release;
+   const waiting=new Promise(resolve=>entered=resolve);
+   api=async(path,options,canSend,...rest)=>{
+    if(path==="/rest/v1/community_members"&&options?.method==="POST"){
+     entered();await new Promise(resolve=>release=resolve);
+    }
+    return apiOriginal(path,options,canSend,...rest);
+   };
+   const latest=[...root.querySelectorAll("article")].find(card=>card.querySelector("h3")?.textContent===groupTest.other.name);
+   const pending=latest.querySelector("button").onclick();
+   await waiting;
+   const sendsBefore=groupTest.directoryCalls.filter(x=>x.method==="POST").length;
+   document.getElementById("groupName").value="Private unsaved group";
+   document.getElementById("groupDescription").value="Private draft";
+   document.getElementById("groupSearch").value="Private search";
+   const completion=setSession(null);
+   const cleared=root.children.length===0&&panel.classList.contains("hidden")&&!document.getElementById("groupName").value&&!document.getElementById("groupDescription").value&&!document.getElementById("groupSearch").value;
+   await completion;
+   session={user:{id:"other"},access_token:"fixture-only"};
+   release();await pending;api=apiOriginal;
+   const staleDispatches=groupTest.directoryCalls.filter(x=>x.method==="POST").length-sendsBefore;
+   // Re-enter the original account for the existing feed retirement assertion.
+   session={user:{id:"member"},access_token:"fixture-only"};
+   await refreshSocialFeed();
+   return {retired,freshCalls,cleared,staleDispatches};
+  });
+  assert.deepEqual(directory.retired,[]);
+  assert.ok(directory.freshCalls.some(x=>x.path.endsWith("community_members")&&x.method==="POST"));
+  assert.equal(directory.cleared,true);assert.equal(directory.staleDispatches,0);
   // The actual account transition must synchronously retire feed cards.
   const reset=await page.evaluate(async()=>{
    const oldFeed=document.getElementById("feedPosts");
