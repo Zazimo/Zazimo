@@ -189,6 +189,27 @@ async function runGpsSenderTests(html){
   check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Permission denial still revokes while "+context);
   read.resolve([]);await flush();
  }
+ // A conversation switch is not renewed consent and must not hide a pause.
+ for(const precise of [false,true])for(const context of ["hidden","offline","recovering","active","expired-wall","expired-elapsed"]){
+  const h=harness(),read=deferred();
+  if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
+  await h.api.start();
+  if(context==="hidden"){h.document.hidden=true;h.handlers.visibilitychange();}
+  else if(context==="offline"){h.navigator.onLine=false;h.handlers.offline();}
+  else if(context==="recovering"){h.responses.set("recover",()=>read.promise);h.handlers.online();await flush();}
+  else if(context==="expired-wall")h.advance(900000);
+  else if(context==="expired-elapsed")h.elapse(900000);
+  const status=h.api.state().status,select=h.document.getElementById("messageRecipient");
+  select.value="other";select.dispatchEvent({type:"change"});await flush();
+  if(context.startsWith("expired")){
+   check(!h.watch()&&h.calls.filter(c=>c.key==="stop_live_location").length===1,"Switch must retire expired sender before reporting active: "+context);
+  }else{
+   check(h.api.state().share?.recipient===peer&&!!h.watch(),"Switch cannot retarget active grant: "+context);
+   check(context==="active"?h.api.state().status.includes("zuvor gewählten Kontakt"):h.api.state().status===status,"Switch must preserve paused warning: "+context);
+   await h.api.stop();
+  }
+  read.resolve([]);await flush();
+ }
  // An authorization denial from the current recovery read must stop local
  // sampling just like an authorization denial from the coordinate writer.
  for(const status of [401,403])for(const confirmed of [true,false]){

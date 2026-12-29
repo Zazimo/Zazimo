@@ -2901,7 +2901,13 @@ void refreshDailyQuotas();void loadMessages().catch(()=>{});}catch(e){if(!curren
  // Switching conversations before the invitation is confirmed cancels the
  // pending consent. An already started share remains bound to its original recipient.
  if(liveStartPending?.user===session?.user?.id&&liveStartPending&&liveWatch===null&&liveStartPending.recipient!==document.getElementById("messageRecipient").value){void endLiveShare();return;}
- if(liveShare&&!liveShare.stopRequested)liveStatus.textContent="Live-Standort läuft für den zuvor gewählten Kontakt.";
+ if(liveShare&&!liveShare.stopRequested){
+  if(liveDeadlineExpired(liveShare)){void endLiveShare();return;}
+  // A conversation switch must not hide a paused/recovery/precision warning.
+  // The grant is bound to the original recipient, never the selected chat.
+  if(liveWatch!==null&&!liveStopPending&&!liveShare.awaitingRecovery&&!liveShare.precisionChanging&&!document.hidden&&navigator.onLine&&!logoutInProgress&&!blockedIds.includes(liveShare.recipient)&&liveShare.recipient!==document.getElementById("messageRecipient").value)
+   liveStatus.textContent="Live-Standort läuft für den zuvor gewählten Kontakt.";
+ }
 });
 function shouldRecoverLiveList(){return Boolean(session?.user?.id&&!document.hidden&&!document.getElementById("messagesPanel").classList.contains("hidden"));}
 function resumeLiveSender(status){
