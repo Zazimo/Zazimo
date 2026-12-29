@@ -414,10 +414,12 @@ async function check(browser, width) {
   await page.click('#resetActivityFilters');
   await page.fill('#activitySearch', 'plazovy volejbal');
   assert.deepEqual(await titles(), ['Na piesku']);
-  // Open the profile with a simulated account. The local catalog needs no API calls.
+  // Simulate an already loaded, editable profile; the public catalog needs no account or API calls.
   await page.evaluate(() => {
     session = { user: { id: 'viewer', email: 'viewer@example.invalid' }, access_token: 'test-viewer' };
+    profileEditor = { owner: session.user.id, epoch: avatarAccountEpoch, ready: true, readOnly: false, revision: 0, controller: new AbortController() };
     document.getElementById('profilePanel').classList.remove('hidden');
+    document.getElementById('interests').disabled = false;
   });
   await page.click('#interestPicker > summary');
   await page.fill('#interestCatalog input[type=search]', 'plazovy volejbal');
