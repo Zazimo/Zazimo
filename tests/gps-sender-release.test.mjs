@@ -145,7 +145,7 @@ async function runGpsSenderTests(html){
  // An online event may arrive after navigator.onLine becomes true, without an
  // observed offline event. A queued heartbeat write must not become eligible
  // again when the recovered watch has the same network epoch and sample floor.
- for(const precise of [false,true]){
+ for(const precise of [false,true])for(const outcome of ["acknowledged","temporary-error"]){
   const h=harness(),write=deferred();
   if(precise){choosePrecise(h);h.responses.set("set_live_location_precision",async()=>true);}
   await h.api.start();const retired=h.watch();
@@ -159,8 +159,11 @@ async function runGpsSenderTests(html){
   h.handlers.online();await flush();
   check(h.watch()&&h.watch()!==retired&&!h.api.state().share.awaitingRecovery,"Online recovery rotates watch without an offline event");
   check(!update.canSend(),"Retired heartbeat cannot dispatch after same-tick recovered authorization");
-  write.resolve(true);await flush();
-  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Retired heartbeat acknowledgement cannot revoke the recovered grant");
+  const recoveredStatus=h.api.state().status;
+  if(outcome==="acknowledged")write.resolve(true);else write.reject(Object.assign(Error("Temporary failure"),{status:503}));
+  await flush();
+  check(h.api.state().status===recoveredStatus,"Retired heartbeat result must not overwrite recovered status: "+outcome);
+  check(!!h.watch()&&!h.calls.some(c=>c.key==="stop_live_location"),"Retired heartbeat result cannot revoke the recovered grant");
   h.responses.set("update_live_location_v2",async()=>true);
   h.advance(10000);h.elapse(10000);await h.watch().success(h.pos());await flush();
   check(h.calls.filter(c=>c.key==="update_live_location_v2").length===2,"Current watch may transmit after retired write settles");
