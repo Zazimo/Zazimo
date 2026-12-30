@@ -270,29 +270,41 @@ async function api(path,options={},canSend=null,onHeaders=null){
  }
  if(onHeaders)onHeaders(response.headers);return body;}
 let profileRefreshFlight=null;
+function retireProfileRefresh(){
+ const flight=profileRefreshFlight;profileRefreshFlight=null;flight?.controller.abort();
+}
+function validPublicProfileSnapshot(rows){
+ return Array.isArray(rows)&&rows.length<=1000&&new Set(rows.map(p=>p?.id)).size===rows.length&&rows.every(p=>p&&typeof p.id==="string"&&p.id&&
+  ["display_name","city","bio","avatar_path"].every(key=>p[key]===undefined||p[key]===null||typeof p[key]==="string")&&
+  (p.interests===undefined||p.interests===null||Array.isArray(p.interests)&&p.interests.every(value=>typeof value==="string")));
+}
 async function refreshProfiles(){
  const user=session?.user?.id,epoch=avatarAccountEpoch;
  if(!user||!session?.access_token||logoutInProgress||!navigator.onLine)return;
  if(profileRefreshFlight?.user===user&&profileRefreshFlight.epoch===epoch)return profileRefreshFlight.promise;
- const controller=new AbortController(),flight={user,epoch,promise:null};
+ retireProfileRefresh();
+ const controller=new AbortController(),flight={user,epoch,controller,promise:null};
  profileRefreshFlight=flight;
- const current=()=>profileRefreshFlight===flight&&session?.user?.id===user&&!!session?.access_token&&avatarAccountEpoch===epoch&&!logoutInProgress&&!controller.signal.aborted;
+ const lease=eventAttachmentLease(15000);
+ const current=()=>profileRefreshFlight===flight&&session?.user?.id===user&&!!session?.access_token&&avatarAccountEpoch===epoch&&!logoutInProgress&&navigator.onLine&&!controller.signal.aborted&&lease.remaining()>0;
  flight.promise=(async()=>{
-  let timer;
-  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Profile refresh timed out"));},15000);});
+  let timer,rejectAbort;
+  const deadline=new Promise((_,reject)=>{rejectAbort=reject;});
+  const interrupted=()=>rejectAbort(Error("Profile refresh interrupted"));
+  controller.signal.addEventListener("abort",interrupted,{once:true});
+  timer=setTimeout(()=>controller.abort(),15000);
   try{
-   // api verifies the rotated credentials before dispatch. The account epoch, not
-   // the old token string, identifies this refresh across a legitimate rotation.
-   const rows=await Promise.race([api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&limit=1000",{cache:"no-store",redirect:"error",signal:controller.signal},current),deadline]);
+   // Rotated credentials can be used within the same account epoch, but
+   // no delayed token refresh or response can outlive the original lease.
+   const rows=await Promise.race([api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&limit=1000",{cache:"no-store",redirect:"error",strictJson:true,signal:controller.signal},current),deadline]);
    if(!current())return;
-   if(!Array.isArray(rows)||rows.some(p=>!p||typeof p.id!=="string"||!p.id))throw Error("Invalid profile list");
+   if(!validPublicProfileSnapshot(rows))throw Error("Invalid profile list");
    const previousGroupCity=groupProfileCity();publicProfiles=rows;
    if(previousGroupCity!==groupProfileCity()&&!document.getElementById("groupsPanel").classList.contains("hidden")&&groupDistanceRequested())void updateGroupRadius();
    refreshLikeProfiles?.();updateRecipients();
   }catch{
-   // A timeout or invalid reply is not a successful empty directory. Keep the
-   // existing same-account snapshot; the next normal refresh may retry.
-  }finally{clearTimeout(timer);controller.abort();if(profileRefreshFlight===flight)profileRefreshFlight=null;}
+   // Keep the last same-account snapshot on failure; retry on the next refresh.
+  }finally{clearTimeout(timer);controller.signal.removeEventListener("abort",interrupted);controller.abort();if(profileRefreshFlight===flight)profileRefreshFlight=null;}
  })();
  return flight.promise;
 }
@@ -5060,7 +5072,7 @@ async function saveProfileEditor(interests){
   if(!current()||!confirmedProfileSave(row,editor,payload))return false;
   editor.revision=row.revision;editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
   status.textContent=profileText("Profil gespeichert.");
-  avatarCache.clear();profileRefreshFlight=null;void refreshProfiles();
+  avatarCache.clear();retireProfileRefresh();void refreshProfiles();
   return true;
  };
  try{
@@ -5684,7 +5696,7 @@ function resetMemberDirectory(){
  ++relationshipRequest;
  ++recRequest;recReadScope?.abort();recReadScope=null;recWriteFlight?.scope.abort();recWriteFlight=null;recRetry.hidden=true;recRetry.onclick=null;
  retryReceivedLikes=null;
- profileRefreshFlight=null;
+ retireProfileRefresh();
  clearMemberSearch();
  resetPresenceView();resetMemberPreferenceViews();
  friendships=[];
@@ -5785,7 +5797,7 @@ window.addEventListener("offline",()=>{
  // any relationship or block mutation after reconnect.
  blocksSnapshotKnown=false;
  friendshipSnapshotVerified=false;
- profileRefreshFlight=null;
+ retireProfileRefresh();
  ++peoplePremiumGeneration;
  clearMemberSearch();
  if(directoryVisible())renderPeople();

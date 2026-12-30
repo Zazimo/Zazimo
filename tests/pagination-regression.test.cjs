@@ -658,7 +658,10 @@ function sharedProfileHarness(api){
  ctx.groupProfileCity=()=>String(ctx.publicProfiles.find(p=>p.id===ctx.session?.user?.id)?.city||"").trim();
  ctx.document={getElementById:id=>{assert.equal(id,'groupsPanel');return {classList:{contains:()=>ctx.groupPanelHidden}};}};
  ctx.groupDistanceRequested=()=>ctx.groupDistanceActive;ctx.updateGroupRadius=async()=>{ctx.groupRadiusUpdates++;};
- vm.runInNewContext(html.slice(profileFlightStart,profileFlightEnd)+'\nthis.refresh=refreshProfiles;this.retire=()=>{profileRefreshFlight=null;};',ctx);
+ ctx.clock=0;ctx.performance={now:()=>ctx.clock};
+ const leaseStart=html.indexOf('function eventAttachmentLease('),leaseEnd=html.indexOf('\n// Storage list rows',leaseStart);
+ assert.ok(leaseStart>=0&&leaseEnd>leaseStart);
+ vm.runInNewContext(html.slice(leaseStart,leaseEnd)+'\n'+html.slice(profileFlightStart,profileFlightEnd)+'\nthis.refresh=refreshProfiles;this.retire=retireProfileRefresh;',ctx);
  return ctx;
 }
 test('shared profile refresh coalesces verified same-account token rotation',async()=>{
@@ -695,6 +698,37 @@ test('shared profile timeout releases flight and discards late results; malforme
  await ctx.refresh();assert.equal(ctx.publicProfiles[0].id,'cached');
  await ctx.refresh();release([{id:'obsolete'}]);await Promise.resolve();
  assert.equal(ctx.publicProfiles[0].id,'recovered');assert.equal(ctx.renders,1);
+});
+
+
+test('shared profile refresh discards a late response before the throttled timeout callback',async()=>{
+ let release,guard,calls=0;
+ const ctx=sharedProfileHarness(async(path,options,canSend)=>{
+  assert.equal(options.strictJson,true);
+  if(++calls===1){guard=canSend;return new Promise(resolve=>release=resolve);}
+  return [{id:'recovered',interests:['Hiking'],city:null}];
+ });
+ const pending=ctx.refresh();
+ ctx.clock=15001;assert.equal(guard(),false);
+ release([{id:'expired'}]);await pending;
+ assert.equal(ctx.publicProfiles[0].id,'cached');assert.equal(ctx.renders,0);
+ await ctx.refresh();assert.equal(ctx.publicProfiles[0].id,'recovered');assert.equal(ctx.renders,1);
+});
+test('retiring a shared profile refresh aborts and releases a noncooperative flight',async()=>{
+ let release,signal;
+ const ctx=sharedProfileHarness(async(path,options)=>{signal=options.signal;return new Promise(resolve=>release=resolve);});
+ const pending=ctx.refresh();ctx.retire();await pending;
+ assert.equal(signal.aborted,true);assert.equal(ctx.publicProfiles[0].id,'cached');
+ release([{id:'obsolete'}]);await Promise.resolve();assert.equal(ctx.renders,0);
+});
+test('shared profile refresh rejects duplicated, oversized and malformed snapshots without clearing cache',async()=>{
+ let rows;
+ const ctx=sharedProfileHarness(async()=>rows);
+ for(const invalid of [[{id:'one'},{id:'one'}],Array.from({length:1001},(_,i)=>({id:String(i)})),[{id:'one',city:{bad:true}}],[{id:'one',interests:[1]}],[{id:'one',avatar_path:12}]]){
+  rows=invalid;await ctx.refresh();assert.equal(ctx.publicProfiles[0].id,'cached');assert.equal(ctx.renders,0);
+ }
+ rows=[{id:'one',display_name:null,city:null,bio:null,avatar_path:null,interests:[]}];await ctx.refresh();
+ assert.equal(ctx.publicProfiles[0].id,'one');assert.equal(ctx.renders,1);
 });
 
 
