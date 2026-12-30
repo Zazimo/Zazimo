@@ -2220,7 +2220,79 @@ const submittedRevision=draftRevision;
 const body=input.value.trim();
 if(photos.selected){await photos.submit(body);return;}
 if(!body)return;send.disabled=true;try{await api("/rest/v1/event_chat_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_id:a.id,author_id:user,body})},()=>d.open&&session?.user?.id===user);if(d.open&&session?.user?.id===user){if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";status.textContent="";await load();}}catch{if(d.open&&session?.user?.id===user)status.textContent="Nachricht konnte nicht gesendet werden.";}finally{send.disabled=false;}};d.showModal();void muteControl.refresh();load();const poll=setInterval(()=>{if(!chatActive()){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
-function showEventMembers(a){const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;if(!user||!eventId||logoutInProgress)return;const d=document.createElement("dialog");d.className="detail-dialog";d.dataset.memberProfileDialog="true";const active=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;const request=async(path,options={})=>{if(!active())throw Error("Request context changed");const result=await api(path,{cache:"no-store",...options},active);if(!active())throw Error("Request context changed");return result;};const h=document.createElement("h2");h.textContent=(currentLanguage==="sk"?"Účastníci · ":"Teilnehmende · ")+a.name;const list=document.createElement("div");const close=document.createElement("button");close.textContent=currentLanguage==="sk"?"Zavrieť":"Schließen";close.onclick=()=>d.close();d.append(h,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();list.textContent=currentLanguage==="sk"?"Načítava sa…":"Wird geladen…";Promise.all([request("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(eventId)+"&select=user_id&limit=1000"),request("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&select=user_id")]).then(([rows,coordinators])=>{if(!active())return;if(!Array.isArray(rows)||!Array.isArray(coordinators)||[...rows,...coordinators].some(x=>!x||typeof x.user_id!=="string"||!x.user_id))throw Error("Invalid roster");list.replaceChildren();const coordinatorIds=new Set(coordinators.map(x=>x.user_id));const ids=[...new Set([a.organizer_id,...coordinatorIds,...rows.map(x=>x.user_id)].filter(Boolean))];if(!ids.length){list.textContent=currentLanguage==="sk"?"Zatiaľ žiadni účastníci.":"Noch keine Teilnehmenden.";return;}for(const id of ids){const p=publicProfiles.find(x=>x.id===id);const row=document.createElement("div");row.className="chat-identity";const name=document.createElement("button");name.type="button";name.textContent=(p?.display_name||"ZAZIMO Mitglied")+(id===a.organizer_id?" · "+(currentLanguage==="sk"?"Organizátor":"Organisation"):coordinatorIds.has(id)?" · "+(currentLanguage==="sk"?"Koordinátor":"Koordinator"):"");name.disabled=!p;name.onclick=()=>{if(active()&&p&&name.isConnected)openMemberProfile(p);};row.append(presenceAvatar(id,id===a.organizer_id?"organizer":coordinatorIds.has(id)?"coordinator":""),name);if(id!==a.organizer_id&&rows.some(x=>x.user_id===id)&&(user===a.organizer_id||coordinatorIds.has(user))){const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent=currentLanguage==="sk"?"Odobrať":"Entfernen";remove.onclick=async()=>{if(!active()||!remove.isConnected||remove.disabled)return;if(!confirm(currentLanguage==="sk"?"Odobrať účastníka z aktivity?":"Teilnehmer aus der Aktivität entfernen?"))return;if(!active())return;if(!navigator.onLine){alert(currentLanguage==="sk"?"Bez internetového pripojenia nemožno odobrať účastníka.":"Ohne Internetverbindung kann der Teilnehmer nicht entfernt werden.");return;}remove.disabled=true;try{const [freshEvents,freshCoordinators]=await Promise.all([request("/rest/v1/events?id=eq."+encodeURIComponent(eventId)+"&select=id,organizer_id&limit=1"),request("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id&limit=1")]);if(!active())return;const freshEvent=freshEvents[0];if(!freshEvent||(freshEvent.organizer_id!==user&&!freshCoordinators.some(c=>c.user_id===user))||id===freshEvent.organizer_id)throw Error(currentLanguage==="sk"?"Nemáte oprávnenie odobrať tohto účastníka.":"Keine Berechtigung, diesen Teilnehmer zu entfernen.");const currentMembership=await request("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(id)+"&select=user_id&limit=1");if(!active())return;if(!currentMembership.some(p=>p.user_id===id)){row.remove();throw Error(currentLanguage==="sk"?"Účastník už nie je prihlásený na aktivitu.":"Der Teilnehmer ist bereits abgemeldet.");}const result=await request("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(id)+"&select=user_id",{method:"DELETE",headers:{"Prefer":"return=representation"}});if(!active())return;if(!Array.isArray(result)||!result.some(x=>x.user_id===id))throw Error(currentLanguage==="sk"?"Účastníka sa nepodarilo odobrať.":"Teilnehmer konnte nicht entfernt werden.");row.remove();await refreshParticipants();}catch(error){if(active())alert(error.message|| (currentLanguage==="sk"?"Odstránenie zlyhalo.":"Entfernen fehlgeschlagen."));}finally{if(active()&&remove.isConnected)remove.disabled=false;}};row.append(remove);}list.append(row);}refreshPresence();}).catch(()=>{if(active())list.textContent=currentLanguage==="sk"?"Účastníkov sa nepodarilo načítať.":"Teilnehmende konnten nicht geladen werden.";});}
+function showEventMembers(a){
+ const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;
+ if(!user||!eventId||logoutInProgress)return;
+ const d=document.createElement("dialog");d.className="detail-dialog";d.dataset.memberProfileDialog="true";
+ const active=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ const copy=(sk,de)=>currentLanguage==="sk"?sk:de;
+ const h=document.createElement("h2");h.textContent=copy("Účastníci · ","Teilnehmende · ")+a.name;
+ const list=document.createElement("div"),status=document.createElement("p"),retry=document.createElement("button"),close=document.createElement("button");
+ status.setAttribute?.("role","status");retry.type=close.type="button";retry.textContent=copy("Obnoviť účastníkov","Teilnehmende aktualisieren");close.textContent=copy("Zavrieť","Schließen");close.onclick=()=>d.close();
+ let scope=null,revision=0,busy=false;
+ const request=(s,guard,task)=>readEventAttachmentMetadata((signal,fresh)=>task((path,options={})=>api(path,{...options,signal,strictJson:true,cache:"no-store"},fresh)),s,guard,15000);
+ const eventFilter="event_id=eq."+encodeURIComponent(eventId);
+ const participantPath="/rest/v1/event_participants?"+eventFilter;
+ const coordinatorPath="/rest/v1/event_coordinators?"+eventFilter;
+ const eventPath="/rest/v1/events?id=eq."+encodeURIComponent(eventId)+"&select=id,organizer_id&limit=2";
+ const validId=id=>typeof id==="string"&&id.length>0;
+ const validRows=rows=>Array.isArray(rows)&&rows.every(x=>x&&x.event_id===eventId&&validId(x.user_id))&&new Set(rows.map(x=>x.user_id)).size===rows.length;
+ const validEvent=rows=>Array.isArray(rows)&&rows.length===1&&rows[0]?.id===eventId&&validId(rows[0].organizer_id);
+ async function snapshot(note=""){
+  scope?.abort();const s=scope=new AbortController(),version=++revision;
+  const current=()=>active()&&scope===s&&!s.signal.aborted&&revision===version;
+  busy=true;retry.disabled=true;list.replaceChildren();list.textContent=copy("Načítava sa…","Wird geladen…");status.textContent=note;
+  try{
+   const [events,rows,coordinators]=await request(s,current,read=>Promise.all([read(eventPath),read(participantPath+"&select=event_id,user_id&order=user_id.asc&limit=1000"),read(coordinatorPath+"&select=event_id,user_id&order=user_id.asc&limit=1000")]));
+   if(!validEvent(events)||!validRows(rows)||!validRows(coordinators))throw Error("Invalid roster");
+   if(!current())return false;
+   list.replaceChildren();const organizer=events[0].organizer_id,coordinatorIds=new Set(coordinators.map(x=>x.user_id)),memberIds=new Set(rows.map(x=>x.user_id));
+   const ids=[...new Set([organizer,...coordinatorIds,...memberIds])];
+   if(rows.length>=1000||coordinators.length>=1000)status.textContent=copy("Zobrazuje sa najviac 1000 záznamov.","Es werden höchstens 1000 Einträge angezeigt.");
+   for(const id of ids){
+    const p=publicProfiles.find(x=>x.id===id),row=document.createElement("div"),name=document.createElement("button");
+    row.className="chat-identity";name.type="button";name.textContent=(p?.display_name||"ZAZIMO Mitglied")+(id===organizer?" · "+copy("Organizátor","Organisation"):coordinatorIds.has(id)?" · "+copy("Koordinátor","Koordinator"):"");
+    name.disabled=!p;name.onclick=()=>{if(current()&&!busy&&p&&name.isConnected)openMemberProfile(p);};
+    row.append(presenceAvatar(id,id===organizer?"organizer":coordinatorIds.has(id)?"coordinator":""),name);
+    if(id!==organizer&&memberIds.has(id)&&(user===organizer||coordinatorIds.has(user))){
+     const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent=copy("Odobrať","Entfernen");
+     remove.onclick=async()=>{
+      if(!current()||busy||!remove.isConnected||remove.disabled)return;
+      if(!confirm(copy("Odobrať účastníka z aktivity?","Teilnehmer aus der Aktivität entfernen?"))||!current())return;
+      if(!navigator.onLine){status.textContent=copy("Bez internetového pripojenia nemožno odobrať účastníka.","Ohne Internetverbindung kann der Teilnehmer nicht entfernt werden.");return;}
+      busy=true;retry.disabled=true;remove.disabled=true;
+      const pair=participantPath+"&user_id=eq."+encodeURIComponent(id)+"&select=event_id,user_id";
+      let attempted=false,confirmed=false;
+      try{
+       const [freshEvents,freshCoordinators,membership]=await request(s,current,read=>Promise.all([read(eventPath),read(coordinatorPath+"&user_id=eq."+encodeURIComponent(user)+"&select=event_id,user_id&limit=2"),read(pair+"&limit=2")]));
+       if(!validEvent(freshEvents)||!validRows(freshCoordinators)||freshCoordinators.length>1||freshCoordinators.some(x=>x.user_id!==user)||!validRows(membership)||membership.length>1||membership.some(x=>x.user_id!==id))throw Error("Invalid authorization");
+       const owner=freshEvents[0].organizer_id;
+       if(owner===id||(owner!==user&&!freshCoordinators.some(x=>x.user_id===user)))throw Error("No permission");
+       if(!current())return;
+       if(!membership.length){confirmed=true;return;}
+       attempted=true;
+       const receipt=await request(s,current,read=>read(pair,{method:"DELETE",headers:{Prefer:"return=representation"}}));
+       if(!validRows(receipt)||receipt.length!==1||receipt[0].user_id!==id)throw Error("Unconfirmed removal");
+       confirmed=true;
+      }catch{}finally{
+       if(current()){
+        const note=confirmed?copy("Členstvo bolo overené.","Teilnahme wurde geprüft."):attempted?copy("Odstránenie nepotvrdené. Kontrolujem stav…","Entfernung nicht bestätigt. Status wird geprüft…"):copy("Oprávnenie alebo členstvo sa nepodarilo overiť.","Berechtigung oder Teilnahme konnte nicht geprüft werden.");
+        await snapshot(note);
+        if(active()&&(confirmed||attempted))void refreshParticipants();
+       }
+      }
+     };
+     row.append(remove);
+    }
+    list.append(row);
+   }
+   refreshPresence();return true;
+  }catch{if(current()){list.replaceChildren();list.textContent=copy("Účastníkov sa nepodarilo načítať.","Teilnehmende konnten nicht geladen werden.");}return false;}
+  finally{if(current()){busy=false;retry.disabled=false;}}
+ }
+ retry.onclick=()=>{if(active()&&!busy)void snapshot();};
+ d.append(h,list,status,retry,close);document.body.append(d);d.addEventListener("close",()=>{scope?.abort();++revision;d.remove();});d.showModal();void snapshot();
+}
 function eventShareLink(a){const url=new URL(location.href);url.search="";url.hash="";if(a.id!=null&&String(a.id).trim())url.searchParams.set("event",String(a.id).trim());return url.href;}
 // No provider requests on export. Both exports and the clipboard use the
 // confirmed activity pin, never a draft, browser position or private GPS share.

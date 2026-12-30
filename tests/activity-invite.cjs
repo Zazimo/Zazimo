@@ -290,9 +290,9 @@ function rosterHarness(sourceText=source){
  assert.ok(start>=0&&end>start);
  const calls=[],profiles=[],dialogs=[],alerts=[];
  const node=tag=>({tag,children:[],dataset:{},open:false,isConnected:true,textContent:"",disabled:false,append(...children){this.children.push(...children);},replaceChildren(){this.children=[];this.textContent="";},remove(){this.isConnected=false;},close(){this.open=false;},showModal(){this.open=true;},addEventListener(){}});
- const context={session:{user:{id:"owner"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"en",publicProfiles:[{id:"owner"},{id:"participant",display_name:"Participant"}],navigator:{onLine:true},confirm:()=>true,alert:m=>alerts.push(m),presenceAvatar:()=>node("avatar"),refreshPresence(){},refreshParticipants:async()=>{},openMemberProfile:p=>profiles.push(p.id),document:{createElement:node,body:{append:d=>dialogs.push(d)}},api:async(path,options={},guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
- context.respond=async(path,options)=>options.method==="DELETE"?[{user_id:"participant"}]:path.includes("/events?")?[{id:"event",organizer_id:"owner"}]:path.includes("/event_coordinators")?[]:[{user_id:"participant"}];
- vm.runInNewContext(sourceText.slice(start,end),context);
+ const context={AbortController,performance,setTimeout,clearTimeout,session:{user:{id:"owner"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"en",publicProfiles:[{id:"owner"},{id:"participant",display_name:"Participant"}],navigator:{onLine:true},confirm:()=>true,alert:m=>alerts.push(m),presenceAvatar:()=>node("avatar"),refreshPresence(){},refreshParticipants:async()=>{},openMemberProfile:p=>profiles.push(p.id),document:{createElement:node,body:{append:d=>dialogs.push(d)}},api:async(path,options={},guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ let present=true;context.respond=async(path,options)=>{if(options.method==="DELETE"){present=false;return [{event_id:"event",user_id:"participant"}];}return path.includes("/events?")?[{id:"event",organizer_id:"owner"}]:path.includes("/event_coordinators")?[]:present?[{event_id:"event",user_id:"participant"}]:[];};
+ const helperStart=sourceText.indexOf("async function readEventAttachmentMetadata("),helperEnd=sourceText.indexOf("\nfunction validEventAttachmentName",helperStart);assert.ok(helperStart>=0&&helperEnd>helperStart);vm.runInNewContext(sourceText.slice(helperStart,helperEnd)+"\n"+sourceText.slice(start,end),context);
  const open=()=>{context.showEventMembers({id:"event",name:"Hike",organizer_id:"owner"});return dialogs.at(-1);};
  const controls=d=>{const row=d.children[1].children.find(r=>r.children.some(c=>c.textContent==="Participant"));return row?.children.filter(c=>c.tag==="button")||[];};
  return {context,calls,profiles,alerts,open,controls};
@@ -302,28 +302,40 @@ test("retired activity roster cannot reopen a profile or remove a member after s
  const [profile,remove]=h.controls(d);assert.ok(profile&&remove);
  h.context.avatarAccountEpoch+=2;
  profile.onclick();await remove.onclick();
- assert.deepEqual(h.profiles,[]);assert.equal(h.calls.length,2);
+ assert.deepEqual(h.profiles,[]);assert.equal(h.calls.length,3);
  assert.equal(h.calls[0].guard(),false);
 });
 test("activity roster rechecks dispatch and discards late authorization after logout",async()=>{
  const h=rosterHarness(),d=h.open();await tick();
  const [,remove]=h.controls(d);assert.ok(remove);
  let finish;h.context.respond=(path)=>path.includes("/events?")?new Promise(r=>finish=r):Promise.resolve([]);
- const pending=remove.onclick();assert.equal(h.calls.length,4);
- h.context.logoutInProgress=true;assert.equal(h.calls[2].guard(),false);
+ const pending=remove.onclick();assert.equal(h.calls.length,6);
+ h.context.logoutInProgress=true;assert.equal(h.calls[3].guard(),false);
  finish([{id:"event",organizer_id:"owner"}]);await pending;
- assert.equal(h.calls.length,4);assert.equal(h.alerts.length,0);
+ assert.equal(h.calls.length,6);assert.equal(h.alerts.length,0);
 });
-test("fresh activity roster can open a profile and remove exactly the requested participant; coordinator failure is not an empty success",async()=>{
+test("fresh roster removes the exact requested participant and rejects malformed snapshots",async()=>{
  const h=rosterHarness(),d=h.open();await tick();const [profile,remove]=h.controls(d);
  profile.onclick();await remove.onclick();
  assert.deepEqual(h.profiles,["participant"]);
  const deletes=h.calls.filter(c=>c.options.method==="DELETE");assert.equal(deletes.length,1);
- assert.match(deletes[0].path,/event_id=eq\.event&user_id=eq\.participant/);assert.equal(deletes[0].guard(),true);
- h.context.respond=async path=>{if(path.includes("/event_coordinators"))throw Error("temporary");return [{user_id:"participant"}];};
+ assert.ok(deletes[0].path.includes("event_id=eq.event&user_id=eq.participant"));
+ assert.equal(h.controls(d).length,0);
+ h.context.respond=async path=>{if(path.includes("/event_coordinators"))throw Error("temporary");return [{event_id:"other",user_id:"participant"}];};
  const failed=h.open();await tick();assert.match(failed.children[1].textContent,/nicht geladen/);assert.equal(h.controls(failed).length,0);
 });
-
+test("lost removal receipt reloads without replay and a failed reload stays read-only until retry",async()=>{
+ const h=rosterHarness(),d=h.open();await tick();const [,remove]=h.controls(d);
+ let present=true,fail=false;
+ h.context.respond=async(path,options)=>{
+  if(options.method==="DELETE"){present=false;fail=true;throw Error("lost receipt");}
+  if(fail)throw Error("read unavailable");
+  return path.includes("/events?")?[{id:"event",organizer_id:"owner"}]:path.includes("/event_coordinators")?[]:present?[{event_id:"event",user_id:"participant"}]:[];
+ };
+ await remove.onclick();assert.equal(h.controls(d).length,0);assert.match(d.children[1].textContent,/nicht geladen/);
+ fail=false;d.children[3].onclick();await tick();
+ assert.equal(h.controls(d).length,0);assert.equal(h.calls.filter(c=>c.options.method==="DELETE").length,1);
+});
 
 function activityActionsHarness(sourceText=source){
  const start=sourceText.indexOf("function activityActionContext("),end=sourceText.indexOf('\ndocument.getElementById("closeDetail")',start);assert.ok(start>=0&&end>start);

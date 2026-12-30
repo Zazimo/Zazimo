@@ -42,6 +42,11 @@ async function inviteFlow(browser, variant) {
       if(mode==='recovery'&&pathname==='/rest/v1/event_comments'&&options.method==='POST'){
         log.commentPosts.push(JSON.parse(options.body));return Response.json([]);
       }
+      if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&searchParams.get('event_id')==='eq.fixture-3'&&searchParams.get('select')==='event_id,user_id'&&(searchParams.get('order')==='user_id.asc'||searchParams.get('user_id')==='eq.participant')){
+        ++log.rosterReads;
+        if(options.method==='DELETE'){++log.rosterDeletes;log.rosterRemoved=true;throw Error('Synthetic lost removal receipt');}
+        return Response.json(log.rosterRemoved?[]:[{event_id:'fixture-3',user_id:'participant'}]);
+      }
       if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&searchParams.get('select')==='event_id,user_id'){
         const own={event_id:'fixture-3',user_id:'member'};
         if(options.method==='POST'){
@@ -151,6 +156,8 @@ async function inviteFlow(browser, variant) {
     await roster();await remove.waitFor();await remove.click();
     await page.waitForFunction(()=>activityTest.rosterDeletes===1);
     await remove.waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>activityTest.rosterDeletes),1);
+    await page.evaluate(()=>{activityTest.rosterRemoved=false;});
     await page.locator('dialog[data-member-profile-dialog] button').filter({hasText:'Schließen'}).click();
     await page.locator('#activities').filter({hasText:'Other activity'}).waitFor();
     await page.evaluate(()=>{
