@@ -891,3 +891,43 @@ test("ownership transfer view rejects invalid snapshots and reconciles a lost re
   assert.equal(await accept.count(),0);
   assert.deepEqual(await page.evaluate(()=>window.transferFixture.writes),[{request_id:id}]);
 });
+
+test("interest catalog: stalled response expires, explicit retry succeeds and retired response cannot replace it",async t=>{
+ const {page,state}=await setup(t,"ok",1,10);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await page.evaluate(()=>{
+  const originalFetch=window.fetch,originalTimer=window.setTimeout;
+  let catalogWaiting=false;
+  window.setTimeout=(fn,ms,...args)=>{
+   if(ms===15000&&!catalogWaiting&&document.getElementById("interestPicker").open&&!window.catalogDeadline){
+    window.catalogDeadline=()=>fn(...args);
+    return originalTimer(()=>{},120000);
+   }
+   return originalTimer(fn,ms,...args);
+  };
+  window.fetch=async(...args)=>{
+   const response=await originalFetch(...args);
+   if(!new URL(args[0],location.href).pathname.endsWith("/data/interest-catalog.json")||catalogWaiting)return response;
+   catalogWaiting=true;
+   const data=await response.json();
+   await new Promise(resolve=>window.releaseExpiredCatalog=resolve);
+   return Response.json(data.slice(0,1));
+  };
+ });
+ await openInterests(page);
+ await page.waitForFunction(()=>typeof window.releaseExpiredCatalog==="function"&&typeof window.catalogDeadline==="function");
+ await page.evaluate(()=>window.catalogDeadline());
+ const retry=page.locator("#interestCatalog button[data-interest-retry]");
+ await retry.waitFor();
+ await retry.tap();
+ await interestSearch(page).waitFor();
+ assert.equal(state.catalogRequests,2);
+ await interestSearch(page).fill("brunch");
+ assert.equal(await interestBox(page,"Brunch").count(),2);
+ await page.evaluate(()=>window.releaseExpiredCatalog());
+ await tick(page);
+ assert.equal(await interestBox(page,"Brunch").count(),2);
+ await interestBox(page,"Brunch").first().check();
+ assert.deepEqual(await checkedInterests(page,"Brunch"),[true,true]);
+ assert.deepEqual(state.writes,[]);
+});

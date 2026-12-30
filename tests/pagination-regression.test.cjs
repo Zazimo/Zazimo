@@ -907,3 +907,21 @@ test('relationship preference rejects contradictory flags and recovers after tim
  await h.el('relationshipRetry').onclick();assert.equal(h.el('relationshipSave').disabled,false);assert.equal(h.el('relationshipMode').value,'friends');
  release([{user_id:'one',seeking_relationship:true,anti_dating:false}]);await Promise.resolve();assert.equal(h.el('relationshipMode').value,'friends');
 });
+
+test('interest catalog validates actual taxonomy while keeping repeated stored labels and rejecting malformed rows',()=>{
+ const from=html.indexOf('function validInterestCatalog('),to=html.indexOf('async function loadInterestCatalog(',from);
+ assert.ok(from>=0&&to>from);
+ const ctx={};vm.runInNewContext(html.slice(from,to)+'\nthis.validate=validInterestCatalog;',ctx);
+ const catalog=JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'..','data','interest-catalog.json'),'utf8'));
+ assert.equal(ctx.validate(catalog),true);
+ assert.equal(catalog.flatMap(c=>c.subcategories).filter(i=>i.de==='Brunch').length,2);
+ const bad=mutate=>{const value=JSON.parse(JSON.stringify(catalog));mutate(value);assert.equal(ctx.validate(value),false);};
+ bad(a=>a.push(a[0]));
+ bad(a=>a[0].subcategories.push(a[0].subcategories[0]));
+ bad(a=>a[0].subcategories[0].de='Bad, label');
+ bad(a=>a[0].subcategories[0].en={bad:true});
+ bad(a=>a[0].subcategories[0].de=' ');
+ bad(a=>a[0].subcategories=[]);
+ bad(a=>a[0].subcategories[0].de='x'.repeat(201));
+ assert.equal(ctx.validate(null),false);
+});

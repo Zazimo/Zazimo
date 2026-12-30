@@ -7602,17 +7602,42 @@ function syncInterestPickerSelection() {
   }
 }
 interestField.addEventListener("input", syncInterestPickerSelection);
+function validInterestCatalog(data){
+  if(!Array.isArray(data)||!data.length||data.length>64)return false;
+  const categoryIds=new Set(),itemIds=new Set();
+  const validId=id=>typeof id==="string"&&/^[a-z0-9][a-z0-9-]{0,79}$/.test(id);
+  const validLabels=row=>Object.entries(row).every(([key,value])=>key==="subcategories"||
+    (typeof value==="string"&&value.trim().length>0&&value.length<=200));
+  for(const category of data){
+    if(!category||typeof category!=="object"||Array.isArray(category)||!validId(category.id)||
+       categoryIds.has(category.id)||!validLabels(category)||!Array.isArray(category.subcategories)||
+       !category.subcategories.length||category.subcategories.length>256)return false;
+    categoryIds.add(category.id);
+    for(const item of category.subcategories){
+      if(!item||typeof item!=="object"||Array.isArray(item)||!validId(item.id)||itemIds.has(item.id)||
+         !Object.values(item).every(value=>typeof value==="string"&&value.trim().length>0&&value.length<=200)||
+         typeof item.de!=="string"||item.de.includes(","))return false;
+      itemIds.add(item.id);
+      if(itemIds.size>2048)return false;
+    }
+  }
+  return true;
+}
 async function loadInterestCatalog() {
   if (interestCatalogCache) return interestCatalogCache;
   if (!interestCatalogFlight) {
+    // Public, shared catalog: bounded flight may outlive one editor, but
+    // only the current picker can render it.
+    const scope=new AbortController();
     interestCatalogFlight = (async () => {
-      const res = await fetch("./data/interest-catalog.json");
-      if (!res.ok) throw Error("Catalog");
-      const data = await res.json();
-      if (!Array.isArray(data) || !data.length || !data.every(c =>
-        typeof c?.id === "string" && Array.isArray(c.subcategories) &&
-        c.subcategories.every(s => typeof s?.de === "string" && s.de.trim() && !s.de.includes(",")))) throw Error("Catalog");
-      interestCatalogCache = data;
+      const data=await readEventAttachmentMetadata(async(signal,valid)=>{
+        const res=await fetch("./data/interest-catalog.json",{signal,redirect:"error",cache:"no-cache",credentials:"same-origin"});
+        if(!valid()||!res.ok)throw Error("Catalog");
+        const rows=await res.json();
+        if(!valid()||!validInterestCatalog(rows))throw Error("Catalog");
+        return rows;
+      },scope,()=>true,15000);
+      interestCatalogCache=data;
       return data;
     })();
   }
@@ -7629,6 +7654,11 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
   if (!currentPicker()) return;
   const root = interestRoot;
   const queryBefore = root.querySelector('input[type="search"]')?.value || "";
+  if(!interestCatalogCache){
+    const loading=document.createElement("p");loading.setAttribute("role","status");
+    loading.textContent=({sk:"Načítavam záujmy…",de:"Interessen werden geladen…",cs:"Načítám zájmy…",pl:"Wczytywanie zainteresowań…",hu:"Érdeklődési körök betöltése…",fr:"Chargement des centres d’intérêt…",es:"Cargando intereses…"})[currentLanguage]||"Loading interests…";
+    root.replaceChildren(loading);
+  }
   try {
     const catalog = await loadInterestCatalog();
     if (!currentPicker()) return;
@@ -7696,9 +7726,14 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
     applySearch();
   } catch {
     if(!currentPicker())return;
-    root.textContent = currentLanguage === "sk" ? "Katalóg nie je dostupný. Záujmy môžeš zadať ručne."
+    const message=document.createElement("p");message.setAttribute("role","status");
+    message.textContent = currentLanguage === "sk" ? "Katalóg nie je dostupný. Záujmy môžeš zadať ručne."
       : currentLanguage === "de" ? "Katalog nicht verfügbar. Interessen können weiterhin manuell eingegeben werden."
       : "Interest catalog unavailable. You can still enter interests manually.";
+    const retry=document.createElement("button");retry.type="button";retry.className="favorite";retry.dataset.interestRetry="";
+    retry.textContent=({sk:"Skúsiť znova",de:"Erneut versuchen",cs:"Zkusit znovu",pl:"Spróbuj ponownie",hu:"Próbáld újra",fr:"Réessayer",es:"Reintentar"})[currentLanguage]||"Try again";
+    retry.onclick=()=>{if(currentPicker()&&root.contains(retry)&&!retry.disabled){retry.disabled=true;picker.dispatchEvent(new Event("toggle"));}};
+    root.replaceChildren(message,retry);
   }
 });
 function activityHistoryButton(userId){
