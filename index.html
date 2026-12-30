@@ -4970,9 +4970,8 @@ function validOwnerProfile(row,owner){
 function activeEditor(editor){
  return !!editor&&editor===profileEditor&&editor.epoch===avatarAccountEpoch&&session?.user?.id===editor.owner&&!logoutInProgress;
 }
-async function readProfileForEditor(editor){
- const options={signal:editor.controller.signal,cache:"no-store",redirect:"error"};
- const current=()=>activeEditor(editor)&&!editor.controller.signal.aborted;
+async function readProfileForEditor(editor,signal,current){
+ const options={signal,cache:"no-store",redirect:"error",strictJson:true};
  try{
   return await api("/rest/v1/rpc/my_profile_details",options,current);
  }catch(error){
@@ -4990,9 +4989,9 @@ async function loadProfileEditor(owner,epoch){
  const editor=profileEditor={owner,epoch,controller:new AbortController(),ready:false};
  const status=document.getElementById("profileStatus");
  status.textContent="";
- const timer=setTimeout(()=>editor.controller.abort(),15000);
  try{
-  const row=await readProfileForEditor(editor);
+  const row=await readEventAttachmentMetadata((signal,valid)=>readProfileForEditor(editor,signal,valid),
+   editor.controller,()=>activeEditor(editor),15000);
   if(!activeEditor(editor))return;
   if(!validOwnerProfile(row,owner))throw Error();
   document.getElementById("displayName").value=row.display_name||"";
@@ -5015,7 +5014,7 @@ async function loadProfileEditor(owner,epoch){
   if(albumPanel.open&&!albumOperation)void manageProfilePhotos();
  }catch{
   if(activeEditor(editor)){profileRetry.hidden=false;status.textContent=visibilityCopy().failed;}
- }finally{clearTimeout(timer);if(activeEditor(editor))albumButtons();}
+ }finally{if(activeEditor(editor))albumButtons();}
 }
 profileRetry.onclick=()=>void loadProfileEditor(session?.user?.id,avatarAccountEpoch);
 function photoSettingDirty(){
@@ -5026,6 +5025,24 @@ visibilityPanel.addEventListener("change",()=>{
  const note=document.getElementById("profileStatus");
  note.textContent=photoSettingDirty()?visibilityCopy().saveFirst:"";
 });
+// The server stores these exact values and advances the protected revision.
+function confirmedProfileSave(row,editor,payload){
+ return validOwnerProfile(row,editor.owner)&&row.revision===payload.p_revision+1&&
+  row.display_name===payload.p_display_name&&row.city===payload.p_city&&row.bio===payload.p_bio&&
+  row.interests.length===payload.p_interests.length&&row.interests.every((value,index)=>value===payload.p_interests[index])&&
+  row.hidden_fields.length===payload.p_hidden_fields.length&&new Set(row.hidden_fields).size===row.hidden_fields.length&&
+  row.hidden_fields.every(name=>payload.p_hidden_fields.includes(name));
+}
+function uncertainProfileSaveText(){
+ return ({sk:"Uloženie sa nepodarilo potvrdiť. Pred ďalšou zmenou načítaj aktuálny profil; načítanie nahradí tento koncept.",
+  de:"Speichern nicht bestätigt. Lade das aktuelle Profil vor einer weiteren Änderung; dabei wird dieser Entwurf ersetzt.",
+  cs:"Uložení nebylo potvrzeno. Před další změnou načti aktuální profil; načtení nahradí tento koncept.",
+  pl:"Nie potwierdzono zapisu. Przed kolejną zmianą wczytaj aktualny profil; zastąpi on ten szkic.",
+  hu:"A mentés nem igazolható. További módosítás előtt töltsd be az aktuális profilt; ez felülírja a piszkozatot.",
+  fr:"Enregistrement non confirmé. Recharge le profil actuel avant toute autre modification ; le brouillon sera remplacé.",
+  es:"No se confirmó el guardado. Carga el perfil actual antes de modificarlo de nuevo; se sustituirá el borrador."})[currentLanguage]||
+  "Save not confirmed. Reload the current profile before another change; reloading replaces this draft.";
+}
 async function saveProfileEditor(interests){
  const editor=profileEditor;
  if(!activeEditor(editor)||!editor.ready||editor.saving||albumOperation)return;
@@ -5036,24 +5053,38 @@ async function saveProfileEditor(interests){
  editor.controller=new AbortController();
  editor.saving=visibilityPanel.disabled=profileSave.disabled=true;
  status.textContent="";albumButtons();
- const timer=setTimeout(()=>editor.controller.abort(),20000);
- try{
-  const row=await api("/rest/v1/rpc/save_profile_details",{method:"POST",body:JSON.stringify(payload),
-   signal:editor.controller.signal,cache:"no-store",redirect:"error"},()=>activeEditor(editor));
-  if(!activeEditor(editor))return;
-  if(!validOwnerProfile(row,editor.owner)||row.revision!==payload.p_revision+1||
-   row.hidden_fields.length!==payload.p_hidden_fields.length||
-   !row.hidden_fields.every(name=>payload.p_hidden_fields.includes(name)))throw Error();
+ const current=()=>activeEditor(editor);
+ const bounded=(path,options,timeout)=>readEventAttachmentMetadata((signal,valid)=>api(path,
+   {...options,signal,cache:"no-store",redirect:"error",strictJson:true},valid),editor.controller,current,timeout);
+ const confirmed=row=>{
+  if(!current()||!confirmedProfileSave(row,editor,payload))return false;
   editor.revision=row.revision;editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
   status.textContent=profileText("Profil gespeichert.");
   avatarCache.clear();profileRefreshFlight=null;void refreshProfiles();
+  return true;
+ };
+ try{
+  const row=await bounded("/rest/v1/rpc/save_profile_details",{method:"POST",body:JSON.stringify(payload)},20000);
+  if(!current())return;
+  if(!confirmed(row))throw Error("Profile save receipt not confirmed");
  }catch(error){
-  if(!activeEditor(editor))return;
+  if(!current())return;
   if(error.message==="profile_changed"){
    editor.ready=false;profileRetry.hidden=false;status.textContent=visibilityCopy().changed;
-  }else status.textContent=profileText("Profil konnte nicht gespeichert werden.");
+  }else if(error.status===400&&error.message==="Invalid profile details"){
+   status.textContent=profileText("Profil konnte nicht gespeichert werden.");
+  }else{
+   // A timed-out POST may have committed; never replay it. Check the exact
+   // own-row snapshot once, with a separate bounded read and no public fallback.
+   try{
+    const row=await bounded("/rest/v1/rpc/my_profile_details",{},15000);
+    if(!current()||confirmed(row))return;
+   }catch{}
+   if(current()){
+    editor.ready=false;profileRetry.hidden=false;status.textContent=uncertainProfileSaveText();
+   }
+  }
  }finally{
-  clearTimeout(timer);
   if(activeEditor(editor)){
    editor.saving=false;visibilityPanel.disabled=profileSave.disabled=!editor.ready;albumButtons();syncInterestPickerSelection();
   }

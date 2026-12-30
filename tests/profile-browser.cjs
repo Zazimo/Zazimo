@@ -931,3 +931,101 @@ test("interest catalog: stalled response expires, explicit retry succeeds and re
  assert.deepEqual(await checkedInterests(page,"Brunch"),[true,true]);
  assert.deepEqual(state.writes,[]);
 });
+
+test("owner profile read deadline permits a fresh load and rejects a late previous snapshot",async t=>{
+ const {owner,state,page}=await setup(t,"ok",1,10);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await page.evaluate(target=>{
+  const original=window.fetch,originalTimer=window.setTimeout;
+  window.setTimeout=(fn,ms,...args)=>{
+   if(ms===15000&&new Error().stack.includes("loadProfileEditor")){
+    window.ownerReadDeadline=()=>fn(...args);return originalTimer(()=>{},120000);
+   }
+   return originalTimer(fn,ms,...args);
+  };
+  window.fetch=async(...args)=>{
+   const response=await original(...args);
+   if(response.url!==target)return response;
+   window.fetch=original;
+   const snapshot=await response.json();
+   await new Promise(resolve=>window.releaseOwnerRead=resolve);
+   return Response.json(snapshot);
+  };
+  void loadProfileEditor(session.user.id,avatarAccountEpoch);
+ },api+read);
+ await page.waitForFunction(()=>typeof window.releaseOwnerRead==="function"&&typeof window.ownerReadDeadline==="function");
+ owner.display_name="Fresh profile";
+ await page.evaluate(()=>window.ownerReadDeadline());
+ await page.locator("#profileReload:visible").waitFor();
+ assert.equal(await page.locator("#profileSaveButton").isDisabled(),true);
+ await page.locator("#profileReload").tap();
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ assert.equal(await page.locator("#displayName").inputValue(),"Fresh profile");
+ await page.evaluate(()=>window.releaseOwnerRead());
+ await tick(page);
+ assert.equal(await page.locator("#displayName").inputValue(),"Fresh profile");
+ assert.deepEqual(state.writes,[]);
+});
+test("lost profile save receipt reconciles the exact committed revision without replay",async t=>{
+ const {owner,state,page}=await setup(t,"ok",1,10);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await page.evaluate(target=>{
+  const original=window.fetch,originalTimer=window.setTimeout;
+  window.setTimeout=(fn,ms,...args)=>{
+   if(ms===20000&&new Error().stack.includes("saveProfileEditor")){
+    window.ownerSaveDeadline=()=>fn(...args);return originalTimer(()=>{},120000);
+   }
+   return originalTimer(fn,ms,...args);
+  };
+  window.fetch=async(...args)=>{
+   const response=await original(...args);
+   if(response.url!==target)return response;
+   window.fetch=original;
+   const snapshot=await response.json();
+   await new Promise(resolve=>window.releaseOwnerSave=resolve);
+   return Response.json(snapshot);
+  };
+ },api+save);
+ await page.locator("#city").fill("Nitra");
+ await field(page,"city").uncheck();
+ await page.locator("#profileSaveButton").tap();
+ await page.waitForFunction(()=>typeof window.releaseOwnerSave==="function"&&typeof window.ownerSaveDeadline==="function");
+ assert.equal(owner.revision,1);assert.equal(state.writes.length,1);
+ await page.evaluate(()=>window.ownerSaveDeadline());
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ assert.equal(await page.locator("#profileReload").isHidden(),true);
+ assert.equal(state.writes.length,1);assert.equal(state.ownerReads,2);
+ await page.evaluate(()=>window.releaseOwnerSave());
+ await tick(page);
+ await page.locator("#city").fill("Munich");
+ await page.locator("#profileSaveButton").tap();
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ assert.deepEqual(state.writes.map(w=>w.body.p_revision),[0,1]);
+ assert.equal(owner.city,"Munich");
+});
+test("mismatched profile receipt and authoritative snapshot require reload instead of replay",async t=>{
+ const {owner,state,page}=await setup(t,"ok",1,10);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await page.evaluate(target=>{
+  const original=window.fetch;
+  window.fetch=async(...args)=>{
+   if(String(args[0])===target){
+    window.fetch=original;
+    return Response.json({id:session.user.id,revision:1,display_name:"Foreign receipt",city:"Nitra",
+     bio:"Wrong",interests:[],avatar_path:null,hidden_fields:[]});
+   }
+   return original(...args);
+  };
+ },api+save);
+ await page.locator("#city").fill("Unconfirmed draft");
+ await page.locator("#profileSaveButton").tap();
+ await page.locator("#profileReload:visible").waitFor();
+ assert.equal(await page.locator("#profileSaveButton").isDisabled(),true);
+ assert.equal(await page.locator("#city").inputValue(),"Unconfirmed draft");
+ assert.deepEqual(state.writes,[]);
+ assert.equal(owner.revision,0);
+ await page.locator("#profileReload").tap();
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ assert.equal(await page.locator("#city").inputValue(),owner.city);
+ assert.deepEqual(state.writes,[]);
+});
