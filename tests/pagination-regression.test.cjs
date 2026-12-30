@@ -798,3 +798,52 @@ test('presence poll timeout clears obsolete markers and blocks late follow-up re
  assert.equal(h.ctx.online().length,0);assert.equal(guard(),false);
  release(null);await Promise.resolve();await Promise.resolve();assert.equal(reads,1);
 });
+
+const preferenceStart=html.indexOf('async function boundedMemberPreferenceRequest('),preferenceEnd=html.indexOf('\n// Keep the location readable',preferenceStart);
+assert.ok(preferenceStart>=0&&preferenceEnd>preferenceStart);
+function memberPreferenceHarness(api){
+ const nodes=new Map();
+ function node(){return {open:true,checked:false,value:'friends',disabled:false,hidden:false,textContent:'',addEventListener(){}};}
+ const document={getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}};
+ const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},relationshipMatchFlight:null,AbortController,setTimeout,clearTimeout,matchRefreshes:0,searchRefreshes:0,directoryVisible:()=>true,clearMemberSearch(){},loadPeoplePremium:async()=>{},renderPeople(){}};
+ ctx.refreshRelationshipMatches=()=>{ctx.matchRefreshes++;};ctx.scheduleMemberSearch=()=>{ctx.searchRefreshes++;};
+ vm.runInNewContext(html.slice(preferenceStart,preferenceEnd)+'\nthis.badge=badgePreferenceView;this.relationship=relationshipPreferenceView;this.reset=resetMemberPreferenceViews;',ctx);
+ return {ctx,el:id=>document.getElementById(id)};
+}
+test('badge preference rejects retired same-account and foreign owner rows, then reads exact current setting',async()=>{
+ let release,guard,calls=0;
+ const h=memberPreferenceHarness(async(path,options,canSend)=>{
+  if(++calls===1){guard=canSend;return new Promise(resolve=>release=resolve);}
+  return calls===2?[{user_id:'foreign',show_badge:true}]:[{user_id:'one',show_badge:false}];
+ });
+ const pending=h.ctx.badge.load();h.ctx.avatarAccountEpoch+=2;h.ctx.reset();
+ await h.ctx.badge.load();assert.equal(guard(),false);assert.equal(h.el('saveBadgePreference').disabled,true);
+ release([{user_id:'one',show_badge:true}]);await pending;
+ await h.el('badgePreferenceRetry').onclick();
+ assert.equal(h.el('showPremiumBadge').checked,false);assert.equal(h.el('saveBadgePreference').disabled,false);
+});
+test('anti-dating mutation sends mutually exclusive flags once and verifies after a lost response',async()=>{
+ let row={user_id:'one',seeking_relationship:true,anti_dating:false},writes=0,reads=0;
+ const h=memberPreferenceHarness(async(path,options,guard)=>{
+  assert.equal(guard(),true);
+  if(options.method==='POST'){writes++;row=JSON.parse(options.body);throw Error('response lost');}
+  reads++;return [row];
+ });
+ await h.ctx.relationship.load();assert.equal(h.el('relationshipMode').value,'relationship');
+ h.el('relationshipMode').value='anti';await h.ctx.relationship.save();
+ assert.equal(writes,1);assert.equal(reads,2);assert.equal(row.seeking_relationship,false);assert.equal(row.anti_dating,true);
+ assert.equal(h.el('relationshipMode').value,'anti');assert.match(h.el('relationshipStatus').textContent,/bestätigt/);
+ assert.equal(h.ctx.matchRefreshes,1);assert.equal(h.ctx.searchRefreshes,1);
+});
+test('relationship preference rejects contradictory flags and recovers after timeout without replay',async()=>{
+ let calls=0,expire,release,signal,guard;
+ const h=memberPreferenceHarness(async(path,options,canSend)=>{
+  if(++calls===1){signal=options.signal;guard=canSend;return new Promise(resolve=>release=resolve);}
+  return calls===2?[{user_id:'one',seeking_relationship:true,anti_dating:true}]:[];
+ });
+ h.ctx.setTimeout=fn=>{expire=fn;return 1;};h.ctx.clearTimeout=()=>{};
+ const pending=h.ctx.relationship.load();expire();await pending;assert.equal(signal.aborted,true);assert.equal(guard(),false);
+ await h.el('relationshipRetry').onclick();assert.equal(h.el('relationshipSave').disabled,true);
+ await h.el('relationshipRetry').onclick();assert.equal(h.el('relationshipSave').disabled,false);assert.equal(h.el('relationshipMode').value,'friends');
+ release([{user_id:'one',seeking_relationship:true,anti_dating:false}]);await Promise.resolve();assert.equal(h.el('relationshipMode').value,'friends');
+});

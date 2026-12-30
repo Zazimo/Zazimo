@@ -262,6 +262,32 @@ async function checkDirectory(browser, viewport) {
   assert.deepEqual(await page.evaluate(()=>[demo.presenceWrites,demo.presenceReads,document.getElementById('presenceVisible').checked]),[1,2,false]);
   await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('presenceSave').onclick();});
   assert.deepEqual(await page.evaluate(()=>[demo.presenceWrites,document.getElementById('presencePrivacy').open,document.getElementById('presenceSave').disabled,document.getElementById('presenceStatus').textContent]),[1,false,true,'']);
+  // Relationship and badge preferences recover uncertain saves without changing product rules.
+  await page.evaluate(async()=>{
+    const original=api;demo.preferenceWrites=[];demo.relationshipPreference={seeking_relationship:true,anti_dating:false};demo.badgeVisible=true;
+    api=async(path,options,guard,...rest)=>{
+      if(path.includes('/relationship_preferences')||path.includes('/premium_badge_preferences')){
+        if(!guard())throw Error('Retired preference');
+        const relationship=path.includes('/relationship_preferences');
+        if(options.method==='POST'){
+          const row=JSON.parse(options.body);demo.preferenceWrites.push(row);
+          if(relationship)demo.relationshipPreference={seeking_relationship:row.seeking_relationship,anti_dating:row.anti_dating};
+          else demo.badgeVisible=row.show_badge;
+          throw Error('Simulated lost response');
+        }
+        return [{user_id:session.user.id,...(relationship?demo.relationshipPreference:{show_badge:demo.badgeVisible})}];
+      }
+      return original(path,options,guard,...rest);
+    };
+    document.getElementById('relationshipPrivacy').open=true;
+    await badgePreferenceView.load();
+  });
+  await page.waitForFunction(()=>!document.getElementById('relationshipSave').disabled&&!document.getElementById('saveBadgePreference').disabled);
+  await page.evaluate(async()=>{document.getElementById('relationshipMode').value='anti';await document.getElementById('relationshipSave').onclick();document.getElementById('showPremiumBadge').checked=false;await document.getElementById('saveBadgePreference').onclick();});
+  assert.deepEqual(await page.evaluate(()=>demo.preferenceWrites.map(({user_id,...row})=>row)),[{seeking_relationship:false,anti_dating:true},{show_badge:false}]);
+  assert.deepEqual(await page.evaluate(()=>[document.getElementById('relationshipStatus').textContent,document.getElementById('badgePreferenceStatus').textContent]),['Aktuelle Einstellung bestätigt.','Aktuelle Einstellung bestätigt.']);
+  await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('relationshipSave').onclick();});
+  assert.deepEqual(await page.evaluate(()=>[demo.preferenceWrites.length,document.getElementById('relationshipPrivacy').open,document.getElementById('relationshipSave').disabled]),[2,false,true]);
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();
