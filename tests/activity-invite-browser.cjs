@@ -17,7 +17,7 @@ async function inviteFlow(browser, variant) {
   await page.addInitScript(mode => {
     const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
       organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
-    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, signedIn:false };
+    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], signedIn:false };
     window.fetch = async (url,options={}) => {
       const {pathname,searchParams} = new URL(url, location.href);
       if (pathname === '/auth/v1/token') {
@@ -29,6 +29,10 @@ async function inviteFlow(browser, variant) {
         log.guestReads.push(pathname);
         return Response.json({ message:'permission denied for table events' }, {status:403});
       }
+      if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&options.method==='POST'){
+        log.admissions.push(JSON.parse(options.body));return Response.json([]);
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/events'&&searchParams.get('id')==='eq.fixture-3'&&searchParams.get('select')==='id,capacity')return Response.json([{id:'fixture-3',capacity:8}]);
       if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&searchParams.get('event_id')==='eq.fixture-3'&&searchParams.get('select')==='user_id'){
         ++log.rosterReads;
         if(options.method==='DELETE'){++log.rosterDeletes;return Response.json([{user_id:'participant'}]);}
@@ -118,6 +122,38 @@ async function inviteFlow(browser, variant) {
     await page.waitForFunction(()=>activityTest.rosterDeletes===1);
     await remove.waitFor({state:'detached'});
     await page.locator('dialog[data-member-profile-dialog] button').filter({hasText:'Schließen'}).click();
+    await page.locator('#activities').filter({hasText:'Other activity'}).waitFor();
+    await page.evaluate(()=>{
+      const a=remoteActivities.find(x=>x.id==='fixture-3');
+      showDetails(a);
+      window.retiredMemberAction=document.getElementById('eventMembersOpen').onclick;
+      window.retiredCalendarAction=document.getElementById('detailCalendar').onclick;
+      const card=[...document.querySelectorAll('#activities .card')].find(x=>x.textContent.includes('Other activity'));
+      window.retiredJoin=[...card.querySelectorAll('button')].find(b=>b.textContent===uiText('Teilnehmen'));
+      if(!window.retiredJoin)throw Error('Missing admission control');
+    });
+    await page.evaluate(async()=>{await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});});
+    await page.locator('#activities').filter({hasText:'Other activity'}).waitFor();
+    const stale=await page.evaluate(()=>{
+      showDetails(remoteActivities.find(x=>x.id==='fixture-3'));
+      let calendarDownloads=0;const create=URL.createObjectURL;
+      URL.createObjectURL=function(blob){if(blob.type.includes('text/calendar'))++calendarDownloads;return create.call(URL,blob);};
+      try{window.retiredMemberAction();window.retiredCalendarAction();window.retiredJoin.click();}
+      finally{URL.createObjectURL=create;}
+      return {calendarDownloads,rosters:document.querySelectorAll('dialog[data-member-profile-dialog]').length};
+    });
+    assert.deepEqual(stale,{calendarDownloads:0,rosters:0});
+    assert.deepEqual(await page.evaluate(()=>activityTest.admissions),[]);
+    await page.locator('#eventMembersOpen').click();await remove.waitFor();
+    await page.locator('dialog[data-member-profile-dialog] button').filter({hasText:'Schließen'}).click();
+    await page.locator('#closeDetail').click();
+    await page.evaluate(()=>{
+      const card=[...document.querySelectorAll('#activities .card')].find(x=>x.textContent.includes('Other activity'));
+      const join=[...card.querySelectorAll('button')].find(b=>b.textContent===uiText('Teilnehmen'));
+      if(!join)throw Error('Missing fresh admission control');join.click();
+    });
+    await page.waitForFunction(()=>activityTest.admissions.length===1);
+    assert.deepEqual(await page.evaluate(()=>activityTest.admissions),[{event_id:'fixture-3',user_id:'member'}]);
   }
   await page.evaluate(() => setSession(null));
   assert.doesNotMatch(await page.locator('#activities').innerText(), /Other activity/);
