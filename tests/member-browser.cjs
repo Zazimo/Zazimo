@@ -288,6 +288,37 @@ async function checkDirectory(browser, viewport) {
   assert.deepEqual(await page.evaluate(()=>[document.getElementById('relationshipStatus').textContent,document.getElementById('badgePreferenceStatus').textContent]),['Aktuelle Einstellung bestätigt.','Aktuelle Einstellung bestätigt.']);
   await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('relationshipSave').onclick();});
   assert.deepEqual(await page.evaluate(()=>[demo.preferenceWrites.length,document.getElementById('relationshipPrivacy').open,document.getElementById('relationshipSave').disabled]),[2,false,true]);
+  // History settings use an owner-scoped snapshot; an uncertain write is never replayed.
+  await page.evaluate(()=>{
+    const original=api;demo.historyWrites=0;demo.historyVisible=true;demo.historyForeign=true;demo.historyReads=0;demo.historyMalformed=true;
+    api=async(path,options,guard,...rest)=>{
+      if(path.includes('/activity_history_preferences')){
+        if(!guard())throw Error('Retired history setting');
+        if(options.method==='POST'){demo.historyWrites++;demo.historyVisible=JSON.parse(options.body).visible;throw Error('Lost save response');}
+        return [{user_id:demo.historyForeign?demo.session(2).user.id:session.user.id,visible:demo.historyVisible}];
+      }
+      if(path.includes('/rpc/member_activity_history')){
+        if(!guard())throw Error('Retired history request');
+        demo.historyReads++;
+        return [{id:'history-activity',title:'Verified walk',starts_at:demo.historyMalformed?'not-a-date':'2026-01-01T10:00:00Z',organized:true,joined:true}];
+      }
+      return original(path,options,guard,...rest);
+    };
+    document.getElementById('historyPrivacy').open=true;
+  });
+  await page.waitForFunction(()=>!document.getElementById('historyRetry').hidden);
+  assert.equal(await page.locator('#historySave').isDisabled(),true);
+  await page.evaluate(async()=>{demo.historyForeign=false;await document.getElementById('historyRetry').onclick();document.getElementById('historyVisible').checked=false;await document.getElementById('historySave').onclick();});
+  assert.deepEqual(await page.evaluate(()=>[demo.historyWrites,document.getElementById('historyVisible').checked,document.getElementById('historyStatus').textContent]),[1,false,'Aktuelle Einstellung bestätigt.']);
+  await page.evaluate(()=>openActivityHistory(session.user.id));
+  const history=page.locator('dialog[data-activity-history]');
+  assert.match(await history.innerText(),/Verlauf derzeit nicht verfügbar/);
+  assert.doesNotMatch(await history.innerText(),/Verified walk/);
+  await page.evaluate(()=>{demo.historyMalformed=false;});
+  await history.getByRole('button',{name:'Erneut versuchen'}).click();
+  await history.getByText('Verified walk',{exact:false}).first().waitFor();
+  await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('historySave').onclick();});
+  assert.deepEqual(await page.evaluate(()=>[demo.historyWrites,document.querySelectorAll('dialog[data-activity-history]').length,document.getElementById('historySave').disabled]),[1,0,true]);
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();

@@ -2241,3 +2241,25 @@ test('foreign or malformed recommendation preference fails closed before member 
  assert.equal(recCalls,0);assert.equal(app.byId('recommendationsResults').hidden,true);assert.equal(app.byId('recommendationsEnabled').checked,false);
  assert.match(app.byId('recommendationsStatus').textContent,/nicht verfügbar/);
 });
+
+test('History privacy verifies owner, retries reads and reconciles a lost save once',async t=>{
+ let visible=true,foreign=true,writes=0;
+ const app=await createApp(t,(url,opts)=>{
+  const {pathname,searchParams}=new URL(url);
+  if(!pathname.endsWith('/activity_history_preferences'))return;
+  if(opts.method==='POST'){writes++;visible=JSON.parse(opts.body).visible;return Response.json({}, {status:503});}
+  return Response.json([{user_id:foreign?uid(2):searchParams.get('user_id').slice(3),visible}]);
+ });
+ const {run,byId}=app;
+ await run('setSession(fixtures.session(1))');
+ byId('historyPrivacy').open=true;await run('historyPreferenceView.load()');
+ assert.equal(byId('historySave').disabled,true);assert.equal(byId('historyRetry').hidden,false);
+ foreign=false;await byId('historyRetry').onclick();
+ assert.equal(byId('historyVisible').checked,true);
+ byId('historyVisible').checked=false;await byId('historySave').onclick();
+ assert.equal(writes,1);assert.equal(byId('historyVisible').checked,false);
+ assert.equal(byId('historyStatus').textContent,'Aktuelle Einstellung bestätigt.');
+ await run('setSession(fixtures.session(2))');await run('setSession(fixtures.session(1,2))');
+ await byId('historySave').onclick();
+ assert.equal(writes,1);assert.equal(byId('historySave').disabled,true);
+});
