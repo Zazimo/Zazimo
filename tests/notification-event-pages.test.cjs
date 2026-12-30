@@ -351,20 +351,22 @@ test("notification actions cannot dispatch during logout cleanup",async()=>{
  await chat.onclick();assert.deepEqual(h.actions,["lookup","event"]);
 });
 
-function settingsFixture({hold=null}={}){
+function settingsFixture({hold=null,patchReply=null,readReply=null,clock=null}={}){
  const settings=new Element(),body=new Element(),storage=new Map(),session={user:{id:"A"}},calls=[],handlers={},logout=new Element();
  settings.open=true;settings.addEventListener=(name,fn)=>handlers[name]=fn;
  logout.addEventListener=()=>{};
- const row={messages:true,friends:true,chats:true,transfers:true,friend_events:false,friend_posts:false,reminders:false,event_changes:true,quiet_enabled:false,quiet_start:"22:00:00",quiet_end:"07:00:00"};
+ const row={user_id:"A",messages:true,friends:true,chats:true,transfers:true,friend_events:false,friend_posts:false,reminders:false,event_changes:true,quiet_enabled:false,quiet_start:"22:00:00",quiet_end:"07:00:00",timezone:"UTC"};
  const ctx={session,avatarAccountEpoch:0,logoutInProgress:false,notificationSettings:settings,notificationSettingsBody:body,
+  AbortController,performance:require("node:perf_hooks").performance,setTimeout:clock?.setTimeout||setTimeout,clearTimeout:clock?.clearTimeout||clearTimeout,
   notificationPrefs:user=>({messages:true,friends:true,chats:true,transfers:true,...JSON.parse(storage.get("zazimo.notifications."+user)||"{}")}),
   notificationQuietHours:user=>JSON.parse(storage.get("zazimo.quietHours."+user)||'{"enabled":false,"start":"22:00","end":"07:00"}'),
   localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
   notificationText:i=>String(i),refreshNotifications:()=>{},
   document:{createElement:()=>new Element(),createTextNode:value=>{const el=new Element();el.textContent=value;return el;},getElementById:()=>logout},
-  api:async(path,options={},active)=>{if(active&&!active())throw Error("retired");calls.push({path,method:options.method||"GET",body:options.body});if(hold)await hold(path,options);if(path.includes("/notification_preferences")){if(options.method==="PATCH"){Object.assign(row,JSON.parse(options.body));return null;}return [row];}if(path.includes("/community_members"))return [{group_id:"g"}];if(path.includes("/community_groups"))return [{id:"g",name:"Group"}];return [];}
+  api:async(path,options={},active)=>{if(active&&!active())throw Error("retired");calls.push({path,method:options.method||"GET",body:options.body});if(hold)await hold(path,options);if(path.includes("/notification_preferences")){if(options.method==="PATCH"){Object.assign(row,JSON.parse(options.body));return patchReply?patchReply({...row}):[{...row}];}return readReply?readReply({...row}):[{...row}];}if(path.includes("/community_members"))return [{group_id:"g"}];if(path.includes("/community_groups"))return [{id:"g",name:"Group"}];return [];}
  };
- vm.runInNewContext(block("const notificationKeys=","function notificationQuietHours")+
+ vm.runInNewContext(block("async function notificationRead","async function notificationEventLookup")+
+  block("const notificationKeys=","function notificationQuietHours")+
   block('notificationSettings.addEventListener("toggle"',"async function recentFriendEvents")+
   block("function groupNotificationIds","async function recentGroupNotifications"),ctx);
  const open=()=>{settings.open=true;handlers.toggle();};
@@ -441,4 +443,44 @@ test("notification chat lookup rejects foreign event and a stalled read can be r
  mode="valid";await button.onclick();assert.equal(h.actions.filter(x=>x==="event").length,1);
  release([{id:"event",title:"Late",organizer_id:"owner"}]);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(h.actions.filter(x=>x==="event").length,1);assert.equal(clock.size(),0);
+});
+
+test("notification settings reject a foreign or malformed preference row before any write",async()=>{
+ for(const transform of [row=>[{...row,user_id:"B"}],row=>[{...row,quiet_start:"garbage"}],row=>[row,row]]){
+  const h=settingsFixture({readReply:transform});h.open();await new Promise(resolve=>setImmediate(resolve));
+  const cb=h.checkbox(6);cb.checked=true;await cb.onchange();
+  assert.equal(h.calls.filter(c=>c.method==="PATCH").length,0);
+  assert.equal(h.storage.get("zazimo.reminders.A"),undefined);
+  assert.equal(cb.checked,false);
+ }
+});
+test("lost settings PATCH receipt reconciles exact server preference without replay",async()=>{
+ const h=settingsFixture({patchReply:()=>{throw Error("lost receipt");}});h.open();await new Promise(resolve=>setImmediate(resolve));
+ const cb=h.checkbox(6);cb.checked=true;await cb.onchange();
+ assert.equal(h.row.reminders,true);assert.equal(h.storage.get("zazimo.reminders.A"),"true");
+ assert.equal(h.calls.filter(c=>c.method==="PATCH").length,1);assert.equal(cb.checked,true);
+ assert.equal(h.calls.find(c=>c.method==="PATCH").body,JSON.stringify({reminders:true}));
+});
+test("a non-cooperative settings PATCH expires, reconciles and ignores its late result",async()=>{
+ const clock=notificationClock();let release;const held=new Promise(resolve=>{release=resolve;});
+ const h=settingsFixture({clock,patchReply:()=>held});h.open();await new Promise(resolve=>setImmediate(resolve));
+ const cb=h.checkbox(6);cb.checked=true;const pending=cb.onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.checkbox(0).disabled,true);assert.equal(h.row.reminders,true);
+ clock.expire();await pending;
+ assert.equal(h.checkbox(0).disabled,false);assert.equal(h.storage.get("zazimo.reminders.A"),"true");
+ release([{...h.row,reminders:false}]);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.storage.get("zazimo.reminders.A"),"true");assert.equal(clock.size(),0);
+ assert.equal(h.calls.filter(c=>c.method==="PATCH").length,1);
+});
+test("an older preference poll cannot overwrite the confirmed settings cache",async()=>{
+ let hold=false,release;const held=new Promise(resolve=>{release=resolve;});
+ const h=settingsFixture({readReply:row=>{if(hold){hold=false;return held;}return [row];}});
+ h.open();await new Promise(resolve=>setImmediate(resolve));const previous={...h.row};
+ hold=true;const poll=h.ctx.syncNotificationPrefs("A");
+ await new Promise(resolve=>setImmediate(resolve));
+ const cb=h.checkbox(6);cb.checked=true;await cb.onchange();
+ assert.equal(h.storage.get("zazimo.reminders.A"),"true");
+ release([previous]);await Promise.allSettled([poll]);
+ assert.equal(h.storage.get("zazimo.reminders.A"),"true");
 });
