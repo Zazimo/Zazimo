@@ -746,9 +746,11 @@ test('shared profile refresh only refreshes a visible active group radius after 
 const unreadStart=html.indexOf('let unreadBadgeGeneration='),unreadEnd=html.indexOf('\nfunction updateMessageSummary()',unreadStart);
 assert.ok(unreadStart>=0&&unreadEnd>unreadStart);
 function unreadHarness(api){
- const ctx={api,session:{user:{id:'one'},access_token:'initial'},avatarAccountEpoch:1,logoutInProgress:false,document:{hidden:false},AbortController,setTimeout,clearTimeout,counts:[]};
+ const ctx={api,session:{user:{id:'one'},access_token:'initial'},avatarAccountEpoch:1,logoutInProgress:false,document:{hidden:false},navigator:{onLine:true},performance,AbortController,setTimeout,clearTimeout,counts:[]};
  ctx.syncMessageCount=count=>ctx.counts.push(count);
- vm.runInNewContext(html.slice(unreadStart,unreadEnd)+'\nthis.refresh=refreshUnreadBadge;',ctx);
+ const leaseStart=html.indexOf('async function readEventAttachmentMetadata('),leaseEnd=html.indexOf('// Storage list rows are untrusted metadata.',leaseStart);
+ assert.ok(leaseStart>=0&&leaseEnd>leaseStart);
+ vm.runInNewContext(html.slice(leaseStart,leaseEnd)+html.slice(unreadStart,unreadEnd)+'\nthis.refresh=refreshUnreadBadge;',ctx);
  return ctx;
 }
 test('unread badge rejects an old response even after the same account signs back in',async()=>{
@@ -757,7 +759,7 @@ test('unread badge rejects an old response even after the same account signs bac
  const old=ctx.refresh();
  ctx.avatarAccountEpoch+=2;
  assert.equal(guard(),false);
- release([{id:1}]);await old;
+ release([{id:'one'}]);await old;
  assert.deepEqual(ctx.counts,[]);
 });
 test('unread badge takes latest response, cancels obsolete request and allows same-account token rotation',async()=>{
@@ -770,21 +772,21 @@ test('unread badge takes latest response, cancels obsolete request and allows sa
  assert.equal(oldSignal.aborted,true);
  ctx.session={user:{id:'one'},access_token:'rotated'};
  assert.equal(newGuard(),true);
- second([]);await b;first([{id:1}]);await a;
+ second([]);await b;first([{id:'one'}]);await a;
  assert.deepEqual(ctx.counts,[0]);
 });
 test('unread badge times out, ignores hidden/logout and malformed replies, then recovers',async()=>{
  let expire,release,signal,calls=0;
  const ctx=unreadHarness(async(path,options)=>{
   if(++calls===1){signal=options.signal;return new Promise(resolve=>release=resolve);}
-  return calls===2?null:[{id:1},{id:2}];
+  return calls===2?null:[{id:'one'},{id:'two'}];
  });
  ctx.setTimeout=fn=>{expire=fn;return 1;};ctx.clearTimeout=()=>{};
  const pending=ctx.refresh();expire();await pending;assert.equal(signal.aborted,true);
  ctx.document.hidden=true;await ctx.refresh();ctx.document.hidden=false;
  ctx.logoutInProgress=true;await ctx.refresh();ctx.logoutInProgress=false;
  await ctx.refresh();assert.deepEqual(ctx.counts,[]);
- await ctx.refresh();release([{id:3}]);await Promise.resolve();
+ await ctx.refresh();release([{id:'three'}]);await Promise.resolve();
  assert.deepEqual(ctx.counts,[2]);assert.equal(calls,3);
 });
 
