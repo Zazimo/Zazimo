@@ -840,3 +840,53 @@ test("account deletion request view retires on close and reconciles ambiguous re
   await page.evaluate(()=>window.deleteFixture.mode="normal");await cancel.tap();await request.waitFor();
   assert.deepEqual(await page.evaluate(()=>window.deleteFixture.writes),["request","cancel"]);
 });
+
+test("ownership transfer view rejects invalid snapshots and reconciles a lost receipt without replay", async t => {
+  const { owner,other,page }=await setup(t,"ok",1,10);
+  const group=randomUUID(),id=randomUUID();
+  await page.evaluate(({origin,actor,peer,group,id})=>{
+    const originalFetch=window.fetch,originalTimer=window.setTimeout;
+    window.confirm=()=>true;
+    window.transferFixture={mode:"normal",status:"pending",writes:[],wait:null,expire:null};
+    const f=window.transferFixture;
+    window.setTimeout=(fn,ms,...args)=>{
+      if(ms===15000&&f.mode==="stall"&&!f.expire){f.expire=()=>fn(...args);return originalTimer(()=>{},60000);}
+      return originalTimer(fn,ms,...args);
+    };
+    const row=()=>({id,group_id:group,event_id:null,requester_id:peer,recipient_id:actor,status:f.status,created_at:"2026-12-29T12:00:00Z",resolved_at:f.status==="pending"?null:"2026-12-30T12:00:00Z"});
+    window.fetch=async(input,init)=>{
+      const url=new URL(String(input),location.href);
+      if(url.origin!==origin)return originalFetch(input,init);
+      if(url.pathname==="/rest/v1/ownership_transfer_requests"){
+        if(f.mode==="invalid")return Response.json([{...row(),recipient_id:peer}]);
+        if(f.mode==="stall"){await new Promise(resolve=>f.wait=resolve);return Response.json([row()]);}
+        return Response.json([row()]);
+      }
+      if(url.pathname==="/rest/v1/rpc/accept_ownership_transfer"){
+        f.writes.push(JSON.parse(init.body));f.status="accepted";throw Error("lost receipt");
+      }
+      if(url.pathname==="/rest/v1/profiles"&&url.searchParams.get("select")==="id,display_name")return Response.json([{id:peer,display_name:"Sam"}]);
+      if((url.pathname==="/rest/v1/community_groups"||url.pathname==="/rest/v1/events")&&url.searchParams.has("offset"))return Response.json([]);
+      return originalFetch(input,init);
+    };
+  },{origin:api,actor:owner.id,peer:other.id,group,id});
+  const privacy=page.locator("#accountPrivacy"),summary=privacy.locator(":scope > summary"),panel=page.locator("#accountTransferPanel"),heading=panel.locator(":scope > summary"),root=page.locator("#accountTransferRoot");
+  const accept=root.getByRole("button",{name:"Annehmen",exact:true}),refresh=root.getByRole("button",{name:"Anfragen aktualisieren"}),retry=root.getByRole("button",{name:"Erneut prüfen"});
+  await summary.tap();await heading.tap();await accept.waitFor();
+  await accept.evaluate(b=>window.retiredTransfer=b);
+  await heading.tap();await page.waitForFunction(()=>document.getElementById("accountTransferRoot").textContent==="");
+  await heading.tap();await accept.waitFor();
+  await page.evaluate(()=>window.retiredTransfer.onclick());await tick(page);
+  assert.deepEqual(await page.evaluate(()=>window.transferFixture.writes),[]);
+  await page.evaluate(()=>window.transferFixture.mode="invalid");await refresh.tap();await retry.waitFor();
+  assert.equal(await accept.count(),0);
+  await page.evaluate(()=>window.transferFixture.mode="stall");await retry.tap();
+  await page.waitForFunction(()=>!!window.transferFixture.wait&&!!window.transferFixture.expire);
+  await page.evaluate(()=>window.transferFixture.expire());await retry.waitFor();
+  await page.evaluate(()=>window.transferFixture.mode="normal");await retry.tap();await accept.waitFor();
+  await page.evaluate(()=>window.transferFixture.wait());await tick(page);
+  await accept.tap();await refresh.waitFor();
+  assert.match(await root.textContent(),/nicht bestätigt/);
+  assert.equal(await accept.count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.transferFixture.writes),[{request_id:id}]);
+});
