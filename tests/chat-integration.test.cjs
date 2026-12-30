@@ -71,6 +71,8 @@ test('a failed contact list refresh does not empty a conversation in the same se
     api:async()=>{throw Error('offline');},refreshLikeProfiles(){},
     updateRecipients(){select.value=context.publicProfiles[0]?.id||'';}
   };
-  await vm.runInNewContext(html.slice(start,end)+'\nrefreshProfiles()',context);
+  const leaseStart=html.indexOf('function eventAttachmentLease('),leaseEnd=html.indexOf('\n// Storage list rows',leaseStart);
+  assert.ok(leaseStart>=0&&leaseEnd>leaseStart);context.performance=performance;
+  await vm.runInNewContext(html.slice(leaseStart,leaseEnd)+'\n'+html.slice(start,end)+'\nrefreshProfiles()',context);
   assert.equal(select.value,'A');
 });

@@ -115,7 +115,16 @@ async function createApp(t, fetchOverride) {
     const override = await fetchOverride?.(url, options, fixtures);
     if (override !== undefined) return override;
     const rows = fixtures.rows;
-    if (pathname.endsWith('/profiles')) return Response.json(searchParams.has('id') ? [] : rows);
+    if (pathname.endsWith('/profiles')) {
+      // The base table has a primary key; the search and nearby RPC fixtures
+      // below deliberately still return duplicate/unnamed candidates.
+      const unique=new Map();
+      for(const row of rows){
+        const prior=unique.get(row.id);
+        if(!prior||(!String(prior.display_name??'').trim()&&String(row.display_name??'').trim()))unique.set(row.id,row);
+      }
+      return Response.json(searchParams.has('id') ? [] : [...unique.values()]);
+    }
     if (pathname.endsWith('/user_blocks')) return blockPage(url,[{ blocked_id: uid(5) }]);
     if (pathname.endsWith('/recommend_members')) return Response.json([{ user_id: uid(6), display_name: 'Bravo' }]);
     if (pathname.endsWith('/nearby_members')) return Response.json(rows.map(p => ({ member_id: p.id, distance_band: '5–10 km' })));
@@ -195,6 +204,8 @@ test('A viewer without a profile sees only named, unblocked peers once in remote
   assert.match(byId('peopleResults').textContent, /0 gemeinsame Interessen/);
   await run('searchNearby()');
   assert.deepEqual(byId('nearbyResults').children.map(b => b.textContent.split(' · ')[0]).sort(), ['Bravo', 'Valid']);
+  // Even a previously populated legacy in-memory cache can contain duplicates.
+  run('publicProfiles = fixtures.rows.map(row=>({...row}))');
   offline = true;
   await run('runMemberSearch()');
   assert.deepEqual(names(), ['Bravo', 'Valid']);
@@ -850,7 +861,7 @@ test('Offline search stays local. Reconnecting refreshes the current query, with
   friend.click();
   await tick();
   assert.equal(fixtures.searches.length, count);
-  assert.equal(app.run('publicProfiles.length'), fixtures.rows.length);
+  assert.equal(app.run('publicProfiles.length'), new Set(fixtures.rows.map(row=>row.id)).size);
   assert.ok(!calls.some(([path]) => /profiles|friendships|nearby_members/.test(path)));
   network(app, true);
   await tick();
