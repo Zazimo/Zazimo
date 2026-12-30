@@ -75,6 +75,15 @@ async function inviteFlow(browser, variant) {
         const payload=JSON.parse(options.body);if(payload.event_id!=='fixture-3'||payload.user_id!=='coordinator')throw Error('wrong assignment');
         log.coordinatorAssigned=true;throw Error('Synthetic lost assignment receipt');
       }
+      if(mode==='recovery'&&pathname==='/rest/v1/events'&&options.method==='POST'){
+        log.createWrites=(log.createWrites||0)+1;
+        log.createdEvent=JSON.parse(options.body);log.createReadFails=true;
+        throw Error('Synthetic lost creation receipt');
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/events'&&log.createdEvent&&searchParams.get('id')==='eq.'+log.createdEvent.id){
+        if(log.createReadFails)return Response.json({message:'Temporary creation read failure'},{status:503});
+        return Response.json([log.createdEvent]);
+      }
       if(mode==='recovery'&&pathname==='/rest/v1/events'&&options.method==='PATCH'){
         log.eventWrites.push({params:Object.fromEntries(searchParams),payload:JSON.parse(options.body)});
         return Response.json([{id:'fixture-3',organizer_id:'member'}]);
@@ -272,9 +281,24 @@ async function inviteFlow(browser, variant) {
     await page.waitForFunction(()=>activityTest.eventWrites.length===1);
     await page.locator('#form').waitFor({state:'hidden'});
     const edited=await page.evaluate(()=>activityTest.eventWrites[0]);
-    assert.deepEqual(edited.params,{id:'eq.fixture-3'});
+    assert.deepEqual(edited.params,{id:'eq.fixture-3',organizer_id:'eq.member'});
     assert.equal(edited.payload.title,'Edited synthetic activity');
     assert.equal(edited.payload.organizer_id,undefined);
+
+    await page.evaluate(()=>showForm('new'));
+    await page.locator('#name').fill('New synthetic activity');
+    await page.locator('#place').fill('Synthetic place');
+    await page.locator('#date').fill('2027-01-03T10:00');
+    await page.locator('#description').fill('Synthetic description');
+    await page.locator('#capacity').fill('20');
+    await page.locator('#activityForm button[type="submit"]').click();
+    await page.locator('#saveStatus').filter({hasText:'Creation unconfirmed'}).waitFor();
+    assert.equal(await page.locator('#name').inputValue(),'New synthetic activity');
+    assert.equal(await page.evaluate(()=>activityTest.createWrites),1);
+    await page.evaluate(()=>{activityTest.createReadFails=false;});
+    await page.locator('#activityForm button[type="submit"]').click();
+    await page.locator('#form').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>activityTest.createWrites),1);
 
   }
   await page.evaluate(() => setSession(null));

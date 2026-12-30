@@ -2341,6 +2341,7 @@ function populateActivityEditor(a){
  document.getElementById("subcategory").value=a.subcategory||"";
  showForm("edit");
 }
+const activityDeleteFlights=new Map();
 function bindActivityOwnerControls(card,a){
  const {user,active,accountActive}=activityActionContext(card),eventId=a.id,owner=a.organizer_id;
  if(!user||user!==owner)return;
@@ -2351,14 +2352,27 @@ function bindActivityOwnerControls(card,a){
  remove.addEventListener("click",async()=>{
   const current=()=>active()&&remove.isConnected;
   if(!current()||remove.disabled||!confirm(currentLanguage==="sk"?"Naozaj chceš odstrániť túto aktivitu?":"Aktivität wirklich löschen?")||!current())return;
-  remove.disabled=true;
+  const key=JSON.stringify([user,avatarAccountEpoch,eventId]);
+  if(activityDeleteFlights.has(key))return;
+  const scope=new AbortController();activityDeleteFlights.set(key,scope);remove.disabled=true;
+  const live=()=>current()&&activityDeleteFlights.get(key)===scope;
+  const bounded=task=>readEventAttachmentMetadata(task,scope,live,15000);
+  const eventPath="/rest/v1/events?id=eq."+encodeURIComponent(eventId);
+  let dispatched=false;
   try{
-   const deleted=await api("/rest/v1/events?id=eq."+encodeURIComponent(eventId)+"&organizer_id=eq."+encodeURIComponent(owner)+"&select=id,organizer_id",{method:"DELETE",headers:{"Prefer":"return=representation"}},current);
+   const rows=await bounded((signal,valid)=>api(eventPath+"&select=id,organizer_id&limit=2",{signal,cache:"no-store",redirect:"error",strictJson:true},valid));
+   if(!live()||!Array.isArray(rows)||rows.length!==1||rows[0]?.id!==eventId||rows[0]?.organizer_id!==owner)throw Error(currentLanguage==="sk"?"Vlastníka aktivity sa nepodarilo overiť.":"Der Veranstalter konnte nicht bestätigt werden.");
+   const deleted=await bounded((signal,valid)=>{
+    const maySend=()=>{if(!valid())return false;dispatched=true;return true;};
+    return api(eventPath+"&organizer_id=eq."+encodeURIComponent(owner)+"&select=id,organizer_id",{method:"DELETE",signal,redirect:"error",strictJson:true,headers:{"Prefer":"return=representation"}},maySend);
+   });
    if(!accountActive())return;
-   if(!Array.isArray(deleted)||deleted.length!==1||deleted[0]?.id!==eventId||deleted[0]?.organizer_id!==owner)throw Error(currentLanguage==="sk"?"Aktivitu sa nepodarilo odstrániť.":"Aktivität konnte nicht gelöscht werden.");
+   if(!Array.isArray(deleted)||deleted.length!==1||deleted[0]?.id!==eventId||deleted[0]?.organizer_id!==owner)throw Error("Unconfirmed activity deletion");
    await refreshRemote();
-  }catch(e){if(current())alert(e.message);}
-  finally{if(current())remove.disabled=false;}
+  }catch(e){
+   if(current())alert(dispatched?(currentLanguage==="sk"?"Odstránenie sa nepodarilo potvrdiť. Skontroluj obnovený zoznam aktivít; požiadavka ešte môže byť dokončená.":currentLanguage==="de"?"Löschen nicht bestätigt. Prüfe die aktualisierte Aktivitätenliste; die Anfrage kann noch abgeschlossen werden.":"Deletion unconfirmed. Check the refreshed activity list; the request may still complete."):e.message);
+   if(dispatched&&accountActive())await refreshRemote();
+  }finally{scope.abort();if(activityDeleteFlights.get(key)===scope)activityDeleteFlights.delete(key);if(current())remove.disabled=false;}
  });
  card.append(edit,remove);
 }
@@ -2680,8 +2694,39 @@ container.append(card);
 });
 }
 let activitySavePending=false;
+const activityCreateAttemptMemory=new Map();
+const activityCreateReceiptFields="id,organizer_id,group_id,title,location,starts_at,description,capacity,category,subcategory";
+// A tab-local retry marker contains only an account/draft digest and UUID, not
+// the draft text. The database primary key prevents a repeated POST of that
+// exact attempt from creating a second event even if the first is still running.
+async function activityCreateAttempt(user,payload,current){
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([user,payload])));
+ if(!current())throw Error("Activity editor changed");
+ const key="zazimo.activity-create.pending.v1."+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+ let id=activityCreateAttemptMemory.get(key);
+ if(!id){try{id=window.sessionStorage.getItem(key);}catch{}}
+ const uuid=id=>typeof id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+ const retry=uuid(id);
+ if(!retry)id=crypto.randomUUID();
+ activityCreateAttemptMemory.set(key,id);
+ try{window.sessionStorage.setItem(key,id);}catch{}
+ return {key,id,retry};
+}
+function forgetActivityCreateAttempt(attempt){
+ if(activityCreateAttemptMemory.get(attempt.key)===attempt.id)activityCreateAttemptMemory.delete(attempt.key);
+ try{if(window.sessionStorage.getItem(attempt.key)===attempt.id)window.sessionStorage.removeItem(attempt.key);}catch{}
+}
+function activityCreatedRowMatches(row,payload,id){
+ return !!row&&row.id===id&&row.organizer_id===payload.organizer_id&&
+  (row.group_id??null)===(payload.group_id??null)&&row.title===payload.title&&row.location===payload.location&&
+  row.description===payload.description&&row.capacity===payload.capacity&&row.category===payload.category&&
+  (row.subcategory??null)===(payload.subcategory??null)&&Number.isFinite(Date.parse(row.starts_at))&&Date.parse(row.starts_at)===Date.parse(payload.starts_at);
+}
+function activitySaveUnconfirmed(isCreate){
+ return currentLanguage==="sk"?(isCreate?"Vytvorenie aktivity sa nepodarilo potvrdiť. Skontroluj zoznam; rovnaký koncept môžeš bezpečne skúsiť uložiť znova v tejto karte.":"Úpravu sa nepodarilo potvrdiť. Pred ďalším pokusom skontroluj obnovený zoznam aktivít."):currentLanguage==="de"?(isCreate?"Erstellung nicht bestätigt. Prüfe die Liste; denselben Entwurf kannst du in diesem Tab erneut speichern.":"Änderung nicht bestätigt. Prüfe die aktualisierte Aktivitätenliste vor einem neuen Versuch."):(isCreate?"Creation unconfirmed. Check the list; you can retry the same draft in this tab.":"Edit unconfirmed. Check the refreshed activity list before retrying.");
+}
 function retireActivityEditor(){
- ++activityEditorRevision;activitySavePending=false;
+ ++activityEditorRevision;activitySavePending?.scope?.abort();activitySavePending=false;activityCreateAttemptMemory.clear();
  const submit=document.getElementById("activityForm").querySelector('button[type="submit"],input[type="submit"]');
  if(submit)submit.disabled=false;
  const status=document.getElementById("saveStatus");status.hidden=true;status.textContent="";
@@ -2699,9 +2744,16 @@ async function saveActivity(e){
  if(!activity.name||!activity.place||!activity.description||!Number.isFinite(new Date(activity.date).getTime())||!Number.isInteger(activity.capacity)||activity.capacity<1){
   status.textContent="Bitte Titel, Ort, Beschreibung, einen gültigen Termin und eine positive Teilnehmerzahl eingeben.";status.hidden=false;return;
  }
- const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(value)),savedSnapshot=snapshot(),revision=activityEditorRevision,token={};
+ const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(value)),savedSnapshot=snapshot(),revision=activityEditorRevision,token={scope:new AbortController()};
  const sameEditor=()=>active()&&activityEditorRevision===revision&&snapshot()===savedSnapshot&&activitySavePending===token;
+ const bounded=task=>readEventAttachmentMetadata(task,token.scope,sameEditor,15000);
+ const read=path=>bounded((signal,valid)=>api(path,{signal,cache:"no-store",redirect:"error",strictJson:true},valid));
  activitySavePending=token;
+ let attempt=null,dispatched=false;
+ const write=(path,method,payload)=>bounded((signal,valid)=>{
+  const maySend=()=>{if(!valid())return false;dispatched=true;return true;};
+  return api(path,{method,signal,redirect:"error",strictJson:true,headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)},maySend);
+ });
  const submit=form.querySelector('button[type="submit"],input[type="submit"]');if(submit)submit.disabled=true;
  try{
   if(editId&&groupId)throw Error("Aktivitätsentwurf ist ungültig.");
@@ -2711,26 +2763,52 @@ async function saveActivity(e){
    if(!editId){
     payload.organizer_id=saveUser;
     if(groupId){
-     const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id,owner_id&limit=1",{cache:"no-store"},sameEditor);
+     const owned=await read("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id,owner_id&limit=2");
      if(!sameEditor())return;
      if(!Array.isArray(owned)||owned.length!==1||owned[0]?.id!==groupId||owned[0]?.owner_id!==saveUser)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");
      payload.group_id=groupId;
     }
    }else{
-    const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id",{cache:"no-store"},sameEditor);
+    const allowed=await read("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id");
     if(!sameEditor())return;
     if(!Array.isArray(allowed)||allowed.length!==1||allowed[0]?.id!==editId||typeof allowed[0]?.organizer_id!=="string")throw Error("Aktivität konnte nicht überprüft werden.");
     owner=allowed[0].organizer_id;
     if(owner!==saveUser){
-     const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=event_id,user_id&limit=1",{cache:"no-store"},sameEditor);
+     const coordinator=await read("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=event_id,user_id&limit=2");
      if(!sameEditor())return;
      if(!Array.isArray(coordinator)||coordinator.length!==1||coordinator[0]?.event_id!==editId||coordinator[0]?.user_id!==saveUser)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");
     }
    }
    if(!sameEditor())return;
-   const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)},sameEditor);
+   if(editId){
+    const written=await write("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&organizer_id=eq."+encodeURIComponent(owner),"PATCH",payload);
+    if(!Array.isArray(written)||written.length!==1||written[0]?.id!==editId||written[0]?.organizer_id!==owner)throw Error("Unconfirmed activity edit");
+   }else{
+    attempt=await activityCreateAttempt(saveUser,payload,sameEditor);
+    if(!sameEditor())return;
+    const find=async()=>{
+     const rows=await read("/rest/v1/events?id=eq."+encodeURIComponent(attempt.id)+"&organizer_id=eq."+encodeURIComponent(saveUser)+"&select="+activityCreateReceiptFields+"&limit=2");
+     if(Array.isArray(rows)&&rows.length===0)return false;
+     if(!Array.isArray(rows)||rows.length!==1||!activityCreatedRowMatches(rows[0],payload,attempt.id))throw Error("Unconfirmed activity creation");
+     return true;
+    };
+    let confirmed=attempt.retry&&await find();
+    if(!confirmed){
+     try{
+      const written=await write("/rest/v1/events","POST",{...payload,id:attempt.id});
+      if(!Array.isArray(written)||written.length!==1||!activityCreatedRowMatches(written[0],payload,attempt.id))throw Error("Unconfirmed activity creation");
+      confirmed=true;
+     }catch(error){
+      if(!sameEditor())return;
+      // A lost response is not a failed insert. Reconcile only; do not
+      // automatically issue another mutation in this save operation.
+      if(!await find())throw error;
+      confirmed=true;
+     }
+    }
+    if(!confirmed)throw Error("Unconfirmed activity creation");
+   }
    if(!accountActive())return;
-   if(!Array.isArray(written)||written.length!==1||typeof written[0]?.id!=="string"||written[0]?.organizer_id!==owner||(editId&&written[0].id!==editId)||(groupId&&written[0].group_id!==groupId))throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");
    await refreshRemote();
   }else{
    if(groupId||editId)throw Error("Bitte erneut anmelden.");
@@ -2738,14 +2816,17 @@ async function saveActivity(e){
    const next=[activity,...savedActivities];window.localStorage.setItem(storageKey,JSON.stringify(next));savedActivities=next;
   }
   if(!sameEditor())return;
+  if(attempt)forgetActivityCreateAttempt(attempt);
   status.hidden=true;
   if(!editId&&!groupId)clearActivityDraft();
   render();form.reset();updateActivityPreview();
   document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
   document.getElementById("form").classList.add("hidden");window.scrollTo({top:0,behavior:"smooth"});
  }catch(error){
-  if(sameEditor()){status.textContent="Speichern nicht möglich: "+error.message;status.hidden=false;}
+  if(sameEditor()){status.textContent=(attempt||dispatched)?activitySaveUnconfirmed(!editId):"Speichern nicht möglich: "+error.message;status.hidden=false;}
+  if(editId&&dispatched&&accountActive())await refreshRemote();
  }finally{
+  token.scope.abort();
   if(activitySavePending===token){activitySavePending=false;if(accountActive()&&submit)submit.disabled=false;}
  }
 }

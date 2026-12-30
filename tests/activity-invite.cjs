@@ -451,11 +451,11 @@ function editorStaffHarness(sourceText=source){
  const helperStart=sourceText.indexOf("function activityActionContext("),helperEnd=sourceText.indexOf("function bindActivityDetails(",helperStart);
  const saveStart=sourceText.indexOf("let activitySavePending=false;"),saveEnd=sourceText.indexOf('document.getElementById("activitySearch")',saveStart);
  assert.ok(helperStart>=0&&helperEnd>helperStart&&saveStart>=0&&saveEnd>saveStart);
- const fields={},calls=[],alerts=[],opens=[],refreshes=[];
+ const fields={},calls=[],alerts=[],opens=[],refreshes=[],markers=new Map();
  const node=tag=>({tag,children:[],handlers:{},isConnected:true,disabled:false,open:false,value:"",hidden:false,textContent:"",classList:{add(){},remove(){}},
   append(...children){this.children.push(...children);},replaceChildren(){this.children=[];this.textContent="";},setAttribute(){},addEventListener(name,fn){this.handlers[name]=fn;},querySelector(){return this.submit??=node("submit");},reset(){}});
  const el=id=>fields[id]??=node(id);
- const context={AbortController,performance,setTimeout,clearTimeout,navigator:{onLine:true},showEventMembers:()=>opens.push("roster"),session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"de",activityEditorRevision:0,draftFields:["name","place","date","capacity","description","category","subcategory"],savedActivities:[],storageKey:"guest",publicProfiles:[{id:"target",display_name:"Target"}],participants:[],uiText:x=>x,presenceAvatar:()=>node("avatar"),document:{getElementById:el,createElement:node,createTextNode:x=>x},window:{localStorage:{setItem(){}},scrollTo(){}},syncSubcategoryOptions(){},showForm:mode=>opens.push(mode),clearActivityDraft(){},render(){},updateActivityPreview(){},refreshRemote:async()=>refreshes.push("remote"),refreshParticipants:async()=>refreshes.push("participants"),confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ const context={AbortController,performance,setTimeout,clearTimeout,crypto:require("node:crypto").webcrypto,TextEncoder,navigator:{onLine:true},showEventMembers:()=>opens.push("roster"),session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"de",activityEditorRevision:0,draftFields:["name","place","date","capacity","description","category","subcategory"],savedActivities:[],storageKey:"guest",publicProfiles:[{id:"target",display_name:"Target"}],participants:[],uiText:x=>x,presenceAvatar:()=>node("avatar"),document:{getElementById:el,createElement:node,createTextNode:x=>x},window:{localStorage:{setItem(){}},sessionStorage:{getItem:k=>markers.get(k)??null,setItem:(k,v)=>markers.set(k,v),removeItem:k=>markers.delete(k)},scrollTo(){}},syncSubcategoryOptions(){},showForm:mode=>opens.push(mode),clearActivityDraft(){},render(){},updateActivityPreview(){},refreshRemote:async()=>refreshes.push("remote"),refreshParticipants:async()=>refreshes.push("participants"),confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});if(guard&&!guard())throw Error("Retired request");return context.respond(path,options,guard);}};
  context.respond=async path=>path.includes("/events?")?[{id:"event",organizer_id:"viewer"}]:[];
  const deadlineStart=sourceText.indexOf("async function readEventAttachmentMetadata("),deadlineEnd=sourceText.indexOf("\nfunction validEventAttachmentName",deadlineStart);assert.ok(deadlineStart>=0&&deadlineEnd>deadlineStart);vm.runInNewContext(sourceText.slice(deadlineStart,deadlineEnd)+"\n"+sourceText.slice(helperStart,helperEnd)+"\n"+sourceText.slice(saveStart,saveEnd),context);
  function fill(name="Event",group="",edit=""){
@@ -463,7 +463,7 @@ function editorStaffHarness(sourceText=source){
  }
  const submit=()=>context.saveActivity({preventDefault(){},currentTarget:el("activityForm")});
  const event={id:"event",organizer_id:"viewer",name:"Event",place:"Place",date:"2027-01-01",description:"Description",capacity:20};
- return {context,el,node,calls,alerts,opens,refreshes,fill,submit,event};
+ return {context,el,node,calls,alerts,opens,refreshes,fill,submit,event,markers};
 }
 test("retired staff card cannot query or mutate after same-account epoch reset; fresh exact assignment and owner edit work",async()=>{
  const h=editorStaffHarness(),card=h.node("card"),coord=h.context.bindActivityCoordinatorControls(card,h.event);h.context.bindActivityOwnerControls(card,h.event);
@@ -485,17 +485,18 @@ test("delayed group ownership read cannot dispatch a write after same-account re
  h.context.avatarAccountEpoch+=2;h.context.retireActivityEditor();h.fill("Fresh","group");
  finish([{id:"group",owner_id:"viewer"}]);await old;
  assert.equal(h.calls[0].guard(),false);assert.equal(h.calls.length,1);
- h.context.respond=async(path,options)=>options?.method==="POST"?[{id:"fresh",organizer_id:"viewer",group_id:"group"}]:[{id:"group",owner_id:"viewer"}];
+ h.context.respond=async(path,options)=>options?.method==="POST"?[JSON.parse(options.body)]:[{id:"group",owner_id:"viewer"}];
  await h.submit();const writes=h.calls.filter(c=>c.options?.method==="POST");assert.equal(writes.length,1);
  const payload=JSON.parse(writes[0].options.body);assert.equal(payload.title,"Fresh");assert.equal(payload.organizer_id,"viewer");assert.equal(payload.group_id,"group");assert.deepEqual(h.refreshes,["remote"]);
 });
 test("old event save completion cannot clear a new draft or unlock a new write",async()=>{
- const h=editorStaffHarness(),releases=[];h.context.respond=()=>new Promise(r=>releases.push(r));
- h.fill("Old");const old=h.submit();h.context.avatarAccountEpoch+=2;h.context.retireActivityEditor();h.fill("Fresh");const fresh=h.submit();
- assert.equal(releases.length,2);assert.equal(h.el("activityForm").querySelector().disabled,true);
- releases[0]([{id:"old",organizer_id:"viewer"}]);await old;
+ const h=editorStaffHarness(),releases=[];h.context.respond=(_,options)=>new Promise(r=>releases.push(()=>r([JSON.parse(options.body)])));
+ const waitFor=async n=>{for(let i=0;i<200&&releases.length<n;i++)await new Promise(r=>setTimeout(r,1));assert.equal(releases.length,n);};
+ h.fill("Old");const old=h.submit();await waitFor(1);h.context.avatarAccountEpoch+=2;h.context.retireActivityEditor();h.fill("Fresh");const fresh=h.submit();await waitFor(2);
+ assert.equal(h.el("activityForm").querySelector().disabled,true);
+ releases[0]();await old;
  assert.equal(h.el("name").value,"Fresh");assert.equal(h.el("activityForm").querySelector().disabled,true);assert.deepEqual(h.refreshes,[]);
- releases[1]([{id:"new",organizer_id:"viewer"}]);await fresh;
+ releases[1]();await fresh;
  assert.equal(h.el("activityForm").querySelector().disabled,false);assert.deepEqual(h.refreshes,["remote"]);
 });
 test("coordinator edit rejects mismatched event or assignment and dispatches exact authorized patch",async()=>{
@@ -504,7 +505,7 @@ test("coordinator edit rejects mismatched event or assignment and dispatches exa
  h.context.respond=async path=>path.includes("event_coordinators")?[{event_id:"other",user_id:"viewer"}]:[{id:"event",organizer_id:"owner"}];
  await h.submit();assert.equal(h.calls.length,3);assert.equal(h.calls.filter(c=>c.options?.method==="PATCH").length,0);
  h.context.respond=async(path,options)=>options?.method==="PATCH"?[{id:"event",organizer_id:"owner"}]:path.includes("event_coordinators")?[{event_id:"event",user_id:"viewer"}]:[{id:"event",organizer_id:"owner"}];
- await h.submit();const writes=h.calls.filter(c=>c.options?.method==="PATCH");assert.equal(writes.length,1);assert.equal(writes[0].path,"/rest/v1/events?id=eq.event");assert.equal(JSON.parse(writes[0].options.body).organizer_id,undefined);
+ await h.submit();const writes=h.calls.filter(c=>c.options?.method==="PATCH");assert.equal(writes.length,1);assert.equal(writes[0].path,"/rest/v1/events?id=eq.event&organizer_id=eq.owner");assert.equal(JSON.parse(writes[0].options.body).organizer_id,undefined);
 });
 
 test("coordinator assignment reconciles a lost receipt and stale ownership blocks a later write",async()=>{
@@ -525,4 +526,48 @@ test("coordinator assignment reconciles a lost receipt and stale ownership block
  owner="other";await remove.onclick();assert.equal(h.calls.filter(c=>c.options?.method==="DELETE").length,0);
  fail=true;await coord.handlers.toggle();assert.equal(body.children.some(n=>n.textContent==="Koordinator hinzufügen"),false);
  assert.ok(body.children.some(n=>n.textContent==="Koordinatoren konnten nicht geladen werden."));
+});
+
+test("lost creation receipt and failed reconciliation preserve the draft and stable UUID across editor retirement",async()=>{
+ const h=editorStaffHarness();h.fill("New");let stored=null,readFails=true;
+ h.context.respond=async(path,options)=>{
+  if(options.method==="POST"){stored=JSON.parse(options.body);throw Error("lost receipt");}
+  assert.match(path,/organizer_id=eq\.viewer/);
+  assert.ok(path.includes("id=eq."+stored.id));
+  if(readFails)throw Error("temporary failed read");
+  return [stored];
+ };
+ await h.submit();assert.ok(stored);assert.match(stored.id,/^[0-9a-f-]{36}$/);
+ assert.equal(h.markers.size,1);assert.equal(h.el("name").value,"New");assert.equal(h.el("saveStatus").hidden,false);
+ h.context.retireActivityEditor();h.fill("New");readFails=false;await h.submit();
+ assert.equal(h.calls.filter(c=>c.options.method==="POST").length,1);assert.equal(h.markers.size,0);assert.equal(h.el("saveStatus").hidden,true);
+});
+test("a missing reconciliation row retries only on explicit submit with the original UUID; mismatched row never authorizes a second POST",async()=>{
+ const h=editorStaffHarness();h.fill("New");const ids=[];let mismatch=false;
+ h.context.respond=async(path,options)=>{
+  if(options.method==="POST"){ids.push(JSON.parse(options.body).id);throw Error("lost receipt");}
+  return mismatch?[{id:ids[0],organizer_id:"other"}]:[];
+ };
+ await h.submit();assert.equal(ids.length,1);assert.equal(h.el("saveStatus").hidden,false);
+ mismatch=true;await h.submit();assert.equal(ids.length,1);
+ mismatch=false;await h.submit();assert.deepEqual(ids,[ids[0],ids[0]]);assert.equal(h.markers.size,1);
+});
+test("a late edit preflight cannot dispatch after its monotonic lease expires",async()=>{
+ const h=editorStaffHarness();h.fill("Edit","","event");let now=0;
+ h.context.performance={now:()=>now};
+ h.context.respond=async()=>{now=15001;return [{id:"event",organizer_id:"viewer"}];};
+ await h.submit();assert.equal(h.calls.length,1);assert.equal(h.calls[0].guard(),false);assert.equal(h.el("activityForm").querySelector().disabled,false);
+});
+test("event deletion validates current owner and refreshes after an ambiguous response without replay",async()=>{
+ const h=editorStaffHarness(),card=h.node("card");h.context.bindActivityOwnerControls(card,h.event);
+ const remove=card.children[1];let owner="other";
+ h.context.respond=async(path,options)=>{
+  if(options.method==="DELETE")throw Error("lost deletion receipt");
+  return [{id:"event",organizer_id:owner}];
+ };
+ await remove.handlers.click();assert.equal(h.calls.filter(c=>c.options.method==="DELETE").length,0);
+ owner="viewer";await remove.handlers.click();
+ const writes=h.calls.filter(c=>c.options.method==="DELETE");assert.equal(writes.length,1);
+ assert.match(writes[0].path,/id=eq\.event&organizer_id=eq\.viewer/);
+ assert.equal(writes[0].options.strictJson,true);assert.deepEqual(h.refreshes,["remote"]);assert.equal(remove.disabled,false);
 });
