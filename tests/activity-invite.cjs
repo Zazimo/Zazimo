@@ -29,7 +29,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   resetAvatarReads:noop,resetProfilePhotos:noop,loadProfileEditor:noop,resetMemberDirectory:noop,resetNotificationView:noop,resetLiveSession:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
   syncUserState:noop,syncMessageCount:noop,
-  stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshBadgePreference:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
+  stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshBadgePreference:noop,refreshVisitPreference:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
   api:async(p,opts,active)=>{
    if(p.startsWith("/auth/")){calls.push(p);return account;}
    if(p.startsWith("/rest/v1/events?")){calls.push(p);return respond(p,active);}

@@ -2263,3 +2263,35 @@ test('History privacy verifies owner, retries reads and reconciles a lost save o
  await byId('historySave').onclick();
  assert.equal(writes,1);assert.equal(byId('historySave').disabled,true);
 });
+
+test('Visit privacy rejects foreign rows, reconciles one save and guards visit dispatch by verified consent',async t=>{
+ let share=false,foreign=true,writes=0,visits=0,gate=null;
+ const app=await createApp(t,(url,opts)=>{
+  const {pathname,searchParams}=new URL(url);
+  if(pathname.endsWith('/visit_preferences')){
+   if(opts.method==='POST'){writes++;share=JSON.parse(opts.body).share_visits;return Response.json({}, {status:503});}
+   if(gate)return gate.promise;
+   return Response.json([{user_id:foreign?uid(2):searchParams.get('user_id')?.slice(3),share_visits:share}]);
+  }
+  if(pathname.endsWith('/profile_visits')&&opts.method==='POST'){visits++;return new Response(null,{status:201});}
+ });
+ const {run,byId,tick}=app;
+ await run('setSession(fixtures.session(1))');await tick();
+ assert.equal(byId('visitSettingsSave').disabled,true);
+ assert.equal(byId('visitPreferenceRetry').hidden,false);
+ foreign=false;await byId('visitPreferenceRetry').onclick();
+ assert.equal(byId('shareVisits').checked,false);
+ await run('recordMemberVisit(fixtures.uid(1),fixtures.uid(3),()=>true)');assert.equal(visits,0);
+ byId('shareVisits').checked=true;await byId('visitSettingsSave').onclick();
+ assert.equal(writes,1);assert.equal(byId('visitPreferenceStatus').textContent,'Aktuelle Einstellung bestätigt.');
+ await run('recordMemberVisit(fixtures.uid(1),fixtures.uid(3),()=>true)');assert.equal(visits,1);
+ foreign=true;await run('recordMemberVisit(fixtures.uid(1),fixtures.uid(3),()=>true)');assert.equal(visits,1);
+ foreign=false;gate=Promise.withResolvers();
+ const pending=run('recordMemberVisit(fixtures.uid(1),fixtures.uid(3),()=>true)');await tick();
+ byId('shareVisits').checked=false;
+ const reply=gate;gate=null;reply.resolve(Response.json([{user_id:uid(1),share_visits:true}]));await pending;
+ assert.equal(visits,1);
+ await byId('visitSettingsSave').onclick();assert.equal(writes,2);
+ assert.equal(byId('shareVisits').checked,false);
+ await run('recordMemberVisit(fixtures.uid(1),fixtures.uid(3),()=>true)');assert.equal(visits,1);
+});

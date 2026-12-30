@@ -319,6 +319,36 @@ async function checkDirectory(browser, viewport) {
   await history.getByText('Verified walk',{exact:false}).first().waitFor();
   await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('historySave').onclick();});
   assert.deepEqual(await page.evaluate(()=>[demo.historyWrites,document.querySelectorAll('dialog[data-activity-history]').length,document.getElementById('historySave').disabled]),[1,0,true]);
+  // Visit sharing requires both a verified setting and a fresh exact-owner server read.
+  await page.evaluate(async()=>{
+    const original=api;demo.visitWrites=0;demo.visitReports=0;demo.visitShare=false;demo.visitForeign=true;
+    api=async(path,options,guard,...rest)=>{
+      if(path.includes('/visit_preferences')){
+        if(!guard())throw Error('Retired visit preference');
+        if(options.method==='POST'){demo.visitWrites++;demo.visitShare=JSON.parse(options.body).share_visits;throw Error('Lost save response');}
+        return [{user_id:demo.visitForeign?demo.session(2).user.id:session.user.id,share_visits:demo.visitShare}];
+      }
+      if(path.endsWith('/profile_visits')&&options.method==='POST'){
+        if(!guard())throw Error('Retired visit report');
+        demo.visitReports++;return null;
+      }
+      return original(path,options,guard,...rest);
+    };
+    await visitPreferenceView.load();
+  });
+  assert.equal(await page.locator('#visitSettingsSave').isDisabled(),true);
+  assert.equal(await page.locator('#visitPreferenceRetry').isHidden(),false);
+  await page.evaluate(async()=>{
+    demo.visitForeign=false;await document.getElementById('visitPreferenceRetry').onclick();
+    document.getElementById('shareVisits').checked=true;await document.getElementById('visitSettingsSave').onclick();
+    await recordMemberVisit(session.user.id,'aaaabbbb-cccc-4ddd-8eee-000000000003',()=>true);
+    demo.visitForeign=true;
+    await recordMemberVisit(session.user.id,'aaaabbbb-cccc-4ddd-8eee-000000000003',()=>true);
+    demo.visitForeign=false;document.getElementById('shareVisits').checked=false;
+    await recordMemberVisit(session.user.id,'aaaabbbb-cccc-4ddd-8eee-000000000003',()=>true);
+    await document.getElementById('visitSettingsSave').onclick();
+  });
+  assert.deepEqual(await page.evaluate(()=>[demo.visitWrites,demo.visitReports,document.getElementById('shareVisits').checked,document.getElementById('visitPreferenceStatus').textContent]),[2,1,false,'Aktuelle Einstellung bestätigt.']);
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();

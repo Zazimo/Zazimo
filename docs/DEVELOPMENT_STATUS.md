@@ -1,5 +1,11 @@
 # ZAZIMO development status
 
+## Profile visit consent and recording · 30 December 2026
+
+The previous activity-history functional revision 7a395cf completed all nine exact-head workflows successfully, including browser 52711446950 and unified contact 52711446861. The previous branch status is therefore verified, not deployed.
+
+This candidate reuses the bounded owner-scoped preference view for voluntary profile visits, preserves the default false, disables saves on missing verification and reconciles ambiguous writes without automatic replay. Recording a visit requires a current verified opt-in and a fresh exact-owner boolean true read; stale consent, opt-out in the editor, logout, block, self-visit and closed profile prevent a new dispatch. A previously dispatched insert may still succeed, and existing records are not deleted by changing the setting. The separate visitor results panel is unchanged. Read-only production catalog confirmed own-row preference policy and default false, insert consent/owner predicate and restrictive pair-block policies. No schema or data changes. Unit and desktop/mobile browser fixtures exercise foreign preference, one lost response per explicit save, a valid opt-in, rejected foreign consent and opt-out; CI must pass before claiming branch verification. No hosted accounts, production or staging writes, release, or paid resources. Prior GPS/contact/cover release gates remain.
+
 ## Activity history privacy and viewer recovery · 30 December 2026
 
 The corrected previous preference browser run [52705031573](https://github.com/Zazimo/Zazimo/actions/runs/52705031573) completed successfully, including desktop/mobile member checks and all invitation, gallery, chat and GPS steps; the earlier eight functional workflows also succeeded. That block is branch-verified, not deployed.
