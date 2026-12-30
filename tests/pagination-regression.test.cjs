@@ -604,3 +604,47 @@ test('a pending old-account occupancy does not block the new account',async()=>{
  finish([{id:'one',title:'Old account',capacity:8}]);await pending;
  assert.equal(ctx.remoteActivities[0].name,'New account');
 });
+
+const profileFlightStart=html.indexOf('let profileRefreshFlight=null;'),profileFlightEnd=html.indexOf('\nfunction updateRecipients()',profileFlightStart);
+assert.ok(profileFlightStart>=0&&profileFlightEnd>profileFlightStart);
+function sharedProfileHarness(api){
+ const ctx={api,session:{user:{id:'one'},access_token:'initial'},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},AbortController,setTimeout,clearTimeout,publicProfiles:[{id:'cached'}],renders:0,refreshLikeProfiles:null};
+ ctx.updateRecipients=()=>ctx.renders++;
+ vm.runInNewContext(html.slice(profileFlightStart,profileFlightEnd)+'\nthis.refresh=refreshProfiles;this.retire=()=>{profileRefreshFlight=null;};',ctx);
+ return ctx;
+}
+test('shared profile refresh coalesces verified same-account token rotation',async()=>{
+ let release,calls=0,guard;
+ const ctx=sharedProfileHarness(async(path,options,canSend)=>{calls++;guard=canSend;return new Promise(resolve=>release=resolve);});
+ const a=ctx.refresh();
+ ctx.session={user:{id:'one'},access_token:'rotated'};
+ const b=ctx.refresh();assert.equal(calls,1);assert.equal(guard(),true);
+ release([{id:'fresh'}]);await Promise.all([a,b]);
+ assert.equal(ctx.publicProfiles[0].id,'fresh');assert.equal(ctx.renders,1);
+});
+test('retired shared profile read cannot dispatch or overwrite a fresh account epoch',async()=>{
+ let first,oldGuard,calls=0;
+ const ctx=sharedProfileHarness(async(path,options,canSend)=>{
+  if(++calls===1){oldGuard=canSend;return new Promise(resolve=>first=resolve);}
+  return [{id:'new'}];
+ });
+ const old=ctx.refresh();ctx.avatarAccountEpoch+=2;
+ await ctx.refresh();assert.equal(oldGuard(),false);
+ first([{id:'obsolete'}]);await old;
+ assert.equal(ctx.publicProfiles[0].id,'new');assert.equal(ctx.renders,1);
+ ctx.logoutInProgress=true;await ctx.refresh();assert.equal(calls,2);
+});
+test('shared profile timeout releases flight and discards late results; malformed reply preserves cache',async()=>{
+ let expire,release,guard,signal,calls=0;
+ const ctx=sharedProfileHarness(async(path,options,canSend)=>{
+  if(++calls===1){guard=canSend;signal=options.signal;return new Promise(resolve=>release=resolve);}
+  if(calls===2)return null;
+  return [{id:'recovered'}];
+ });
+ ctx.setTimeout=fn=>{expire=fn;return 1;};ctx.clearTimeout=()=>{};
+ const pending=ctx.refresh();expire();await pending;
+ assert.equal(signal.aborted,true);assert.equal(guard(),false);assert.equal(ctx.publicProfiles[0].id,'cached');
+ await ctx.refresh();assert.equal(ctx.publicProfiles[0].id,'cached');
+ await ctx.refresh();release([{id:'obsolete'}]);await Promise.resolve();
+ assert.equal(ctx.publicProfiles[0].id,'recovered');assert.equal(ctx.renders,1);
+});

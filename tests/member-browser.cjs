@@ -187,6 +187,34 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(()=>{document.getElementById('notificationsOpen').click();notificationSettings.open=true;});
   await page.waitForFunction(()=>notificationSettingsBody.querySelectorAll('input[type=checkbox]').length>=9);
   await page.evaluate(async()=>{const before=demo.notificationWrites,old=demo.retiredNotificationSetting,fresh=notificationSettingsBody.querySelector('input[type=checkbox]');if(old.isConnected)throw Error('Retired setting still connected');old.checked=false;await old.onchange();if(demo.notificationWrites!==before)throw Error('Retired preference dispatched');fresh.checked=false;await fresh.onchange();if(demo.notificationWrites!==before+1)throw Error('Fresh preference did not dispatch');});
+  // Shared recipient snapshot survives a valid token rotation but not a retired epoch.
+  const snapshot=await page.evaluate(async()=>{
+    const original=api,originalSession=session;
+    let release,entered,guard,calls=0;
+    const waiting=new Promise(resolve=>entered=resolve);
+    profileRefreshFlight=null;
+    api=async(path,options,canSend,...rest)=>{
+      if(path.startsWith('/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&limit=1000')){
+        calls++;
+        if(calls===1){guard=canSend;entered();return new Promise(resolve=>release=resolve);}
+        return [{id:'fresh-fixture',display_name:'Fresh fixture'}];
+      }
+      return original(path,options,canSend,...rest);
+    };
+    try{
+      const old=refreshProfiles();await waiting;
+      session={...session,access_token:'rotated-fixture'};
+      const same=refreshProfiles(),rotated=guard()&&calls===1;
+      ++avatarAccountEpoch;
+      await refreshProfiles();
+      const retired=!guard();
+      release([{id:'obsolete-fixture',display_name:'Obsolete fixture'}]);
+      await Promise.all([old,same]);
+      const ids=publicProfiles.map(x=>x.id),options=[...document.getElementById('messageRecipient').options].map(x=>x.value);
+      return {rotated,retired,calls,ids,options};
+    }finally{api=original;session=originalSession;profileRefreshFlight=null;await refreshProfiles();}
+  });
+  assert.deepEqual(snapshot,{rotated:true,retired:true,calls:2,ids:['fresh-fixture'],options:['fresh-fixture']});
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();

@@ -268,10 +268,32 @@ async function api(path,options={},canSend=null,onHeaders=null){
   throw error;
  }
  if(onHeaders)onHeaders(response.headers);return body;}
-let profileRefreshFlight=null;async function refreshProfiles(){if(!navigator.onLine)return;const user=session?.user?.id;if(!user)return;const token=session?.access_token; if(profileRefreshFlight&&profileRefreshFlight.user===user&&profileRefreshFlight.token===token)return profileRefreshFlight.promise;const flight={user,token,promise:null};profileRefreshFlight=flight;flight.promise=(async()=>{try{const rows=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&limit=1000",{},()=>profileRefreshFlight===flight&&session?.user?.id===user);if(profileRefreshFlight!==flight||session?.user?.id!==user||session?.access_token!==token)return;publicProfiles=Array.isArray(rows)?rows.filter(p=>typeof p?.id==="string"&&p.id):[];}catch{if(profileRefreshFlight!==flight||session?.user?.id!==user||session?.access_token!==token||!navigator.onLine)return;
-// An interrupted refresh must leave the current account’s contacts intact.
-if(publicProfiles.length)return;
-publicProfiles=[];}refreshLikeProfiles?.();updateRecipients();})().finally(()=>{if(profileRefreshFlight===flight)profileRefreshFlight=null;});return flight.promise;}
+let profileRefreshFlight=null;
+async function refreshProfiles(){
+ const user=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!user||!session?.access_token||logoutInProgress||!navigator.onLine)return;
+ if(profileRefreshFlight?.user===user&&profileRefreshFlight.epoch===epoch)return profileRefreshFlight.promise;
+ const controller=new AbortController(),flight={user,epoch,promise:null};
+ profileRefreshFlight=flight;
+ const current=()=>profileRefreshFlight===flight&&session?.user?.id===user&&!!session?.access_token&&avatarAccountEpoch===epoch&&!logoutInProgress&&!controller.signal.aborted;
+ flight.promise=(async()=>{
+  let timer;
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Profile refresh timed out"));},15000);});
+  try{
+   // api verifies the rotated credentials before dispatch. The account epoch, not
+   // the old token string, identifies this refresh across a legitimate rotation.
+   const rows=await Promise.race([api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&limit=1000",{cache:"no-store",redirect:"error",signal:controller.signal},current),deadline]);
+   if(!current())return;
+   if(!Array.isArray(rows)||rows.some(p=>!p||typeof p.id!=="string"||!p.id))throw Error("Invalid profile list");
+   publicProfiles=rows;
+   refreshLikeProfiles?.();updateRecipients();
+  }catch{
+   // A timeout or invalid reply is not a successful empty directory. Keep the
+   // existing same-account snapshot; the next normal refresh may retry.
+  }finally{clearTimeout(timer);controller.abort();if(profileRefreshFlight===flight)profileRefreshFlight=null;}
+ })();
+ return flight.promise;
+}
 function updateRecipients(){const select=document.getElementById("messageRecipient");const selected=select.value;select.replaceChildren();for(const p of publicProfiles.filter(p=>p.id!==session?.user?.id)){const option=document.createElement("option");option.value=p.id;option.textContent=p.display_name||"ZAZIMO Mitglied";select.append(option);}if([...select.options].some(o=>o.value===selected))select.value=selected;if(select.value!==selected&&typeof messageDraftRecipient!=="undefined"&&messageDraftRecipient){select.dispatchEvent(new Event("change"));}}
 async function fetchAllRestRows(path,pageSize=500,maxPages=100,canContinue=()=>true){
  const result=[],account=session?.user?.id,epoch=avatarAccountEpoch;
