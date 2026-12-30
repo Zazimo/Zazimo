@@ -417,6 +417,44 @@ async function scenario(browser,width){
   assert.ok(directory.freshCalls.some(x=>x.path.endsWith("community_members")&&x.method==="POST"));
   assert.equal(directory.cleared,true);assert.equal(directory.staleDispatches,0);
   assert.equal(directory.recovered,true);assert.equal(directory.left,true);assert.equal(directory.failed,true);assert.equal(directory.retrySurvived,true);
+  // Actual owner controls: lost edit and removal receipts, fresh-owner checks and stale controls.
+  const ownerRecovery=await page.evaluate(async()=>{
+   const original=api,originalConfirm=window.confirm,panel=document.getElementById("groupsPanel"),card=document.createElement("article");
+   panel.classList.remove("hidden");panel.append(card);
+   const g={id:"owned-test",owner_id:"member",name:"Original",city:"City",description:"Description"};
+   let row={...g},members=[{group_id:g.id,user_id:"another"}],writes=[],lostEdit=true,lostDelete=true;
+   api=async(path,options,guard,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_groups?")&&!path.startsWith("/rest/v1/community_members?"))return original(path,options,guard,...rest);
+    if(!guard())throw Error("retired owner");
+    if(path.startsWith("/rest/v1/community_groups?")){
+     if(options.method==="PATCH"){writes.push("PATCH");row={...row,...JSON.parse(options.body)};if(lostEdit){lostEdit=false;throw Error("lost edit");}}
+     return [row];
+    }
+    const q=new URL("https://fixture.invalid"+path).searchParams;
+    if(options.method==="DELETE"){writes.push("DELETE");members=[];if(lostDelete){lostDelete=false;throw Error("lost deletion");}}
+    return members.filter(x=>!q.has("user_id")||q.get("user_id")==="eq."+x.user_id);
+   };
+   const realLoad=loadGroups;let reloads=0;loadGroups=async()=>{reloads++;return true;};
+   window.confirm=()=>true;
+   const pause=()=>new Promise(resolve=>setTimeout(resolve,30));
+   try{
+    bindGroupOwnerControls(card,g,"member",()=>true,()=>card.isConnected);
+    const [settings,manage]=card.querySelectorAll("details"),form=settings.querySelector("form");
+    settings.open=true;form.querySelector("input").value="Edited";
+    await form.onsubmit({preventDefault(){}});
+    const editRecovered=row.name==="Edited"&&reloads===1&&writes.join(",")==="PATCH";
+    manage.open=true;await pause();
+    const remove=manage.querySelector("button");await remove.onclick();
+    const removeRecovered=members.length===0&&writes.join(",")==="PATCH,DELETE"&&!manage.querySelector("button");
+    members=[{group_id:g.id,user_id:"another"}];manage.open=false;await pause();manage.open=true;await pause();
+    const stale=manage.querySelector("button");row.owner_id="another";
+    await stale.onclick();
+    const ownershipProtected=writes.length===2&&members.length===1;
+    card.remove();await stale.onclick();
+    return {editRecovered,removeRecovered,ownershipProtected,retired:writes.length===2};
+   }finally{card.remove();api=original;loadGroups=realLoad;window.confirm=originalConfirm;}
+  });
+  assert.deepEqual(ownerRecovery,{editRecovered:true,removeRecovered:true,ownershipProtected:true,retired:true});
   // Group/photo scope, malformed signed response, and logout at the dispatch boundary.
   const privacy=await page.evaluate(async()=>{
    const p={id:"photo-post",group_id:groupTest.group.id,author_id:"member",body:"Fixture photo",created_at:"2026-12-29T12:00:00Z",photo_path:"test-group/member/fixture.jpg"};
