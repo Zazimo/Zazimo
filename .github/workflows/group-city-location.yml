@@ -1,0 +1,40 @@
+name: Group city location candidate
+on:
+  push:
+    branches: ['integration/gps-contacts-54-55']
+    paths: ['supabase/drafts/group_city_coordinate_columns.sql', 'tests/sql/group-city-coordinates.sql', '.github/workflows/group-city-location.yml']
+  pull_request:
+    paths: ['supabase/drafts/group_city_coordinate_columns.sql', 'tests/sql/group-city-coordinates.sql', '.github/workflows/group-city-location.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_group_fixture
+          POSTGRES_PASSWORD: local_fixture_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_group_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: local_fixture_only
+      PGDATABASE: zazimo_group_fixture
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/group-city-coordinates.sql

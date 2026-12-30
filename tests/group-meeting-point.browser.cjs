@@ -421,7 +421,7 @@ async function scenario(browser,width){
   const ownerRecovery=await page.evaluate(async()=>{
    const original=api,originalConfirm=window.confirm,panel=document.getElementById("groupsPanel"),card=document.createElement("article");
    panel.classList.remove("hidden");panel.append(card);
-   const g={id:"owned-test",owner_id:"member",name:"Original",city:"City",description:"Description"};
+   const g={id:"owned-test",owner_id:"member",name:"Original",city:"City",description:"Description",latitude:null,longitude:null};
    let row={...g},members=[{group_id:g.id,user_id:"another"}],writes=[],lostEdit=true,lostDelete=true;
    api=async(path,options,guard,...rest)=>{
     if(!path.startsWith("/rest/v1/community_groups?")&&!path.startsWith("/rest/v1/community_members?"))return original(path,options,guard,...rest);
@@ -455,6 +455,31 @@ async function scenario(browser,width){
    }finally{card.remove();api=original;loadGroups=realLoad;window.confirm=originalConfirm;}
   });
   assert.deepEqual(ownerRecovery,{editRecovered:true,removeRecovered:true,ownershipProtected:true,retired:true});
+  const creation=await page.evaluate(async()=>{
+   const original=api,originalConfirm=window.confirm,realLoad=loadGroups,panel=document.getElementById("groupsPanel");
+   panel.classList.remove("hidden");
+   const form=document.getElementById("groupForm"),name=document.getElementById("groupName"),city=document.getElementById("groupCity"),description=document.getElementById("groupDescription"),button=document.getElementById("groupCreateSubmit"),status=document.getElementById("groupStatus");
+   let posts=[],reloads=0,confirmations=0,mode="lost";
+   window.confirm=()=>{confirmations++;return false;};loadGroups=async()=>{reloads++;return true;};
+   api=async(path,options,guard,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_groups?")||options.method!=="POST")return original(path,options,guard,...rest);
+    if(!guard())throw Error("retired group creation");
+    const body=JSON.parse(options.body);posts.push(body);
+    if(mode==="lost")throw Error("lost group receipt");
+    return [{...body,id:"00000000-0000-4000-8000-000000000123",latitude:null,longitude:null}];
+   };
+   const submit=()=>form.onsubmit({preventDefault(){},currentTarget:form});
+   try{
+    name.value="New group";city.value="";description.value="Fixture";
+    await submit();
+    const uncertain=groupCreateUnconfirmed&&name.value==="New group"&&!button.disabled&&status.textContent.includes("nepotvrdené")&&reloads===1;
+    await submit();const noReplay=posts.length===1&&confirmations===1;
+    groupCreateUnconfirmed=false;mode="normal";await submit();
+    const exact=posts.length===2&&posts.every(p=>!Object.hasOwn(p,"latitude")&&!Object.hasOwn(p,"longitude")&&p.owner_id==="member")&&!name.value&&!groupCreateUnconfirmed&&reloads===2;
+    return {uncertain,noReplay,exact};
+   }finally{api=original;loadGroups=realLoad;window.confirm=originalConfirm;groupCreateUnconfirmed=false;form.reset();}
+  });
+  assert.deepEqual(creation,{uncertain:true,noReplay:true,exact:true});
   // Group/photo scope, malformed signed response, and logout at the dispatch boundary.
   const privacy=await page.evaluate(async()=>{
    const p={id:"photo-post",group_id:groupTest.group.id,author_id:"member",body:"Fixture photo",created_at:"2026-12-29T12:00:00Z",photo_path:"test-group/member/fixture.jpg"};
