@@ -95,6 +95,7 @@ async function inviteFlow(browser, variant) {
   if(variant==='recovery'){
     await page.locator('#activityCount').filter({hasText:'Could not load activities.'}).waitFor();
     await page.locator('#myEventsOnly').check();
+    assert.match(await page.locator('#activityCount').innerText(),/Could not load activities/);
     await page.evaluate(()=>refreshActivityOccupancy());
     assert.equal(await page.evaluate(()=>activityTest.feeds),2);
   }

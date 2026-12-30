@@ -570,7 +570,7 @@ test('stalled activity page times out, aborts dispatch and ignores late result',
   finish([{id:1},{id:2}]);await Promise.resolve();
   assert.equal(calls,1);
 });
-const occupancyStart=html.indexOf('let occupancyRefreshFlight='),occupancyEnd=html.indexOf('const eventListColumns=',occupancyStart);
+const occupancyStart=html.indexOf('let occupancyRefreshFlight='),occupancyEnd=html.indexOf('function eventFromRow(',occupancyStart);
 assert.ok(occupancyStart>=0&&occupancyEnd>occupancyStart);
 function occupancyHarness(fetchAllRestRows){
  const noop=()=>{};

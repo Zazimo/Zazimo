@@ -312,8 +312,8 @@ async function refreshActivityOccupancy(){
   if(activityFeedNeedsRecovery){await refreshRemote();return;}
   const [capacities,attendance]=await Promise.all([fetchAllRestRows("/rest/v1/events?select=id,capacity,title,description,location,starts_at,category,subcategory,organizer_id,group_id&order=id.asc",500,100,current),fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc",500,100,current)]);
   if(!current())return;
-  const knownIds=new Set(remoteActivities.map(e=>String(e.id)));
-  if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!capacities.some(row=>String(row.id)===String(e.id)))){await refreshRemote();return;}
+  const knownIds=new Set(remoteActivities.map(e=>String(e.id))),incomingIds=new Set(capacities.map(e=>String(e.id)));
+  if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!incomingIds.has(String(e.id)))){await refreshRemote();return;}
   const latestById=new Map(capacities.map(e=>[String(e.id),normalizeActivityCategory(e)])),previousActivities=remoteActivities;
   remoteActivities=remoteActivities.map(e=>{const latest=latestById.get(String(e.id));return latest?{...e,capacity:latest.capacity,name:latest.title,description:latest.description||"",place:latest.location||"",date:latest.starts_at,category:latest.category||"Sonstiges",subcategory:latest.subcategory||"",organizer_id:latest.organizer_id,group_id:latest.group_id}:e;});
   const oldAttendanceKeys=new Set(participants.map(p=>String(p.event_id)+"|"+String(p.user_id))),newAttendanceKeys=new Set(attendance.map(p=>String(p.event_id)+"|"+String(p.user_id)));
@@ -336,8 +336,8 @@ async function refreshParticipants(){
  catch{if(!current())return;/* Keep the last known attendance list on transient network failures. */}
  if(current())render();
 }
-let activitySnapshotRevision=0,activityFeedNeedsRecovery=false;
 const eventListColumns="id,title,description,location,starts_at,organizer_id,capacity,group_id,category,subcategory";
+let activitySnapshotRevision=0,activityFeedNeedsRecovery=false;
 function eventFromRow(x){x=normalizeActivityCategory(x);return {id:x.id,name:x.title,place:x.location||"",date:x.starts_at,description:x.description||"",category:x.category||"Sonstiges",subcategory:x.subcategory||"",organizer_id:x.organizer_id,capacity:x.capacity,group_id:x.group_id};}
 let linkedActivityRequest=null,guestInvite=null,linkedActivityMode=null;
 function linkedActivityId(){return new URLSearchParams(location.search).get("event");}
@@ -2121,6 +2121,7 @@ if(sort==="newest")filtered.sort((a,b)=>{const timestamp=a=>{const value=a.creat
 if(sort==="title")filtered.sort((a,b)=>String(activityDisplay(a).name||a.title||"").localeCompare(String(activityDisplay(b).name||b.title||""),activityLocale(),{sensitivity:"base"}));
 if(sort==="date")filtered.sort((a,b)=>{const time=a=>{const parsed=a.date?new Date(a.date).getTime():NaN;return Number.isFinite(parsed)?parsed:Infinity;};return time(a)-time(b);});
 document.getElementById("activityCount").textContent=activityResultCount(currentLanguage,filtered.length);
+if(session?.user?.id&&activityFeedNeedsRecovery)document.getElementById("activityCount").textContent+=" · "+activityFeedHint(false);
 if(!session?.user?.id&&!linkedActivityId())document.getElementById("activityCount").textContent+=" · "+activityFeedHint(true);
 if(!filtered.length){const empty=document.createElement("div");empty.className="empty";empty.textContent=uiText("Keine Aktivitäten gefunden. Versuche andere Filter.");container.append(empty);}
 /* Spotlight only verified upcoming remote events, never sample or expired activities. */
