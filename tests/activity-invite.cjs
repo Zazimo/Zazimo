@@ -538,7 +538,7 @@ test("lost creation receipt and failed reconciliation preserve the draft and sta
   return [stored];
  };
  await h.submit();assert.ok(stored);assert.match(stored.id,/^[0-9a-f-]{36}$/);
- assert.equal(h.markers.size,1);assert.equal(h.el("name").value,"New");assert.equal(h.el("saveStatus").hidden,false);
+ assert.equal(h.markers.size,1);assert.equal(h.el("name").value,"New");assert.equal(h.el("saveStatus").hidden,false);assert.deepEqual(h.refreshes,["remote"]);
  h.context.retireActivityEditor();h.fill("New");readFails=false;await h.submit();
  assert.equal(h.calls.filter(c=>c.options.method==="POST").length,1);assert.equal(h.markers.size,0);assert.equal(h.el("saveStatus").hidden,true);
 });

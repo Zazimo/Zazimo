@@ -2824,7 +2824,7 @@ async function saveActivity(e){
   document.getElementById("form").classList.add("hidden");window.scrollTo({top:0,behavior:"smooth"});
  }catch(error){
   if(sameEditor()){status.textContent=(attempt||dispatched)?activitySaveUnconfirmed(!editId):"Speichern nicht möglich: "+error.message;status.hidden=false;}
-  if(editId&&dispatched&&accountActive())await refreshRemote();
+  if(dispatched&&accountActive())await refreshRemote();
  }finally{
   token.scope.abort();
   if(activitySavePending===token){activitySavePending=false;if(accountActive()&&submit)submit.disabled=false;}

@@ -288,6 +288,7 @@ async function inviteFlow(browser, variant) {
     await page.evaluate(()=>showForm('new'));
     await page.locator('#name').fill('New synthetic activity');
     await page.locator('#place').fill('Synthetic place');
+    await page.locator('#category').selectOption('Sonstiges');
     await page.locator('#date').fill('2027-01-03T10:00');
     await page.locator('#description').fill('Synthetic description');
     await page.locator('#capacity').fill('20');
