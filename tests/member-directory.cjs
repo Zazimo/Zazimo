@@ -2367,3 +2367,43 @@ test('Nearby deadline releases the flight and late results cannot replace a retr
   await app.tick();
   assert.deepEqual(nearbyNames(app.byId),['Bravo','Valid']);
 });
+
+test('Recommendation preference with lost write receipt reconciles the server row without replay',async t=>{
+ let enabled=true,writes=0,reads=0;
+ const app=await openDirectory(t,(url,opts)=>{
+  const {pathname,searchParams}=new URL(url);
+  if(!pathname.endsWith('/recommendation_preferences'))return;
+  if(opts.method==='POST'){writes++;enabled=JSON.parse(opts.body).enabled;return Response.json({}, {status:503});}
+  reads++;return Response.json([{user_id:searchParams.get('user_id').slice(3),enabled}]);
+ });
+ await app.run('refreshMemberRecommendations()');
+ const before=reads,toggle=app.byId('recommendationsEnabled');
+ toggle.checked=false;toggle.dispatchEvent(new Event('change'));
+ await app.tick();await app.tick();
+ assert.equal(writes,1);assert.equal(reads,before+1);
+ assert.equal(toggle.checked,false);assert.equal(toggle.disabled,false);
+ assert.equal(app.byId('recommendationsResults').hidden,true);
+ assert.match(app.byId('recommendationsStatus').textContent,/deaktiviert/);
+});
+
+test('Recommendation preference timeout fails closed with a read-only retry',async t=>{
+ let pending=null,writes=0;
+ const app=await openDirectory(t,(url,opts)=>{
+  const {pathname,searchParams}=new URL(url);
+  if(!pathname.endsWith('/recommendation_preferences'))return;
+  if(opts.method==='POST'){writes++;return Response.json([]);}
+  return pending?.promise??Response.json([{user_id:searchParams.get('user_id').slice(3),enabled:true}]);
+ });
+ pending=Promise.withResolvers();
+ const old=app.run('refreshMemberRecommendations()');
+ await app.tick();await app.tick(15001);await old;
+ assert.equal(app.byId('recommendationsEnabled').disabled,true);
+ assert.equal(app.byId('recommendationsResults').hidden,true);
+ assert.equal(app.run('recRetry.hidden'),false);
+ const late=pending;pending=null;
+ await app.run('recRetry.onclick()');
+ late.resolve(Response.json([{user_id:uid(1),enabled:false}]));
+ await app.tick();
+ assert.equal(writes,0);assert.equal(app.byId('recommendationsEnabled').checked,true);
+ assert.match(app.byId('recommendationsResults').textContent,/Bravo/);
+});

@@ -19,7 +19,7 @@ async function checkDirectory(browser, viewport) {
     const profile = (n, display_name) => ({ id: uid(n), display_name, city: 'Rome', interests: ['Hiking', 'Pešia turistika'] });
     const demo = window.demo = {
       session: n => ({ user: { id: uid(n), email: n + '@example.invalid' }, access_token: 'fixture-' + n }),
-      searches: [], sends: 0, likes: 0, nearbyCalls: 0, recommendationProfileReads:0, notificationWrites:0
+      searches: [], sends: 0, likes: 0, nearbyCalls: 0, recommendationProfileReads:0, notificationWrites:0, recommendationWrites:0, recommendationEnabled:true
     };
     const people = [profile(3, '  '), profile(3, 'Roma'), profile(4, 'Blocked')];
     window.fetch = async (url, opts = {}) => {
@@ -45,6 +45,15 @@ async function checkDirectory(browser, viewport) {
           return response([profile(7, 'Obsolete')]);
         }
         return response([...people, profile(1, 'Self')]);
+      }
+      if (pathname.endsWith('/recommendation_preferences')) {
+        const owner=searchParams.get('user_id')?.slice(3);
+        if(opts.method==='POST'){
+          ++demo.recommendationWrites;demo.recommendationEnabled=JSON.parse(opts.body).enabled;
+          if(demo.loseRecommendationReply){demo.loseRecommendationReply=false;throw new TypeError('Lost response');}
+          return response([]);
+        }
+        return response([{user_id:owner,enabled:demo.recommendationEnabled}]);
       }
       if (pathname.endsWith('/recommend_members')) return response([{user_id:uid(3),display_name:'Roma'}]);
       if (pathname.endsWith('/nearby_members')) {
@@ -166,6 +175,11 @@ async function checkDirectory(browser, viewport) {
   assert.equal(await page.locator('#messageBody').inputValue(), 'offline draft');
   assert.deepEqual(await page.evaluate(() => [demo.sends, demo.likes]), [0, 1]);
 
+  // A successful server write with a lost reply must be reconciled, not replayed.
+  await page.evaluate(async()=>{await refreshMemberRecommendations();demo.loseRecommendationReply=true;recToggle.checked=false;recToggle.dispatchEvent(new Event('change'));});
+  await page.waitForFunction(()=>demo.recommendationWrites===1&&!recToggle.disabled&&!recToggle.checked&&recRoot.hidden);
+  await page.evaluate(()=>{recToggle.checked=true;recToggle.dispatchEvent(new Event('change'));});
+  await page.waitForFunction(()=>demo.recommendationWrites===2&&!recToggle.disabled&&recToggle.checked&&!recRoot.hidden&&recRoot.querySelector('button'));
   await page.evaluate(async()=>{await refreshMemberRecommendations();demo.retiredRecommendation=document.querySelector('#recommendationsResults button');if(!demo.retiredRecommendation)throw Error('Missing recommendation card');});
   await page.evaluate(async () => {
     demo.delaySearch = true;
