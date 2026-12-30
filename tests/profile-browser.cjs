@@ -686,3 +686,48 @@ test("ownership view clears synchronously and a detached old button cannot submi
   await privacy.locator(":scope > summary").tap();
   await page.waitForFunction(()=>document.getElementById("accountTransferRoot").textContent==="");
 });
+
+test("visitor and organizer statistics cannot cross an account transition", async t => {
+  const { owner, other, page, login }=await setup(t,"ok",1,10);
+  await page.evaluate(({origin,owner,other})=>{
+    const originalFetch=window.fetch;
+    window.privateReads=[];window.privateRelease={};
+    window.fetch=async(input,init)=>{
+      const url=new URL(String(input),location.href),actor=session?.user?.id;
+      if(url.origin!==origin)return originalFetch(input,init);
+      const path=url.pathname;
+      if(path==="/rest/v1/rpc/my_profile_visit_count"||path==="/rest/v1/rpc/my_organizer_stats"){
+        window.privateReads.push({actor,path});
+        if(actor===owner){
+          await new Promise(resolve=>window.privateRelease[path]=resolve);
+          return Response.json(path.endsWith("visit_count")?99:{events:99,registrations:99,capacity:99});
+        }
+        return Response.json(path.endsWith("visit_count")?2:{events:3,registrations:4,capacity:10});
+      }
+      if(path==="/rest/v1/premium_entitlements"&&url.searchParams.get("select")==="user_id,valid_until"){
+        window.privateReads.push({actor,path});
+        return Response.json([]);
+      }
+      return originalFetch(input,init);
+    };
+  },{origin:api,owner:owner.id,other:other.id});
+  const visitors=page.locator("#visitorsList"),stats=page.locator("#organizerStats");
+  await page.locator("#visitorsOpen").tap();
+  await page.locator("#organizerStatsOpen").tap();
+  await page.waitForFunction(()=>Object.keys(window.privateRelease).length===2);
+  await login(other);
+  assert.equal(await visitors.textContent(),"");
+  assert.equal(await stats.textContent(),"");
+  await page.locator("#visitorsOpen").tap();
+  await page.locator("#organizerStatsOpen").tap();
+  await visitors.getByText("2 Profilbesuche in 30 Tagen").waitFor();
+  await stats.getByText("Erstellte Aktivitäten: 3").waitFor();
+  await page.evaluate(()=>Object.values(window.privateRelease).forEach(fn=>fn()));
+  await tick(page);
+  assert.match(await visitors.textContent(),/2 Profilbesuche/);
+  assert.match(await stats.textContent(),/Aktivitäten: 3/);
+  assert.doesNotMatch(await visitors.textContent(),/99/);
+  assert.doesNotMatch(await stats.textContent(),/99/);
+  const reads=await page.evaluate(()=>window.privateReads);
+  assert.equal(reads.filter(r=>r.path.endsWith("premium_entitlements")&&r.actor===owner.id).length,0);
+});

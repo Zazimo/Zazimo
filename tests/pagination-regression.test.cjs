@@ -460,3 +460,67 @@ test('ownership operation checks view guard again after shared token renewal',as
  visible=false;resume();await assert.rejects(pending,/context changed/i);
  assert.equal(dispatches,0);
 });
+
+const privatePanelStart=html.indexOf('let visitPanelGeneration=0,organizerStatsGeneration=0;');
+const privatePanelEnd=html.indexOf('document.getElementById("saveBadgePreference").onclick=',privatePanelStart);
+assert.ok(privatePanelStart>=0&&privatePanelEnd>privatePanelStart);
+const privatePanelSource=html.slice(privatePanelStart,privatePanelEnd);
+function privatePanelHarness(api){
+ const nodes=new Map();
+ function node(){
+   return {disabled:false,checked:false,textContent:'',children:[],append(x){this.children.push(x)},replaceChildren(){this.textContent='';this.children=[]},addEventListener(){}};
+ }
+ const document={getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)},createElement:node,createTextNode:text=>({textContent:text})};
+ const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,publicProfiles:[],setAvatarSource(){}};
+ vm.createContext(ctx);
+ vm.runInContext(accountReaderCode+'\n'+privatePanelSource,ctx);
+ return {ctx,element:id=>document.getElementById(id)};
+}
+test('retired visitor result does not trigger a membership or visitor-list read on the next account',async()=>{
+ let release;const paths=[];
+ const h=privatePanelHarness(async(path,options,guard)=>{
+   paths.push(path);assert.equal(guard(),true);
+   if(path.includes('my_profile_visit_count'))return new Promise(resolve=>release=resolve);
+   throw Error('Unexpected follow-up');
+ });
+ const pending=h.element('visitorsOpen').onclick();
+ h.ctx.session={user:{id:'two'}};h.ctx.avatarAccountEpoch++;
+ h.element('visitorsList').replaceChildren();
+ release(99);await pending;
+ assert.equal(paths.length,1);assert.deepEqual(h.element('visitorsList').children,[]);
+ assert.equal(h.element('visitorsList').textContent,'');
+});
+test('new visitor request supersedes a delayed same-account count and rejects foreign Premium rows',async()=>{
+ let release;let first=true;
+ const h=privatePanelHarness(async(path,options,guard)=>{
+   if(path.includes('my_profile_visit_count')){
+     if(first){first=false;return new Promise(resolve=>release=resolve);}
+     return 2;
+   }
+   if(path.includes('premium_entitlements'))return [{user_id:'one',valid_until:'2099-01-01T00:00:00Z'}];
+   if(path.includes('profile_visits'))return [{profile_id:'two',viewer_id:'other',visited_at:'2026-01-01T00:00:00Z'}];
+   throw Error('Unexpected request');
+ });
+ const pending=h.element('visitorsOpen').onclick();
+ await h.element('visitorsOpen').onclick();
+ assert.match(h.element('visitorsList').textContent,/nicht geladen/);
+ release(99);await pending;
+ assert.match(h.element('visitorsList').textContent,/nicht geladen/);
+ assert.equal(h.element('visitorsList').children.length,0);
+});
+test('visit sharing save and organizer stats do not render or unlock across an account epoch',async()=>{
+ let oldSave,newSave,stats;
+ const h=privatePanelHarness(async(path)=>{
+   if(path.includes('visit_preferences'))return new Promise(resolve=>{if(!oldSave)oldSave=resolve;else newSave=resolve;});
+   return new Promise(resolve=>stats=resolve);
+ });
+ const button=h.element('visitSettingsSave'),old=h.element('visitSettingsSave').onclick();
+ const oldStats=h.element('organizerStatsOpen').onclick();
+ h.ctx.avatarAccountEpoch+=2;button.disabled=false;
+ h.element('organizerStats').replaceChildren();
+ const latest=button.onclick();oldSave(null);stats({events:99,registrations:99,capacity:99});
+ await Promise.all([old,oldStats]);assert.equal(button.disabled,true);
+ assert.equal(h.element('organizerStats').children.length,0);assert.equal(h.element('organizerStats').textContent,'');
+ newSave(null);await latest;assert.equal(button.disabled,false);
+ assert.equal(h.element('visitorsList').textContent,'Datenschutz gespeichert.');
+});
