@@ -100,21 +100,34 @@ function overview() {
   const requests = [];
   const summary = {textContent:'initial'};
   const session = {user:{id:'me'}, access_token:'one'};
-  const load = vm.runInNewContext(section('let conversationOverviewGeneration=', 'const chatMessages=') + '\nloadConversationOverview', {
-    session, document:{getElementById:()=>summary}, chatText:()=> 'error',
+  const panel={classList:{contains:()=>false}};
+  const load = vm.runInNewContext(section('async function readEventAttachmentMetadata(', '// Storage list rows are untrusted metadata.') +
+    section('let conversationOverviewGeneration=', 'const chatMessages=') + '\nloadConversationOverview', {
+    session, avatarAccountEpoch:1, logoutInProgress:false, navigator:{onLine:true}, messageCache:[],
+    AbortController, setTimeout, clearTimeout, performance,
+    document:{hidden:false,getElementById:id=>id==='messagesPanel'?panel:summary}, chatText:()=> 'error',
     updateMessageSummary:()=>{summary.textContent='updated';},
     api:()=>{const r=Promise.withResolvers();requests.push(r);return r.promise;}
   });
   return {load, requests, session, summary};
 }
-for(const failed of [false,true]) test('obsolete overview ignores '+(failed?'error':'success'),async()=>{
+for(const failed of [false,true]) test('obsolete account overview ignores '+(failed?'error':'success'),async()=>{
   const c=overview();
   const done=c.load();
+  c.session.user.id='other-account';
   c.session.access_token='two';
   if(failed)c.requests[0].reject(Error('timeout'));
   else c.requests[0].resolve([]);
   await done;
   assert.equal(c.summary.textContent,'initial');
+});
+test('same-account token renewal does not discard an otherwise valid overview',async()=>{
+  const c=overview();
+  const done=c.load();
+  c.session.access_token='two';
+  c.requests[0].resolve([]);
+  await done;
+  assert.equal(c.summary.textContent,'updated');
 });
 test('periodic overview lets slow loads finish and releases after failure',async()=>{
   const c=overview();
