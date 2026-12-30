@@ -1,5 +1,11 @@
 # ZAZIMO development status
 
+## Notification action lifecycle · 30 December 2026
+
+Main remains `48f5919`; integration started at `697e967`. Production read-only GPS cron: active, 288 runs in the last 24h, zero non-success, latest completion 02:20 UTC. Production migration list unchanged through 20261223075309; GPS #54 hosted acceptance, #55 quota release review and cover #52 hosted Storage gates unchanged. December 26 activity photo retry not repeated. Standalone GPS #54 exact-head eleven PR workflows successful; main fourteen push workflows successful.
+
+Candidate scope: prevent detached notification chat, announcement acknowledgement, social navigation and bulk-read handlers from initiating requests or navigating after a render/account reset. Check captured account epoch, logout and attachment to the current list at action and API dispatch, ignore stale lookup completion, retain same-account refresh on successful writes. Retained event-change box and retry controls additionally respect logout/account epoch. No entitlement, DB or push-delivery changes. Added three synthetic regression tests using the real notification code. CI at this new revision is required before claiming technical verification; preference editing lifecycle and final mobile/hosted acceptance remain open. No new accounts, production or staging mutations, branches, PRs or deployment.
+
 ## Recommendation privacy and preference recovery · 30 December 2026
 
 Prior activity-list functional revision [3c15877](https://github.com/Zazimo/Zazimo/commit/3c158775877df79e0dc539a99bdb707e39dd5fce) is technically verified: all nine push workflows passed, including [browser smoke](https://github.com/Zazimo/Zazimo/actions/runs/52655348467/job/162950327101) with guest/invite and 390px owner-list recovery, mobile/desktop directory and GPS, and [pagination](https://github.com/Zazimo/Zazimo/actions/runs/52655348499). No merge/deployment. The candidate below is a separate account-privacy block on the existing integration branch.

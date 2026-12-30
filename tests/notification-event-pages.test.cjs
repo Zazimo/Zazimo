@@ -15,6 +15,7 @@ const code=block("let logoutInProgress=false","let profileRefreshFlight")+
 
 class Element{
  constructor(){this.textContent="";this.style={};this.classList={add(){}};}
+ scrollIntoView(){}
  get lastElementChild(){return this.children.at(-1)||null;}
  setAttribute(name,value){this[name]=value;}
  set textContent(value){this.value=value;this.children=[];}
@@ -24,13 +25,14 @@ class Element{
  contains(node){return this===node||this.children.some(child=>child.contains(node));}
 }
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],eventLookup=null}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
- const calls=[],session={user:{id:"A"}};
+ const calls=[],actions=[],session={user:{id:"A"}};
  let remaining=total;
  const context={
   API:"",session,avatarAccountEpoch:0,currentLanguage:"sk",blockedIds:[],remoteActivities:[],headers:()=>({}),
+  openEventChat:event=>actions.push(event.id),alert:message=>actions.push("alert:"+message),
   AbortController,setTimeout:clock?.setTimeout||setTimeout,clearTimeout:clock?.clearTimeout||clearTimeout,
   document:{hidden:false,createElement:()=>new Element(),getElementById:id=>nodes[id]},
   syncNotificationPrefs:async()=>{},syncFriendReads:async()=>{},friendNotificationSeen:()=>({}),
@@ -42,7 +44,8 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   fetch:async(path,options)=>{
    if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>Array(other).fill({})};
    const category=Object.entries({eventChat:"/rest/v1/rpc/event_chat_unread",mutes:"/rest/v1/event_chat_mutes",transfers:"/rest/v1/ownership_transfer_requests",pins:"/rest/v1/event_chat_pins",reads:"/rest/v1/event_announcement_reads"}).find(([,prefix])=>path.startsWith(prefix))?.[0];
-   if(category)return {ok:!failCategory(category),status:503,json:async()=>[]};
+   if(category){if(category==="reads"&&options.method==="POST"){actions.push("ack");return {ok:true,json:async()=>null};}return {ok:!failCategory(category),status:503,json:async()=>category==="eventChat"?chatRows:category==="pins"?pinRows:[]};}
+   if(path.startsWith("/rest/v1/events?")){actions.push("lookup");if(eventLookup)await eventLookup();return {ok:true,json:async()=>[{id:"event",title:"Activity",organizer_id:"owner"}]};}
    const url=new URL(path,"https://mock.invalid"),params=url.searchParams;
    calls.push({params,options,url});
    if(pause)await pause(params);
@@ -59,7 +62,7 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   }
  };
  vm.runInNewContext(code,context);
- return {list,bell,calls,session,context,load:context.refreshNotifications,reset:context.resetNotificationView,
+ return {list,bell,calls,actions,session,context,load:context.refreshNotifications,reset:context.resetNotificationView,
   entries:()=>list.children.at(-1).children[0].children,more:()=>list.children.at(-1).children.at(-1)};
 }
 
@@ -312,4 +315,38 @@ test("account reset aborts the poll immediately, even when signing back in as th
  assert.equal(signal.aborted,true);assert.equal(h.bell.textContent,"🔔 101");
  const newer=h.entries();release();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(h.entries(),newer);assert.equal(clock.size(),0);
+});
+
+test("detached notification chat and announcement actions cannot read or acknowledge, even in the same account",async()=>{
+ const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:2}],pinRows:[{event_id:"event",message_id:"pin"}]});
+ await h.load();
+ const chat=h.list.children[0],announcement=h.list.children[1],open=announcement.children[1],ack=announcement.children[2];
+ await h.load();
+ await Promise.all([chat.onclick(),open.onclick(),ack.onclick()]);
+ assert.deepEqual(h.actions,[]);
+ const fresh=h.list.children[0];await fresh.onclick();
+ assert.deepEqual(h.actions,["lookup","event"]);
+});
+test("notification lookup finishing after A-B-A account reset cannot open the old chat",async()=>{
+ let release;
+ const held=new Promise(resolve=>release=resolve);
+ const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:1}],eventLookup:()=>held});
+ await h.load();const chat=h.list.children[0],pending=chat.onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(h.actions,["lookup"]);
+ h.reset();h.context.avatarAccountEpoch++;h.session.user.id="B";
+ h.reset();h.context.avatarAccountEpoch++;h.session.user.id="A";
+ release();await pending;
+ assert.deepEqual(h.actions,["lookup"]);
+ await h.load();await h.list.children[0].onclick();
+ assert.deepEqual(h.actions,["lookup","lookup","event"]);
+});
+test("notification actions cannot dispatch during logout cleanup",async()=>{
+ const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:1}],pinRows:[{event_id:"event",message_id:"pin"}]});
+ await h.load();const chat=h.list.children[0],ack=h.list.children[1].children[2];
+ vm.runInContext("logoutInProgress=true;logoutCleanupSession=session",h.context);
+ await chat.onclick();await ack.onclick();
+ assert.deepEqual(h.actions,[]);
+ vm.runInContext("logoutInProgress=false;logoutCleanupSession=null",h.context);
+ await chat.onclick();assert.deepEqual(h.actions,["lookup","event"]);
 });
