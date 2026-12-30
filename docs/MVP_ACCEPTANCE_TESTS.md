@@ -22,6 +22,8 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] In activity chat, exchange compressed camera photos and download one. Verify each member's own limit, release a slot by deleting a message and confirm that leaving the activity removes access to further downloads.
 - [ ] On Android, send the organizer's first photo and the last Free photo. Interrupt the reply, reopen the chat, select the same file and caption and retry. Confirm one new message and one slot used. During a slow refresh confirm the chat recovers without resending the photo.
 - [ ] Create, edit, join, leave and cancel an activity with permission checks.
+- [ ] With existing eligible members on phone and desktop, interrupt a join/leave receipt and temporarily fail the read-back. Verify that retry only checks attendance, stale cards cannot act, the displayed membership is reconciled, and the server still rejects over-capacity joins.
+- [ ] Open the group directory, interrupt a join/leave receipt, fail and retry the directory read, then close/reopen or switch accounts. Verify the true membership is displayed, no automatic second write occurs, and blocked-owner joins still fail.
 - [ ] Filter activities by date, location and category. Empty states are clear.
 - [ ] On Android and desktop, save two different events simultaneously from main and beta in the same browser profile. Confirm both selections in both tabs after reloading. Rename an event and check its saved state.
 - [ ] With favorites filtered, sign out and sign in as another member. Confirm no inherited filter or saved event. Return to the first account and verify the list.
