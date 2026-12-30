@@ -2019,7 +2019,8 @@ async function runGpsReceiverTests(html){
  const approximate=new Function(grid+"\nreturn approximateLiveFix;")();
  const reattachLine=html.split("\n").find(line=>line.includes('card.querySelector("button[data-live-share]")?.')&&line.includes("Size")||line.includes('card.querySelector("button[data-live-share]")?._resizeLocationMap'));
  if(!reattachLine)throw Error("GPS retained-card layout call missing");
- // The overview scope is independently exercised by chat-race.test.cjs.\n const source=grid+html.slice(hs,he)+html.slice(start,end)+";\nfunction retireConversationOverview(){}\n"+html.slice(eventStart,eventEnd)+"\nfunction reattachLocationCard(card){"+reattachLine+"}";
+ // The overview scope is independently exercised by chat-race.test.cjs.
+ const source=grid+html.slice(hs,he)+html.slice(start,end)+";\nfunction retireConversationOverview(){}\n"+html.slice(eventStart,eventEnd)+"\nfunction reattachLocationCard(card){"+reattachLine+"}";
  let checks=0;const check=(ok,message)=>{checks++;if(!ok)throw Error(message);};
  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
