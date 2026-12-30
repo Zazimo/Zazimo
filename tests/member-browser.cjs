@@ -19,7 +19,7 @@ async function checkDirectory(browser, viewport) {
     const profile = (n, display_name) => ({ id: uid(n), display_name, city: 'Rome', interests: ['Hiking', 'Pešia turistika'] });
     const demo = window.demo = {
       session: n => ({ user: { id: uid(n), email: n + '@example.invalid' }, access_token: 'fixture-' + n }),
-      searches: [], sends: 0, likes: 0, nearbyCalls: 0, recommendationProfileReads:0
+      searches: [], sends: 0, likes: 0, nearbyCalls: 0, recommendationProfileReads:0, notificationWrites:0
     };
     const people = [profile(3, '  '), profile(3, 'Roma'), profile(4, 'Blocked')];
     window.fetch = async (url, opts = {}) => {
@@ -50,6 +50,10 @@ async function checkDirectory(browser, viewport) {
       if (pathname.endsWith('/nearby_members')) {
         ++demo.nearbyCalls;
         return response([1, 3, 3, 4].map(n => ({ member_id:uid(n), distance_band:'10–25 km' })));
+      }
+      if (pathname.endsWith('/notification_preferences')) {
+        if(opts.method==='PATCH'){++demo.notificationWrites;return response(null);}
+        return response([{messages:true,friends:true,chats:true,transfers:true,friend_events:false,friend_posts:false,reminders:false,event_changes:true,quiet_enabled:false,quiet_start:'22:00:00',quiet_end:'07:00:00'}]);
       }
       if (pathname.endsWith('/direct_messages') && opts.method === 'POST') ++demo.sends;
       if (pathname.endsWith('/profile_photo_likes') && opts.method === 'POST') {
@@ -174,6 +178,15 @@ async function checkDirectory(browser, viewport) {
     await old.onclick();if(demo.recommendationProfileReads!==before)throw Error('Retired recommendation dispatched a read');
     await fresh.onclick();if(demo.recommendationProfileReads!==before+1)throw Error('Fresh recommendation did not dispatch');
   });
+  await page.evaluate(()=>{document.getElementById('notificationsOpen').click();notificationSettings.open=true;});
+  await page.waitForFunction(()=>notificationSettingsBody.querySelectorAll('input[type=checkbox]').length>=9);
+  await page.evaluate(()=>{demo.retiredNotificationSetting=notificationSettingsBody.querySelector('input[type=checkbox]');});
+  await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));});
+  assert.equal(await page.evaluate(()=>notificationSettings.open),false);
+  assert.equal(await page.evaluate(()=>notificationSettingsBody.childElementCount),0);
+  await page.evaluate(()=>{document.getElementById('notificationsOpen').click();notificationSettings.open=true;});
+  await page.waitForFunction(()=>notificationSettingsBody.querySelectorAll('input[type=checkbox]').length>=9);
+  await page.evaluate(async()=>{const before=demo.notificationWrites,old=demo.retiredNotificationSetting,fresh=notificationSettingsBody.querySelector('input[type=checkbox]');if(old.isConnected)throw Error('Retired setting still connected');old.checked=false;await old.onchange();if(demo.notificationWrites!==before)throw Error('Retired preference dispatched');fresh.checked=false;await fresh.onchange();if(demo.notificationWrites!==before+1)throw Error('Fresh preference did not dispatch');});
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();

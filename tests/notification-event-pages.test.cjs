@@ -350,3 +350,53 @@ test("notification actions cannot dispatch during logout cleanup",async()=>{
  vm.runInContext("logoutInProgress=false;logoutCleanupSession=null",h.context);
  await chat.onclick();assert.deepEqual(h.actions,["lookup","event"]);
 });
+
+function settingsFixture({hold=null}={}){
+ const settings=new Element(),body=new Element(),storage=new Map(),session={user:{id:"A"}},calls=[],handlers={},logout=new Element();
+ settings.open=true;settings.addEventListener=(name,fn)=>handlers[name]=fn;
+ logout.addEventListener=()=>{};
+ const row={messages:true,friends:true,chats:true,transfers:true,friend_events:false,friend_posts:false,reminders:false,event_changes:true,quiet_enabled:false,quiet_start:"22:00:00",quiet_end:"07:00:00"};
+ const ctx={session,avatarAccountEpoch:0,logoutInProgress:false,notificationSettings:settings,notificationSettingsBody:body,
+  notificationPrefs:user=>({messages:true,friends:true,chats:true,transfers:true,...JSON.parse(storage.get("zazimo.notifications."+user)||"{}")}),
+  notificationQuietHours:user=>JSON.parse(storage.get("zazimo.quietHours."+user)||'{"enabled":false,"start":"22:00","end":"07:00"}'),
+  localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
+  notificationText:i=>String(i),refreshNotifications:()=>{},
+  document:{createElement:()=>new Element(),createTextNode:value=>{const el=new Element();el.textContent=value;return el;},getElementById:()=>logout},
+  api:async(path,options={},active)=>{if(active&&!active())throw Error("retired");calls.push({path,method:options.method||"GET",body:options.body});if(hold)await hold(path,options);if(path.includes("/notification_preferences")){if(options.method==="PATCH"){Object.assign(row,JSON.parse(options.body));return null;}return [row];}if(path.includes("/community_members"))return [{group_id:"g"}];if(path.includes("/community_groups"))return [{id:"g",name:"Group"}];return [];}
+ };
+ vm.runInNewContext(block("const notificationKeys=","function notificationQuietHours")+
+  block('notificationSettings.addEventListener("toggle"',"async function recentFriendEvents")+
+  block("function groupNotificationIds","async function recentGroupNotifications"),ctx);
+ const open=()=>{settings.open=true;handlers.toggle();};
+ const close=()=>{settings.open=false;handlers.toggle();};
+ const checkbox=i=>body.children[i].children[0];
+ return {ctx,settings,body,storage,calls,session,open,close,checkbox,row};
+}
+test("retired notification settings cannot update preferences or local group choices",async()=>{
+ const h=settingsFixture();h.open();await new Promise(resolve=>setImmediate(resolve));
+ const retired=h.checkbox(6),group=h.body.children.at(-1).children[0].children[0];
+ h.close();h.open();await new Promise(resolve=>setImmediate(resolve));
+ const before=h.calls.length;retired.checked=true;await retired.onchange();group.checked=true;group.onchange();
+ assert.equal(h.calls.length,before);assert.equal(h.storage.get("zazimo.groupNotifications.A"),undefined);
+ const fresh=h.checkbox(6);fresh.checked=true;await fresh.onchange();
+ assert.equal(h.row.reminders,true);assert.equal(h.storage.get("zazimo.reminders.A"),"true");
+ const current=h.checkbox(7);current.checked=false;await current.onchange();
+ assert.equal(h.row.event_changes,false);assert.equal(h.storage.get("zazimo.eventChanges.A"),"false");
+});
+test("notification preference read retired during A-B-A never starts a patch",async()=>{
+ let release;const held=new Promise(resolve=>release=resolve);
+ const h=settingsFixture({hold:(path,opts)=>path.includes("/notification_preferences")&&!opts.method?held:undefined});
+ h.open();const old=h.checkbox(0);old.checked=false;const pending=old.onchange();
+ await new Promise(resolve=>setImmediate(resolve));
+ h.close();h.ctx.avatarAccountEpoch++;h.session.user.id="B";
+ h.ctx.avatarAccountEpoch++;h.session.user.id="A";h.open();
+ release();await pending;
+ assert.equal(h.calls.filter(c=>c.method==="PATCH").length,0);
+ assert.equal(h.storage.get("zazimo.notifications.A"),undefined);
+});
+test("notification preference and group actions cannot dispatch during logout",async()=>{
+ const h=settingsFixture();h.open();await new Promise(resolve=>setImmediate(resolve));
+ const old=h.checkbox(0),group=h.body.children.at(-1).children[0].children[0],before=h.calls.length;
+ h.ctx.logoutInProgress=true;old.checked=false;await old.onchange();group.checked=true;group.onchange();
+ assert.equal(h.calls.length,before);assert.equal(h.storage.get("zazimo.groupNotifications.A"),undefined);
+});
