@@ -598,3 +598,91 @@ test("interest catalog: an in-flight public catalog cannot restore old profile s
  assert.equal(await page.locator("#interests").inputValue(),other.interests.join(", ")+", Brunch");
  assert.deepEqual(state.writes,[]);
 });
+
+test("account transition retires personal export and old completion cannot unlock a new export", async t => {
+  const { owner, other, page, login } = await setup(t, "ok", 1, 10);
+  await page.evaluate(({origin,owner,other}) => {
+    const originalFetch=window.fetch, originalClick=HTMLAnchorElement.prototype.click;
+    window.exportWaits={};window.exportResults=[];
+    window.fetch=async (input,init)=>{
+      const url=new URL(String(input),location.href);
+      const actor=[owner,other].find(id=>url.searchParams.get("organizer_id")==="eq."+id);
+      if(url.origin===origin&&url.pathname==="/rest/v1/events"&&actor&&url.searchParams.get("select")?.includes("description")&&url.searchParams.has("offset")){
+        await new Promise(resolve=>window.exportWaits[actor]=resolve);
+        return Response.json([{organizer_id:actor,id:"activity-"+actor,title:"Private "+actor}]);
+      }
+      return originalFetch(input,init);
+    };
+    HTMLAnchorElement.prototype.click=function(){
+      if(this.download!=="zazimo-account.json")return originalClick.call(this);
+      originalFetch(this.href).then(r=>r.json()).then(data=>window.exportResults.push(data));
+    };
+  },{origin:api,owner:owner.id,other:other.id});
+  const privacy=page.locator("#accountPrivacy"),button=page.locator("#accountExportButton");
+  await privacy.locator(":scope > summary").tap();
+  await button.tap();
+  await page.waitForFunction(id=>typeof window.exportWaits[id]==="function",owner.id);
+  assert.equal(await button.isDisabled(),true);
+  await login(other);
+  assert.equal(await privacy.evaluate(el=>el.open),false);
+  assert.equal(await button.isDisabled(),false);
+  await privacy.locator(":scope > summary").tap();
+  await button.tap();
+  await page.waitForFunction(id=>typeof window.exportWaits[id]==="function",other.id);
+  await page.evaluate(id=>window.exportWaits[id](),owner.id);
+  await tick(page);
+  assert.equal(await button.isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.exportResults),[]);
+  await page.evaluate(id=>window.exportWaits[id](),other.id);
+  await page.waitForFunction(()=>window.exportResults.length===1);
+  const [data]=await page.evaluate(()=>window.exportResults);
+  assert.equal(data.profile.id,other.id);
+  assert.deepEqual(data.events,[{organizer_id:other.id,id:"activity-"+other.id,title:"Private "+other.id}]);
+  await page.locator("#accountExportButton:enabled").waitFor();
+});
+
+test("ownership view clears synchronously and a detached old button cannot submit on account return", async t => {
+  const { owner, other, page, login } = await setup(t,"ok",1,10);
+  await page.evaluate(({origin,owner,other})=>{
+    const originalFetch=window.fetch;
+    window.transferWrites=[];
+    window.confirm=()=>true;
+    window.fetch=async(input,init)=>{
+      const url=new URL(String(input),location.href);
+      if(url.origin!==origin)return originalFetch(input,init);
+      const actor=session?.user?.id;
+      if(url.pathname==="/rest/v1/community_groups"&&url.searchParams.get("owner_id")==="eq."+actor&&url.searchParams.has("offset"))
+        return Response.json([{owner_id:actor,id:"group-"+actor,name:"Group "+actor}]);
+      if(url.pathname==="/rest/v1/ownership_transfer_requests"){
+        return Response.json([{id:"request-one",requester_id:owner,recipient_id:other,group_id:"group-"+owner,event_id:null,status:"pending",created_at:new Date().toISOString()}]);
+      }
+      if(url.pathname==="/rest/v1/profiles"&&url.searchParams.get("select")==="id,display_name")
+        return Response.json([{id:owner,display_name:"Alex"},{id:other,display_name:"Sam"}]);
+      if(url.pathname==="/rest/v1/rpc/close_ownership_transfer"){
+        window.transferWrites.push({actor,body:JSON.parse(init.body)});
+        return Response.json(true);
+      }
+      return originalFetch(input,init);
+    };
+  },{origin:api,owner:owner.id,other:other.id});
+  const privacy=page.locator("#accountPrivacy"),transfers=page.locator("#accountTransferPanel"),root=page.locator("#accountTransferRoot");
+  const open=async()=>{await privacy.locator(":scope > summary").tap();await transfers.locator(":scope > summary").tap();};
+  await open();
+  const cancel=root.getByRole("button",{name:"Zurückziehen",exact:true});
+  await cancel.waitFor();
+  await cancel.evaluate(button=>window.oldTransferButton=button);
+  await login(other);
+  assert.equal(await root.textContent(),"");
+  assert.equal(await transfers.evaluate(el=>el.open),false);
+  await login(owner);
+  await open();
+  await cancel.waitFor();
+  await page.evaluate(()=>window.oldTransferButton.onclick());
+  await tick(page);
+  assert.deepEqual(await page.evaluate(()=>window.transferWrites),[]);
+  await cancel.tap();
+  await page.waitForFunction(()=>window.transferWrites.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.transferWrites),[{actor:owner.id,body:{request_id:"request-one",decision:"cancelled"}}]);
+  await privacy.locator(":scope > summary").tap();
+  await page.waitForFunction(()=>document.getElementById("accountTransferRoot").textContent==="");
+});
