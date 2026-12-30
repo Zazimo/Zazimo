@@ -123,10 +123,11 @@ async function scenario(browser,width){
     if(canSend&&!canSend())throw Error("retired");
     if(options?.method){
      writes++;
+     const before=own;
      if(options.method==="DELETE")own=null;
      else own={user_id:"member",reaction:JSON.parse(options.body).reaction};
      if(failWrite)throw Error("response lost");
-     return null;
+     return [{post_id:p.id,...(options.method==="DELETE"?before:own)}];
     }
     reads++;
     if(failRead)throw Error("offline");
@@ -153,7 +154,7 @@ async function scenario(browser,width){
    const original=api;let ownReads=0,writes=[];
    api=async(path,options,canSend,...rest)=>{
     if(!path.startsWith("/rest/v1/community_post_reactions"))return original(path,options,canSend,...rest);
-    if(options?.method){writes.push(options.method);return null;}
+    if(options?.method){writes.push(options.method);return [{post_id:"reaction-cap",user_id:"member",reaction:"love"}];}
     if(path.includes("&user_id=eq.member")){ownReads++;return [{user_id:"member",reaction:"love"}];}
     return Array.from({length:1000},(_,i)=>({user_id:"other-"+i,reaction:"like"}));
    };
@@ -166,6 +167,47 @@ async function scenario(browser,width){
    return {selected,ownReads,writes};
   });
   assert.deepEqual(reactionCap,{selected:true,ownReads:2,writes:["DELETE"]});
+  // A concurrent change is not overwritten; a stalled write is bounded and
+  // reconciled once. A delayed obsolete request must lose its dispatch guard.
+  const reactionRace=await page.evaluate(async()=>{
+   const original=api,originalTimer=window.setTimeout;
+   let own={user_id:"member",reaction:"like"},calls=[],reads=0,mode="normal",expire,release,entered;
+   const p={id:"reaction-race"};
+   api=async(path,options,canSend,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_post_reactions"))return original(path,options,canSend,...rest);
+    if(!canSend())throw Error("retired");
+    if(!options?.method){reads++;return own?[own]:[];}
+    calls.push({path,method:options.method});
+    if(mode==="stall"){
+     entered();await new Promise(resolve=>release=resolve);
+     if(!canSend())return [];
+    }
+    const expected=new URL("https://fixture.invalid"+path).searchParams.get("reaction");
+    if(expected!=="eq."+own?.reaction)return [];
+    const before=own;
+    if(options.method==="DELETE")own=null;
+    else own={user_id:"member",reaction:JSON.parse(options.body).reaction};
+    return [{post_id:p.id,...(options.method==="DELETE"?before:own)}];
+   };
+   const root=groupReactions(p,groupTest.group,()=>true);document.body.append(root);
+   const like=root.querySelector('button[aria-label="Gefällt mir"]'),love=root.querySelector('button[aria-label="Liebe"]'),wow=root.querySelector('button[aria-label="Wow"]');
+   try{
+    await new Promise(resolve=>originalTimer(resolve,30));
+    own={user_id:"member",reaction:"love"};await like.onclick();
+    const conflictPreserved=own.reaction==="love"&&love.getAttribute("aria-pressed")==="true"&&calls[0].path.includes("reaction=eq.like");
+    mode="stall";
+    const waiting=new Promise(resolve=>entered=resolve);
+    window.setTimeout=(fn,ms,...args)=>{if(ms===15000&&!expire){expire=()=>fn(...args);return originalTimer(()=>{},60000);}return originalTimer(fn,ms,...args);};
+    const pending=wow.onclick();await waiting;
+    expire();await pending;
+    const recovered=!wow.disabled&&love.getAttribute("aria-pressed")==="true"&&calls.length===2&&reads===3;
+    release();await new Promise(resolve=>originalTimer(resolve,0));
+    const retiredWrite=own.reaction==="love";
+    mode="normal";await wow.onclick();
+    return {conflictPreserved,recovered,retiredWrite,final:own.reaction,writes:calls.length,reads};
+   }finally{window.setTimeout=originalTimer;root.remove();api=original;}
+  });
+  assert.deepEqual(reactionRace,{conflictPreserved:true,recovered:true,retiredWrite:true,final:"wow",writes:3,reads:4});
   // Group directory cards and pending reads belong to the account that loaded them.
   const directory=await page.evaluate(async()=>{
    const panel=document.getElementById("groupsPanel"),root=document.getElementById("groupResults");
