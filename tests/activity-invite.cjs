@@ -23,7 +23,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   feedCalls:[],rendered:[],refreshProfiles:noop,
   fetchAllRestRows:async path=>{context.feedCalls.push(path);return [];},
   render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
-  commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,memberWarningsRequest:0,receivedLikesRequest:0,
+  commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,logoutInProgress:false,memberWarningsRequest:0,receivedLikesRequest:0,
   historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop,setItem:noop},sessionKey:"dummy",
   AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
   resetAvatarReads:noop,resetProfilePhotos:noop,loadProfileEditor:noop,resetMemberDirectory:noop,resetNotificationView:noop,resetLiveSession:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
@@ -274,4 +274,12 @@ test("a legacy archery invitation uses Sport and the archery subcategory",async(
  assert.equal(h.shown.length,1);
  assert.equal(h.shown[0].category,"Sport");
  assert.equal(h.shown[0].subcategory,"Bogenschießen");
+});
+
+test("account transition resets owner and participant filters",async()=>{
+ const h=harness(async()=>[],"");
+ await h.setSession(h.account);
+ for(const id of ["favoritesOnly","myEventsOnly","joinedOnly","hideMyActivities"])h.el(id).checked=true;
+ await h.setSession(null);
+ for(const id of ["favoritesOnly","myEventsOnly","joinedOnly","hideMyActivities"])assert.equal(h.el(id).checked,false,id);
 });

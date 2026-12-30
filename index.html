@@ -273,39 +273,70 @@ let profileRefreshFlight=null;async function refreshProfiles(){if(!navigator.onL
 if(publicProfiles.length)return;
 publicProfiles=[];}refreshLikeProfiles?.();updateRecipients();})().finally(()=>{if(profileRefreshFlight===flight)profileRefreshFlight=null;});return flight.promise;}
 function updateRecipients(){const select=document.getElementById("messageRecipient");const selected=select.value;select.replaceChildren();for(const p of publicProfiles.filter(p=>p.id!==session?.user?.id)){const option=document.createElement("option");option.value=p.id;option.textContent=p.display_name||"ZAZIMO Mitglied";select.append(option);}if([...select.options].some(o=>o.value===selected))select.value=selected;if(select.value!==selected&&typeof messageDraftRecipient!=="undefined"&&messageDraftRecipient){select.dispatchEvent(new Event("change"));}}
-async function fetchAllRestRows(path,pageSize=500,maxPages=100){
- const result=[];
- const account=session?.user?.id;
- const token=session?.access_token;
+async function fetchAllRestRows(path,pageSize=500,maxPages=100,canContinue=()=>true){
+ const result=[],account=session?.user?.id,epoch=avatarAccountEpoch;
+ const current=()=>session?.user?.id===account&&avatarAccountEpoch===epoch&&!logoutInProgress&&canContinue();
  if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1000||!Number.isInteger(maxPages)||maxPages<1||!Number.isSafeInteger(pageSize*maxPages))throw Error("Invalid pagination settings");
- const separator=path.includes("?")?"&":"?";
- const seenPageSignatures=new Set();
- for(let page=0;page<maxPages;page++){
-  if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");
-  if(navigator.onLine===false)throw Error("Offline during pagination at page "+(page+1));
-  let rows;try{rows=await api(path+separator+"offset="+(page*pageSize)+"&limit="+pageSize);}catch(error){if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");throw Error("Failed to load page "+(page+1)+": "+(error?.message||"Network error"));}
-  if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");
-  if(!Array.isArray(rows))throw Error("Invalid paginated response");
-  if(rows.length>pageSize)throw Error("Paginated response exceeded requested page size");
-  if(rows.length===0)return result;
-  const signature=JSON.stringify(rows);
-  if(seenPageSignatures.has(signature))throw Error("Repeated pagination page "+(page+1)+"; refusing duplicate data");
-  seenPageSignatures.add(signature);
-  result.push(...rows);
-  if(rows.length<pageSize)return result;
- }
- throw Error("Pagination safety limit reached");
+ const separator=path.includes("?")?"&":"?",seenPageSignatures=new Set(),controller=new AbortController();
+ let timer;
+ const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error("Pagination timed out"));controller.abort();},45000);});
+ const canSend=()=>current()&&!controller.signal.aborted;
+ try{
+  for(let page=0;page<maxPages;page++){
+   if(!current())throw Error("Account changed during pagination");
+   if(navigator.onLine===false)throw Error("Offline during pagination at page "+(page+1));
+   let rows;try{rows=await Promise.race([api(path+separator+"offset="+(page*pageSize)+"&limit="+pageSize,{signal:controller.signal},canSend),deadline]);}catch(error){if(!current())throw Error("Account changed during pagination");throw Error("Failed to load page "+(page+1)+": "+(error?.message||"Network error"));}
+   if(!canSend())throw Error("Account changed during pagination");
+   if(!Array.isArray(rows))throw Error("Invalid paginated response");
+   if(rows.length>pageSize)throw Error("Paginated response exceeded requested page size");
+   if(rows.length===0)return result;
+   const signature=JSON.stringify(rows);
+   if(seenPageSignatures.has(signature))throw Error("Repeated pagination page "+(page+1)+"; refusing duplicate data");
+   seenPageSignatures.add(signature);
+   result.push(...rows);
+   if(rows.length<pageSize)return result;
+  }
+  throw Error("Pagination safety limit reached");
+ }finally{clearTimeout(timer);controller.abort();}
 }
 const attendanceRequestsPending=new Set();
-let occupancyRefreshInFlight=false;
+let occupancyRefreshFlight=null;
 async function refreshActivityOccupancy(){
- if(occupancyRefreshInFlight||document.hidden||!navigator.onLine||!session?.user?.id)return;
- occupancyRefreshInFlight=true;
- try{const viewer=session.user.id,epoch=avatarAccountEpoch;const [capacities,attendance]=await Promise.all([fetchAllRestRows("/rest/v1/events?select=id,capacity,title,description,location,starts_at,category,subcategory,organizer_id,group_id&order=id.asc"),fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc")]);if(session?.user?.id!==viewer||epoch!==avatarAccountEpoch)return;const capacityById=new Map(capacities.map(e=>[String(e.id),e.capacity]));const knownIds=new Set(remoteActivities.map(e=>String(e.id)));const incomingIds=new Set(capacities.map(e=>String(e.id)));if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!incomingIds.has(String(e.id)))){await refreshRemote();return;}if(session?.user?.id!==viewer)return;const latestById=new Map(capacities.map(e=>[String(e.id),normalizeActivityCategory(e)]));const previousActivities=remoteActivities;remoteActivities=remoteActivities.map(e=>{const latest=latestById.get(String(e.id));return latest?{...e,capacity:latest.capacity,name:latest.title,description:latest.description||"",place:latest.location||"",date:latest.starts_at,category:latest.category||"Sonstiges",subcategory:latest.subcategory||"",organizer_id:latest.organizer_id,group_id:latest.group_id}:e;});const previousParticipants=participants;const oldAttendanceKeys=new Set(previousParticipants.map(p=>String(p.event_id)+"|"+String(p.user_id)));const newAttendanceKeys=new Set(attendance.map(p=>String(p.event_id)+"|"+String(p.user_id)));const attendanceChanged=oldAttendanceKeys.size!==newAttendanceKeys.size||[...newAttendanceKeys].some(key=>!oldAttendanceKeys.has(key));const activitiesChanged=remoteActivities.some((e,i)=>{const old=previousActivities[i];return !old||["capacity","name","description","place","date","category","subcategory","organizer_id","group_id"].some(k=>old[k]!==e[k]);});participants=attendance;if(attendanceChanged||activitiesChanged)render();}catch(error){console.warn("Occupancy refresh failed",error);}finally{occupancyRefreshInFlight=false;}
+ const viewer=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!viewer||logoutInProgress||document.hidden||!navigator.onLine||occupancyRefreshFlight?.epoch===epoch)return;
+ const flight={epoch};occupancyRefreshFlight=flight;
+ const snapshot=activitySnapshotRevision,feedGeneration=remoteRefreshGeneration,attendanceGeneration=participantRefreshGeneration;
+ const current=()=>occupancyRefreshFlight===flight&&session?.user?.id===viewer&&avatarAccountEpoch===epoch&&!logoutInProgress&&activitySnapshotRevision===snapshot&&remoteRefreshGeneration===feedGeneration&&participantRefreshGeneration===attendanceGeneration;
+ try{
+  // Retry a failed full list, including an empty previous list.
+  if(activityFeedNeedsRecovery){await refreshRemote();return;}
+  const [capacities,attendance]=await Promise.all([fetchAllRestRows("/rest/v1/events?select=id,capacity,title,description,location,starts_at,category,subcategory,organizer_id,group_id&order=id.asc",500,100,current),fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc",500,100,current)]);
+  if(!current())return;
+  const knownIds=new Set(remoteActivities.map(e=>String(e.id)));
+  if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!capacities.some(row=>String(row.id)===String(e.id)))){await refreshRemote();return;}
+  const latestById=new Map(capacities.map(e=>[String(e.id),normalizeActivityCategory(e)])),previousActivities=remoteActivities;
+  remoteActivities=remoteActivities.map(e=>{const latest=latestById.get(String(e.id));return latest?{...e,capacity:latest.capacity,name:latest.title,description:latest.description||"",place:latest.location||"",date:latest.starts_at,category:latest.category||"Sonstiges",subcategory:latest.subcategory||"",organizer_id:latest.organizer_id,group_id:latest.group_id}:e;});
+  const oldAttendanceKeys=new Set(participants.map(p=>String(p.event_id)+"|"+String(p.user_id))),newAttendanceKeys=new Set(attendance.map(p=>String(p.event_id)+"|"+String(p.user_id)));
+  const attendanceChanged=oldAttendanceKeys.size!==newAttendanceKeys.size||[...newAttendanceKeys].some(key=>!oldAttendanceKeys.has(key));
+  const activitiesChanged=remoteActivities.some((e,i)=>{const old=previousActivities[i];return !old||["capacity","name","description","place","date","category","subcategory","organizer_id","group_id"].some(k=>old[k]!==e[k]);});
+  participants=attendance;++activitySnapshotRevision;
+  if(attendanceChanged||activitiesChanged)render();
+ }catch(error){if(current()){activityFeedNeedsRecovery=true;console.warn("Occupancy refresh failed",error);}}
+ finally{if(occupancyRefreshFlight===flight)occupancyRefreshFlight=null;}
 }
 setInterval(refreshActivityOccupancy,45000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshActivityOccupancy();});
-window.addEventListener("online",refreshActivityOccupancy);let participantRefreshGeneration=0;async function refreshParticipants(){const generation=++participantRefreshGeneration;const user=session?.user?.id;if(!user)return;try{const rows=await fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc");if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;participants=rows;}catch{if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;/* Keep the last known attendance list on transient network failures. */}render();}
+window.addEventListener("online",refreshActivityOccupancy);
+let participantRefreshGeneration=0;
+async function refreshParticipants(){
+ const generation=++participantRefreshGeneration,user=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!user||logoutInProgress)return;
+ const current=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&generation===participantRefreshGeneration&&!logoutInProgress;
+ try{const rows=await fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc",500,100,current);if(!current())return;participants=rows;++activitySnapshotRevision;}
+ catch{if(!current())return;/* Keep the last known attendance list on transient network failures. */}
+ if(current())render();
+}
+let activitySnapshotRevision=0,activityFeedNeedsRecovery=false;
 const eventListColumns="id,title,description,location,starts_at,organizer_id,capacity,group_id,category,subcategory";
 function eventFromRow(x){x=normalizeActivityCategory(x);return {id:x.id,name:x.title,place:x.location||"",date:x.starts_at,description:x.description||"",category:x.category||"Sonstiges",subcategory:x.subcategory||"",organizer_id:x.organizer_id,capacity:x.capacity,group_id:x.group_id};}
 let linkedActivityRequest=null,guestInvite=null,linkedActivityMode=null;
@@ -394,7 +425,8 @@ const pendingActivityPhotos=new Map();
 function resetActivityOnAccountChange(){
  pendingActivityPhotos.clear();
  resetLinkedActivity();
- document.getElementById("favoritesOnly").checked=false;
+ for(const id of ["favoritesOnly","myEventsOnly","joinedOnly","hideMyActivities"])document.getElementById(id).checked=false;
+ ++activitySnapshotRevision;activityFeedNeedsRecovery=false;
  ++participantRefreshGeneration;
  ++remoteRefreshGeneration;
  remoteActivities=[];
@@ -437,26 +469,26 @@ function activityFeedHint(guest){
  return (messages[currentLanguage]||messages.en)[guest?0:1];
 }
 async function refreshRemote(afterLogin=false){
- const generation=++remoteRefreshGeneration,user=session?.user?.id;
+ const generation=++remoteRefreshGeneration,user=session?.user?.id,epoch=avatarAccountEpoch;
  // The live feed is for signed-in accounts. Leave the invite in the URL until then.
  if(!user){
   remoteActivities=[];
-  participants=[];
+  participants=[];++activitySnapshotRevision;activityFeedNeedsRecovery=false;
   render();
   openGuestLinkedActivity();
   return;
  }
- const current=()=>session?.user?.id===user&&generation===remoteRefreshGeneration;
+ const current=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&generation===remoteRefreshGeneration&&!logoutInProgress;
  // setSession already started the invite lookup and loaded attendance on manual sign-in.
  if(!afterLogin)void resolveLinkedActivity();
  try{
-  const rows=await fetchAllRestRows("/rest/v1/events?select="+eventListColumns+"&order=starts_at.asc,id.asc");
+  const rows=await fetchAllRestRows("/rest/v1/events?select="+eventListColumns+"&order=starts_at.asc,id.asc",500,100,current);
   if(!current())return;
-  remoteActivities=rows.map(eventFromRow);
+  remoteActivities=rows.map(eventFromRow);++activitySnapshotRevision;activityFeedNeedsRecovery=false;
   if(!afterLogin)await Promise.all([refreshParticipants(),refreshProfiles()]);
   if(current())render();
  }catch{
-  if(current())document.getElementById("activityCount").textContent=activityFeedHint(false);
+  if(current()){activityFeedNeedsRecovery=true;document.getElementById("activityCount").textContent=activityFeedHint(false);}
  }
 }
 const avatarCache=new Map(),avatarRequests=new WeakMap(),avatarObjectUrls=new Set();

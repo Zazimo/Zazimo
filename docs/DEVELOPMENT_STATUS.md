@@ -1,5 +1,11 @@
 # ZAZIMO development status
 
+## Activity list recovery and account-scoped pagination · 30 December 2026
+
+Candidate on the existing integration branch only; no production/staging mutation, merge, or deployment. Prior functional revision [596cf26](https://github.com/Zazimo/Zazimo/commit/596cf266f27e2085dba202a54d9b777f995bf53c) now has all nine push workflows successful, including [retried contact permissions](https://github.com/Zazimo/Zazimo/actions/runs/52646779007). Main remains 48f591956984b156f7fb1d2b30638b98804f1c9e. Production cleanup cron five latest runs succeeded, latest 01:20 UTC; staging has zero Auth accounts and zero location rows. Existing GPS, contact, cover and manual release gates unchanged; do not recreate accounts, change product rules or repeat the deployed photo retry.
+
+This candidate makes REST pagination account-epoch and generation scoped before dispatch and after response, allows verified same-account token rotation, bounds the complete read to 45 seconds, and aborts abandoned requests. Occupancy snapshots cannot overwrite a more recent feed/attendance snapshot, and an obsolete account's pending read no longer blocks another account's refresh. A failed full list gets a full retry on the next online/visible occupancy refresh even when the last list is empty; account-specific activity filters reset on account transition. Added four pagination and three occupancy regressions, account filter reset, and a 390px mocked mobile owner-list failure/recovery scenario. Native CI on this exact functional commit remains required; no physical devices or hosted signed-in test accounts used.
+
 ## Account data export, ownership transfers and private profile panels · 30 December 2026
 
 **Implemented on the existing integration/gps-contacts-54-55 branch; not merged or deployed.** Starting integration head c428f7c7794e97e9aa6b9fcb7a478d0fc35bc8f4 (previous functional head 68f90727454b15b9842f7cbca15f1d222dc4cbf4, all nine workflows successful). Main remains 48f591956984b156f7fb1d2b30638b98804f1c9e. Open PRs/issues, #53/#54/#55, existing release candidates, current migration history and prior checks reviewed. Supabase RLS guidance/changelog reviewed; no new Supabase behavior adopted.

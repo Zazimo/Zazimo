@@ -6,7 +6,8 @@ const { join } = require('node:path');
 const html = readFileSync(join(__dirname, '../index.html'), 'utf8');
 
 async function inviteFlow(browser, variant) {
-  const page = await browser.newPage({ locale: 'en-US', reducedMotion: 'reduce', serviceWorkers: 'block' });
+  const ordinary = variant === 'ordinary' || variant === 'recovery';
+  const page = await browser.newPage({ locale: 'en-US', reducedMotion: 'reduce', serviceWorkers: 'block', ...(variant==='recovery'?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}: {}) });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   // No external resources, authentication, user data or API writes.
@@ -33,19 +34,22 @@ async function inviteFlow(browser, variant) {
           ++log.lookups;
           return Response.json(mode === 'allowed' && searchParams.get('id') === 'eq.fixture-2' ? [row] : []);
         }
-        if (searchParams.has('offset') && searchParams.get('order') === 'starts_at.asc,id.asc') ++log.feeds;
-        return Response.json([{...row,id:'fixture-3',title:'Other activity'}]);
+        if (searchParams.has('offset') && searchParams.get('order') === 'starts_at.asc,id.asc') {
+          ++log.feeds;
+          if(mode==='recovery'&&log.feeds===1)return Response.json({message:'Temporary list failure'},{status:503});
+        }
+        return Response.json([{...row,id:'fixture-3',title:'Other activity',...(mode==='recovery'?{organizer_id:'member'}:{})}]);
       }
       if (pathname.endsWith('/is_platform_admin')) return Response.json(false);
       return Response.json([]);
     };
   }, variant);
-  const target = 'https://app.invalid/?keep=yes' + (variant === 'ordinary' ? '' : '&event=fixture-2');
+  const target = 'https://app.invalid/?keep=yes' + (ordinary ? '' : '&event=fixture-2');
   await page.goto(target);
   const language = page.locator('#languageSelect');
   const notice = page.locator('#linkedActivityStatus');
   const action = page.locator('#linkedActivityAction');
-  if (variant === 'ordinary') {
+  if (ordinary) {
     await page.locator('#activityCount').filter({ hasText: 'Sign in to see online activities.' }).waitFor();
     await language.selectOption('sk');
     assert.match(await page.locator('#activityCount').innerText(), /Prihlás sa/);
@@ -87,10 +91,17 @@ async function inviteFlow(browser, variant) {
     assert.equal(await action.innerText(), 'Try again');
     assert.equal(await page.locator('#eventDialog').isVisible(), false);
   }
-  assert.equal(await page.evaluate(() => activityTest.lookups), variant === 'ordinary' ? 0 : 1);
+  assert.equal(await page.evaluate(() => activityTest.lookups), ordinary ? 0 : 1);
+  if(variant==='recovery'){
+    await page.locator('#activityCount').filter({hasText:'Could not load activities.'}).waitFor();
+    await page.locator('#myEventsOnly').check();
+    await page.evaluate(()=>refreshActivityOccupancy());
+    assert.equal(await page.evaluate(()=>activityTest.feeds),2);
+  }
   await page.locator('#activities').filter({hasText:'Other activity'}).waitFor();
   await page.evaluate(() => setSession(null));
   assert.doesNotMatch(await page.locator('#activities').innerText(), /Other activity/);
+  if(variant==='recovery')assert.equal(await page.locator('#myEventsOnly').isChecked(),false);
   assert.deepEqual(errors, []);
   console.log('Passed Chromium guest flow: ' + variant);
   await page.close();
@@ -99,6 +110,6 @@ async function inviteFlow(browser, variant) {
 (async () => {
   const browser = await chromium.launch();
   try {
-    for (const variant of ['allowed','unavailable','ordinary']) await inviteFlow(browser, variant);
+    for (const variant of ['allowed','unavailable','ordinary','recovery']) await inviteFlow(browser, variant);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

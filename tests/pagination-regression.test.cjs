@@ -10,7 +10,7 @@ assert.ok(start >= 0 && end > start, 'pagination function must exist');
 const source = html.slice(start, end);
 
 function harness(api, online = true) {
-  const context = { api, navigator: { onLine: online }, session: { user: { id: 'one' }, access_token: 'token' }, Error, JSON, Set, Number };
+  const context = { api, navigator: { onLine: online }, session: { user: { id: 'one' }, access_token: 'token' }, avatarAccountEpoch: 0, logoutInProgress: false, AbortController, setTimeout, clearTimeout, Error, JSON, Set, Number };
   vm.createContext(context);
   vm.runInContext(source + '\nthis.fetchRows = fetchAllRestRows;', context);
   return context;
@@ -523,4 +523,84 @@ test('visit sharing save and organizer stats do not render or unlock across an a
  assert.equal(h.element('organizerStats').children.length,0);assert.equal(h.element('organizerStats').textContent,'');
  newSave(null);await latest;assert.equal(button.disabled,false);
  assert.equal(h.element('visitorsList').textContent,'Datenschutz gespeichert.');
+});
+
+test('activity pagination survives verified same-account token rotation', async () => {
+  let ctx, calls=0;
+  ctx=harness(async (_, options, canSend)=>{
+    assert.equal(canSend(),true);
+    if(++calls===1){ctx.session={user:{id:'one'},access_token:'rotated'};assert.equal(canSend(),true);return [{id:1},{id:2}];}
+    return [{id:3}];
+  });
+  assert.deepEqual(Array.from(await ctx.fetchRows('/rest/v1/events',2,10),r=>r.id),[1,2,3]);
+});
+test('retired account epoch blocks delayed pagination dispatch even after same-user return', async () => {
+  let ctx, finish, dispatches=0;
+  ctx=harness(async (_, options, canSend)=>{
+    await new Promise(resolve=>{finish=resolve;});
+    if(canSend())dispatches++;
+    return [{id:1},{id:2}];
+  });
+  const pending=ctx.fetchRows('/rest/v1/events',2,10);
+  ctx.avatarAccountEpoch+=2;finish();
+  await assert.rejects(pending,/Account changed during pagination/);
+  assert.equal(dispatches,0);
+});
+test('retired feed generation stops at first page; logout forbids dispatch', async () => {
+  let current=true, calls=0;
+  const ctx=harness(async (_, options, canSend)=>{calls++;current=false;assert.equal(canSend(),false);return [{id:1},{id:2}];});
+  await assert.rejects(ctx.fetchRows('/rest/v1/events',2,10,()=>current),/Account changed during pagination/);
+  assert.equal(calls,1);
+  ctx.logoutInProgress=true;
+  await assert.rejects(ctx.fetchRows('/rest/v1/events',2,10),/Account changed during pagination/);
+  assert.equal(calls,1);
+});
+test('stalled activity page times out, aborts dispatch and ignores late result', async () => {
+  let finish, expire, signal, guard, calls=0;
+  const ctx=harness(async (_, options, canSend)=>{
+    calls++;signal=options.signal;guard=canSend;
+    return new Promise(resolve=>{finish=resolve;});
+  });
+  ctx.setTimeout=fn=>{expire=fn;return 1;};
+  ctx.clearTimeout=()=>{};
+  const pending=ctx.fetchRows('/rest/v1/events',2,10);
+  expire();
+  await assert.rejects(pending,/Pagination timed out/);
+  assert.equal(signal.aborted,true);assert.equal(guard(),false);
+  finish([{id:1},{id:2}]);await Promise.resolve();
+  assert.equal(calls,1);
+});
+const occupancyStart=html.indexOf('let occupancyRefreshFlight='),occupancyEnd=html.indexOf('const eventListColumns=',occupancyStart);
+assert.ok(occupancyStart>=0&&occupancyEnd>occupancyStart);
+function occupancyHarness(fetchAllRestRows){
+ const noop=()=>{};
+ const ctx={session:{user:{id:'one'}},avatarAccountEpoch:0,logoutInProgress:false,remoteRefreshGeneration:0,
+  remoteActivities:[{id:'one',name:'Current',capacity:8}],participants:[],navigator:{onLine:true},document:{hidden:false,addEventListener:noop},window:{addEventListener:noop},setInterval:noop,console,
+  fetchAllRestRows,normalizeActivityCategory:x=>x,renders:0,retries:0};
+ ctx.render=()=>ctx.renders++;ctx.refreshRemote=async()=>ctx.retries++;
+ vm.runInNewContext(html.slice(occupancyStart,occupancyEnd)+'\nthis.occupancy=refreshActivityOccupancy;this.revision=()=>++activitySnapshotRevision;this.recovery=()=>{activityFeedNeedsRecovery=true;};',ctx);
+ return ctx;
+}
+test('occupancy cannot overwrite a newer activity snapshot',async()=>{
+ let finish;
+ const gate=new Promise(resolve=>{finish=resolve;});
+ const ctx=occupancyHarness(path=>path.includes('/events?')?gate:Promise.resolve([{event_id:'one',user_id:'old'}]));
+ const pending=ctx.occupancy();
+ ctx.remoteActivities=[{id:'one',name:'Newer',capacity:9}];ctx.revision();
+ finish([{id:'one',title:'Old',capacity:5}]);await pending;
+ assert.equal(ctx.remoteActivities[0].name,'Newer');assert.equal(ctx.participants.length,0);assert.equal(ctx.renders,0);
+});
+test('failed empty activity list gets a full recovery, not an empty occupancy success',async()=>{
+ const ctx=occupancyHarness(()=>{throw Error('wrong read');});
+ ctx.remoteActivities=[];ctx.recovery();await ctx.occupancy();
+ assert.equal(ctx.retries,1);
+});
+test('a pending old-account occupancy does not block the new account',async()=>{
+ let finish,calls=0;
+ const gate=new Promise(resolve=>{finish=resolve;});
+ const ctx=occupancyHarness(path=>{if(++calls<=2)return gate;return Promise.resolve(path.includes('/events?')?[{id:'one',title:'New account',capacity:8}]:[]);});
+ const pending=ctx.occupancy();ctx.session={user:{id:'two'}};ctx.avatarAccountEpoch++;await ctx.occupancy();
+ assert.equal(ctx.remoteActivities[0].name,'New account');
+ finish([{id:'one',title:'Old account',capacity:8}]);await pending;
+ assert.equal(ctx.remoteActivities[0].name,'New account');
 });
