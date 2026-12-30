@@ -17,7 +17,11 @@ async function inviteFlow(browser, variant) {
   await page.addInitScript(mode => {
     const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
       organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
-    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], signedIn:false };
+    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], commentDeletes:[], commentPosts:[], signedIn:false };
+    if(mode==='recovery'){
+      window.activityPositions=[];
+      Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(success,fail){window.activityPositions.push({success,fail});}}});
+    }
     window.fetch = async (url,options={}) => {
       const {pathname,searchParams} = new URL(url, location.href);
       if (pathname === '/auth/v1/token') {
@@ -28,6 +32,15 @@ async function inviteFlow(browser, variant) {
       if (!log.signedIn && ['/rest/v1/events','/rest/v1/event_participants','/rest/v1/profiles','/rest/v1/event_comments'].includes(pathname)) {
         log.guestReads.push(pathname);
         return Response.json({ message:'permission denied for table events' }, {status:403});
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/event_comments'&&searchParams.get('event_id')==='eq.fixture-3'){
+        if(options.method==='DELETE'){
+          log.commentDeletes.push(Object.fromEntries(searchParams));return Response.json([]);
+        }
+        return Response.json(log.commentDeletes.length?[]:[{id:'comment-fixture',user_id:'member',body:'Synthetic comment',created_at:'2026-01-01T00:00:00Z'}]);
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/event_comments'&&options.method==='POST'){
+        log.commentPosts.push(JSON.parse(options.body));return Response.json([]);
       }
       if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&options.method==='POST'){
         log.admissions.push(JSON.parse(options.body));return Response.json([]);
@@ -154,6 +167,36 @@ async function inviteFlow(browser, variant) {
     });
     await page.waitForFunction(()=>activityTest.admissions.length===1);
     assert.deepEqual(await page.evaluate(()=>activityTest.admissions),[{event_id:'fixture-3',user_id:'member'}]);
+    // A real mobile DOM can retain a removed handler and deliver a delayed
+    // geolocation callback after a logout/login to the same member.
+    const openComments=()=>page.evaluate(()=>showDetails(remoteActivities.find(x=>x.id==='fixture-3')));
+    await openComments();
+    await page.locator('#commentList button').waitFor();
+    await page.evaluate(()=>{window.retiredCommentDelete=document.querySelector('#commentList button').onclick;});
+    await page.locator('#eventLocation').click();
+    await page.waitForFunction(()=>activityPositions.length===1);
+    await page.evaluate(async()=>{await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});await refreshRemote();});
+    await openComments();
+    await page.locator('#commentList button').waitFor();
+    await page.evaluate(async()=>{
+      activityPositions[0].success({coords:{latitude:0.12345,longitude:0.12345}});
+      await window.retiredCommentDelete();
+    });
+    assert.equal(await page.locator('#commentBody').inputValue(),'');
+    assert.deepEqual(await page.evaluate(()=>activityTest.commentDeletes),[]);
+    await page.locator('#eventLocation').click();
+    await page.waitForFunction(()=>activityPositions.length===2);
+    await page.evaluate(()=>activityPositions[1].success({coords:{latitude:0.12345,longitude:0.12345}}));
+    assert.equal(await page.locator('#commentBody').inputValue(),'📍 Standort: 0.12345, 0.12345');
+    await page.locator('#commentForm button[type="submit"]').click();
+    await page.waitForFunction(()=>activityTest.commentPosts.length===1);
+    assert.deepEqual(await page.evaluate(()=>activityTest.commentPosts),[{event_id:'fixture-3',user_id:'member',body:'📍 Standort: 0.12345, 0.12345'}]);
+    await page.locator('#commentList button').waitFor();
+    await page.locator('#commentList button').click();
+    await page.waitForFunction(()=>activityTest.commentDeletes.length===1);
+    assert.deepEqual(await page.evaluate(()=>activityTest.commentDeletes),[{id:'eq.comment-fixture',event_id:'eq.fixture-3',user_id:'eq.member'}]);
+    await page.locator('#closeDetail').click();
+
   }
   await page.evaluate(() => setSession(null));
   assert.doesNotMatch(await page.locator('#activities').innerText(), /Other activity/);

@@ -341,6 +341,8 @@ def exercise(cfg, permissions_only):
             cases = "unified-contact-permission-cases.py"
         runpy.run_path(str(HERE / cases))["run_cases"](ids, request, sql)
         runpy.run_path(str(HERE / "unified-contact-receipts.py"))["check_batch"](ids, request, sql)
+        if permissions_only:
+            runpy.run_path(str(HERE / "unified-contact-comment-privacy.py"))["run_cases"](ids, request, sql)
     finally:
         for uid in ids:
             status, _ = call("/auth/v1/admin/users/" + uid, admin, admin, method="DELETE")
