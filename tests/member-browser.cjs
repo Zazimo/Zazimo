@@ -175,6 +175,71 @@ async function checkDirectory(browser, viewport) {
   assert.equal(await page.locator('#messageBody').inputValue(), 'offline draft');
   assert.deepEqual(await page.evaluate(() => [demo.sends, demo.likes]), [0, 1]);
 
+  // A profile request may stall during session refresh or body decoding.
+  // Expiry must release the modal for read-only retry, and a late private
+  // projection must never replace a newer snapshot.
+  await page.evaluate(()=>{
+    const original=api,originalTimer=window.setTimeout;
+    const id=demo.session(3).user.id;
+    demo.profileReadAttempts=0;
+    window.setTimeout=(fn,ms,...args)=>{
+      if(ms===12000&&document.querySelector('dialog[data-member-profile-dialog][open]')&&!demo.profileDeadline){
+        demo.profileDeadline=()=>fn(...args);
+        return originalTimer(()=>{},120000);
+      }
+      return originalTimer(fn,ms,...args);
+    };
+    api=async(path,options,guard,...rest)=>{
+      if(path.startsWith('/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq.')&&path.includes(id)){
+        ++demo.profileReadAttempts;
+        if(!guard()||!options.signal||!options.strictJson)throw Error('Missing profile request guard');
+        if(demo.profileReadAttempts===1){
+          await new Promise(resolve=>demo.releaseExpiredProfile=resolve);
+          return [{id,display_name:'Expired private name',city:'Expired private city'}];
+        }
+        if(demo.profileReadAttempts===2)return [{id:demo.session(2).user.id,display_name:'Foreign private name'}];
+      }
+      return original(path,options,guard,...rest);
+    };
+    demo.restoreProfileRead=()=>{api=original;window.setTimeout=originalTimer;};
+    void openMemberProfile({id});
+  });
+  const profileDialog=page.locator('dialog[data-member-profile-dialog][open]');
+  const profileRetry=profileDialog.locator('[data-member-profile-retry]');
+  await page.waitForFunction(()=>demo.profileDeadline&&demo.releaseExpiredProfile);
+  await page.evaluate(()=>demo.profileDeadline());
+  await profileRetry.waitFor();
+  await profileRetry.click();
+  await page.waitForFunction(()=>demo.profileReadAttempts===2&&!document.querySelector('[data-member-profile-retry]').disabled);
+  assert.doesNotMatch(await profileDialog.innerText(),/Foreign private name/);
+  await profileRetry.click();
+  await profileDialog.getByRole('heading',{name:'Roma',exact:true}).waitFor();
+  await page.evaluate(()=>demo.releaseExpiredProfile());
+  assert.equal(await page.evaluate(()=>demo.profileReadAttempts),3);
+  assert.doesNotMatch(await profileDialog.innerText(),/Expired private name|Expired private city/);
+  await page.evaluate(()=>{demo.restoreProfileRead();document.querySelector('dialog[data-member-profile-dialog][open]').close();});
+
+  // Account retirement closes an in-flight dialog. Late results do not
+  // recreate it or disclose its old projection under the new account.
+  await page.evaluate(()=>{
+    const original=api,id=demo.session(3).user.id;
+    api=async(path,...args)=>{
+      if(path.startsWith('/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq.')&&path.includes(id)){
+        await new Promise(resolve=>demo.releaseRetiredProfile=resolve);
+        return [{id,display_name:'Retired private name'}];
+      }
+      return original(path,...args);
+    };
+    demo.restoreRetiredProfile=()=>api=original;
+    void openMemberProfile({id});
+  });
+  await page.waitForFunction(()=>typeof demo.releaseRetiredProfile==='function');
+  await page.evaluate(async()=>{await setSession(demo.session(2));demo.releaseRetiredProfile();demo.restoreRetiredProfile();await setSession(demo.session(1));});
+  assert.equal(await page.locator('dialog[data-member-profile-dialog]').count(),0);
+  assert.doesNotMatch(await page.locator('body').innerText(),/Retired private name/);
+  await click('peopleOpen');
+  await page.waitForFunction(()=>memberSearchResult!==null);
+
   // A successful server write with a lost reply must be reconciled, not replayed.
   await page.evaluate(async()=>{await refreshMemberRecommendations();demo.loseRecommendationReply=true;recToggle.checked=false;recToggle.dispatchEvent(new Event('change'));});
   await page.waitForFunction(()=>demo.recommendationWrites===1&&!recToggle.disabled&&!recToggle.checked&&recRoot.hidden);

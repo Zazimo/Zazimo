@@ -7873,41 +7873,57 @@ function attachPhotoLike(dialog,title,p){
 }
 async function openMemberProfile(candidate,justRead=false){
  const id=candidate?.id,profileViewer=session?.user?.id,epoch=avatarAccountEpoch;
- if(!profileViewer||!id||blockedIds.includes(id))return;
+ if(!profileViewer||typeof id!=="string"||!id||blockedIds.includes(id)||logoutInProgress)return;
  const dialog=document.createElement("dialog");dialog.dataset.memberProfileDialog="true";dialog.className="detail-dialog";
- const title=document.createElement("h2"),close=document.createElement("button");
+ const title=document.createElement("h2"),close=document.createElement("button"),retry=document.createElement("button");
  title.textContent="ZAZIMO";close.type="button";close.textContent=uiText("Schließen");close.onclick=()=>dialog.close();
- const cancel=new AbortController();
- dialog.addEventListener("close",()=>{cancel.abort();dialog.remove();},{once:true});
- dialog.append(title,close);document.body.append(dialog);dialog.showModal();
- const active=()=>dialog.open&&dialog.isConnected&&session?.user?.id===profileViewer&&avatarAccountEpoch===epoch&&
-  !blockedIds.includes(id)&&navigator.onLine&&!logoutInProgress;
- const unavailable=()=>{title.textContent=({sk:"Profil nie je dostupný.",de:"Profil nicht verfügbar.",cs:"Profil není dostupný.",
-  pl:"Profil jest niedostępny.",hu:"A profil nem érhető el.",fr:"Profil indisponible.",es:"Perfil no disponible."})[currentLanguage]||"Profile unavailable.";};
- if(!active()){unavailable();return;}
- // A search result or an old chat may predate a privacy change. Render only
- // the current directory projection, including the avatar and initials.
- let p;
- const timer=setTimeout(()=>cancel.abort(),12000);
- try{
-  const rows=justRead?[candidate]:await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq."+
-   encodeURIComponent(id)+"&limit=1",{cache:"no-store",redirect:"error",signal:cancel.signal},active);
-  if(!active()||!Array.isArray(rows)||rows.length!==1||rows[0]?.id!==id||!hasDirectoryName(rows[0].display_name)){
-   unavailable();return;
-  }
-  p=rows[0];
- }catch{unavailable();return;}
- finally{clearTimeout(timer);}
- const avatar=presenceAvatar(p.id,"",p);
- title.textContent=p.display_name;dialog.insertBefore(avatar,title);
- for(const value of [p.city,p.bio,memberInterests(p.interests).join(" · ")]){
-  if(typeof value!=="string"||!value.trim())continue;
-  const line=document.createElement("p");line.textContent=value;dialog.insertBefore(line,close);
+ retry.type="button";retry.hidden=true;retry.className="favorite";retry.dataset.memberProfileRetry="";
+ retry.textContent=({sk:"Skúsiť znova",de:"Erneut versuchen",cs:"Zkusit znovu",pl:"Spróbuj ponownie",hu:"Próbáld újra",fr:"Réessayer",es:"Reintentar"})[currentLanguage]||"Try again";
+ const scope=new AbortController();
+ dialog.addEventListener("close",()=>{scope.abort();dialog.remove();},{once:true});
+ dialog.append(title,retry,close);document.body.append(dialog);dialog.showModal();
+ const active=()=>dialog.open&&dialog.isConnected&&!scope.signal.aborted&&session?.user?.id===profileViewer&&avatarAccountEpoch===epoch&&
+  !blockedIds.includes(id)&&!logoutInProgress;
+ const canRead=()=>active()&&navigator.onLine;
+ let loading=false,rendered=false;
+ const unavailable=()=>{
+  if(!active())return;
+  title.textContent=({sk:"Profil nie je dostupný.",de:"Profil nicht verfügbar.",cs:"Profil není dostupný.",
+   pl:"Profil jest niedostępny.",hu:"A profil nem érhető el.",fr:"Profil indisponible.",es:"Perfil no disponible."})[currentLanguage]||"Profile unavailable.";
+  retry.hidden=false;
+ };
+ async function load(useFreshProjection=false){
+  if(!active()||loading||rendered)return;
+  loading=true;retry.hidden=retry.disabled=true;title.textContent="ZAZIMO";
+  try{
+   if(!canRead())throw Error("Profile unavailable");
+   // Only the just-completed, bounded recommendation lookup may supply a
+   // fresh projection. Every retry obtains a new authorized server snapshot.
+   const rows=useFreshProjection?[candidate]:await readEventAttachmentMetadata((signal,valid)=>api(
+    "/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq."+
+    encodeURIComponent(id)+"&limit=1",{cache:"no-store",redirect:"error",strictJson:true,signal},valid),scope,canRead,12000);
+   if(!canRead())return;
+   const p=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+   if(p?.id!==id||!hasDirectoryName(p.display_name)||
+     (p.avatar_path!=null&&(typeof p.avatar_path!=="string"||!p.avatar_path.startsWith(id+"/")))){
+    unavailable();return;
+   }
+   rendered=true;
+   const avatar=presenceAvatar(p.id,"",p);
+   title.textContent=p.display_name;dialog.insertBefore(avatar,title);
+   for(const value of [p.city,p.bio,memberInterests(p.interests).join(" · ")]){
+    if(typeof value!=="string"||!value.trim())continue;
+    const line=document.createElement("p");line.textContent=value;dialog.insertBefore(line,close);
+   }
+   dialog.insertBefore(activityHistoryButton(p.id),close);
+   if(p.avatar_path&&p.id!==profileViewer)attachPhotoLike(dialog,title,p);
+   refreshPresence();
+   void recordMemberVisit(profileViewer,p.id,canRead);
+  }catch{unavailable();}
+  finally{loading=false;if(active()&&!rendered)retry.disabled=false;}
  }
- dialog.insertBefore(activityHistoryButton(p.id),close);
- if(p.avatar_path&&p.id!==profileViewer)attachPhotoLike(dialog,title,p);
- refreshPresence();
- void recordMemberVisit(profileViewer,p.id,active);
+ retry.onclick=()=>{if(active()&&!retry.hidden&&!retry.disabled)return load(false);};
+ await load(justRead);
 }
 async function recordMemberVisit(viewer,profile,context){
  const token=visitPreferenceView.verifiedToken(true),epoch=avatarAccountEpoch;
