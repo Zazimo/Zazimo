@@ -11,6 +11,8 @@ This checklist is for the first usable release. A checked box requires a real te
 
 ## Member discovery
 - [ ] Search by name, city, interests and distance; combined filters work.
+- [ ] On phone and desktop, interrupt member search and nearby requests, retry, then change the query/radius, close the panel or switch accounts while a reply is pending. Verify late results do not replace the current page; confirm paging offsets, local fallback and explicit read-only retry.
+- [ ] With existing eligible members, interrupt a recommendation preference save after dispatch, then verify the setting from a fresh read without a second write. Fail the preference read and retry, switch accounts during a profile read, and verify old recommendations/profile controls cannot publish or dispatch.
 - [ ] Sort by common interests and distance, with stable tie-breaking.
 - [ ] Each member appears once, including after repeated refreshes.
 - [ ] Anti-Dating disables relationship-based ranking and recommendations when enabled.
