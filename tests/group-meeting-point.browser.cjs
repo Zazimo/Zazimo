@@ -417,6 +417,45 @@ async function scenario(browser,width){
   assert.ok(directory.freshCalls.some(x=>x.path.endsWith("community_members")&&x.method==="POST"));
   assert.equal(directory.cleared,true);assert.equal(directory.staleDispatches,0);
   assert.equal(directory.recovered,true);assert.equal(directory.left,true);assert.equal(directory.failed,true);assert.equal(directory.retrySurvived,true);
+  // Group activity list: malformed/foreign rows, explicit retry, bounded read and retirement.
+  const activityLists=await page.evaluate(async()=>{
+   const original=api,originalDetails=showDetails,originalTimer=window.setTimeout;
+   const panel=document.getElementById("groupsPanel"),root=document.getElementById("groupResults");
+   panel.classList.remove("hidden");await loadGroups();
+   const group=groupTest.other, row={id:"00000000-0000-4000-8000-000000000221",group_id:group.id,organizer_id:"00000000-0000-4000-8000-000000000222",title:"Group fixture",description:null,location:"City",starts_at:"2027-01-02T12:00:00Z",capacity:12,category:"Sport",subcategory:null};
+   let mode="foreign",reads=0,opened=[],release,entered,expire;
+   showDetails=a=>opened.push(a);
+   api=async(path,options,guard,...rest)=>{
+    if(!path.startsWith("/rest/v1/events?group_id=eq."))return original(path,options,guard,...rest);
+    reads++;if(!guard()||!options.strictJson||options.cache!=="no-store"||!options.signal)throw Error("Missing read guard");
+    if(mode==="foreign")return [{...row,group_id:"wrong-group",title:"Foreign fixture"}];
+    if(mode==="duplicate")return [row,row];
+    if(mode==="stall"){entered();await new Promise(resolve=>release=resolve);return [{...row,title:"Late fixture"}];}
+    return [row];
+   };
+   const card=()=>[...root.querySelectorAll("article")].find(x=>x.querySelector("h3")?.textContent===group.name);
+   const button=()=>[...card().querySelectorAll(":scope > button")].find(x=>x.textContent==="Aktivity skupiny"||x.textContent==="Aktivitäten");
+   const list=()=>card().querySelector("[data-group-event-list]");
+   const pause=()=>new Promise(resolve=>originalTimer(resolve,0));
+   try{
+    await button().onclick();const foreign=!list().textContent.includes("Foreign fixture")&&!!list().querySelector("button");
+    mode="duplicate";await list().querySelector("button").onclick();const duplicates=!!list().querySelector("button")&&!list().textContent.includes("Group fixture");
+    mode="normal";await list().querySelector("button").onclick();const old=list().querySelector("button");
+    old.onclick();const details=opened.length===1&&opened[0].category==="Sport"&&opened[0].group_id===group.id;
+    mode="stall";const waiting=new Promise(resolve=>entered=resolve);
+    window.setTimeout=(fn,ms,...args)=>{if(ms===15000&&!expire){expire=()=>fn(...args);return originalTimer(()=>{},60000);}return originalTimer(fn,ms,...args);};
+    const pending=button().onclick();await waiting;old.onclick();expire();await pending;
+    const timeout=!button().disabled&&!!list().querySelector("button")&&opened.length===1;
+    window.setTimeout=originalTimer;mode="normal";await list().querySelector("button").onclick();release();await pause();
+    const late=!list().textContent.includes("Late fixture")&&list().textContent.includes("Group fixture");
+    const retiredDetail=list().querySelector("button");
+    mode="stall";const waitingAgain=new Promise(resolve=>entered=resolve);const retired=button().onclick();await waitingAgain;
+    renderGroups();await retired;release();await pause();retiredDetail.onclick();
+    const retiredSafe=!list()&&opened.length===1&&groupActivityReadScopes.size===0;
+    return {foreign,duplicates,details,timeout,late,retiredSafe,reads};
+   }finally{window.setTimeout=originalTimer;api=original;showDetails=originalDetails;renderGroups();}
+  });
+  assert.deepEqual(activityLists,{foreign:true,duplicates:true,details:true,timeout:true,late:true,retiredSafe:true,reads:6});
   // Actual owner controls: lost edit and removal receipts, fresh-owner checks and stale controls.
   const ownerRecovery=await page.evaluate(async()=>{
    const original=api,originalConfirm=window.confirm,panel=document.getElementById("groupsPanel"),card=document.createElement("article");
