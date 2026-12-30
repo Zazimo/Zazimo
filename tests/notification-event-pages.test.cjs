@@ -25,7 +25,7 @@ class Element{
  contains(node){return this===node||this.children.some(child=>child.contains(node));}
 }
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],eventLookup=null}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],eventLookup=null,pageTransform=null}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
  const calls=[],actions=[],session={user:{id:"A"}};
@@ -33,7 +33,7 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
  const context={
   API:"",session,avatarAccountEpoch:0,currentLanguage:"sk",blockedIds:[],remoteActivities:[],headers:()=>({}),
   openEventChat:event=>actions.push(event.id),alert:message=>actions.push("alert:"+message),
-  AbortController,setTimeout:clock?.setTimeout||setTimeout,clearTimeout:clock?.clearTimeout||clearTimeout,
+  AbortController,performance:require("node:perf_hooks").performance,setTimeout:clock?.setTimeout||setTimeout,clearTimeout:clock?.clearTimeout||clearTimeout,
   document:{hidden:false,createElement:()=>new Element(),getElementById:id=>nodes[id]},
   syncNotificationPrefs:async()=>{},syncFriendReads:async()=>{},friendNotificationSeen:()=>({}),
   recentGroupNotifications:async()=>{if(failCategory('groups'))throw Error('offline');return [];},
@@ -45,7 +45,7 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
    if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>Array(other).fill({})};
    const category=Object.entries({eventChat:"/rest/v1/rpc/event_chat_unread",mutes:"/rest/v1/event_chat_mutes",transfers:"/rest/v1/ownership_transfer_requests",pins:"/rest/v1/event_chat_pins",reads:"/rest/v1/event_announcement_reads"}).find(([,prefix])=>path.startsWith(prefix))?.[0];
    if(category){if(category==="reads"&&options.method==="POST"){actions.push("ack");return {ok:true,json:async()=>null};}return {ok:!failCategory(category),status:503,json:async()=>category==="eventChat"?chatRows:category==="pins"?pinRows:[]};}
-   if(path.startsWith("/rest/v1/events?")){actions.push("lookup");if(eventLookup)await eventLookup();return {ok:true,json:async()=>[{id:"event",title:"Activity",organizer_id:"owner"}]};}
+   if(path.startsWith("/rest/v1/events?")){actions.push("lookup");const rows=eventLookup?await eventLookup():null;return {ok:true,json:async()=>rows??[{id:"event",title:"Activity",organizer_id:"owner"}]};}
    const url=new URL(path,"https://mock.invalid"),params=url.searchParams;
    calls.push({params,options,url});
    if(pause)await pause(params);
@@ -58,7 +58,7 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
    const count=after?Number(after[1])-1:remaining;
    const data=Array.from({length:Math.min(count,Number(params.get("limit")))},(_,i)=>row(count-i));
    const content=range===undefined?(data.length?"0-"+(data.length-1):"*")+"/"+count:range;
-   return {ok:true,headers:{get:key=>key.toLowerCase()==="content-range"?content:null},json:async()=>data};
+   return {ok:true,headers:{get:key=>key.toLowerCase()==="content-range"?content:null},json:async()=>pageTransform?pageTransform(data,params):data};
   }
  };
  vm.runInNewContext(code,context);
@@ -399,4 +399,46 @@ test("notification preference and group actions cannot dispatch during logout",a
  const old=h.checkbox(0),group=h.body.children.at(-1).children[0].children[0],before=h.calls.length;
  h.ctx.logoutInProgress=true;old.checked=false;await old.onchange();group.checked=true;group.onchange();
  assert.equal(h.calls.length,before);assert.equal(h.storage.get("zazimo.groupNotifications.A"),undefined);
+});
+
+test("older notice read expires, retains the current cursor and can retry before a stale reply returns",async()=>{
+ const clock=notificationClock();let hold=true,release;
+ const held=new Promise(resolve=>{release=resolve;});
+ const h=inbox({clock,pause:p=>hold&&p.has("or")?held:undefined});
+ await h.load();
+ const more=h.more(),stalled=more.onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ const signal=h.calls.at(-1).options.signal;assert.equal(signal.aborted,false);
+ clock.expire();await stalled;
+ assert.equal(signal.aborted,true);assert.equal(more.disabled,false);assert.equal(h.entries().length,100);
+ hold=false;await more.onclick();assert.equal(h.entries().length,101);
+ assert.equal(h.calls[1].params.get("or"),h.calls[2].params.get("or"));
+ release();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.entries().length,101);assert.equal(clock.size(),0);
+});
+test("duplicate or malformed older pages never append or advance the cursor",async()=>{
+ let malformed=true;
+ const h=inbox({pageTransform:(rows,params)=>malformed&&params.has("or")?[...rows,row(5)]:rows});
+ await h.load();await h.more().onclick();assert.equal(h.entries().length,100);
+ malformed=false;await h.more().onclick();assert.equal(h.entries().length,101);
+ assert.equal(h.calls[1].params.get("or"),h.calls[2].params.get("or"));
+});
+test("invalid first page is not rendered as an authoritative count",async()=>{
+ for(const transform of [rows=>[...rows,rows[0]],rows=>[{...rows[0],created_at:"invalid"}],rows=>[{...rows[0],id:"bad,or"}]]){
+  const h=inbox({pageTransform:transform});await h.load();
+  assert.equal(h.bell.textContent,"🔔 ?");assert.match(h.list.textContent,/Skús znova/);
+ }
+});
+test("notification chat lookup rejects foreign event and a stalled read can be retried",async()=>{
+ const clock=notificationClock();let mode="foreign",release;
+ const held=new Promise(resolve=>{release=resolve;});
+ const h=inbox({clock,total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:1}],
+  eventLookup:async()=>mode==="foreign"?[{id:"other",title:"Other",organizer_id:"owner"}]:mode==="hold"?held:undefined});
+ await h.load();const button=h.list.children[0];
+ await button.onclick();assert.equal(h.actions.includes("other"),false);assert.equal(h.actions.includes("event"),false);
+ mode="hold";const stalled=button.onclick();await new Promise(resolve=>setImmediate(resolve));
+ clock.expire();await stalled;assert.equal(button.disabled,false);
+ mode="valid";await button.onclick();assert.equal(h.actions.filter(x=>x==="event").length,1);
+ release([{id:"event",title:"Late",organizer_id:"owner"}]);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.actions.filter(x=>x==="event").length,1);assert.equal(clock.size(),0);
 });
