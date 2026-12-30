@@ -67,7 +67,7 @@ test('a failed contact list refresh does not empty a conversation in the same se
   const end=html.indexOf('function updateRecipients()',start);
   const select={value:'A'};
   const context={
-    session:{user:{id:'viewer'},access_token:'token'},publicProfiles:[{id:'A'}],navigator:{onLine:true},
+    session:{user:{id:'viewer'},access_token:'token'},avatarAccountEpoch:1,logoutInProgress:false,AbortController,setTimeout,clearTimeout,publicProfiles:[{id:'A'}],navigator:{onLine:true},
     api:async()=>{throw Error('offline');},refreshLikeProfiles(){},
     updateRecipients(){select.value=context.publicProfiles[0]?.id||'';}
   };
