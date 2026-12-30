@@ -4890,7 +4890,7 @@ function resetMemberDirectory(){
  friendshipMutation=null;
  ++peoplePremiumGeneration;
  ++relationshipRequest;
- ++recRequest;
+ ++recRequest;recWriteFlight=null;
  retryReceivedLikes=null;
  profileRefreshFlight=null;
  clearMemberSearch();
@@ -4912,7 +4912,7 @@ function resetMemberDirectory(){
  for(const option of el("nearbyRadius").options)option.disabled=option.value==="10";
  el("nearbyPanel").open=el("premiumPeopleFilters").open=false;
  recRoot.replaceChildren();
- recRoot.hidden=recToggle.disabled=true;
+ recRoot.hidden=recToggle.disabled=true;recToggle.checked=false;
  setRecommendationStatus("");
  el("blockContact").disabled=false;
  resetDailyQuotas();
@@ -7119,7 +7119,7 @@ const recommendationMessages={
  "Einstellung wird gespeichert…":["Saving preference…","Ukladám nastavenie…","Ukládání nastavení…"],
  "Speichern fehlgeschlagen. Bitte erneut versuchen.":["Could not save. Please try again.","Uloženie zlyhalo. Skús znova.","Uložení selhalo. Zkus to znovu."]
 };function recText(key){if(currentLanguage==="de")return key;const values=recommendationMessages[key];return values?.[currentLanguage==="sk"?1:currentLanguage==="cs"?2:0]||key;}
-let recRequest=0;
+let recRequest=0,recWriteFlight=null;
 let recommendationStatus = "";
 function setRecommendationStatus(value) {
   recommendationStatus = value;
@@ -7144,20 +7144,32 @@ function syncRecommendationLabels() {
 }
 
 async function refreshMemberRecommendations(){
- const request=++recRequest,uid=session?.user?.id;
- recRoot.replaceChildren();setRecommendationStatus("");
- const key="zazimo.recommendations."+(uid||"guest");
+ const uid=session?.user?.id,epoch=avatarAccountEpoch;
+ if(logoutInProgress||(recWriteFlight&&recWriteFlight.uid===uid&&recWriteFlight.epoch===epoch))return;
+ const request=++recRequest;
+ const current=()=>request===recRequest&&session?.user?.id===uid&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ const visible=()=>current()&&recToggle.checked&&!recRoot.hidden;
+ recRoot.replaceChildren();recRoot.hidden=recToggle.disabled=true;recToggle.checked=false;setRecommendationStatus("");
+ if(!uid){setRecommendationStatus("Bitte anmelden, um Empfehlungen zu sehen.");return;}
+ const key="zazimo.recommendations."+uid;
  let enabled=true;try{enabled=localStorage.getItem(key)!=="false";}catch{}
- if(uid){recToggle.disabled=true;recRoot.hidden=true;try{const prefs=await api("/rest/v1/recommendation_preferences?select=enabled&user_id=eq."+encodeURIComponent(uid));if(request!==recRequest||session?.user?.id!==uid)return;if(typeof prefs?.[0]?.enabled==="boolean"){enabled=prefs[0].enabled;try{localStorage.setItem(key,String(enabled));}catch{}}}catch{if(request!==recRequest||session?.user?.id!==uid)return;setRecommendationStatus("Empfehlungseinstellung nicht verfügbar.");recToggle.checked=false;recToggle.disabled=false;return;}}
+ try{
+  const prefs=await api("/rest/v1/recommendation_preferences?select=user_id,enabled&user_id=eq."+encodeURIComponent(uid),{cache:"no-store",redirect:"error"},current);
+  if(!current())return;
+  if(!Array.isArray(prefs)||prefs.length>1||(prefs.length===1&&(prefs[0]?.user_id!==uid||typeof prefs[0]?.enabled!=="boolean")))throw Error("Invalid recommendation preference");
+  if(prefs.length){enabled=prefs[0].enabled;try{localStorage.setItem(key,String(enabled));}catch{}}
+ }catch{if(!current())return;setRecommendationStatus("Empfehlungseinstellung nicht verfügbar.");recToggle.checked=false;recToggle.disabled=false;return;}
+ if(!current())return;
  recToggle.checked=enabled;
- recToggle.disabled=!uid;
- recRoot.hidden=!uid||!enabled;
- if(!uid||!enabled){setRecommendationStatus(uid?"Empfehlungen deaktiviert.":"Bitte anmelden, um Empfehlungen zu sehen.");return;}
+ recToggle.disabled=false;
+ recRoot.hidden=!enabled;
+ if(!enabled){setRecommendationStatus("Empfehlungen deaktiviert.");return;}
  setRecommendationStatus("Empfehlungen werden geladen…");
  try{
-  const data=await api("/rest/v1/rpc/recommend_members",{method:"POST",body:JSON.stringify({})});
-  if(request!==recRequest||session?.user?.id!==uid||!recToggle.checked||recRoot.hidden)return;
-  const rows=Array.isArray(data)?data:[];
+  const data=await api("/rest/v1/rpc/recommend_members",{method:"POST",body:JSON.stringify({}),cache:"no-store",redirect:"error"},visible);
+  if(!visible())return;
+  if(!Array.isArray(data))throw Error("Invalid recommendation response");
+  const rows=data;
   const seenRecommended=new Set();
   const visibleRows=rows.filter(member=>{if(!member||typeof member!=="object"||Array.isArray(member)||!hasDirectoryName(member.display_name??member.name))return false;const id=typeof member.user_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(member.user_id)?member.user_id:member.id;if(typeof id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)||id.toLowerCase()===uid.toLowerCase()||blockedIds.some(blocked=>typeof blocked==="string"&&blocked.toLowerCase()===id.toLowerCase())||seenRecommended.has(id.toLowerCase()))return false;seenRecommended.add(id.toLowerCase());return true;}).slice(0,20);
   setRecommendationStatus(visibleRows.length || "Noch keine Empfehlungen verfügbar.");
@@ -7170,12 +7182,39 @@ async function refreshMemberRecommendations(){
    if(Array.isArray(interests)&&interests.length){const seenInterests=new Set();const safeInterests=interests.filter(value=>{if(typeof value!=="string")return false;const normalized=value.trim().toLocaleLowerCase("de-DE");if(!normalized||seenInterests.has(normalized)||/^(beziehung|relationship|dating|partnerschaft|vzťah|vztah|partnerský vzťah|partnerstvo|romance|romantik|romantika|liebe|láska|laska|zoznamovanie|seznamování|seznamovani|randění|randenie|partner search|partner suche|partnersuche)$/iu.test(normalized))return false;seenInterests.add(normalized);return true;});if(safeInterests.length){const p=document.createElement("p");p.append(recommendationLabel("Gemeinsam"),": ",safeInterests.slice(0,4).map(x=>x.trim()).join(", "));card.append(p);}}
    const distance=typeof member.distance_km==="number"&&Number.isFinite(member.distance_km)?member.distance_km:NaN;
    if(Number.isFinite(distance)&&distance>=0){const p=document.createElement("p");const band=distance<=5?"0–5":distance<=10?"5–10":distance<=25?"10–25":distance<=50?"25–50":distance<=100?"50–100":distance<=250?"100–250":null;p.append(recommendationLabel("Entfernung"),": ");if(!band)p.append(recommendationLabel("ca.")," ");p.append((band||Math.max(5,Math.round(distance/5)*5))+" km");card.append(p);}
-   const button=document.createElement("button");button.type="button";button.append(recommendationLabel("Profil ansehen"));button.onclick=async()=>{const viewer=session?.user?.id,version=recRequest;if(!viewer||!recToggle.checked||recRoot.hidden)return;button.disabled=true;try{const profiles=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq."+encodeURIComponent(id)+"&limit=1",{cache:"no-store",redirect:"error"});if(session?.user?.id!==viewer||version!==recRequest||!recToggle.checked||recRoot.hidden)return;const profile=Array.isArray(profiles)&&profiles.length===1?profiles[0]:null;if(hasDirectoryName(profile?.display_name)&&typeof profile.id==="string"&&profile.id.toLowerCase()===id.toLowerCase()&&!blockedIds.some(blocked=>typeof blocked==="string"&&blocked.toLowerCase()===profile.id.toLowerCase()))openMemberProfile(profile,true);else setRecommendationStatus("Profil nicht verfügbar.");}catch{if(session?.user?.id===viewer&&version===recRequest&&recToggle.checked&&!recRoot.hidden)setRecommendationStatus("Profil konnte nicht geöffnet werden.");}finally{button.disabled=false;}};card.append(button);fragment.append(card);
+   const button=document.createElement("button");button.type="button";button.append(recommendationLabel("Profil ansehen"));
+   const cardCurrent=()=>visible()&&recRoot.contains(button);
+   button.onclick=async()=>{
+    if(!cardCurrent()||button.disabled)return;
+    button.disabled=true;
+    try{
+     const profiles=await api("/rest/v1/profiles?select=id,display_name,city,bio,interests,avatar_path&id=eq."+encodeURIComponent(id)+"&limit=1",{cache:"no-store",redirect:"error"},cardCurrent);
+     if(!cardCurrent())return;
+     const profile=Array.isArray(profiles)&&profiles.length===1?profiles[0]:null;
+     if(hasDirectoryName(profile?.display_name)&&typeof profile.id==="string"&&profile.id.toLowerCase()===id.toLowerCase()&&!blockedIds.some(blocked=>typeof blocked==="string"&&blocked.toLowerCase()===profile.id.toLowerCase()))openMemberProfile(profile,true);
+     else setRecommendationStatus("Profil nicht verfügbar.");
+    }catch{if(cardCurrent())setRecommendationStatus("Profil konnte nicht geöffnet werden.");}
+    finally{if(cardCurrent())button.disabled=false;}
+   };
+   card.append(button);fragment.append(card);
   }
-  if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)recRoot.replaceChildren(fragment);
- }catch(e){if(request===recRequest&&session?.user?.id===uid&&recToggle.checked&&!recRoot.hidden)setRecommendationStatus("Empfehlungen derzeit nicht verfügbar.");}
+  if(visible())recRoot.replaceChildren(fragment);
+ }catch(e){if(visible())setRecommendationStatus("Empfehlungen derzeit nicht verfügbar.");}
 }
-recToggle.addEventListener("change",async()=>{const uid=session?.user?.id;if(!uid)return;const enabled=recToggle.checked,request=++recRequest;recToggle.disabled=true;recRoot.replaceChildren();recRoot.hidden=true;setRecommendationStatus("Einstellung wird gespeichert…");try{await api("/rest/v1/recommendation_preferences",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:uid,enabled})});if(session?.user?.id!==uid||request!==recRequest)return;try{localStorage.setItem("zazimo.recommendations."+uid,String(enabled));}catch{}await refreshMemberRecommendations();}catch{if(session?.user?.id!==uid||request!==recRequest)return;recToggle.checked=!enabled;recToggle.disabled=false;setRecommendationStatus("Speichern fehlgeschlagen. Bitte erneut versuchen.");}});
+recToggle.addEventListener("change",async()=>{
+ const uid=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!uid||logoutInProgress||recToggle.disabled||recWriteFlight)return;
+ const enabled=recToggle.checked,request=++recRequest,flight={uid,epoch};recWriteFlight=flight;
+ const current=()=>recWriteFlight===flight&&request===recRequest&&session?.user?.id===uid&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ recToggle.disabled=true;recRoot.replaceChildren();recRoot.hidden=true;setRecommendationStatus("Einstellung wird gespeichert…");
+ try{
+  await api("/rest/v1/recommendation_preferences",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:uid,enabled}),cache:"no-store",redirect:"error"},current);
+  if(!current())return;
+  try{localStorage.setItem("zazimo.recommendations."+uid,String(enabled));}catch{}
+  recWriteFlight=null;await refreshMemberRecommendations();
+ }catch{if(!current())return;recToggle.checked=!enabled;recToggle.disabled=false;setRecommendationStatus("Speichern fehlgeschlagen. Bitte erneut versuchen.");}
+ finally{if(recWriteFlight===flight)recWriteFlight=null;}
+});
 window.addEventListener("storage",event=>{const uid=session?.user?.id;if(!uid||event.key!=="zazimo.recommendations."+uid)return;refreshMemberRecommendations();});
 
 

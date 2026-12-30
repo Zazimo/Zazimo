@@ -68,6 +68,7 @@ function createDocument() {
       this.dispatchEvent(event);
       this.onclick?.(event);
     }
+    contains(node) { return this===node || this.children.some(c=>c instanceof Element && c.contains(node)); }
     querySelector(tag) {
       // The account transition updates labels in unrelated group and activity forms.
       if (['#groupPostForm button[type="submit"]', '#form h2', 'label[for="subcategory"]',
@@ -2180,4 +2181,63 @@ test('In-flight unblock cannot authorize a contact write before its response', a
   submitMessage(app,6,'retain during unblock');await tick();
   assert.equal(textWrites,1);
   assert.equal(unblockWrites,1);
+});
+
+test('retired recommendation card cannot initiate a profile lookup after A to B to A',async t=>{
+ let reads=0;
+ const app=await openDirectory(t,(url)=>{
+  if(new URL(url).pathname.endsWith('/profiles')&&new URL(url).searchParams.get('id')==='eq.'+uid(6))reads++;
+ });
+ await app.run('refreshMemberRecommendations()');
+ const old=app.byId('recommendationsResults').querySelector('button');assert.ok(old);
+ await app.run('setSession(fixtures.session(2))');await app.run('setSession(fixtures.session(1,3))');
+ await app.run('refreshMemberRecommendations()');
+ const fresh=app.byId('recommendationsResults').querySelector('button');assert.ok(fresh&&fresh!==old);
+ const before=reads;await old.onclick();assert.equal(reads,before);
+ await fresh.onclick();assert.equal(reads,before+1);
+});
+test('recommendation profile request waiting on token refresh is not sent after the card is replaced',async t=>{
+ let reads=0,gate=null,refreshStarted=false;
+ const app=await openDirectory(t,(url)=>{
+  const {pathname,searchParams}=new URL(url);
+  if(pathname.endsWith('/auth/v1/token')&&gate){refreshStarted=true;return gate.promise;}
+  if(pathname.endsWith('/profiles')&&searchParams.get('id')==='eq.'+uid(6))reads++;
+ });
+ await app.run('refreshMemberRecommendations()');
+ const old=app.byId('recommendationsResults').querySelector('button');assert.ok(old);
+ gate=Promise.withResolvers();
+ app.run('session.refresh_token="synthetic-refresh";session.expires_at=Math.floor(Date.now()/1000)-10');
+ const pending=old.onclick();await app.tick();assert.equal(refreshStarted,true);
+ const newer=app.run('refreshMemberRecommendations()');
+ gate.resolve(Response.json({...app.fixtures.session(1,4),refresh_token:'rotated',expires_at:Math.floor(Date.now()/1000)+3600}));
+ await Promise.all([pending,newer]);assert.equal(reads,0);
+ const fresh=app.byId('recommendationsResults').querySelector('button');assert.ok(fresh&&fresh!==old);await fresh.onclick();assert.equal(reads,1);
+});
+test('preference write hides recommendations and defers overlapping reads until confirmed',async t=>{
+ let enabled=true,reads=0,writes=0,gate=null;
+ const app=await openDirectory(t,async (url,options)=>{
+  const {pathname,searchParams}=new URL(url);
+  if(!pathname.endsWith('/recommendation_preferences'))return;
+  if(options.method==='POST'){writes++;const next=JSON.parse(options.body);if(gate)await gate.promise;enabled=next.enabled;return Response.json([]);}
+  reads++;return Response.json([{user_id:searchParams.get('user_id').slice(3),enabled}]);
+ });
+ await app.run('refreshMemberRecommendations()');
+ assert.match(app.byId('recommendationsResults').textContent,/Bravo/);
+ gate=Promise.withResolvers();
+ const toggle=app.byId('recommendationsEnabled');toggle.checked=false;toggle.dispatchEvent(new Event('change'));
+ await app.tick();assert.equal(writes,1);assert.equal(toggle.disabled,true);assert.equal(app.byId('recommendationsResults').hidden,true);
+ const before=reads;await app.run('refreshMemberRecommendations()');assert.equal(reads,before);
+ gate.resolve();await app.tick();await app.tick();assert.equal(toggle.checked,false);assert.equal(toggle.disabled,false);
+ assert.equal(app.byId('recommendationsResults').hidden,true);assert.equal(reads,before+1);
+});
+test('foreign or malformed recommendation preference fails closed before member RPC',async t=>{
+ let recCalls=0;
+ const app=await createApp(t,url=>{
+  const {pathname}=new URL(url);
+  if(pathname.endsWith('/recommendation_preferences'))return Response.json([{user_id:uid(2),enabled:true}]);
+  if(pathname.endsWith('/recommend_members'))recCalls++;
+ });
+ await app.run('setSession(fixtures.session(1))');await app.run('refreshMemberRecommendations()');
+ assert.equal(recCalls,0);assert.equal(app.byId('recommendationsResults').hidden,true);assert.equal(app.byId('recommendationsEnabled').checked,false);
+ assert.match(app.byId('recommendationsStatus').textContent,/nicht verfügbar/);
 });

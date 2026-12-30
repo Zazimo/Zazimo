@@ -19,15 +19,17 @@ async function checkDirectory(browser, viewport) {
     const profile = (n, display_name) => ({ id: uid(n), display_name, city: 'Rome', interests: ['Hiking', 'Pešia turistika'] });
     const demo = window.demo = {
       session: n => ({ user: { id: uid(n), email: n + '@example.invalid' }, access_token: 'fixture-' + n }),
-      searches: [], sends: 0, likes: 0, nearbyCalls: 0
+      searches: [], sends: 0, likes: 0, nearbyCalls: 0, recommendationProfileReads:0
     };
     const people = [profile(3, '  '), profile(3, 'Roma'), profile(4, 'Blocked')];
     window.fetch = async (url, opts = {}) => {
       const { pathname, searchParams } = new URL(url, location.href);
       const response = data => Response.json(data);
       if (pathname.endsWith('/profiles')) {
-        if (searchParams.get('id') === 'eq.' + uid(3))
+        if (searchParams.get('id') === 'eq.' + uid(3)){
+          ++demo.recommendationProfileReads;
           return response([{ ...profile(3, 'Roma'), avatar_path: uid(3) + '/fixture.jpg' }]);
+        }
         return response(searchParams.has('id') ? [] : people);
       }
       if (pathname.endsWith('/user_blocks')) return response(searchParams.has('blocked_id') ? [] : [{ blocked_id: uid(4) }]);
@@ -44,6 +46,7 @@ async function checkDirectory(browser, viewport) {
         }
         return response([...people, profile(1, 'Self')]);
       }
+      if (pathname.endsWith('/recommend_members')) return response([{user_id:uid(3),display_name:'Roma'}]);
       if (pathname.endsWith('/nearby_members')) {
         ++demo.nearbyCalls;
         return response([1, 3, 3, 4].map(n => ({ member_id:uid(n), distance_band:'10–25 km' })));
@@ -148,6 +151,7 @@ async function checkDirectory(browser, viewport) {
   assert.equal(await page.locator('#messageBody').inputValue(), 'offline draft');
   assert.deepEqual(await page.evaluate(() => [demo.sends, demo.likes]), [0, 1]);
 
+  await page.evaluate(async()=>{await refreshMemberRecommendations();demo.retiredRecommendation=document.querySelector('#recommendationsResults button');if(!demo.retiredRecommendation)throw Error('Missing recommendation card');});
   await page.evaluate(async () => {
     demo.delaySearch = true;
     const pending = runMemberSearch();
@@ -162,6 +166,14 @@ async function checkDirectory(browser, viewport) {
   for (const id of ['peopleSearch', 'premiumCity', 'messageBody']) assert.equal(await page.locator('#' + id).inputValue(), '');
   assert.equal(await page.evaluate(() => memberSearchResult), null);
   assert.equal(await contacts.textContent(), '');
+  await page.evaluate(async()=>{
+    await refreshMemberRecommendations();
+    const old=demo.retiredRecommendation,fresh=document.querySelector('#recommendationsResults button');
+    if(!fresh||old.isConnected||fresh===old)throw Error('Recommendation card was not retired');
+    const before=demo.recommendationProfileReads;
+    await old.onclick();if(demo.recommendationProfileReads!==before)throw Error('Retired recommendation dispatched a read');
+    await fresh.onclick();if(demo.recommendationProfileReads!==before+1)throw Error('Fresh recommendation did not dispatch');
+  });
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();
