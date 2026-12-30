@@ -525,10 +525,106 @@ async function checkReopenedPhoto(browser, width) {
   console.log('Reopened photo retry, last slot and session isolation passed at '+width+'px');
 }
 
+
+// Exercise both actual controls with synthetic HTTP, including a committed
+// mutation whose receipt is lost. No hosted account is used.
+async function checkChatControls(browser, width) {
+ const page=await browser.newPage({viewport:{width,height:844},locale:'de-DE',serviceWorkers:'block'});
+ page.setDefaultTimeout(7500);
+ const user='44af9ae4-e03c-4903-b4df-0d7cb61e19a8', event='076d7d1d-c2a8-47f4-a4a6-dd44bcd93ca5',
+  host='99fc2138-3d5d-4c0c-ba98-3c31307bb330', pin='a4d6ff57-f7f2-4cbd-961f-9f69760853dc';
+ let muted=false,acknowledged=false,foreignMute=true,foreignAck=true;
+ const writes=[],errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.context().route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),method=req.method();
+  const headers={'access-control-allow-origin':'https://zazimo.test','access-control-allow-methods':'GET,POST,PATCH',
+   'access-control-allow-headers':'apikey,authorization,content-type,prefer'};
+  const reply=json=>route.fulfill({headers,json});
+  if(url.href==='https://zazimo.test/')return route.fulfill({path:path.join(__dirname,'..','index.html')});
+  if(method==='OPTIONS')return route.fulfill({headers,status:204});
+  if(url.pathname==='/rest/v1/event_chat_mutes'){
+   // Notification inbox also reads mutes; isolate the actual control query.
+   if(method==='GET'&&url.searchParams.get('select')==='user_id,event_id,muted'){
+    assert.equal(url.searchParams.get('user_id'),'eq.'+user);
+    assert.equal(url.searchParams.get('event_id'),'eq.'+event);
+    assert.equal(url.searchParams.get('limit'),'2');
+    if(foreignMute)return reply([{user_id:host,event_id:event,muted:true}]);
+    return reply(muted?[{user_id:user,event_id:event,muted:true}]:[]);
+   }
+   if(method==='POST'){
+    const body=req.postDataJSON();writes.push(['mute',body]);
+    muted=body.muted;return route.abort();
+   }
+  }
+  if(url.pathname==='/rest/v1/event_announcement_reads'){
+   if(method==='GET'&&url.searchParams.get('select')==='user_id,message_id'){
+    assert.equal(url.searchParams.get('user_id'),'eq.'+user);
+    assert.equal(url.searchParams.get('message_id'),'eq.'+pin);
+    assert.equal(url.searchParams.get('limit'),'2');
+    if(foreignAck)return reply([{user_id:host,message_id:pin}]);
+    return reply(acknowledged?[{user_id:user,message_id:pin}]:[]);
+   }
+   if(method==='POST'){writes.push(['ack',req.postDataJSON()]);acknowledged=true;return route.abort();}
+  }
+  if(url.pathname==='/rest/v1/event_chat_pins')return reply([{message_id:pin}]);
+  if(url.pathname==='/rest/v1/event_chat_messages')return reply([{id:pin,author_id:host,body:'Pinned',created_at:'2026-01-01T10:00:00Z'}]);
+  if(url.pathname.startsWith('/rest/v1/'))return reply([]);
+  return route.abort();
+ });
+ await page.goto('https://zazimo.test/');
+ await page.locator('#languageSelect').selectOption('de');
+ const open=()=>page.evaluate(({user,event,host})=>{
+  session={user:{id:user},access_token:'synthetic'};
+  openEventChat({id:event,name:'Trip',organizer_id:host});
+ },{user,event,host});
+ await open();
+ const chat=page.locator('dialog[data-event-chat]'),mute=chat.locator('[data-event-chat-mute]'),ack=chat.locator('[data-event-chat-ack]');
+ async function label(control,text){await control.filter({hasText:text}).waitFor();assert.equal(await control.textContent(),text);}
+ await label(mute,'Einstellung erneut laden');
+ await label(ack,'Einstellung erneut laden');
+ foreignMute=foreignAck=false;
+ await mute.click();await label(mute,'Chat stummschalten');
+ await ack.click();await label(ack,'Als gelesen bestätigen');
+ assert.deepEqual(writes,[]);
+ await mute.click();await label(mute,'Benachrichtigungen aktivieren');
+ await ack.click();await label(ack,'✓ Gelesen');assert.ok(await ack.isDisabled());
+ assert.deepEqual(writes,[['mute',{user_id:user,event_id:event,muted:true}],['ack',{user_id:user,message_id:pin}]]);
+ await chat.getByRole('button',{name:'Schließen',exact:true}).click();
+ await chat.waitFor({state:'detached'});
+ // Ignore abort in a delayed HTTP response, as a suspended mobile browser
+ // can do. Expiry must offer retry, not accept the late response.
+ await page.clock.install();
+ await page.evaluate(()=>{
+  const before=window.fetch;
+  window.fetch=async (...args)=>{
+   const response=await before(...args);
+   if(!response.url.includes('/event_chat_mutes?')||!response.url.includes('user_id'))return response;
+   window.fetch=before;
+   await new Promise(resolve=>{window.releaseMute=resolve;});
+   return response;
+  };
+ });
+ await open();
+ await page.waitForFunction(()=>!!window.releaseMute);
+ await page.clock.fastForward(16000);
+ await label(mute,'Einstellung erneut laden');
+ await page.evaluate(()=>window.releaseMute());
+ await label(mute,'Einstellung erneut laden');
+ await mute.click();await label(mute,'Benachrichtigungen aktivieren');
+ // Keep a stale DOM action across a retired same-ID account epoch.
+ await page.evaluate(()=>{window.retiredMute=document.querySelector('[data-event-chat-mute]');++avatarAccountEpoch;});
+ await page.evaluate(()=>window.retiredMute.onclick());
+ assert.equal(writes.length,2);
+ assert.deepEqual(errors,[]);
+ await page.close();
+ console.log('Event mute and announcement consent recovery passed at '+width+'px');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    for (const width of [390, 1280]) await check(browser, width);
+    for (const width of [390, 1280]) { await check(browser, width); await checkChatControls(browser, width); }
     await checkPhotos(browser);
     await checkPhotos(browser, true);
     for (const width of [390, 1280]) await checkReopenedPhoto(browser, width);
