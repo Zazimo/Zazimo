@@ -157,6 +157,40 @@ async function scenario(browser,width){
   assert.deepEqual(directory.retired,[]);
   assert.ok(directory.freshCalls.some(x=>x.path.endsWith("community_members")&&x.method==="POST"));
   assert.equal(directory.cleared,true);assert.equal(directory.staleDispatches,0);
+  // Group/photo scope, malformed signed response, and logout at the dispatch boundary.
+  const privacy=await page.evaluate(async()=>{
+   const p={id:"photo-post",group_id:groupTest.group.id,author_id:"member",body:"Fixture photo",created_at:"2026-12-29T12:00:00Z",photo_path:"test-group/member/fixture.jpg"};
+   const valid=communityPhotoPath(p,p.group_id);
+   const wrong=communityPhotoPath({...p,photo_path:"test-other/member/fixture.jpg"},p.group_id);
+   const wrongOwner=communityPhotoPath({...p,photo_path:"test-group/other/fixture.jpg"},p.group_id);
+   const invalid=communityPhotoPath({...p,photo_path:"test-group/member/../fixture.jpg"},p.group_id);
+   const wrongCapability=communityPhotoSignedURL({signedURL:"/object/sign/community-photos/test-other/member/fixture.jpg?token=fixture"},valid);
+   const duplicate=communityPhotoSignedURL({signedURL:"/object/sign/community-photos/"+valid+"?token=a&token=b"},valid);
+   const good=communityPhotoSignedURL({signedURL:"/object/sign/community-photos/"+valid+"?token=fixture"},valid);
+   const previousPosts=groupTest.posts;groupTest.posts=[p,{...p,id:"blocked",author_id:"blocked",body:"Blocked fixture",photo_path:null},{...p,id:"bad",photo_path:"test-other/member/fixture.jpg"}];
+   blockedIds=["blocked"];
+   const apiOriginal=api;let signs=0,dispatches=0,release,entered;
+   const waiting=new Promise(resolve=>entered=resolve);
+   api=async(path,options,canSend,...rest)=>{
+    if(path.startsWith("/storage/v1/object/sign/community-photos/")){
+     signs++;entered();await new Promise(resolve=>release=resolve);
+     if(canSend())dispatches++;
+     return {signedURL:"/object/sign/community-photos/"+valid+"?token=fixture"};
+    }
+    return apiOriginal(path,options,canSend,...rest);
+   };
+   await refreshSocialFeed();await waiting;
+   const root=document.getElementById("feedPosts");
+   const cards=root.querySelectorAll("article"),open=cards[0].querySelector("button");
+   const count=cards.length,hidden=cards[0].querySelector("img").hidden;
+   logoutInProgress=true;
+   const before=groupTest.directoryCalls.length;
+   await open.onclick();release();await new Promise(resolve=>setTimeout(resolve,30));
+   const staleNav=groupTest.directoryCalls.length-before,stillHidden=cards[0].querySelector("img").hidden;
+   logoutInProgress=false;api=apiOriginal;blockedIds=[];groupTest.posts=previousPosts;await refreshSocialFeed();
+   return {valid,wrong,wrongOwner,invalid,wrongCapability,duplicate,good:!!good,count,hidden,stillHidden,signs,dispatches,staleNav};
+  });
+  assert.deepEqual(privacy,{valid:"test-group/member/fixture.jpg",wrong:null,wrongOwner:null,invalid:null,wrongCapability:null,duplicate:null,good:true,count:2,hidden:true,stillHidden:true,signs:1,dispatches:0,staleNav:0});
   // The actual account transition must synchronously retire feed cards.
   const reset=await page.evaluate(async()=>{
    const oldFeed=document.getElementById("feedPosts");
