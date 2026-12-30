@@ -330,9 +330,11 @@ function activityActionsHarness(sourceText=source){
  const fields={},calls=[],opened=[],prompts=[],alerts=[],clipboard=[];
  const node=()=>({open:false,isConnected:true,hidden:false,disabled:false,textContent:"",children:[],classList:{toggle(){}},replaceChildren(){this.children=[];},append(...a){this.children.push(...a);},setAttribute(){},addEventListener(_,fn){this.handler=fn;},showModal(){this.open=true;},click(){opened.push("anchor");},remove(){this.isConnected=false;}});
  const el=id=>fields[id]??=node();
- const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentEventId:null,currentLanguage:"en",participants:[],publicProfiles:[],attendanceRequestsPending:new Set(),URL,location:new URL("https://app.invalid"),history:{replaceState(){}},navigator:{onLine:true,clipboard:{writeText:async v=>clipboard.push(v)}},window:{isSecureContext:true,open:()=>opened.push("map")},document:{getElementById:el,createElement:node,body:{append(){}}},uiText:x=>x,activityDisplay:x=>x,activityCategoryLabel:()=>"",activityDateText:()=>"",eventCountdownText:()=>"",activityMapPoint:()=>null,eventShareLink:()=>"https://app.invalid/?event=event",meetingPointLink:()=>"",resetEventComment(){},loadComments(){},showEventMembers:()=>opened.push("members"),openEventChat:()=>opened.push("chat"),downloadEventCalendar:()=>opened.push("calendar"),prompt:m=>prompts.push(m),alert:m=>alerts.push(m),render(){},refreshRemote:async()=>{},api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentEventId:null,currentLanguage:"en",participants:[],publicProfiles:[],attendanceRequestsPending:new Set(),attendanceUnconfirmed:new Set(),participantRefreshGeneration:0,activitySnapshotRevision:0,AbortController,performance,setTimeout,clearTimeout,refreshParticipants:async()=>{},URL,location:new URL("https://app.invalid"),history:{replaceState(){}},navigator:{onLine:true,clipboard:{writeText:async v=>clipboard.push(v)}},window:{isSecureContext:true,open:()=>opened.push("map")},document:{getElementById:el,createElement:node,body:{append(){}}},uiText:x=>x,activityDisplay:x=>x,activityCategoryLabel:()=>"",activityDateText:()=>"",eventCountdownText:()=>"",activityMapPoint:()=>null,eventShareLink:()=>"https://app.invalid/?event=event",meetingPointLink:()=>"",resetEventComment(){},loadComments(){},showEventMembers:()=>opened.push("members"),openEventChat:()=>opened.push("chat"),downloadEventCalendar:()=>opened.push("calendar"),prompt:m=>prompts.push(m),alert:m=>alerts.push(m),render(){},refreshRemote:async()=>{},api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
  context.respond=async(path)=>path.includes("/events?")?[{id:"event",capacity:3}]:[];
- vm.runInNewContext(sourceText.slice(start,end),context);
+ const deadlineStart=sourceText.indexOf("async function readEventAttachmentMetadata("),deadlineEnd=sourceText.indexOf("function validEventAttachmentName(",deadlineStart);
+ assert.ok(deadlineStart>=0&&deadlineEnd>deadlineStart);
+ vm.runInNewContext(sourceText.slice(deadlineStart,deadlineEnd)+"\n"+sourceText.slice(start,end),context);
  const event={id:"event",name:"Hike",place:"Place",description:"Description",date:"2099-01-01",capacity:3,organizer_id:"owner"};
  return {context,el,node,calls,opened,prompts,alerts,clipboard,event,show:()=>context.showDetails(event)};
 }
@@ -360,15 +362,30 @@ test("retired activity cards and delayed attendance preflight cannot act under a
  const h=activityActionsHarness(),button=h.node(),details=h.node();let finish;
  h.context.bindActivityDetails(details,h.event);h.context.bindActivityAttendance(button,h.event,false);
  h.context.respond=path=>path.includes("/events?")?new Promise(r=>finish=r):Promise.resolve([]);
- const pending=button.handler();assert.equal(h.calls.length,2);
+ const pending=button.handler();await tick();assert.equal(h.calls.length,2);
  h.context.avatarAccountEpoch+=2;assert.equal(h.calls[0].guard(),false);
  finish([{id:"event",capacity:3}]);await pending;
  details.handler();assert.equal(h.el("eventDialog").open,false);
  assert.equal(h.calls.length,2);
- const fresh=h.node();h.context.respond=async path=>path.includes("/events?")?[{id:"event",capacity:3}]:[];
+ const fresh=h.node();h.context.respond=async(path,options)=>path.includes("/events?")?[{id:"event",capacity:3}]:options.method==="POST"?[{event_id:"event",user_id:"viewer"}]:[];
  h.context.bindActivityAttendance(fresh,h.event,false);await fresh.handler();
  const writes=h.calls.filter(c=>c.options?.method==="POST");
- assert.equal(writes.length,1);assert.deepEqual(JSON.parse(writes[0].options.body),{event_id:"event",user_id:"viewer"});assert.equal(writes[0].guard(),true);
+ assert.equal(writes.length,1);assert.deepEqual(JSON.parse(writes[0].options.body),{event_id:"event",user_id:"viewer"});assert.equal(writes[0].guard(),false);
+ assert.equal(h.context.participants.length,1);
+});
+test("attendance lost receipt uses read-only recovery, rejects foreign rows and never repeats the mutation",async()=>{
+ const h=activityActionsHarness();let present=false,failed=false,writes=0;
+ h.context.respond=async(path,options)=>{
+  if(path.includes("/events?"))return [{id:"event",capacity:3}];
+  if(options.method==="POST"){writes++;present=true;failed=true;throw Error("lost receipt");}
+  if(failed)return [{event_id:"foreign",user_id:"viewer"}];
+  return present?[{event_id:"event",user_id:"viewer"}]:[];
+ };
+ const join=h.node();h.context.bindActivityAttendance(join,h.event,false);await join.handler();
+ assert.equal(writes,1);assert.equal(h.context.participants.length,0);
+ failed=false;const recovery=h.node();h.context.bindActivityAttendance(recovery,h.event,false);
+ assert.equal(recovery.textContent,"Check attendance");await recovery.handler();
+ assert.equal(writes,1);assert.equal(h.context.participants.length,1);
 });
 
 
