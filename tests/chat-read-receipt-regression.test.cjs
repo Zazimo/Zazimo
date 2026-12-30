@@ -38,6 +38,17 @@ class Element extends EventTarget {
   removeAttribute(name) { delete this[name]; }
   append(...children) { this.childNodes.push(...children); }
   replaceChildren(...children) { this.childNodes = children; }
+  contains(target) { return this === target || this.childNodes.some(child => child.contains?.(target)); }
+  querySelectorAll(selector) {
+    assert.equal(selector, '[data-event-chat-pin]');
+    const matches = [];
+    const visit = node => {
+      if (node.dataset && Object.hasOwn(node.dataset, 'eventChatPin')) matches.push(node);
+      for (const child of node.childNodes ?? []) visit(child);
+    };
+    for (const child of this.childNodes) visit(child);
+    return matches;
+  }
   showModal() { this.open = true; }
   close() { this.open = false; this.dispatchEvent(new Event('close')); }
   remove() {}
@@ -59,7 +70,7 @@ function chat({write, messages, intercept, hidden = false} = {}) {
   state.timers = timers;
   const context = {
     performance, setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
-    document, session, URLSearchParams, queueMicrotask, currentLanguage: "sk",
+    document, session, URLSearchParams, queueMicrotask, currentLanguage: "sk", navigator: {onLine: true},
     avatarAccountEpoch: 0, logoutInProgress: false, blockedIds: [], AbortController,
     console: {warn() {}}, recentChatReports: [], pendingChatReports: new Map(),
     publicProfiles: [], presenceAvatar: () => new Element(),
