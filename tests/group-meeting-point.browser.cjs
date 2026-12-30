@@ -208,6 +208,53 @@ async function scenario(browser,width){
    }finally{window.setTimeout=originalTimer;root.remove();api=original;}
   });
   assert.deepEqual(reactionRace,{conflictPreserved:true,recovered:true,retiredWrite:true,final:"wow",writes:3,reads:4});
+  // Group comment reads and writes are scoped to one open details view.
+  // Recovery after an ambiguous mutation is a read, not an automatic replay.
+  const commentRecovery=await page.evaluate(async()=>{
+   const original=api,originalConfirm=window.confirm;
+   const p={id:"comment-fixture"},g=groupTest.group;
+   let comments=[],writes=0,reads=0,invalid=false,failRead=true,mode="normal",entered,release,staleDispatches=0;
+   const row=(id,body)=>({id,post_id:p.id,author_id:"member",body,created_at:"2026-12-30T12:00:00Z"});
+   const pause=()=>new Promise(resolve=>setTimeout(resolve,30));
+   api=async(path,options,canSend,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_post_comments"))return original(path,options,canSend,...rest);
+    if(!canSend())throw Error("retired");
+    if(!options?.method){
+     reads++;if(failRead)throw Error("offline");
+     return invalid?[{...row("wrong","Foreign"),post_id:"foreign"}]:comments.slice();
+    }
+    writes++;
+    if(mode==="stall"){entered();await new Promise(resolve=>release=resolve);if(!canSend())return [];staleDispatches++;}
+    if(options.method==="POST"){const body=JSON.parse(options.body).body,c=row("comment-"+writes,body);comments.unshift(c);return [c];}
+    if(options.method==="DELETE"){const previous=comments.shift();if(mode==="lost")throw Error("receipt lost");return previous?[previous]:[];}
+    throw Error("unexpected method");
+   };
+   const box=groupCommentControls(p,g,()=>true);document.body.append(box);
+   const form=box.querySelector("form"),input=form.querySelector("textarea"),submit=form.querySelector("button"),refresh=[...box.children].find(x=>x.tagName==="BUTTON"),status=box.querySelector('[role="status"]');
+   const send=()=>form.onsubmit({preventDefault(){}});
+   const draft=value=>{input.value=value;input.dispatchEvent(new Event("input",{bubbles:true}));};
+   window.confirm=()=>true;
+   try{
+    box.open=true;await pause();draft("First");
+    await send();const readBlocked=submit.disabled&&!refresh.disabled&&writes===0;
+    failRead=false;await refresh.onclick();await send();
+    const posted=comments.length===1&&comments[0].body==="First"&&!input.value&&!submit.disabled;
+    invalid=true;await refresh.onclick();
+    const malformedBlocked=submit.disabled&&!refresh.disabled&&!box.textContent.includes("Foreign");
+    invalid=false;await refresh.onclick();
+    mode="lost";const del=box.querySelector("div.card button");await del.onclick();
+    const reconciled=comments.length===0&&writes===2&&!submit.disabled&&status.textContent.includes("potvrdiť");
+    mode="stall";draft("Old draft");
+    const waiting=new Promise(resolve=>entered=resolve),pending=send();await waiting;
+    box.open=false;await pause();box.open=true;await pause();draft("Fresh draft");
+    const reopened=!submit.disabled&&status.textContent.includes("potvrdiť");
+    release();await pending;await pause();
+    const oldRetired=input.value==="Fresh draft"&&staleDispatches===0&&comments.length===0;
+    mode="normal";await send();
+    return {readBlocked,posted,malformedBlocked,reconciled,reopened,oldRetired,final:comments[0]?.body,writes,reads};
+   }finally{box.remove();api=original;window.confirm=originalConfirm;}
+  });
+  assert.deepEqual(commentRecovery,{readBlocked:true,posted:true,malformedBlocked:true,reconciled:true,reopened:true,oldRetired:true,final:"Fresh draft",writes:4,reads:8});
   // Group directory cards and pending reads belong to the account that loaded them.
   const directory=await page.evaluate(async()=>{
    const panel=document.getElementById("groupsPanel"),root=document.getElementById("groupResults");

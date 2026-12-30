@@ -5762,7 +5762,104 @@ function groupReactions(p,g,active){
  async function load(){if(busy||!current())return;busy=true;ready=false;updateControls();try{await readSnapshot();}finally{busy=false;updateControls();}}
  retry.onclick=load;Promise.resolve().then(load);return root;
 }
-function groupCommentControls(p,g,active){const box=document.createElement("details");const summary=document.createElement("summary");summary.textContent="Kommentare";const list=document.createElement("div");const form=document.createElement("form");const input=document.createElement("textarea");input.required=true;input.maxLength=1000;input.placeholder="Kommentar schreiben";const submit=document.createElement("button");submit.type="submit";submit.textContent="Senden";const status=document.createElement("p");status.className="small";status.setAttribute("role","status");form.append(input,submit);box.append(summary,list,form,status);let loadGeneration=0;async function load(){if(!active()||!box.open)return;const generation=++loadGeneration;const current=()=>active()&&box.open&&generation===loadGeneration;try{const rows=await api("/rest/v1/community_post_comments?post_id=eq."+encodeURIComponent(p.id)+"&select=id,author_id,body,created_at&order=created_at.asc&limit=100",{},current);if(!current())return;list.replaceChildren();const visibleComments=rows.filter(c=>!blockedIds.includes(c.author_id));if(!visibleComments.length)list.textContent="Keine sichtbaren Kommentare.";for(const c of visibleComments){const item=document.createElement("div");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(x=>x.id===c.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(c.created_at).toLocaleString("de-DE");const body=document.createElement("p");body.className="detail-description";body.textContent=c.body;item.append(author,time,body);if(c.author_id===session?.user?.id||g.owner_id===session?.user?.id){const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent=currentLanguage==="sk"?"Odstrániť":"Löschen";del.onclick=async()=>{const viewer=session?.user?.id;if(!viewer||!current()||del.disabled||!(c.author_id===viewer||g.owner_id===viewer))return;if(!confirm(currentLanguage==="sk"?"Odstrániť komentár?":"Kommentar löschen?"))return;if(!current())return;if(!navigator.onLine){status.textContent=currentLanguage==="sk"?"Na odstránenie komentára potrebuješ internet.":"Zum Löschen des Kommentars ist Internet erforderlich.";return;}del.disabled=true;try{const deleted=await api("/rest/v1/community_post_comments?id=eq."+encodeURIComponent(c.id)+"&post_id=eq."+encodeURIComponent(p.id)+"&select=id",{method:"DELETE",headers:{"Prefer":"return=representation"}},current);if(!current())return;if(!Array.isArray(deleted)||!deleted.some(x=>String(x.id)===String(c.id)))throw Error(currentLanguage==="sk"?"Komentár sa nepodarilo odstrániť.":"Kommentar konnte nicht gelöscht werden.");await load();}catch(e){if(current())status.textContent=e.message;}finally{del.disabled=false;}};item.append(del);}list.append(item);}}catch(e){if(current())status.textContent=e.message;}}box.ontoggle=()=>{if(box.open)return load();else ++loadGeneration;};form.onsubmit=async e=>{e.preventDefault();const body=input.value.trim();if(!body||!active()||!box.open||submit.disabled)return;submit.disabled=true;try{await api("/rest/v1/community_post_comments",{method:"POST",body:JSON.stringify({post_id:p.id,author_id:session.user.id,body})},()=>active()&&box.open);if(!active()||!box.open)return;if(input.value.trim()===body)input.value="";status.textContent="";await load();}catch(err){if(active()&&box.open)status.textContent=err.message;}finally{if(active())submit.disabled=false;}};return box;}
+function groupCommentControls(p,g,active){
+ const box=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("div"),form=document.createElement("form"),input=document.createElement("textarea"),submit=document.createElement("button"),status=document.createElement("p"),refresh=document.createElement("button");
+ const message=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
+ summary.textContent=message("Kommentare","Komentáre","Comments");
+ input.required=true;input.maxLength=1000;input.placeholder=message("Kommentar schreiben","Napísať komentár","Write a comment");
+ submit.type="submit";submit.textContent=message("Senden","Odoslať","Send");submit.disabled=true;
+ refresh.type="button";refresh.textContent=message("Aktualisieren","Obnoviť","Refresh");refresh.disabled=true;
+ status.className="small";status.setAttribute("role","status");form.append(input,submit);box.append(summary,list,form,refresh,status);
+ const viewer=session?.user?.id,account=groupAccountGuard(viewer),base="/rest/v1/community_post_comments";
+ const filter="post_id=eq."+encodeURIComponent(p.id),fields="id,post_id,author_id,body,created_at";
+ const unconfirmed=()=>message("Änderung nicht bestätigt. Prüfe die aktuellen Kommentare, bevor du erneut sendest. ","Zmenu sa nepodarilo potvrdiť. Pred opätovným odoslaním skontroluj aktuálne komentáre. ","Change not confirmed. Check the current comments before sending again. ");
+ let view=null,draftRevision=0,resumeUncertain=false;
+ input.addEventListener("input",()=>++draftRevision);
+ const eligible=()=>account()&&active()&&box.isConnected&&box.open;
+ const current=v=>!!v&&view===v&&eligible()&&!v.scope.signal.aborted;
+ const bounded=(v,task)=>readEventAttachmentMetadata(task,v.scope,()=>current(v),15000);
+ function validRow(c){return !!c&&typeof c.id==="string"&&!!c.id&&c.post_id===p.id&&typeof c.author_id==="string"&&!!c.author_id&&typeof c.body==="string"&&c.body.length<=1000&&typeof c.created_at==="string"&&Number.isFinite(Date.parse(c.created_at));}
+ function controls(v){
+  if(!current(v))return;
+  submit.disabled=v.busy||!v.ready;refresh.disabled=v.busy;
+  for(const del of v.deletes)del.disabled=v.busy||!v.ready;
+ }
+ function retire(){
+  if(view?.mutationPending)resumeUncertain=true;
+  const previous=view;view=null;previous?.scope.abort();
+  submit.disabled=refresh.disabled=true;list.replaceChildren();status.textContent="";
+ }
+ async function snapshot(v,prefix=""){
+  v.ready=false;controls(v);
+  try{
+   const rows=await bounded(v,(signal,valid)=>api(base+"?"+filter+"&select="+fields+"&order=created_at.desc,id.desc&limit=100",{signal,cache:"no-store"},valid));
+   if(!current(v))return;
+   if(!Array.isArray(rows)||rows.length>100||rows.some(c=>!validRow(c))||new Set(rows.map(c=>c.id)).size!==rows.length)throw Error("Invalid comments");
+   list.replaceChildren();v.deletes=[];
+   const visible=rows.filter(c=>!blockedIds.includes(c.author_id)).reverse();
+   if(!visible.length)list.textContent=message("Keine sichtbaren Kommentare.","Žiadne viditeľné komentáre.","No visible comments.");
+   for(const c of visible){
+    const item=document.createElement("div");item.className="card";
+    const author=document.createElement("strong");author.textContent=publicProfiles.find(x=>x.id===c.author_id)?.display_name||"ZAZIMO Mitglied";
+    const time=document.createElement("p");time.className="small";time.textContent=new Date(c.created_at).toLocaleString();
+    const body=document.createElement("p");body.className="detail-description";body.textContent=c.body;item.append(author,time,body);
+    if(c.author_id===viewer||g.owner_id===viewer){
+     const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent=message("Löschen","Odstrániť","Delete");v.deletes.push(del);
+     del.onclick=async()=>{
+      if(!current(v)||!v.ready||v.busy||!del.isConnected||!(c.author_id===viewer||g.owner_id===viewer))return;
+      if(!confirm(message("Kommentar löschen?","Odstrániť komentár?","Delete comment?"))||!current(v)||!del.isConnected)return;
+      if(!navigator.onLine){status.textContent=message("Zum Löschen des Kommentars ist Internet erforderlich.","Na odstránenie komentára potrebuješ internet.","Connect to the internet to delete the comment.");return;}
+      await mutate(v,async(signal,valid)=>{
+       const deleted=await api(base+"?"+filter+"&id=eq."+encodeURIComponent(c.id)+"&author_id=eq."+encodeURIComponent(c.author_id)+"&select="+fields,{method:"DELETE",signal,cache:"no-store",headers:{Prefer:"return=representation"}},valid);
+       return valid()&&Array.isArray(deleted)&&deleted.length===1&&validRow(deleted[0])&&deleted[0].id===c.id&&deleted[0].author_id===c.author_id;
+      });
+     };
+     item.append(del);
+    }
+    list.append(item);
+   }
+   status.textContent=prefix+(rows.length===100?message("Die neuesten 100 Kommentare werden angezeigt.","Zobrazuje sa posledných 100 komentárov.","Showing the latest 100 comments."):"");v.ready=true;
+  }catch{if(current(v))status.textContent=prefix+message("Kommentare konnten nicht geladen werden. Bitte aktualisieren.","Komentáre sa nepodarilo načítať. Skús ich obnoviť.","Could not load comments. Refresh to try again.");}
+ }
+ async function load(v,prefix=""){
+  if(!current(v)||v.busy)return;v.busy=true;controls(v);
+  try{await snapshot(v,prefix);}
+  finally{v.busy=false;controls(v);}
+ }
+ async function mutate(v,task,onConfirmed){
+  if(!current(v)||v.busy||!v.ready)return;
+  v.busy=true;v.ready=false;v.mutationPending=true;controls(v);
+  status.textContent=message("Änderung wird geprüft…","Overujem zmenu…","Checking change…");
+  let confirmed=false;
+  try{confirmed=await bounded(v,task)===true;}
+  catch{/* A transmitted request can have committed. Never replay it automatically. */}
+  finally{v.mutationPending=false;}
+  try{
+   if(!current(v))return;
+   if(confirmed&&onConfirmed)onConfirmed();
+   await snapshot(v,confirmed?"":unconfirmed());
+  }finally{v.busy=false;controls(v);}
+ }
+ box.ontoggle=()=>{
+  retire();
+  if(!eligible())return;
+  const v=view={scope:new AbortController(),busy:false,ready:false,mutationPending:false,deletes:[]};
+  const prefix=resumeUncertain?unconfirmed():"";resumeUncertain=false;
+  status.textContent=message("Kommentare werden geladen…","Načítavam komentáre…","Loading comments…");
+  return load(v,prefix);
+ };
+ refresh.onclick=()=>load(view);
+ form.onsubmit=async e=>{
+  e.preventDefault();const v=view,body=input.value.trim(),revision=draftRevision;
+  if(!current(v)||!v.ready||v.busy||!body||body.length>1000)return;
+  if(!navigator.onLine){status.textContent=message("Zum Senden ist Internet erforderlich.","Na odoslanie potrebuješ internet.","Connect to the internet to send.");return;}
+  await mutate(v,async(signal,valid)=>{
+   const rows=await api(base+"?select="+fields,{method:"POST",signal,cache:"no-store",headers:{Prefer:"return=representation"},body:JSON.stringify({post_id:p.id,author_id:viewer,body})},valid);
+   return valid()&&Array.isArray(rows)&&rows.length===1&&validRow(rows[0])&&rows[0].author_id===viewer&&rows[0].body===body;
+  },()=>{if(draftRevision===revision&&input.value.trim()===body)input.value="";});
+ };
+ return box;
+}
 // Only sign the post's own group/author object. Treat Storage responses as untrusted.
 function communityPhotoPath(post,groupId){
  const path=post?.photo_path;
