@@ -6866,7 +6866,8 @@ async function openActivityHistory(userId){
   try{
    if(!canSend())throw Error("History unavailable");
    const rows=await boundedMemberPreferenceRequest(controller,()=>api("/rest/v1/rpc/member_activity_history",{method:"POST",cache:"no-store",signal:controller.signal,body:JSON.stringify({member:userId})},canSend));
-   if(!canSend())return;
+   if(!active()||flight!==controller)return;
+   if(!canSend())throw Error("History unavailable");
    const ids=new Set();
    if(!Array.isArray(rows)||rows.length>200||rows.some(row=>{
     if(!row||typeof row.id!=="string"||!row.id||ids.has(row.id)||typeof row.title!=="string"||typeof row.starts_at!=="string"||!Number.isFinite(Date.parse(row.starts_at))||typeof row.organized!=="boolean"||typeof row.joined!=="boolean"||(!row.organized&&!row.joined))return true;
