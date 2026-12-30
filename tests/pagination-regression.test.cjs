@@ -654,6 +654,10 @@ assert.ok(profileFlightStart>=0&&profileFlightEnd>profileFlightStart);
 function sharedProfileHarness(api){
  const ctx={api,session:{user:{id:'one'},access_token:'initial'},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},AbortController,setTimeout,clearTimeout,publicProfiles:[{id:'cached'}],renders:0,refreshLikeProfiles:null};
  ctx.updateRecipients=()=>ctx.renders++;
+ ctx.groupPanelHidden=true;ctx.groupDistanceActive=false;ctx.groupRadiusUpdates=0;
+ ctx.groupProfileCity=()=>String(ctx.publicProfiles.find(p=>p.id===ctx.session?.user?.id)?.city||"").trim();
+ ctx.document={getElementById:id=>{assert.equal(id,'groupsPanel');return {classList:{contains:()=>ctx.groupPanelHidden}};}};
+ ctx.groupDistanceRequested=()=>ctx.groupDistanceActive;ctx.updateGroupRadius=async()=>{ctx.groupRadiusUpdates++;};
  vm.runInNewContext(html.slice(profileFlightStart,profileFlightEnd)+'\nthis.refresh=refreshProfiles;this.retire=()=>{profileRefreshFlight=null;};',ctx);
  return ctx;
 }
@@ -691,6 +695,18 @@ test('shared profile timeout releases flight and discards late results; malforme
  await ctx.refresh();assert.equal(ctx.publicProfiles[0].id,'cached');
  await ctx.refresh();release([{id:'obsolete'}]);await Promise.resolve();
  assert.equal(ctx.publicProfiles[0].id,'recovered');assert.equal(ctx.renders,1);
+});
+
+
+test('shared profile refresh only refreshes a visible active group radius after an own-city change',async()=>{
+ let rows=[{id:'one',city:'New city'}];
+ const ctx=sharedProfileHarness(async()=>rows);
+ ctx.publicProfiles=[{id:'one',city:'Old city'}];ctx.groupPanelHidden=false;ctx.groupDistanceActive=true;
+ await ctx.refresh();assert.equal(ctx.groupRadiusUpdates,1);assert.equal(ctx.publicProfiles[0].city,'New city');
+ await ctx.refresh();assert.equal(ctx.groupRadiusUpdates,1);
+ ctx.groupPanelHidden=true;rows=[{id:'one',city:'Another city'}];await ctx.refresh();assert.equal(ctx.groupRadiusUpdates,1);
+ ctx.groupPanelHidden=false;ctx.groupDistanceActive=false;rows=[{id:'one',city:'Final city'}];await ctx.refresh();assert.equal(ctx.groupRadiusUpdates,1);
+ assert.equal(ctx.publicProfiles[0].city,'Final city');assert.equal(ctx.renders,4);
 });
 
 const unreadStart=html.indexOf('let unreadBadgeGeneration='),unreadEnd=html.indexOf('\nfunction updateMessageSummary()',unreadStart);
