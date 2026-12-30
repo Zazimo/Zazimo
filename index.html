@@ -542,7 +542,7 @@ async function setAvatarSource(img,path){
  }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetSocialFeed();if(typeof resetGroupDirectory==="function")resetGroupDirectory();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult","accountTransferRoot","organizerStats"])document.getElementById(id)?.replaceChildren();for(const id of ["accountExportButton","accountDeletionButton","visitSettingsSave"]){const button=document.getElementById(id);if(button)button.disabled=false;}const transfers=document.getElementById("accountTransferPanel");if(transfers)transfers.open=false;document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}const visitCheckbox=document.getElementById('shareVisits');visitCheckbox.checked=false;visitCheckbox.zazimoVisitLoad=null;document.getElementById('visitorsList').replaceChildren();if(s?.user){const epoch=avatarAccountEpoch,load={};visitCheckbox.zazimoVisitLoad=load;const active=()=>session?.user?.id===s.user.id&&avatarAccountEpoch===epoch&&visitCheckbox.zazimoVisitLoad===load&&!logoutInProgress;api('/rest/v1/visit_preferences?select=share_visits&user_id=eq.'+encodeURIComponent(s.user.id),{cache:"no-store",redirect:"error"},active).then(rows=>{if(active()&&Array.isArray(rows))visitCheckbox.checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetSocialFeed();if(typeof resetGroupDirectory==="function")resetGroupDirectory();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult","accountTransferRoot","organizerStats"])document.getElementById(id)?.replaceChildren();for(const id of ["accountExportButton","accountDeletionButton","visitSettingsSave"]){const button=document.getElementById(id);if(button)button.disabled=false;}const transfers=document.getElementById("accountTransferPanel");if(transfers)transfers.open=false;document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){if(typeof retireActivityEditor==="function")retireActivityEditor();activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}const visitCheckbox=document.getElementById('shareVisits');visitCheckbox.checked=false;visitCheckbox.zazimoVisitLoad=null;document.getElementById('visitorsList').replaceChildren();if(s?.user){const epoch=avatarAccountEpoch,load={};visitCheckbox.zazimoVisitLoad=load;const active=()=>session?.user?.id===s.user.id&&avatarAccountEpoch===epoch&&visitCheckbox.zazimoVisitLoad===load&&!logoutInProgress;api('/rest/v1/visit_preferences?select=share_visits&user_id=eq.'+encodeURIComponent(s.user.id),{cache:"no-store",redirect:"error"},active).then(rows=>{if(active()&&Array.isArray(rows))visitCheckbox.checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -829,8 +829,11 @@ const activityDraftPrefix="zazimo.activity.draft.v2.";const activityForm=documen
 function saveActivityDraft(){if(document.getElementById("editEventId").value||document.getElementById("eventGroupId").value)return;const data=Object.fromEntries(draftFields.map(id=>[id,document.getElementById(id).value]));if(!draftFields.some(id=>id!=="capacity"&&id!=="category"&&data[id].trim())&&data.capacity==="20"){clearActivityDraft();return;}try{localStorage.setItem(activityDraftKey(),JSON.stringify(data));document.getElementById("draftStatus").textContent="Entwurf auf diesem Gerät gespeichert.";document.getElementById("discardActivityDraft").classList.remove("hidden");}catch{document.getElementById("draftStatus").textContent="Entwurf konnte nicht gespeichert werden.";}}
 function restoreActivityDraft(){if(document.getElementById("editEventId").value||document.getElementById("eventGroupId").value)return;try{const draft=JSON.parse(localStorage.getItem(activityDraftKey())||"null");if(!draft||typeof draft!=="object")return;const data=normalizeActivityCategory(draft);for(const id of draftFields){if(id==="subcategory")syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);if(typeof data[id]==="string"&&id!=="capacity"&&document.getElementById(id).value==="")document.getElementById(id).value=data[id];else if(id==="capacity"&&typeof data[id]==="string"&&document.getElementById(id).value==="20")document.getElementById(id).value=data[id];}document.getElementById("draftStatus").textContent="Gespeicherten Entwurf wiederhergestellt.";document.getElementById("discardActivityDraft").classList.remove("hidden");}catch{}}
 function clearActivityDraft(){try{localStorage.removeItem(activityDraftKey());}catch{}document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");}
+let activityEditorRevision=0;
+for(const type of ["input","change","reset"])activityForm.addEventListener(type,()=>{++activityEditorRevision;});
 activityForm.addEventListener("input",saveActivityDraft);activityForm.addEventListener("change",saveActivityDraft);document.getElementById("discardActivityDraft").addEventListener("click",()=>{clearActivityDraft();if(!document.getElementById("editEventId").value){activityForm.reset();updateActivityPreview();}});
 function showForm(mode="new"){if(mode==="new"&&(document.getElementById("editEventId").value||document.getElementById("eventGroupId").value)){if(!confirm("Bearbeitung verlassen und neue Aktivität erstellen?"))return;activityForm.reset();document.getElementById("editEventId").value="";}document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
+++activityEditorRevision;
 if(mode==="new")restoreActivityDraft();updateActivityPreview();
 document.getElementById("form").classList.remove("hidden");
 document.getElementById("form").scrollIntoView({behavior:"smooth"});
@@ -2110,6 +2113,133 @@ function activityActionContext(node){
  const active=()=>node.isConnected&&accountActive();
  return {user,epoch,accountActive,active};
 }
+function populateActivityEditor(a){
+ document.getElementById("editEventId").value=a.id;
+ document.getElementById("name").value=a.name;
+ document.getElementById("place").value=a.place;
+ document.getElementById("date").value=a.date?new Date(new Date(a.date).getTime()-new Date(a.date).getTimezoneOffset()*60000).toISOString().slice(0,16):"";
+ document.getElementById("description").value=a.description;
+ document.getElementById("capacity").value=a.capacity||20;
+ document.getElementById("category").value=a.category||"Sonstiges";
+ syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);
+ document.getElementById("subcategory").value=a.subcategory||"";
+ showForm("edit");
+}
+function bindActivityOwnerControls(card,a){
+ const {user,active,accountActive}=activityActionContext(card),eventId=a.id,owner=a.organizer_id;
+ if(!user||user!==owner)return;
+ const edit=document.createElement("button"),remove=document.createElement("button");
+ edit.type=remove.type="button";edit.className=remove.className="favorite";
+ edit.textContent=currentLanguage==="sk"?"Upraviť aktivitu":"Bearbeiten";remove.textContent=uiText("Aktivität löschen");
+ edit.addEventListener("click",()=>{if(active()&&edit.isConnected)populateActivityEditor(a);});
+ remove.addEventListener("click",async()=>{
+  const current=()=>active()&&remove.isConnected;
+  if(!current()||remove.disabled||!confirm(currentLanguage==="sk"?"Naozaj chceš odstrániť túto aktivitu?":"Aktivität wirklich löschen?")||!current())return;
+  remove.disabled=true;
+  try{
+   const deleted=await api("/rest/v1/events?id=eq."+encodeURIComponent(eventId)+"&organizer_id=eq."+encodeURIComponent(owner)+"&select=id,organizer_id",{method:"DELETE",headers:{"Prefer":"return=representation"}},current);
+   if(!accountActive())return;
+   if(!Array.isArray(deleted)||deleted.length!==1||deleted[0]?.id!==eventId||deleted[0]?.organizer_id!==owner)throw Error(currentLanguage==="sk"?"Aktivitu sa nepodarilo odstrániť.":"Aktivität konnte nicht gelöscht werden.");
+   await refreshRemote();
+  }catch(e){if(current())alert(e.message);}
+  finally{if(current())remove.disabled=false;}
+ });
+ card.append(edit,remove);
+}
+function bindActivityCoordinatorControls(card,a){
+ const coord=document.createElement("details"),heading=document.createElement("summary"),body=document.createElement("div");
+ const {user:viewer,active,accountActive}=activityActionContext(coord),eventId=a.id,owner=a.organizer_id;
+ heading.textContent=({sk:"Koordinátori",cs:"Koordinátoři",en:"Coordinators",pl:"Koordynatorzy"})[currentLanguage]||"Koordinatoren";
+ coord.append(heading,body);card.append(coord);
+ let request=0;
+ const rowMatches=(rows,user)=>Array.isArray(rows)&&rows.length===1&&rows[0]?.event_id===eventId&&rows[0]?.user_id===user;
+ async function loadCoordinators(){
+  if(!viewer||!active()||!coord.open)return;
+  const seq=++request,current=()=>active()&&coord.open&&seq===request;
+  body.textContent="Laden…";
+  try{
+   const rows=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&select=event_id,user_id",{cache:"no-store"},current);
+   if(!current())return;
+   if(!Array.isArray(rows)||rows.some(row=>row?.event_id!==eventId||typeof row.user_id!=="string"))throw Error("Invalid coordinators");
+   body.replaceChildren();
+   if(!rows.length)body.textContent=currentLanguage==="sk"?"Zatiaľ žiadni koordinátori.":"Noch keine Koordinatoren.";
+   if(owner===viewer||rows.some(row=>row.user_id===viewer)){
+    const manage=document.createElement("details"),label=document.createElement("summary");
+    label.textContent=currentLanguage==="sk"?"Spravovať účastníkov":"Teilnehmende verwalten";manage.append(label);
+    for(const participant of participants.filter(p=>p.event_id===eventId&&p.user_id!==viewer&&p.user_id!==owner)){
+     const line=document.createElement("p"),remove=document.createElement("button"),target=participant.user_id;
+     line.textContent=publicProfiles.find(p=>p.id===target)?.display_name||uiText("ZAZIMO Mitglied");
+     remove.type="button";remove.textContent=currentLanguage==="sk"?"Odobrať účastníka":"Teilnahme entfernen";
+     remove.onclick=async()=>{
+      const allowed=()=>current()&&remove.isConnected;
+      if(!allowed()||remove.disabled||!confirm("Teilnahme wirklich entfernen?")||!allowed())return;
+      remove.disabled=true;
+      try{
+       const deleted=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(target)+"&select=event_id,user_id",{method:"DELETE",headers:{"Prefer":"return=representation"}},allowed);
+       if(!accountActive())return;
+       if(!rowMatches(deleted,target))throw Error("Teilnahme konnte nicht entfernt werden.");
+       await refreshParticipants();
+      }catch(e){if(allowed())alert(e.message);}
+      finally{if(allowed())remove.disabled=false;}
+     };
+     line.append(" ",remove);manage.append(line);
+    }
+    body.append(manage);
+   }
+   if(owner!==viewer&&rows.some(row=>row.user_id===viewer)){
+    const edit=document.createElement("button");edit.type="button";edit.textContent=currentLanguage==="sk"?"Upraviť aktivitu":"Aktivität bearbeiten";
+    edit.onclick=()=>{if(current()&&edit.isConnected)populateActivityEditor(a);};body.append(edit);
+   }
+   for(const row of rows){
+    const line=document.createElement("p"),target=row.user_id;line.className="chat-identity";
+    line.append(presenceAvatar(target,"coordinator"),document.createTextNode((publicProfiles.find(p=>p.id===target)?.display_name||uiText("ZAZIMO Mitglied"))+(target===viewer?(currentLanguage==="sk"?" (ty)":" (du)"):"")));
+    if(owner===viewer||target===viewer){
+     const b=document.createElement("button");b.type="button";b.textContent=currentLanguage==="sk"?"Odobrať":"Entfernen";
+     b.onclick=async()=>{
+      const allowed=()=>current()&&b.isConnected;
+      if(!allowed()||b.disabled||!confirm(currentLanguage==="sk"?"Ukončiť koordinovanie tejto aktivity?":"Koordination beenden?")||!allowed())return;
+      b.disabled=true;
+      try{
+       const deleted=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(target)+"&select=event_id,user_id",{method:"DELETE",headers:{"Prefer":"return=representation"}},allowed);
+       if(!allowed())return;
+       if(!rowMatches(deleted,target))throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo odobrať.":"Koordination konnte nicht entfernt werden.");
+       await loadCoordinators();
+      }catch(e){if(allowed())alert(e.message);}
+      finally{if(allowed())b.disabled=false;}
+     };
+     line.append(" ",b);
+    }
+    body.append(line);
+   }
+   if(owner===viewer){
+    const search=document.createElement("input"),select=document.createElement("select"),placeholder=document.createElement("option"),add=document.createElement("button");
+    search.type="search";search.placeholder=currentLanguage==="sk"?"Hľadať člena":"Mitglied suchen";search.setAttribute("aria-label",search.placeholder);
+    select.setAttribute("aria-label",currentLanguage==="sk"?"Vybrať koordinátora":"Koordinator auswählen");
+    placeholder.value="";placeholder.textContent=currentLanguage==="sk"?"Vybrať člena":"Mitglied auswählen";select.append(placeholder);
+    const candidates=publicProfiles.filter(p=>p.id!==viewer&&!rows.some(row=>row.user_id===p.id));
+    for(const p of candidates){const o=document.createElement("option");o.value=p.id;o.textContent=(p.display_name||uiText("ZAZIMO Mitglied"))+(p.city?" · "+p.city:"");select.append(o);}
+    add.type="button";add.textContent=currentLanguage==="sk"?"Pridať koordinátora":"Koordinator hinzufügen";
+    add.onclick=async()=>{
+     const allowed=()=>current()&&add.isConnected;
+     const selected=select.value,candidate=candidates.find(p=>p.id===selected);
+     if(!allowed()||add.disabled||!candidate||!confirm((currentLanguage==="sk"?"Prideliť oprávnenia koordinátora členovi ":"Koordinatorrechte vergeben an ")+(candidate.display_name||uiText("ZAZIMO Mitglied"))+"?")||!allowed())return;
+     add.disabled=true;
+     try{
+      const inserted=await api("/rest/v1/event_coordinators",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify({event_id:eventId,user_id:selected})},allowed);
+      if(!allowed())return;
+      if(!rowMatches(inserted,selected))throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo pridať.":"Koordinator konnte nicht hinzugefügt werden.");
+      await loadCoordinators();
+     }catch(e){if(allowed())alert(e.message);}
+     finally{if(allowed())add.disabled=false;}
+    };
+    search.addEventListener("input",()=>{if(!current())return;const q=search.value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLocaleLowerCase();for(const o of select.options)o.hidden=!!o.value&&!o.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase().includes(q);if(select.selectedOptions[0]?.hidden)select.value="";});
+    body.append(search,select,add);
+   }
+  }catch(e){if(current())body.textContent=(currentLanguage==="sk"?"Koordinátorov sa nepodarilo načítať: ":"Koordinatoren konnten nicht geladen werden: ")+e.message;}
+ }
+ coord.addEventListener("toggle",()=>{if(coord.open)return loadCoordinators();++request;});
+ return coord;
+}
 function bindActivityDetails(button,a){
  const {active}=activityActionContext(button);
  button.addEventListener("click",()=>{if(active())showDetails(a);});
@@ -2284,47 +2414,81 @@ favorite.addEventListener("click",()=>{
   if(favorite.isConnected&&!favorite.disabled)void setFavorite(a,favoriteOwner,favorite.getAttribute("aria-pressed")!=="true");
 });
 const detailsButton=document.createElement("button");detailsButton.type="button";detailsButton.textContent=uiText("Details ansehen");bindActivityDetails(detailsButton,a);card.append(pill,title,place,date,desc,detailsButton,favorite);
-if(a.id){const attendees=participants.filter(p=>p.event_id===a.id);const count=attendees.length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" "+uiText("Teilnehmer");card.append(info);const organizer=publicProfiles.find(p=>p.id===a.organizer_id);if(organizer){const host=document.createElement("p");host.className="small";host.textContent=uiText("👑 Organisiert von")+": "+(organizer.display_name||uiText("ZAZIMO Mitglied"))+(organizer.city?" · "+organizer.city:"");card.append(host);if(organizer.avatar_path){const avatar=document.createElement("img");avatar.className="avatar-small";avatar.alt=uiText("Profilfoto");avatar.loading="lazy";setAvatarSource(avatar,organizer.avatar_path);card.insertBefore(avatar,host);}if(organizer.bio){const bio=document.createElement("p");bio.className="small";bio.textContent=organizer.bio.slice(0,160);card.append(bio);}if(organizer.interests?.length){const interests=document.createElement("p");interests.className="small";interests.textContent=uiText("Interessen")+": "+organizer.interests.join(" · ");card.append(interests);}}if(count){const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent=uiText("Teilnehmende ansehen");details.append(summary);const names=document.createElement("p");names.className="small";names.textContent=attendees.map(p=>publicProfiles.find(profile=>profile.id===p.user_id)?.display_name||uiText("ZAZIMO Mitglied")).join(", ");details.append(names);card.append(details);}const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent=uiText("Ausgebucht");}if(joined||count<a.capacity)join.textContent=joined?uiText("Teilnahme absagen"):uiText("Teilnehmen");join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":uiText("Bitte zuerst anmelden");bindActivityAttendance(join,a,joined);card.append(join);if(session?.user){const coord=document.createElement("details"),heading=document.createElement("summary"),body=document.createElement("div");heading.textContent=({sk:"Koordinátori",cs:"Koordinátoři",en:"Coordinators",pl:"Koordynatorzy"})[currentLanguage]||"Koordinatoren";coord.append(heading,body);card.append(coord);let request=0;async function loadCoordinators(){const viewer=session?.user?.id,seq=++request;if(!viewer)return;const current=()=>session?.user?.id===viewer&&seq===request&&coord.isConnected;body.textContent="Laden…";try{const rows=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&select=user_id");if(!current())return;body.replaceChildren();if(!rows.length)body.textContent=(currentLanguage==="sk"?"Zatiaľ žiadni koordinátori.":"Noch keine Koordinatoren.");if(a.organizer_id===viewer||rows.some(r=>r.user_id===viewer)){const manage=document.createElement("details"),label=document.createElement("summary");label.textContent=(currentLanguage==="sk"?"Spravovať účastníkov":"Teilnehmende verwalten");manage.append(label);for(const participant of participants.filter(p=>p.event_id===a.id&&p.user_id!==viewer&&p.user_id!==a.organizer_id)){const line=document.createElement("p"),remove=document.createElement("button");line.textContent=publicProfiles.find(p=>p.id===participant.user_id)?.display_name||uiText("ZAZIMO Mitglied");remove.type="button";remove.textContent=(currentLanguage==="sk"?"Odobrať účastníka":"Teilnahme entfernen");remove.onclick=async()=>{if(session?.user?.id!==viewer||!confirm("Teilnahme wirklich entfernen?"))return;remove.disabled=true;try{const deleted=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(participant.user_id),{method:"DELETE",headers:{"Prefer":"return=representation"}});if(!Array.isArray(deleted)||!deleted.length)throw Error("Teilnahme konnte nicht entfernt werden.");if(session?.user?.id===viewer)await refreshParticipants();}catch(e){if(current()){alert(e.message);remove.disabled=false;}}};line.append(" ",remove);manage.append(line);}body.append(manage);}if(a.organizer_id!==viewer&&rows.some(r=>r.user_id===viewer)){const edit=document.createElement("button");edit.type="button";edit.textContent=(currentLanguage==="sk"?"Upraviť aktivitu":"Aktivität bearbeiten");edit.onclick=()=>{if(session?.user?.id!==viewer)return;document.getElementById("editEventId").value=a.id;document.getElementById("name").value=a.name;document.getElementById("place").value=a.place;document.getElementById("date").value=a.date?new Date(new Date(a.date).getTime()-new Date(a.date).getTimezoneOffset()*60000).toISOString().slice(0,16):"";document.getElementById("description").value=a.description;document.getElementById("capacity").value=a.capacity||20;document.getElementById("category").value=a.category||"Sonstiges";syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);document.getElementById("subcategory").value=a.subcategory||"";showForm("edit");};body.append(edit);}for(const row of rows){const line=document.createElement("p");line.className="chat-identity";line.append(presenceAvatar(row.user_id,"coordinator"),document.createTextNode((publicProfiles.find(p=>p.id===row.user_id)?.display_name||uiText("ZAZIMO Mitglied"))+(row.user_id===viewer?(currentLanguage==="sk"?" (ty)":" (du)"):"")));if(a.organizer_id===viewer||row.user_id===viewer){const b=document.createElement("button");b.type="button";b.textContent=currentLanguage==="sk"?"Odobrať":"Entfernen";b.onclick=async()=>{if(!current()||session?.user?.id!==viewer||b.disabled)return;if(a.organizer_id!==viewer&&row.user_id!==viewer)return;if(!confirm(currentLanguage==="sk"?"Ukončiť koordinovanie tejto aktivity?":"Koordination beenden?"))return;b.disabled=true;try{const deleted=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(row.user_id),{method:"DELETE",headers:{"Prefer":"return=representation"}});if(!current())return;if(!Array.isArray(deleted)||deleted.length!==1)throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo odobrať.":"Koordination konnte nicht entfernt werden.");await loadCoordinators();}catch(e){if(current()){alert(e.message);b.disabled=false;}}};line.append(" ",b);}body.append(line);}if(a.organizer_id===viewer){const search=document.createElement("input");search.type="search";search.placeholder=currentLanguage==="sk"?"Hľadať člena":"Mitglied suchen";search.setAttribute("aria-label",search.placeholder);const select=document.createElement("select");select.setAttribute("aria-label",(currentLanguage==="sk"?"Vybrať koordinátora":"Koordinator auswählen"));const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent=(currentLanguage==="sk"?"Vybrať člena":"Mitglied auswählen");select.append(placeholder);for(const p of publicProfiles.filter(p=>p.id!==viewer&&!rows.some(r=>r.user_id===p.id))){const o=document.createElement("option");o.value=p.id;o.textContent=(p.display_name||uiText("ZAZIMO Mitglied"))+(p.city?" · "+p.city:"");select.append(o);}const add=document.createElement("button");add.type="button";add.textContent=(currentLanguage==="sk"?"Pridať koordinátora":"Koordinator hinzufügen");add.onclick=async()=>{if(!current()||a.organizer_id!==viewer||!select.value||session?.user?.id!==viewer||add.disabled)return;const selected=select.value;if(selected===viewer||rows.some(r=>r.user_id===selected))return;add.disabled=true;try{const candidate=publicProfiles.find(p=>p.id===selected);if(!confirm((currentLanguage==="sk"?"Prideliť oprávnenia koordinátora členovi ":"Koordinatorrechte vergeben an ")+(candidate?.display_name||uiText("ZAZIMO Mitglied"))+"?")){add.disabled=false;return;}if(!current()||session?.user?.id!==viewer||a.organizer_id!==viewer)return;const inserted=await api("/rest/v1/event_coordinators",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify({event_id:a.id,user_id:selected})});if(!current())return;if(!Array.isArray(inserted)||inserted.length!==1||inserted[0].user_id!==selected)throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo pridať.":"Koordinator konnte nicht hinzugefügt werden.");if(current())await loadCoordinators();}catch(e){if(current()){alert(e.message);add.disabled=false;}}};search.addEventListener("input",()=>{const q=search.value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLocaleLowerCase();for(const o of select.options)o.hidden=!!o.value&&!o.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase().includes(q);if(select.selectedOptions[0]?.hidden)select.value="";});body.append(search,select,add);}}catch(e){if(current())body.textContent=(currentLanguage==="sk"?"Koordinátorov sa nepodarilo načítať: ":"Koordinatoren konnten nicht geladen werden: ")+e.message;}}coord.addEventListener("toggle",()=>{if(coord.open)loadCoordinators();else ++request;});}if(a.organizer_id===session?.user?.id){const edit=document.createElement("button");edit.type="button";edit.className="favorite";edit.textContent=currentLanguage==="sk"?"Upraviť aktivitu":"Bearbeiten";edit.addEventListener("click",()=>{if(session?.user?.id!==a.organizer_id)return;document.getElementById("editEventId").value=a.id;document.getElementById("name").value=a.name;document.getElementById("place").value=a.place;document.getElementById("date").value=a.date?new Date(new Date(a.date).getTime()-new Date(a.date).getTimezoneOffset()*60000).toISOString().slice(0,16):"";document.getElementById("description").value=a.description;document.getElementById("capacity").value=a.capacity||20;document.getElementById("category").value=a.category||"Sonstiges";syncSubcategoryOptions(document.getElementById("subcategory"),document.getElementById("category").value);document.getElementById("subcategory").value=a.subcategory||"";showForm("edit");});card.append(edit);const remove=document.createElement("button");remove.type="button";remove.className="favorite";remove.textContent=uiText("Aktivität löschen");remove.addEventListener("click",async()=>{if(session?.user?.id!==a.organizer_id)return;if(!confirm(currentLanguage==="sk"?"Naozaj chceš odstrániť túto aktivitu?":"Aktivität wirklich löschen?"))return;const owner=a.organizer_id;try{if(session?.user?.id!==owner)return;const deleted=await api("/rest/v1/events?id=eq."+encodeURIComponent(a.id)+"&organizer_id=eq."+encodeURIComponent(owner),{method:"DELETE",headers:{"Prefer":"return=representation"}});if(session?.user?.id!==owner)return;if(!Array.isArray(deleted)||deleted.length!==1)throw Error(currentLanguage==="sk"?"Aktivitu sa nepodarilo odstrániť.":"Aktivität konnte nicht gelöscht werden.");await refreshRemote();}catch(e){if(session?.user?.id===owner)alert(e.message);}});card.append(remove);}}
+if(a.id){const attendees=participants.filter(p=>p.event_id===a.id);const count=attendees.length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" "+uiText("Teilnehmer");card.append(info);const organizer=publicProfiles.find(p=>p.id===a.organizer_id);if(organizer){const host=document.createElement("p");host.className="small";host.textContent=uiText("👑 Organisiert von")+": "+(organizer.display_name||uiText("ZAZIMO Mitglied"))+(organizer.city?" · "+organizer.city:"");card.append(host);if(organizer.avatar_path){const avatar=document.createElement("img");avatar.className="avatar-small";avatar.alt=uiText("Profilfoto");avatar.loading="lazy";setAvatarSource(avatar,organizer.avatar_path);card.insertBefore(avatar,host);}if(organizer.bio){const bio=document.createElement("p");bio.className="small";bio.textContent=organizer.bio.slice(0,160);card.append(bio);}if(organizer.interests?.length){const interests=document.createElement("p");interests.className="small";interests.textContent=uiText("Interessen")+": "+organizer.interests.join(" · ");card.append(interests);}}if(count){const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent=uiText("Teilnehmende ansehen");details.append(summary);const names=document.createElement("p");names.className="small";names.textContent=attendees.map(p=>publicProfiles.find(profile=>profile.id===p.user_id)?.display_name||uiText("ZAZIMO Mitglied")).join(", ");details.append(names);card.append(details);}const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent=uiText("Ausgebucht");}if(joined||count<a.capacity)join.textContent=joined?uiText("Teilnahme absagen"):uiText("Teilnehmen");join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":uiText("Bitte zuerst anmelden");bindActivityAttendance(join,a,joined);card.append(join);if(session?.user)bindActivityCoordinatorControls(card,a);if(a.organizer_id===session?.user?.id)bindActivityOwnerControls(card,a);}
 container.append(card);
 });
 }
 let activitySavePending=false;
-document.getElementById("activityForm").addEventListener("submit",async e=>{
-e.preventDefault();
-if(activitySavePending)return;
-const activity={
-name:document.getElementById("name").value,
-place:document.getElementById("place").value,
-date:document.getElementById("date").value,
-description:document.getElementById("description").value,
-category:document.getElementById("category").value,subcategory:document.getElementById("subcategory").value,
-capacity:Number(document.getElementById("capacity").value)
-};
-const next=[activity,...savedActivities];
-const status=document.getElementById("saveStatus");
-activity.name=activity.name.trim();activity.place=activity.place.trim();activity.description=activity.description.trim();
-if(!activity.name||!activity.place||!activity.description||!Number.isFinite(new Date(activity.date).getTime())||!Number.isInteger(activity.capacity)||activity.capacity<1){status.textContent="Bitte Titel, Ort, Beschreibung, einen gültigen Termin und eine positive Teilnehmerzahl eingeben.";status.hidden=false;return;}
-const saveUser=session?.user?.id;const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(id=>document.getElementById(id).value));const savedSnapshot=snapshot();const sameEditor=()=>session?.user?.id===saveUser&&snapshot()===savedSnapshot;
-activitySavePending=true;
-const submitButton=e.target.querySelector('button[type="submit"],input[type="submit"]');if(submitButton)submitButton.disabled=true;
-try {
-  if(session?.user){const editId=document.getElementById("editEventId").value;const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity,category:activity.category||"Sonstiges",subcategory:activity.subcategory||null};if(!editId){payload.organizer_id=session.user.id;const groupId=document.getElementById("eventGroupId").value;if(groupId){const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id&limit=1");if(!sameEditor()||!Array.isArray(owned)||owned.length!==1)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");payload.group_id=groupId;}}if(editId){const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id");if(!sameEditor()||allowed.length!==1)throw Error("Aktivität konnte nicht überprüft werden.");if(allowed[0].organizer_id!==saveUser){const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=user_id&limit=1");if(!sameEditor()||!coordinator.length)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");}}const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)});if(!Array.isArray(written)||written.length!==1)throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");await refreshRemote();}
-  else {if(document.getElementById("eventGroupId").value)throw Error("Bitte erneut anmelden.");window.localStorage.setItem(storageKey,JSON.stringify(next));}
-} catch (error) {
+function retireActivityEditor(){
+ ++activityEditorRevision;activitySavePending=false;
+ const submit=document.getElementById("activityForm").querySelector('button[type="submit"],input[type="submit"]');
+ if(submit)submit.disabled=false;
+ const status=document.getElementById("saveStatus");status.hidden=true;status.textContent="";
+ document.getElementById("eventGroupLabel").textContent="";
+}
+async function saveActivity(e){
+ e.preventDefault();
+ if(activitySavePending)return;
+ const form=e.currentTarget||e.target;
+ const {user:saveUser,active,accountActive}=activityActionContext(form);
+ if(!active())return;
+ const value=id=>document.getElementById(id).value;
+ const activity={name:value("name").trim(),place:value("place").trim(),date:value("date"),description:value("description").trim(),category:value("category"),subcategory:value("subcategory"),capacity:Number(value("capacity"))};
+ const editId=value("editEventId"),groupId=value("eventGroupId"),status=document.getElementById("saveStatus");
+ if(!activity.name||!activity.place||!activity.description||!Number.isFinite(new Date(activity.date).getTime())||!Number.isInteger(activity.capacity)||activity.capacity<1){
+  status.textContent="Bitte Titel, Ort, Beschreibung, einen gültigen Termin und eine positive Teilnehmerzahl eingeben.";status.hidden=false;return;
+ }
+ const snapshot=()=>JSON.stringify([...draftFields,"editEventId","eventGroupId"].map(value)),savedSnapshot=snapshot(),revision=activityEditorRevision,token={};
+ const sameEditor=()=>active()&&activityEditorRevision===revision&&snapshot()===savedSnapshot&&activitySavePending===token;
+ activitySavePending=token;
+ const submit=form.querySelector('button[type="submit"],input[type="submit"]');if(submit)submit.disabled=true;
+ try{
+  if(editId&&groupId)throw Error("Aktivitätsentwurf ist ungültig.");
+  if(saveUser){
+   const payload={title:activity.name,location:activity.place,starts_at:new Date(activity.date).toISOString(),description:activity.description,capacity:activity.capacity,category:activity.category||"Sonstiges",subcategory:activity.subcategory||null};
+   let owner=saveUser;
+   if(!editId){
+    payload.organizer_id=saveUser;
+    if(groupId){
+     const owned=await api("/rest/v1/community_groups?id=eq."+encodeURIComponent(groupId)+"&owner_id=eq."+encodeURIComponent(saveUser)+"&select=id,owner_id&limit=1",{cache:"no-store"},sameEditor);
+     if(!sameEditor())return;
+     if(!Array.isArray(owned)||owned.length!==1||owned[0]?.id!==groupId||owned[0]?.owner_id!==saveUser)throw Error(currentLanguage==="sk"?"Skupinovú aktivitu môže vytvoriť iba vlastník skupiny.":"Nur der Gruppeninhaber darf Gruppenaktivitäten erstellen.");
+     payload.group_id=groupId;
+    }
+   }else{
+    const allowed=await api("/rest/v1/events?id=eq."+encodeURIComponent(editId)+"&select=id,organizer_id",{cache:"no-store"},sameEditor);
+    if(!sameEditor())return;
+    if(!Array.isArray(allowed)||allowed.length!==1||allowed[0]?.id!==editId||typeof allowed[0]?.organizer_id!=="string")throw Error("Aktivität konnte nicht überprüft werden.");
+    owner=allowed[0].organizer_id;
+    if(owner!==saveUser){
+     const coordinator=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(editId)+"&user_id=eq."+encodeURIComponent(saveUser)+"&select=event_id,user_id&limit=1",{cache:"no-store"},sameEditor);
+     if(!sameEditor())return;
+     if(!Array.isArray(coordinator)||coordinator.length!==1||coordinator[0]?.event_id!==editId||coordinator[0]?.user_id!==saveUser)throw Error("Keine Berechtigung zum Bearbeiten dieser Aktivität.");
+    }
+   }
+   if(!sameEditor())return;
+   const written=await api(editId?"/rest/v1/events?id=eq."+encodeURIComponent(editId):"/rest/v1/events",{method:editId?"PATCH":"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(payload)},sameEditor);
+   if(!accountActive())return;
+   if(!Array.isArray(written)||written.length!==1||typeof written[0]?.id!=="string"||written[0]?.organizer_id!==owner||(editId&&written[0].id!==editId)||(groupId&&written[0].group_id!==groupId))throw Error("Aktivität konnte nicht gespeichert werden. Bitte Berechtigungen prüfen.");
+   await refreshRemote();
+  }else{
+   if(groupId||editId)throw Error("Bitte erneut anmelden.");
+   if(!sameEditor())return;
+   const next=[activity,...savedActivities];window.localStorage.setItem(storageKey,JSON.stringify(next));savedActivities=next;
+  }
   if(!sameEditor())return;
-  status.textContent="Speichern nicht möglich: "+error.message;
-  status.hidden=false;
-  return;
-} finally {activitySavePending=false;if(submitButton)submitButton.disabled=false;}
-if(!saveUser)savedActivities=next;
-if(!sameEditor())return;
-status.hidden=true;
-if(!document.getElementById("editEventId").value&&!document.getElementById("eventGroupId").value)clearActivityDraft();
-render();
-e.target.reset();updateActivityPreview();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
-document.getElementById("form").classList.add("hidden");
-window.scrollTo({top:0,behavior:"smooth"});
-});
+  status.hidden=true;
+  if(!editId&&!groupId)clearActivityDraft();
+  render();form.reset();updateActivityPreview();
+  document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("eventGroupLabel").textContent="";
+  document.getElementById("form").classList.add("hidden");window.scrollTo({top:0,behavior:"smooth"});
+ }catch(error){
+  if(sameEditor()){status.textContent="Speichern nicht möglich: "+error.message;status.hidden=false;}
+ }finally{
+  if(activitySavePending===token){activitySavePending=false;if(accountActive()&&submit)submit.disabled=false;}
+ }
+}
+document.getElementById("activityForm").addEventListener("submit",saveActivity);
 document.getElementById("activitySearch").addEventListener("input",render);
 ["categoryFilter","subcategoryFilter","sortOrder","favoritesOnly","joinedOnly","upcomingOnly"].forEach(id=>document.getElementById(id).addEventListener("change",render));
 function syncMessageCount(count) {
