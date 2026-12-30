@@ -349,6 +349,27 @@ async function checkDirectory(browser, viewport) {
     await document.getElementById('visitSettingsSave').onclick();
   });
   assert.deepEqual(await page.evaluate(()=>[demo.visitWrites,demo.visitReports,document.getElementById('shareVisits').checked,document.getElementById('visitPreferenceStatus').textContent]),[2,1,false,'Aktuelle Einstellung bestätigt.']);
+  // Premium status is exact-owner, deadline-bounded, and retired on close/account switch.
+  await page.evaluate(async()=>{
+    const original=api;demo.premiumStatusMode='foreign';
+    api=async(path,options,guard,...rest)=>{
+      if(path.includes('/premium_entitlements?select=user_id,valid_until')&&path.endsWith('&limit=2')){
+        if(!guard())throw Error('Retired premium status');
+        return demo.premiumStatusMode==='free'?[]:[{user_id:demo.premiumStatusMode==='foreign'?demo.session(2).user.id:session.user.id,valid_until:'2099-01-01T00:00:00Z'}];
+      }
+      return original(path,options,guard,...rest);
+    };
+    document.getElementById('premiumOpen').click();
+  });
+  await page.waitForFunction(()=>!document.getElementById('premiumStatusRetry').hidden);
+  assert.match(await page.locator('#premiumAccountStatus').textContent(),/nicht verfügbar/);
+  await page.evaluate(async()=>{demo.premiumStatusMode='premium';await document.getElementById('premiumStatusRetry').onclick();});
+  assert.match(await page.locator('#premiumAccountStatus').textContent(),/Premium aktiv/);
+  await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));demo.premiumStatusMode='free';document.getElementById('premiumOpen').click();});
+  await page.waitForFunction(()=>document.getElementById('premiumAccountStatus').textContent==='Dein aktueller Tarif: Free');
+  assert.equal(await page.locator('#premiumExpiryHint').textContent(),'');
+  await page.locator('#premiumClose').click();
+  assert.equal(await page.locator('#premiumAccountStatus').textContent(),'');
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();

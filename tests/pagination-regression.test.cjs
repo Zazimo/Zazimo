@@ -471,13 +471,13 @@ const visitPreferenceStart=html.indexOf('const visitPreferenceView=',preferenceC
 const visitPreferenceEnd=html.indexOf('const historyPreferenceView=',visitPreferenceStart);
 assert.ok(preferenceControllerStart>=0&&preferenceControllerEnd>preferenceControllerStart&&visitPreferenceStart>preferenceControllerEnd&&visitPreferenceEnd>visitPreferenceStart);
 const visitPreferenceSource=html.slice(preferenceControllerStart,preferenceControllerEnd)+'\n'+html.slice(visitPreferenceStart,visitPreferenceEnd);
-function privatePanelHarness(api){
+function privatePanelHarness(api,clock={setTimeout,clearTimeout}){
  const nodes=new Map();
  function node(){
    return {disabled:false,checked:false,textContent:'',children:[],append(x){this.children.push(x)},replaceChildren(){this.textContent='';this.children=[]},addEventListener(){}};
  }
  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)},createElement:node,createTextNode:text=>({textContent:text})};
- const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,publicProfiles:[],setAvatarSource(){},AbortController,setTimeout,clearTimeout,navigator:{onLine:true}};
+ const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,publicProfiles:[],setAvatarSource(){},AbortController,...clock,navigator:{onLine:true}};
  vm.createContext(ctx);
  vm.runInContext(accountReaderCode+'\n'+privatePanelSource+'\n'+visitPreferenceSource+'\nthis.visitPreference=visitPreferenceView;',ctx);
  return {ctx,element:id=>document.getElementById(id)};
@@ -540,6 +540,33 @@ test('visit sharing save and organizer stats do not render or unlock across an a
  newSave();await latest;assert.equal(button.disabled,false);
  assert.equal(status.textContent,'Aktuelle Einstellung bestätigt.');
  assert.equal(field.checked,true);assert.equal(writes,2);
+});
+
+test('visitor timeout retires stalled count and prevents a late Premium read',async()=>{
+ let release,deadline,followups=0;
+ const h=privatePanelHarness(async(path,options,guard)=>{
+   if(path.includes('my_profile_visit_count'))return new Promise(resolve=>release=resolve);
+   followups++;throw Error('Unexpected follow-up');
+ },{setTimeout(fn){deadline=fn;return 1},clearTimeout(){}});
+ const pending=h.element('visitorsOpen').onclick();deadline();await pending;
+ assert.match(h.element('visitorsList').textContent,/nicht geladen/);
+ release(2);await Promise.resolve();await Promise.resolve();
+ assert.equal(followups,0);
+ assert.match(h.element('visitorsList').textContent,/nicht geladen/);
+});
+test('organizer statistics timeout offers retry and does not render late results',async()=>{
+ let release,deadline,attempt=0;
+ const h=privatePanelHarness(async(path)=>{
+   if(++attempt===1)return new Promise(resolve=>release=resolve);
+   return {events:1,registrations:2,capacity:4};
+ },{setTimeout(fn){deadline=fn;return 1},clearTimeout(){}});
+ const old=h.element('organizerStatsOpen').onclick();deadline();await old;
+ assert.match(h.element('organizerStats').textContent,/nicht geladen/);
+ await h.element('organizerStatsOpen').onclick();
+ const before=h.element('organizerStats').children.map(x=>x.textContent);
+ assert.ok(before.includes('Auslastung: 50 %'));
+ release({events:99,registrations:99,capacity:99});await Promise.resolve();await Promise.resolve();
+ assert.deepEqual(h.element('organizerStats').children.map(x=>x.textContent),before);
 });
 
 test('activity pagination survives verified same-account token rotation', async () => {

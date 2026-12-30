@@ -2295,3 +2295,34 @@ test('Visit privacy rejects foreign rows, reconciles one save and guards visit d
  assert.equal(byId('shareVisits').checked,false);
  await run('recordMemberVisit(fixtures.uid(1),fixtures.uid(3),()=>true)');assert.equal(visits,1);
 });
+
+test('Premium status rejects foreign and duplicate rows, then retires late results across account changes',async t=>{
+ let mode='foreign',gate=null;
+ const app=await createApp(t,(url,opts)=>{
+  const {pathname,searchParams}=new URL(url);
+  if(!pathname.endsWith('/premium_entitlements')||searchParams.get('select')!=='user_id,valid_until'||searchParams.get('limit')!=='2')return;
+  const owner=searchParams.get('user_id').slice(3);
+  if(mode==='pending')return gate.promise;
+  if(mode==='foreign')return Response.json([{user_id:uid(2),valid_until:'2099-01-01T00:00:00Z'}]);
+  if(mode==='duplicate')return Response.json(Array.from({length:2},()=>({user_id:owner,valid_until:'2099-01-01T00:00:00Z'})));
+  return Response.json(mode==='premium'?[{user_id:owner,valid_until:'2099-01-01T00:00:00Z'}]:[]);
+ });
+ const {run,byId,tick}=app;
+ await run('setSession(fixtures.session(1))');
+ byId('premiumPanel').classList.remove('hidden');
+ await run('loadPremiumStatus()');
+ assert.match(byId('premiumAccountStatus').textContent,/nicht verfügbar/);
+ assert.equal(byId('premiumStatusRetry').hidden,false);
+ mode='duplicate';await byId('premiumStatusRetry').onclick();
+ assert.match(byId('premiumAccountStatus').textContent,/nicht verfügbar/);
+ mode='premium';await byId('premiumStatusRetry').onclick();
+ assert.match(byId('premiumAccountStatus').textContent,/Premium aktiv/);
+ mode='pending';gate=Promise.withResolvers();
+ const old=run('loadPremiumStatus()');await tick();
+ await run('setSession(fixtures.session(2))');await run('setSession(fixtures.session(1,2))');
+ assert.equal(byId('premiumPanel').classList.contains('hidden'),true);
+ mode='free';byId('premiumPanel').classList.remove('hidden');await run('loadPremiumStatus()');
+ gate.resolve(Response.json([{user_id:uid(1),valid_until:'2099-01-01T00:00:00Z'}]));await old;
+ assert.equal(byId('premiumAccountStatus').textContent,'Dein aktueller Tarif: Free');
+ assert.equal(byId('premiumExpiryHint').textContent,'');
+});
