@@ -836,26 +836,108 @@ document.getElementById("form").classList.remove("hidden");
 document.getElementById("form").scrollIntoView({behavior:"smooth"});
 }
 let currentEventId=null;
-let commentLoadGeneration=0;async function loadComments(){const generation=++commentLoadGeneration;const eventId=currentEventId;const viewer=session?.user?.id;const list=document.getElementById("commentList");list.replaceChildren();if(!viewer)return;if(!eventId){list.textContent=uiText("Kommentare sind nur für Online-Aktivitäten verfügbar.");return;}try{const rows=await api("/rest/v1/event_comments?event_id=eq."+encodeURIComponent(eventId)+"&select=id,user_id,body,created_at&order=created_at.asc&limit=100");if(generation!==commentLoadGeneration||currentEventId!==eventId||session?.user?.id!==viewer)return;if(!rows.length)list.textContent=uiText("Noch keine Kommentare.");for(const comment of rows){const item=document.createElement("div");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===comment.user_id)?.display_name||uiText("ZAZIMO Mitglied");const date=document.createElement("p");date.className="small";date.textContent=new Date(comment.created_at).toLocaleString(activityLocale());const body=document.createElement("p");body.textContent=comment.body;const loc=/^📍 Standort: (-?\d{1,2}\.\d{5}), (-?\d{1,3}\.\d{5})$/.exec(comment.body);if(loc&&Math.abs(Number(loc[1]))<=90&&Math.abs(Number(loc[2]))<=180){const link=document.createElement("a");link.href="https://www.openstreetmap.org/?mlat="+encodeURIComponent(loc[1])+"&mlon="+encodeURIComponent(loc[2])+"#map=16/"+loc[1]+"/"+loc[2];link.target="_blank";link.rel="noopener noreferrer";link.textContent=" · Auf Karte öffnen";body.append(link);}item.append(author,date,body);if(comment.user_id===session?.user?.id){const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent="Löschen";del.onclick=async()=>{if(!confirm("Kommentar wirklich löschen?"))return;del.disabled=true;try{await api("/rest/v1/event_comments?id=eq."+encodeURIComponent(comment.id),{method:"DELETE"});if(currentEventId===eventId&&session?.user?.id===viewer)await loadComments();}catch(e){alert(e.message);}finally{del.disabled=false;}};item.append(del);}list.append(item);}}catch(e){if(generation===commentLoadGeneration&&currentEventId===eventId&&session?.user?.id===viewer)list.textContent="Kommentare konnten nicht geladen werden: "+e.message;}}
-document.getElementById("eventDialog").addEventListener("close",()=>{if(!document.getElementById("eventDialog").open)++commentLoadGeneration;});
+let commentLoadGeneration=0,commentRevision=0,commentContext=0;
 const eventLocationButton=document.getElementById("eventLocation");let eventLocationGeneration=0;
+function currentCommentView(){
+ const viewer=session?.user?.id,eventId=currentEventId,epoch=avatarAccountEpoch,context=commentContext;
+ const dialog=document.getElementById("eventDialog");
+ const active=()=>Boolean(viewer&&eventId&&dialog.open&&dialog.isConnected&&session?.user?.id===viewer&&currentEventId===eventId&&avatarAccountEpoch===epoch&&commentContext===context&&!logoutInProgress);
+ return {viewer,eventId,active};
+}
+async function loadComments(){
+ const generation=++commentLoadGeneration,{viewer,eventId,active}=currentCommentView();
+ const list=document.getElementById("commentList");
+ const current=()=>active()&&generation===commentLoadGeneration&&list.isConnected;
+ list.replaceChildren();if(!viewer)return;
+ if(!eventId){list.textContent=uiText("Kommentare sind nur für Online-Aktivitäten verfügbar.");return;}
+ if(!current())return;
+ try{
+  const rows=await api("/rest/v1/event_comments?event_id=eq."+encodeURIComponent(eventId)+"&select=id,user_id,body,created_at&order=created_at.asc&limit=100",{cache:"no-store"},current);
+  if(!current())return;
+  if(!Array.isArray(rows)||rows.some(c=>!c||typeof c.id!=="string"||typeof c.user_id!=="string"||typeof c.body!=="string"))throw Error("Invalid comments");
+  if(!rows.length)list.textContent=uiText("Noch keine Kommentare.");
+  for(const comment of rows){
+   const item=document.createElement("div");item.className="card";
+   const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===comment.user_id)?.display_name||uiText("ZAZIMO Mitglied");
+   const date=document.createElement("p");date.className="small";date.textContent=new Date(comment.created_at).toLocaleString(activityLocale());
+   const body=document.createElement("p");body.textContent=comment.body;
+   const loc=/^📍 Standort: (-?\d{1,2}\.\d{5}), (-?\d{1,3}\.\d{5})$/.exec(comment.body);
+   if(loc&&Math.abs(Number(loc[1]))<=90&&Math.abs(Number(loc[2]))<=180){const link=document.createElement("a");link.href="https://www.openstreetmap.org/?mlat="+encodeURIComponent(loc[1])+"&mlon="+encodeURIComponent(loc[2])+"#map=16/"+loc[1]+"/"+loc[2];link.target="_blank";link.rel="noopener noreferrer";link.textContent=" · Auf Karte öffnen";body.append(link);}
+   item.append(author,date,body);
+   if(comment.user_id===viewer){
+    const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent="Löschen";
+    const allowed=()=>current()&&del.isConnected;
+    del.onclick=async()=>{
+     if(!allowed()||del.disabled||!confirm("Kommentar wirklich löschen?")||!allowed())return;
+     del.disabled=true;
+     try{
+      await api("/rest/v1/event_comments?id=eq."+encodeURIComponent(comment.id)+"&event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(viewer),{method:"DELETE"},allowed);
+      if(allowed())await loadComments();
+     }catch(e){if(allowed())alert(e.message);}
+     finally{if(allowed())del.disabled=false;}
+    };
+    item.append(del);
+   }
+   list.append(item);
+  }
+ }catch(e){if(current())list.textContent=uiText("Kommentare konnten nicht geladen werden.");}
+}
 function invalidateEventLocation(){
  ++eventLocationGeneration;
  eventLocationButton.disabled=false;
 }
 function resetEventComment(){
  ++commentContext;
+ ++commentLoadGeneration;
  invalidateEventLocation();
  ++commentRevision;
  document.getElementById("commentBody").value="";
  document.getElementById("commentStatus").textContent="";
+ document.getElementById("commentList").replaceChildren();
+ document.getElementById("commentForm").querySelector('button[type="submit"]').disabled=false;
 }
-document.getElementById("eventDialog").addEventListener("close",()=>{if(document.getElementById("eventDialog").open)return;invalidateEventLocation();const field=document.getElementById("commentBody");if(field.value.startsWith("📍 Standort: "))field.value="";});eventLocationButton.onclick=()=>{const user=session?.user?.id,event=currentEventId,field=document.getElementById("commentBody"),status=document.getElementById("commentStatus");if(!user||!event)return;if(!navigator.geolocation){status.textContent="Standort nicht verfügbar.";eventLocationButton.disabled=false;return;}if(!confirm("Standort zum Kommentar hinzufügen? Alle Personen mit Zugriff auf die Kommentare können deine Koordinaten sehen."))return;if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;const draft=field.value,seq=++eventLocationGeneration;eventLocationButton.disabled=true;navigator.geolocation.getCurrentPosition(pos=>{if(seq!==eventLocationGeneration)return;eventLocationButton.disabled=false;if(seq!==eventLocationGeneration||session?.user?.id!==user||currentEventId!==event||!document.getElementById("eventDialog").open||field.value!==draft)return;field.value="📍 Standort: "+pos.coords.latitude.toFixed(5)+", "+pos.coords.longitude.toFixed(5);field.dispatchEvent(new Event("input",{bubbles:true}));status.textContent="Standort hinzugefügt. Erst beim Senden wird er geteilt.";},()=>{if(seq!==eventLocationGeneration)return;eventLocationButton.disabled=false;if(seq===eventLocationGeneration&&session?.user?.id===user&&currentEventId===event)status.textContent="Standort konnte nicht ermittelt werden.";},{enableHighAccuracy:false,timeout:15000,maximumAge:0});};document.getElementById("logout").addEventListener("click",resetEventComment);
-let commentRevision=0,commentContext=0;
+document.getElementById("eventDialog").addEventListener("close",()=>{if(!document.getElementById("eventDialog").open)resetEventComment();});
+eventLocationButton.onclick=()=>{
+ const {active}=currentCommentView(),field=document.getElementById("commentBody"),status=document.getElementById("commentStatus");
+ if(!active()||eventLocationButton.disabled)return;
+ if(!navigator.geolocation){status.textContent="Standort nicht verfügbar.";return;}
+ if(!confirm("Standort zum Kommentar hinzufügen? Alle Personen mit Zugriff auf die Kommentare können deine Koordinaten sehen."))return;
+ if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;
+ if(!active())return;
+ const draft=field.value,seq=++eventLocationGeneration;
+ const current=()=>active()&&seq===eventLocationGeneration&&field.value===draft;
+ const failed=()=>{if(current()){eventLocationButton.disabled=false;status.textContent="Standort konnte nicht ermittelt werden.";}};
+ eventLocationButton.disabled=true;
+ try{navigator.geolocation.getCurrentPosition(pos=>{
+  if(!current())return;
+  const lat=pos?.coords?.latitude,lon=pos?.coords?.longitude;
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){failed();return;}
+  eventLocationButton.disabled=false;
+  field.value="📍 Standort: "+lat.toFixed(5)+", "+lon.toFixed(5);
+  field.dispatchEvent(new Event("input",{bubbles:true}));
+  status.textContent="Standort hinzugefügt. Erst beim Senden wird er geteilt.";
+ },failed,{enableHighAccuracy:false,timeout:15000,maximumAge:0});}catch{failed();}
+};
+document.getElementById("logout").addEventListener("click",resetEventComment);
 document.getElementById("commentBody").addEventListener("input",()=>{commentRevision++;invalidateEventLocation();});
-document.getElementById("commentForm").addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget;const button=form.querySelector('button[type="submit"]');const status=document.getElementById("commentStatus");const user=session?.user?.id,eventId=currentEventId;if(!user){status.textContent="Bitte zuerst anmelden.";return;}if(!eventId||button.disabled)return;const field=document.getElementById("commentBody");const revision=commentRevision,context=commentContext;
-const active=()=>context===commentContext&&currentEventId===eventId&&session?.user?.id===user&&document.getElementById("eventDialog").open;
-const body=field.value.trim();if(!body)return;invalidateEventLocation();button.disabled=true;try{await api("/rest/v1/event_comments",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:user,body})},active);if(active()){if(revision===commentRevision&&field.value.trim()===body)field.value="";status.textContent="Kommentar veröffentlicht.";await loadComments();}}catch(err){if(active())status.textContent=err.message;}finally{button.disabled=false;}});
+document.getElementById("commentForm").addEventListener("submit",async e=>{
+ e.preventDefault();
+ const form=e.currentTarget,button=form.querySelector('button[type="submit"]'),status=document.getElementById("commentStatus");
+ const {viewer,eventId,active}=currentCommentView();
+ if(!viewer){status.textContent="Bitte zuerst anmelden.";return;}
+ if(!active()||button.disabled)return;
+ const field=document.getElementById("commentBody"),revision=commentRevision,body=field.value.trim();
+ if(!body)return;
+ invalidateEventLocation();button.disabled=true;
+ try{
+  await api("/rest/v1/event_comments",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:viewer,body})},active);
+  if(active()){
+   if(revision===commentRevision&&field.value.trim()===body)field.value="";
+   status.textContent="Kommentar veröffentlicht.";await loadComments();
+  }
+ }catch(err){if(active())status.textContent=err.message;}
+ finally{if(active())button.disabled=false;}
+});
 async function eventPhotoZip(entries,ensure=()=>{},yieldControl=()=>new Promise(resolve=>setTimeout(resolve,0))){
  ensure();
  // Bound the classic ZIP entry count and actual archive size before CRCs.
@@ -2070,11 +2152,11 @@ const chat = document.getElementById("eventChatOpen");
 chat.hidden = !(a.id && session?.user && (a.organizer_id === session.user.id ||
   participants.some(p => p.event_id === a.id && p.user_id === session.user.id)));
 chat.onclick = () => {if(active()&&!chat.hidden)openEventChat(a);};
-if (currentEventId !== (a.id || null)) resetEventComment();
-currentEventId=eventId;document.getElementById("commentForm").classList.toggle("hidden",!a.id||!session?.user);document.getElementById("commentStatus").textContent=!session?.user?uiText("Zum Kommentieren bitte anmelden."):"";loadComments();document.getElementById("detailTitle").textContent=display.name;document.getElementById("detailCategory").textContent=activityCategoryLabel(a.category,a.subcategory);const meta=document.getElementById("detailMeta");meta.replaceChildren();for(const value of ["📍 "+(display.place||uiText("Ort folgt")),"📅 "+(activityDateText(a.date))]){const span=document.createElement("span");span.textContent=value;meta.append(span);}document.getElementById("detailDescription").textContent=display.description||uiText("Keine Beschreibung vorhanden.");const organizer=publicProfiles.find(p=>p.id===a.organizer_id);document.getElementById("detailHost").textContent=uiText("👑 Organisiert von")+": "+(organizer?.display_name||uiText("ZAZIMO Mitglied"))+(organizer?.bio?" · "+organizer.bio:"")+(organizer?.interests?.length?" · "+uiText("Interessen")+": "+organizer.interests.join(", "):"");document.getElementById("detailAttendance").textContent=a.id?participants.filter(p=>p.event_id===a.id).length+" / "+a.capacity+" "+(currentLanguage==="sk"?"účastníkov":"Teilnehmende"):uiText("Demo-Aktivität");document.getElementById("detailCountdown").textContent=eventCountdownText(a.date);const directionsButton=document.getElementById("detailDirections");const destination=activityMapPoint(a.place||a.location)?.pair || String(a.place||a.location||"").trim();directionsButton.hidden=!destination;directionsButton.onclick=()=>{if(!active()||!destination)return;const url="https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(destination);window.open(url,"_blank","noopener,noreferrer");};document.getElementById("detailCopy").onclick=async()=>{if(!active())return;const link=eventShareLink(a);const date=activityDateText(a.date);const details=[display.name||a.title||"Aktivität",date,display.place||uiText("Ort folgt"),meetingPointLink(a.place||a.location),display.description||"",link].filter(Boolean).join("\n");try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(details);if(active())alert(uiText("Details kopiert."));}else if(active())prompt(uiText("Details kopieren")+":",details);}catch{if(active())prompt(uiText("Details kopieren")+":",details);}};const calendarButton=document.getElementById("detailCalendar");calendarButton.disabled=!a.date||!Number.isFinite(new Date(a.date).getTime());calendarButton.onclick=()=>{if(active()&&!calendarButton.disabled)downloadEventCalendar(a);};
+resetEventComment();
+currentEventId=eventId;document.getElementById("commentForm").classList.toggle("hidden",!a.id||!session?.user);document.getElementById("commentStatus").textContent=!session?.user?uiText("Zum Kommentieren bitte anmelden."):"";document.getElementById("detailTitle").textContent=display.name;document.getElementById("detailCategory").textContent=activityCategoryLabel(a.category,a.subcategory);const meta=document.getElementById("detailMeta");meta.replaceChildren();for(const value of ["📍 "+(display.place||uiText("Ort folgt")),"📅 "+(activityDateText(a.date))]){const span=document.createElement("span");span.textContent=value;meta.append(span);}document.getElementById("detailDescription").textContent=display.description||uiText("Keine Beschreibung vorhanden.");const organizer=publicProfiles.find(p=>p.id===a.organizer_id);document.getElementById("detailHost").textContent=uiText("👑 Organisiert von")+": "+(organizer?.display_name||uiText("ZAZIMO Mitglied"))+(organizer?.bio?" · "+organizer.bio:"")+(organizer?.interests?.length?" · "+uiText("Interessen")+": "+organizer.interests.join(", "):"");document.getElementById("detailAttendance").textContent=a.id?participants.filter(p=>p.event_id===a.id).length+" / "+a.capacity+" "+(currentLanguage==="sk"?"účastníkov":"Teilnehmende"):uiText("Demo-Aktivität");document.getElementById("detailCountdown").textContent=eventCountdownText(a.date);const directionsButton=document.getElementById("detailDirections");const destination=activityMapPoint(a.place||a.location)?.pair || String(a.place||a.location||"").trim();directionsButton.hidden=!destination;directionsButton.onclick=()=>{if(!active()||!destination)return;const url="https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(destination);window.open(url,"_blank","noopener,noreferrer");};document.getElementById("detailCopy").onclick=async()=>{if(!active())return;const link=eventShareLink(a);const date=activityDateText(a.date);const details=[display.name||a.title||"Aktivität",date,display.place||uiText("Ort folgt"),meetingPointLink(a.place||a.location),display.description||"",link].filter(Boolean).join("\n");try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(details);if(active())alert(uiText("Details kopiert."));}else if(active())prompt(uiText("Details kopieren")+":",details);}catch{if(active())prompt(uiText("Details kopieren")+":",details);}};const calendarButton=document.getElementById("detailCalendar");calendarButton.disabled=!a.date||!Number.isFinite(new Date(a.date).getTime());calendarButton.onclick=()=>{if(active()&&!calendarButton.disabled)downloadEventCalendar(a);};
 const whatsappButton = document.getElementById("detailWhatsApp");
 whatsappButton.hidden = a.id == null || !String(a.id).trim();
-whatsappButton.onclick=()=>{if(!active()||whatsappButton.hidden||a.id==null||!String(a.id).trim())return;const title=String(display.name||a.title||"Aktivität na ZAZIMO");const link=eventShareLink(a);const shareUrl="https://wa.me/?text="+encodeURIComponent(title+"\n"+link);const anchor=document.createElement("a");anchor.href=shareUrl;anchor.target="_blank";anchor.rel="noopener noreferrer";anchor.setAttribute("aria-label",uiText("Aktivität über WhatsApp teilen"));document.body.append(anchor);try{anchor.click();}finally{anchor.remove();}};document.getElementById("detailShare").onclick=async()=>{if(!active())return;const link=eventShareLink(a);if(navigator.share){try{await navigator.share({title:display.name,url:link});return;}catch(error){if(error?.name==="AbortError")return;}}if(!active())return;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(link);if(active())alert(uiText("Link kopiert."));return;}}catch(error){console.warn("Link konnte nicht kopiert werden:",error);}if(active())prompt(uiText("Link kopieren")+":",link);};dialog.showModal();if(chat.hidden&&eventId&&user&&active())api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id",{cache:"no-store"},active).then(rows=>{if(active()&&Array.isArray(rows)&&rows.some(r=>r?.user_id===user))chat.hidden=false;}).catch(()=>{});if(a.id){const url=new URL(location.href);url.searchParams.set("event",String(a.id));history.replaceState(history.state,"",url.pathname+url.search+url.hash);}}
+whatsappButton.onclick=()=>{if(!active()||whatsappButton.hidden||a.id==null||!String(a.id).trim())return;const title=String(display.name||a.title||"Aktivität na ZAZIMO");const link=eventShareLink(a);const shareUrl="https://wa.me/?text="+encodeURIComponent(title+"\n"+link);const anchor=document.createElement("a");anchor.href=shareUrl;anchor.target="_blank";anchor.rel="noopener noreferrer";anchor.setAttribute("aria-label",uiText("Aktivität über WhatsApp teilen"));document.body.append(anchor);try{anchor.click();}finally{anchor.remove();}};document.getElementById("detailShare").onclick=async()=>{if(!active())return;const link=eventShareLink(a);if(navigator.share){try{await navigator.share({title:display.name,url:link});return;}catch(error){if(error?.name==="AbortError")return;}}if(!active())return;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(link);if(active())alert(uiText("Link kopiert."));return;}}catch(error){console.warn("Link konnte nicht kopiert werden:",error);}if(active())prompt(uiText("Link kopieren")+":",link);};dialog.showModal();void loadComments();if(chat.hidden&&eventId&&user&&active())api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id",{cache:"no-store"},active).then(rows=>{if(active()&&Array.isArray(rows)&&rows.some(r=>r?.user_id===user))chat.hidden=false;}).catch(()=>{});if(a.id){const url=new URL(location.href);url.searchParams.set("event",String(a.id));history.replaceState(history.state,"",url.pathname+url.search+url.hash);}}
 document.getElementById("closeDetail").addEventListener("click",()=>document.getElementById("eventDialog").close());
 document.getElementById("eventDialog").addEventListener("close",closeLinkedActivity);
 document.getElementById("resetDialog").addEventListener("close",()=>{

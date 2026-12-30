@@ -370,3 +370,49 @@ test("retired activity cards and delayed attendance preflight cannot act under a
  const writes=h.calls.filter(c=>c.options?.method==="POST");
  assert.equal(writes.length,1);assert.deepEqual(JSON.parse(writes[0].options.body),{event_id:"event",user_id:"viewer"});assert.equal(writes[0].guard(),true);
 });
+
+
+function commentHarness(sourceText=source){
+ const start=sourceText.indexOf("let currentEventId=null;\n"),end=sourceText.indexOf("\nasync function eventPhotoZip(",start);assert.ok(start>=0&&end>start);
+ const fields={},calls=[],alerts=[],positions=[];
+ const node=tag=>({tag,children:[],handlers:{},isConnected:true,open:false,disabled:false,value:"",textContent:"",append(...children){this.children.push(...children);},replaceChildren(){for(const child of this.children)child.isConnected=false;this.children=[];this.textContent="";},addEventListener(name,fn){this.handlers[name]=fn;},dispatchEvent(e){this.handlers[e.type]?.(e);},querySelector(){return this.submit??=node("submit");}});
+ const el=id=>fields[id]??=node(id);
+ const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,publicProfiles:[],uiText:x=>x,activityLocale:()=>"en",Event:class{constructor(type){this.type=type;}},document:{getElementById:el,createElement:node},navigator:{geolocation:{getCurrentPosition:(success,fail)=>positions.push({success,fail})}},confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ context.respond=async()=>[{id:"own",user_id:"viewer",body:"Comment",created_at:"2026-01-01"}];
+ vm.runInNewContext(sourceText.slice(start,end),context);
+ function open(id="event"){context.resetEventComment();vm.runInNewContext("currentEventId="+JSON.stringify(id),context);el("eventDialog").open=true;return context.loadComments();}
+ const submit=()=>el("commentForm").handlers.submit({preventDefault(){},currentTarget:el("commentForm")});
+ const remove=()=>el("commentList").children[0]?.children.find(n=>n.tag==="button");
+ return {context,el,calls,alerts,positions,open,submit,remove};
+}
+test("retired comment controls cannot delete after same-event account reset; current deletion is precisely scoped",async()=>{
+ const h=commentHarness();await h.open();const old=h.remove();assert.ok(old);
+ h.context.avatarAccountEpoch+=2;await h.open();await old.onclick();
+ assert.equal(h.calls.length,2);assert.equal(h.calls[0].guard(),false);
+ await h.remove().onclick();const write=h.calls.find(c=>c.options.method==="DELETE");
+ assert.ok(write);assert.match(write.path,/id=eq\.own&event_id=eq\.event&user_id=eq\.viewer/);
+ assert.equal(h.calls.filter(c=>c.options.method==="DELETE").length,1);
+});
+test("closed activity comment view discards a late read and coordinate callback",async()=>{
+ const h=commentHarness();let finish;
+ h.context.respond=()=>new Promise(r=>finish=r);const read=h.open();
+ h.el("eventLocation").onclick();assert.equal(h.positions.length,1);
+ h.el("eventDialog").open=false;h.el("eventDialog").handlers.close();
+ h.positions[0].success({coords:{latitude:48.12345,longitude:11.12345}});
+ finish([{id:"old",user_id:"viewer",body:"Old",created_at:"2026-01-01"}]);await read;
+ assert.equal(h.calls[0].guard(),false);assert.equal(h.el("commentBody").value,"");assert.equal(h.el("commentList").children.length,0);
+ h.context.respond=async()=>[];await h.open();
+ h.el("eventLocation").onclick();h.positions[1].success({coords:{latitude:48.12345,longitude:11.12345}});
+ assert.equal(h.el("commentBody").value,"📍 Standort: 48.12345, 11.12345");
+});
+test("old comment send cannot clear a new draft or unlock a new pending send",async()=>{
+ const h=commentHarness();await h.open();const releases=[];
+ h.context.respond=async(_,options)=>options.method==="POST"?new Promise(r=>releases.push(r)):[];
+ h.el("commentBody").value="Old";const old=h.submit();
+ h.context.avatarAccountEpoch+=2;await h.open();h.el("commentBody").value="New";const fresh=h.submit();
+ assert.equal(releases.length,2);assert.equal(h.el("commentForm").querySelector().disabled,true);
+ releases[0]([]);await old;
+ assert.equal(h.el("commentBody").value,"New");assert.equal(h.el("commentForm").querySelector().disabled,true);
+ releases[1]([]);await fresh;
+ assert.equal(h.el("commentBody").value,"");assert.equal(h.el("commentForm").querySelector().disabled,false);
+});
