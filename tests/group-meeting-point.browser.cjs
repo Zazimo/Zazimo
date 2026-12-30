@@ -255,6 +255,55 @@ async function scenario(browser,width){
    }finally{box.remove();api=original;window.confirm=originalConfirm;}
   });
   assert.deepEqual(commentRecovery,{readBlocked:true,posted:true,malformedBlocked:true,reconciled:true,reopened:true,oldRetired:true,final:"Fresh draft",writes:4,reads:8});
+  // Group post snapshots and moderation are bounded to the current discussion.
+  const postsRecovery=await page.evaluate(async()=>{
+   const original=api,originalConfirm=window.confirm,originalTimer=window.setTimeout;
+   const g=groupTest.group,root=document.getElementById("groupPosts");
+   const row={id:"moderation-fixture",group_id:g.id,author_id:"member",body:"Visible fixture",created_at:"2026-12-30T12:00:00Z",photo_path:null};
+   let rows=[row],mode="normal",writes=0,reads=0,entered,release,expire,lateDispatch=0;
+   api=async(path,options,canSend,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_posts?group_id="))return original(path,options,canSend,...rest);
+    if(!canSend())throw Error("retired");
+    if(options.method==="DELETE"){
+     writes++;if(mode==="stallDelete"){entered();await new Promise(resolve=>release=resolve);if(!canSend())return [];lateDispatch++;}
+     if(mode==="lost"){rows=[];throw Error("receipt lost");}
+     return [{...row,group_id:"wrong"}];
+    }
+    reads++;
+    if(mode==="foreign")return [{...row,group_id:"foreign",body:"Foreign fixture"}];
+    if(mode==="stallRead"){entered();await new Promise(resolve=>release=resolve);return [{...row,body:"Late fixture"}];}
+    return rows;
+   };
+   const count=()=>root.querySelectorAll("article").length;
+   const button=()=>root.querySelector("article > button.favorite");
+   window.confirm=()=>true;
+   try{
+    await loadGroupPosts();const oldDelete=button();
+    mode="foreign";await loadGroupPosts();
+    const foreignRejected=count()===0&&!root.textContent.includes("Foreign fixture")&&!!root.querySelector("[data-post-load] button");
+    await oldDelete.onclick();const staleBlocked=writes===0;
+    mode="normal";await root.querySelector("[data-post-load] button").onclick();
+    const retryWorked=count()===1;
+    mode="stallRead";
+    const waiting=new Promise(resolve=>entered=resolve);
+    window.setTimeout=(fn,ms,...args)=>{if(ms===15000&&!expire){expire=()=>fn(...args);return originalTimer(()=>{},60000);}return originalTimer(fn,ms,...args);};
+    const pending=loadGroupPosts();await waiting;expire();await pending;
+    const timeoutRecovered=count()===0&&!!root.querySelector("[data-post-load] button");
+    mode="normal";await root.querySelector("[data-post-load] button").onclick();
+    release();await new Promise(resolve=>originalTimer(resolve,0));
+    const lateReadRejected=count()===1&&!root.textContent.includes("Late fixture");
+    window.setTimeout=originalTimer;
+    mode="normal";await button().onclick();
+    const invalidReceipt=count()===1&&root.textContent.includes("potvrdiť")&&writes===1;
+    mode="stallDelete";const waitingDelete=new Promise(resolve=>entered=resolve);const pendingDelete=button().onclick();await waitingDelete;
+    closeDiscussion();mode="normal";await openDiscussion(g);release();await pendingDelete;
+    const retiredDelete=lateDispatch===0&&count()===1;
+    mode="lost";await button().onclick();
+    const reconciled=count()===0&&root.textContent.includes("potvrdiť")&&writes===3;
+    return {foreignRejected,staleBlocked,retryWorked,timeoutRecovered,lateReadRejected,invalidReceipt,retiredDelete,reconciled,reads};
+   }finally{window.setTimeout=originalTimer;window.confirm=originalConfirm;api=original;await openDiscussion(g);}
+  });
+  assert.deepEqual(postsRecovery,{foreignRejected:true,staleBlocked:true,retryWorked:true,timeoutRecovered:true,lateReadRejected:true,invalidReceipt:true,retiredDelete:true,reconciled:true,reads:8});
   // Group directory cards and pending reads belong to the account that loaded them.
   const directory=await page.evaluate(async()=>{
    const panel=document.getElementById("groupsPanel"),root=document.getElementById("groupResults");

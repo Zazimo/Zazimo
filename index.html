@@ -5896,25 +5896,71 @@ function appendCommunityPhoto(card,post,groupId,active){
   }catch{fail();}
  });
 }
-let groupPostsGeneration=0;async function loadGroupPosts(){const generation=++groupPostsGeneration;const g=discussionGroup,user=session?.user?.id;const root=document.getElementById("groupPosts"),account=groupAccountGuard(user);if(!g||!account())return;
- const active=()=>account()&&generation===groupPostsGeneration&&discussionGroup===g;
- root.querySelector("[data-post-load]")?.remove();
- const notice=document.createElement("div");
- notice.setAttribute("data-post-load","");
- notice.setAttribute("role","status");
- notice.textContent=currentLanguage==="sk"?"Načítavam príspevky…":"Beiträge werden geladen …";
- root.prepend(notice);
- try{const rows=await api("/rest/v1/community_posts?group_id=eq."+encodeURIComponent(g.id)+"&select=id,author_id,body,created_at,photo_path&order=created_at.desc&limit=100",{},active);if(!active())return;root.replaceChildren();const visiblePosts=rows.filter(p=>!blockedIds.includes(p.author_id));if(!visiblePosts.length)root.textContent="Keine sichtbaren Beiträge.";for(const p of visiblePosts){const card=document.createElement("article");card.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(x=>x.id===p.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(p.created_at).toLocaleString("de-DE");const body=document.createElement("p");body.className="detail-description";body.textContent=p.body;appendGroupMeetingLink(body,p.body);card.append(author,time,body);appendCommunityPhoto(card,p,g.id,active);if(p.author_id===session.user.id||g.owner_id===session.user.id){const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent=currentLanguage==="sk"?"Odstrániť":"Löschen";del.onclick=async()=>{const viewer=session?.user?.id;if(!viewer||!active()||!(p.author_id===viewer||g.owner_id===viewer)||del.disabled)return;if(!confirm(currentLanguage==="sk"?"Odstrániť tento príspevok?":"Beitrag löschen?"))return;if(!active())return;if(!navigator.onLine){document.getElementById("groupPostStatus").textContent=currentLanguage==="sk"?"Na odstránenie príspevku potrebuješ internet.":"Zum Löschen des Beitrags ist Internet erforderlich.";return;}del.disabled=true;try{const deleted=await api("/rest/v1/community_posts?id=eq."+encodeURIComponent(p.id)+"&group_id=eq."+encodeURIComponent(g.id)+"&select=id",{method:"DELETE",headers:{"Prefer":"return=representation"}},active);if(active()){if(!Array.isArray(deleted)||!deleted.some(x=>String(x.id)===String(p.id)))throw Error(currentLanguage==="sk"?"Príspevok sa nepodarilo odstrániť.":"Beitrag konnte nicht gelöscht werden.");await loadGroupPosts();}}catch(e){if(active())document.getElementById("groupPostStatus").textContent=e.message;}finally{del.disabled=false;}};card.append(del);}card.append(groupReactions(p,g,active),groupCommentControls(p,g,active));root.append(card);}}catch(e){if(!active())return;
- notice.textContent=currentLanguage==="sk"?"Príspevky sa nepodarilo načítať. ":"Beiträge konnten nicht geladen werden. ";
- const retry=document.createElement("button");
- retry.type="button";
- retry.textContent=currentLanguage==="sk"?"Skúsiť znova":"Erneut versuchen";
- retry.onclick=()=>{if(active())return loadGroupPosts();};
- notice.append(retry);
- if(!root.contains(notice))root.prepend(notice);
-}}
-async function openDiscussion(g,origin=()=>true){const user=session?.user?.id,account=groupAccountGuard(user);if(!g?.id||!account()||!origin())return;resetGroupComposer();const revision=discussionRevision;discussionGroup=g;++groupPostsGeneration;document.getElementById("groupDiscussionTitle").textContent=g.name+" · Diskussion";document.getElementById("groupPosts").replaceChildren();document.getElementById("groupPostBody").value="";document.getElementById("groupPostPhoto").value="";document.getElementById("groupPostStatus").textContent="";const panel=document.getElementById("groupDiscussion");panel.classList.remove("hidden");await refreshProfiles();if(!account()||!origin()||revision!==discussionRevision||discussionGroup!==g)return;await loadGroupPosts();if(account()&&origin()&&revision===discussionRevision&&discussionGroup===g)panel.scrollIntoView({behavior:"smooth"});}
-function closeDiscussion(){resetGroupComposer();++groupPostsGeneration;discussionGroup=null;document.getElementById("groupDiscussion").classList.add("hidden");document.getElementById("groupPosts").replaceChildren();document.getElementById("groupPostBody").value="";}
+let groupPostsGeneration=0,groupPostsScope=null;
+function retireGroupPosts(){
+ ++groupPostsGeneration;groupPostsScope?.abort();groupPostsScope=null;
+}
+function validGroupPostSnapshot(rows,groupId){
+ return Array.isArray(rows)&&rows.length<=100&&new Set(rows.map(p=>p?.id)).size===rows.length&&rows.every(p=>p&&typeof p.id==="string"&&p.id&&p.group_id===groupId&&typeof p.author_id==="string"&&p.author_id&&typeof p.body==="string"&&p.body.trim()&&[...p.body.trim()].length<=2000&&typeof p.created_at==="string"&&Number.isFinite(Date.parse(p.created_at))&&(p.photo_path===null||typeof p.photo_path==="string"));
+}
+async function loadGroupPosts(prefix=""){
+ retireGroupPosts();const generation=groupPostsGeneration,g=discussionGroup,user=session?.user?.id;
+ const root=document.getElementById("groupPosts"),account=groupAccountGuard(user);
+ if(!g||!account())return;
+ const scope=groupPostsScope=new AbortController();
+ const active=()=>account()&&generation===groupPostsGeneration&&discussionGroup===g&&!scope.signal.aborted;
+ const message=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
+ const uncertain=()=>message("Löschung nicht bestätigt. Prüfe die aktuelle Liste vor einem neuen Versuch. ","Odstránenie sa nepodarilo potvrdiť. Pred ďalším pokusom skontroluj aktuálny zoznam. ","Deletion not confirmed. Check the current list before trying again. ");
+ const bounded=(task,current=active)=>readEventAttachmentMetadata(task,scope,current,15000);
+ const base="/rest/v1/community_posts?group_id=eq."+encodeURIComponent(g.id);
+ const notice=document.createElement("div");notice.setAttribute("data-post-load","");notice.setAttribute("role","status");
+ notice.textContent=prefix+message("Beiträge werden geladen …","Načítavam príspevky…","Loading posts…");
+ root.replaceChildren(notice);
+ function showNotice(label,retryLabel){
+  notice.replaceChildren(document.createTextNode(prefix+label+" "));
+  const retry=document.createElement("button");retry.type="button";retry.textContent=retryLabel;
+  retry.onclick=()=>{if(active())return loadGroupPosts(prefix);};notice.append(retry);
+ }
+ try{
+  const rows=await bounded((signal,valid)=>api(base+"&select=id,group_id,author_id,body,created_at,photo_path&order=created_at.desc,id.desc&limit=100",{signal,cache:"no-store",redirect:"error"},valid));
+  if(!active())return;
+  if(!validGroupPostSnapshot(rows,g.id))throw Error("Invalid group post snapshot");
+  const visiblePosts=rows.filter(p=>!blockedIds.includes(p.author_id));
+  showNotice(!visiblePosts.length?message("Keine sichtbaren Beiträge.","Žiadne viditeľné príspevky.","No visible posts."):rows.length===100?message("Neueste 100 Beiträge.","Najnovších 100 príspevkov.","Latest 100 posts."):"",message("Aktualisieren","Obnoviť","Refresh"));
+  for(const p of visiblePosts){
+   const card=document.createElement("article");card.className="card";
+   const author=document.createElement("strong");author.textContent=publicProfiles.find(x=>x.id===p.author_id)?.display_name||"ZAZIMO Mitglied";
+   const time=document.createElement("p");time.className="small";time.textContent=new Date(p.created_at).toLocaleString("de-DE");
+   const body=document.createElement("p");body.className="detail-description";body.textContent=p.body;appendGroupMeetingLink(body,p.body);
+   card.append(author,time,body);appendCommunityPhoto(card,p,g.id,active);
+   if(p.author_id===user||g.owner_id===user){
+    const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent=message("Löschen","Odstrániť","Delete");
+    const current=()=>active()&&card.isConnected&&!blockedIds.includes(p.author_id)&&(p.author_id===user||g.owner_id===user);
+    del.onclick=async()=>{
+     if(!current()||del.disabled)return;
+     if(!confirm(message("Beitrag löschen?","Odstrániť tento príspevok?","Delete this post?"))||!current())return;
+     if(!navigator.onLine){notice.firstChild.textContent=message("Zum Löschen des Beitrags ist Internet erforderlich. ","Na odstránenie príspevku potrebuješ internet. ","Connect to the internet to delete a post. ");return;}
+     del.disabled=true;let confirmed=false;
+     try{
+      const deleted=await bounded((signal,valid)=>api(base+"&id=eq."+encodeURIComponent(p.id)+"&author_id=eq."+encodeURIComponent(p.author_id)+"&select=id,group_id,author_id",{method:"DELETE",signal,cache:"no-store",redirect:"error",headers:{Prefer:"return=representation"}},valid),current);
+      confirmed=Array.isArray(deleted)&&deleted.length===1&&deleted[0]?.id===p.id&&deleted[0]?.group_id===g.id&&deleted[0]?.author_id===p.author_id;
+     }catch{}
+     // A transmitted delete can finish after a lost response. Reconcile
+     // once via an authoritative read; never replay the mutation.
+     if(current())await loadGroupPosts(confirmed?"":uncertain());
+    };
+    card.append(del);
+   }
+   card.append(groupReactions(p,g,active),groupCommentControls(p,g,active));root.append(card);
+  }
+ }catch{
+  if(!active())return;
+  root.replaceChildren(notice);
+  showNotice(message("Beiträge konnten nicht geladen werden.","Príspevky sa nepodarilo načítať.","Posts could not be loaded."),message("Erneut versuchen","Skúsiť znova","Try again"));
+ }
+}
+async function openDiscussion(g,origin=()=>true){const user=session?.user?.id,account=groupAccountGuard(user);if(!g?.id||!account()||!origin())return;resetGroupComposer();const revision=discussionRevision;retireGroupPosts();discussionGroup=g;document.getElementById("groupDiscussionTitle").textContent=g.name+" · Diskussion";document.getElementById("groupPosts").replaceChildren();document.getElementById("groupPostBody").value="";document.getElementById("groupPostPhoto").value="";document.getElementById("groupPostStatus").textContent="";const panel=document.getElementById("groupDiscussion");panel.classList.remove("hidden");await refreshProfiles();if(!account()||!origin()||revision!==discussionRevision||discussionGroup!==g)return;await loadGroupPosts();if(account()&&origin()&&revision===discussionRevision&&discussionGroup===g)panel.scrollIntoView({behavior:"smooth"});}
+function closeDiscussion(){resetGroupComposer();retireGroupPosts();discussionGroup=null;document.getElementById("groupDiscussion").classList.add("hidden");document.getElementById("groupPosts").replaceChildren();document.getElementById("groupPostBody").value="";}
 document.getElementById("discussionClose").onclick=closeDiscussion;document.getElementById("logout").addEventListener("click",closeDiscussion);document.getElementById("groupsClose").addEventListener("click",closeDiscussion);
 document.getElementById("groupLocation").onclick=()=>{const user=session?.user?.id,g=discussionGroup,field=document.getElementById("groupPostBody"),status=document.getElementById("groupPostStatus"),button=document.getElementById("groupLocation");if(!user||!g)return;if(!navigator.geolocation){status.textContent=uiText("Standort nicht verfügbar.");return;}if(!confirm(uiText(groupMeetingConsent)))return;const draft=field.value,request=++groupGpsRevision;button.disabled=true;navigator.geolocation.getCurrentPosition(pos=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id!==user||discussionGroup!==g||field.value!==draft)return;applyGroupMeetingPoint(field,pos.coords.latitude,pos.coords.longitude,status);},()=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id===user&&discussionGroup===g)status.textContent=uiText("Standort nicht verfügbar.");},{enableHighAccuracy:false,timeout:15000,maximumAge:0});};
 
