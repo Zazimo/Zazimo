@@ -26,7 +26,7 @@ async function scenario(browser,width){
     if(options.method==="POST"){
      const post=JSON.parse(options.body);state.writes.push(post);
      state.posts.unshift({...post,id:"test-post-"+state.writes.length,created_at:"2026-12-29T12:00:00Z"});
-     return Response.json(null);
+     return Response.json([state.posts[0]]);
     }
     return Response.json(state.posts);
    }
@@ -95,6 +95,56 @@ async function scenario(browser,width){
   const feedLink=page.locator("#feedPosts a").filter({hasText:"Otvoriť na mape"});
   assert.equal(await feedLink.count(),1);
   assert.equal(await feedLink.getAttribute("href"),await link.getAttribute("href"));
+  // Test actual composer recovery, including a Storage request that ignores cancellation.
+  const publishing=await page.evaluate(async()=>{
+   const g=groupTest.group,original=api,originalConfirm=window.confirm,originalTimer=window.setTimeout,originalPosts=groupTest.posts;
+   const form=document.getElementById("groupPostForm"),field=document.getElementById("groupPostBody"),photo=document.getElementById("groupPostPhoto"),status=document.getElementById("groupPostStatus"),button=form.querySelector('button[type="submit"]');
+   let mode="lostText",writes=[],uploads=[],cleanup=[],posts=[],entered,release,expire,lateUpload=0,confirmations=0;
+   window.confirm=()=>{confirmations++;return false;};
+   api=async(path,options,canSend,...rest)=>{
+    if(path.startsWith("/storage/v1/object/community-photos/")&&options?.method==="POST"){
+     if(mode==="stallUpload"){entered();await new Promise(resolve=>release=resolve);}
+     if(!canSend())throw Error("retired upload");
+     if(mode==="stallUpload")lateUpload++;
+     uploads.push(path);return {Key:path.slice("/storage/v1/object/".length)};
+    }
+    if(path==="/storage/v1/object/community-photos"&&options?.method==="DELETE"){
+     if(!canSend())throw Error("retired cleanup");cleanup.push(JSON.parse(options.body));return [];
+    }
+    if(path.startsWith("/rest/v1/community_posts")&&options?.method==="POST"){
+     if(!canSend())throw Error("retired post");
+     const body=JSON.parse(options.body),row={...body,id:"fixture-post-"+(writes.length+1),created_at:"2026-12-30T12:00:00Z"};
+     writes.push(body);posts.unshift(row);
+     if(mode==="lostText"||mode==="lostPhoto")throw Error("receipt lost");
+     return [row];
+    }
+    if(path.startsWith("/rest/v1/community_posts?")){
+     if(!canSend())throw Error("retired read");
+     const q=new URL("https://fixture.invalid"+path).searchParams;
+     return q.has("photo_path")?posts.filter(x=>"eq."+x.photo_path===q.get("photo_path")):posts;
+    }
+    return original(path,options,canSend,...rest);
+   };
+   const submit=()=>form.onsubmit({preventDefault(){},currentTarget:form});
+   const selectFile=()=>{const transfer=new DataTransfer();transfer.items.add(new File([new Uint8Array([1,2,3])],"fixture.jpg",{type:"image/jpeg"}));photo.files=transfer.files;};
+   try{
+    await openDiscussion(g);field.value="Unconfirmed text";await submit();
+    const textUncertain=writes.length===1&&field.value==="Unconfirmed text"&&status.textContent.includes("potvrdiť")&&!button.disabled;
+    await submit();const noReplay=writes.length===1&&confirmations===1;
+    await openDiscussion(g);mode="lostPhoto";field.value="Photo caption";selectFile();await submit();
+    const photoRecovered=writes.length===2&&uploads.length===1&&!field.value&&!photo.files.length&&status.textContent.includes("potvrdený")&&cleanup.length===0;
+    await openDiscussion(g);mode="stallUpload";field.value="Stalled attachment";selectFile();
+    window.setTimeout=(fn,ms,...args)=>{if(ms===30000&&!expire){expire=()=>fn(...args);return originalTimer(()=>{},60000);}return originalTimer(fn,ms,...args);};
+    const waiting=new Promise(resolve=>entered=resolve),pending=submit();await waiting;expire();await pending;
+    const timeoutRecovered=!button.disabled&&writes.length===2&&field.value==="Stalled attachment";
+    closeDiscussion();await openDiscussion(g);field.value="Fresh text";release();await new Promise(resolve=>originalTimer(resolve,0));
+    const retiredUpload=lateUpload===0&&writes.length===2&&field.value==="Fresh text";
+    window.setTimeout=originalTimer;mode="normal";await submit();
+    const normal=writes.length===3&&writes[2].body==="Fresh text"&&!field.value&&!button.disabled;
+    return {textUncertain,noReplay,photoRecovered,timeoutRecovered,retiredUpload,normal};
+   }finally{window.setTimeout=originalTimer;window.confirm=originalConfirm;api=original;groupTest.posts=originalPosts;await openDiscussion(g);}
+  });
+  assert.deepEqual(publishing,{textUncertain:true,noReplay:true,photoRecovered:true,timeoutRecovered:true,retiredUpload:true,normal:true});
   // Retain the old controls to simulate a queued event after reopening.
   const isolation=await page.evaluate(async ()=>{
    const old=document.querySelector("#groupPosts article"),reaction=old.querySelector('button[aria-label="Gefällt mir"]'),details=old.querySelector("details"),form=details.querySelector("form");
