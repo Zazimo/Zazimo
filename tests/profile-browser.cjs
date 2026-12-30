@@ -779,3 +779,60 @@ test("closing or timing out an export aborts the same-account operation and perm
   assert.deepEqual(data.events,[{organizer_id:owner.id,id:"activity-2",title:"Export 2"}]);
   await page.locator("#accountExportButton:enabled").waitFor();
 });
+
+test("account deletion request view retires on close and reconciles ambiguous responses without replay", async t => {
+  const { owner,page }=await setup(t,"ok",1,10);
+  await page.evaluate(({origin,id})=>{
+    const originalFetch=window.fetch,originalTimer=window.setTimeout;
+    window.confirm=()=>true;
+    window.deleteFixture={stamp:null,mode:"normal",reads:0,writes:[],wait:null,expire:null};
+    const f=window.deleteFixture;
+    window.setTimeout=(fn,ms,...args)=>{
+      if(ms===15000&&f.mode==="stallStatus"&&!f.expire){f.expire=()=>fn(...args);return originalTimer(()=>{},60000);}
+      return originalTimer(fn,ms,...args);
+    };
+    window.fetch=async(input,init)=>{
+      const url=new URL(String(input),location.href);
+      if(url.origin!==origin)return originalFetch(input,init);
+      if(url.pathname==="/rest/v1/rpc/manage_deletion_request"){
+        const body=JSON.parse(init.body);
+        if(body.expected_user!==id)throw Error("wrong actor");
+        if(body.action==="status"){
+          f.reads++;
+          if(f.mode==="invalid")return Response.json(false);
+          if(f.mode==="stallStatus"){await new Promise(resolve=>f.wait=resolve);return Response.json("2020-01-01T00:00:00Z");}
+          return Response.json(f.stamp);
+        }
+        f.writes.push(body.action);
+        if(body.action==="request"){f.stamp="2026-12-30T12:00:00Z";if(f.mode==="lost")throw Error("receipt lost");return Response.json(f.stamp);}
+        if(body.action==="cancel"){f.stamp=null;return Response.json(null);}
+        throw Error("unexpected action");
+      }
+      if((url.pathname==="/rest/v1/community_groups"||url.pathname==="/rest/v1/events")&&url.searchParams.has("offset"))return Response.json([]);
+      return originalFetch(input,init);
+    };
+  },{origin:api,id:owner.id});
+  const privacy=page.locator("#accountPrivacy"),summary=privacy.locator(":scope > summary"),check=page.locator("#accountDeletionButton"),result=page.locator("#accountDeletionResult"),request=result.getByRole("button",{name:"Kontolöschung beantragen",exact:true}),cancel=result.getByRole("button",{name:"Antrag zurückziehen",exact:true});
+  await summary.tap();await check.tap();await request.waitFor();
+  await request.evaluate(b=>window.retiredDeleteRequest=b);
+  await summary.tap();await page.waitForFunction(()=>document.getElementById("accountDeletionResult").textContent==="");
+  await summary.tap();await check.tap();await request.waitFor();
+  await page.evaluate(()=>window.retiredDeleteRequest.onclick());await tick(page);
+  assert.deepEqual(await page.evaluate(()=>window.deleteFixture.writes),[]);
+  await page.evaluate(()=>window.deleteFixture.mode="invalid");await check.tap();
+  await page.waitForFunction(()=>!document.getElementById("accountDeletionButton").disabled);
+  assert.equal(await request.count(),0);assert.match(await result.textContent(),/Prüfung fehlgeschlagen/);
+  await page.evaluate(()=>window.deleteFixture.mode="stallStatus");await check.tap();
+  await page.waitForFunction(()=>!!window.deleteFixture.wait&&!!window.deleteFixture.expire);
+  await page.evaluate(()=>window.deleteFixture.expire());
+  await page.waitForFunction(()=>!document.getElementById("accountDeletionButton").disabled);
+  assert.match(await result.textContent(),/Zeitlimit/);
+  await page.evaluate(()=>window.deleteFixture.mode="normal");await check.tap();await request.waitFor();
+  await page.evaluate(()=>window.deleteFixture.wait());await tick(page);
+  assert.equal(await cancel.count(),0);
+  await page.evaluate(()=>window.deleteFixture.mode="lost");await request.tap();await cancel.waitFor();
+  assert.match(await result.textContent(),/nicht bestätigt/);
+  assert.deepEqual(await page.evaluate(()=>window.deleteFixture.writes),["request"]);
+  await page.evaluate(()=>window.deleteFixture.mode="normal");await cancel.tap();await request.waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.deleteFixture.writes),["request","cancel"]);
+});
