@@ -747,3 +747,54 @@ test('received likes timeout aborts delayed dispatch; malformed repeats retain t
  await more.onclick();assert.equal(list.children.length,1);assert.match(status.textContent,/nicht verfügbar/);
  await more.onclick();assert.equal(more.hidden,true);assert.equal(list.children.length,1);
 });
+
+const presenceStart=html.indexOf('let presenceSettingsGeneration='),presenceEnd=html.indexOf('function presenceAvatar(',presenceStart);
+assert.ok(presenceStart>=0&&presenceEnd>presenceStart);
+function presenceHarness(api){
+ const nodes=new Map();
+ function node(){return {open:true,checked:false,disabled:false,hidden:false,textContent:'',addEventListener(){}};}
+ const document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);},querySelectorAll(){return [];},addEventListener(){}};
+ const ctx={document,window:{addEventListener(){}},navigator:{onLine:true},session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,blockedIds:[],api,AbortController,setTimeout,clearTimeout,setInterval(){}};
+ vm.runInNewContext(html.slice(presenceStart,presenceEnd)+'\nthis.load=loadPresenceSettings;this.reset=resetPresenceView;this.poll=refreshPresence;this.online=()=>Array.from(onlineMembers);',ctx);
+ return {ctx,el:id=>document.getElementById(id)};
+}
+test('presence settings reject a retired same-account result and foreign preference row',async()=>{
+ let release,guard,calls=0;
+ const h=presenceHarness(async(path,options,canSend)=>{
+  if(++calls===1){guard=canSend;return new Promise(resolve=>release=resolve);}
+  return calls===2?[{user_id:'foreign',visible:true}]:[{user_id:'one',visible:false}];
+ });
+ const pending=h.ctx.load();h.ctx.avatarAccountEpoch+=2;h.ctx.reset();h.el('presencePrivacy').open=true;
+ await h.ctx.load();assert.equal(guard(),false);assert.equal(h.el('presenceSave').disabled,true);assert.equal(h.el('presenceRetry').hidden,false);
+ release([{user_id:'one',visible:true}]);await pending;assert.equal(h.el('presenceVisible').checked,false);
+ await h.el('presenceRetry').onclick();assert.equal(h.el('presenceSave').disabled,false);assert.equal(h.el('presenceVisible').checked,false);
+});
+test('presence save does not replay a lost response and confirms current server state',async()=>{
+ let visible=true,writes=0,reads=0;
+ const h=presenceHarness(async(path,options,guard)=>{
+  assert.equal(guard(),true);
+  if(path.includes('set_presence_visibility')){writes++;visible=JSON.parse(options.body).show_online;throw Error('response lost');}
+  if(path.includes('presence_ping'))return null;
+  if(path.includes('select=user_id,visible')){reads++;return [{user_id:'one',visible}];}
+  return [];
+ });
+ await h.ctx.load();h.el('presenceVisible').checked=false;
+ await h.el('presenceSave').onclick();
+ assert.equal(writes,1);assert.equal(reads,2);assert.equal(h.el('presenceVisible').checked,false);
+ assert.equal(h.el('presenceSave').disabled,false);assert.match(h.el('presenceStatus').textContent,/bestätigt/);
+});
+test('presence poll timeout clears obsolete markers and blocks late follow-up read',async()=>{
+ let ping=0,reads=0,release,expire,guard;
+ const h=presenceHarness(async(path,options,canSend)=>{
+  if(path.includes('presence_ping')){
+   if(++ping===2){guard=canSend;return new Promise(resolve=>release=resolve);}
+   return null;
+  }
+  reads++;return [{user_id:'peer'}];
+ });
+ await h.ctx.poll();assert.equal(h.ctx.online().join(','),'peer');
+ h.ctx.setTimeout=fn=>{expire=fn;return 1;};h.ctx.clearTimeout=()=>{};
+ const pending=h.ctx.poll();expire();await pending;
+ assert.equal(h.ctx.online().length,0);assert.equal(guard(),false);
+ release(null);await Promise.resolve();await Promise.resolve();assert.equal(reads,1);
+});

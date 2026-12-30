@@ -239,6 +239,29 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await demo.retiredReceivedButton.onclick();});
   assert.equal(await page.evaluate(()=>demo.receivedReadCalls),3);
   assert.equal(await received.locator('.chat-identity').count(),0);
+  // Privacy preference must be read back after an ambiguous response and reset on logout.
+  await page.evaluate(()=>{
+    const original=api;demo.presenceVisible=true;demo.presenceWrites=0;demo.presenceReads=0;
+    api=async(path,options,guard,...rest)=>{
+      if(path.includes('/member_presence?select=user_id,visible')){
+        if(!guard())throw Error('Retired presence read');
+        ++demo.presenceReads;return [{user_id:session.user.id,visible:demo.presenceVisible}];
+      }
+      if(path.includes('/rpc/set_presence_visibility')){
+        if(!guard())throw Error('Retired presence write');
+        ++demo.presenceWrites;demo.presenceVisible=JSON.parse(options.body).show_online;
+        throw Error('Simulated lost response');
+      }
+      return original(path,options,guard,...rest);
+    };
+    document.getElementById('presencePrivacy').open=true;
+  });
+  await page.waitForFunction(()=>!document.getElementById('presenceSave').disabled);
+  await page.evaluate(()=>{document.getElementById('presenceVisible').checked=false;document.getElementById('presenceSave').click();});
+  await page.waitForFunction(()=>document.getElementById('presenceStatus').textContent==='Aktuelle Einstellung bestätigt.');
+  assert.deepEqual(await page.evaluate(()=>[demo.presenceWrites,demo.presenceReads,document.getElementById('presenceVisible').checked]),[1,2,false]);
+  await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('presenceSave').onclick();});
+  assert.deepEqual(await page.evaluate(()=>[demo.presenceWrites,document.getElementById('presencePrivacy').open,document.getElementById('presenceSave').disabled,document.getElementById('presenceStatus').textContent]),[1,false,true,'']);
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();
