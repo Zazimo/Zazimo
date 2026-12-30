@@ -621,10 +621,81 @@ async function checkChatControls(browser, width) {
  console.log('Event mute and announcement consent recovery passed at '+width+'px');
 }
 
+
+// Exercise compare-and-swap against a second moderator changing the pin
+// between a displayed snapshot and the user's deliberate action.
+async function checkPinRace(browser,width) {
+ const page=await browser.newPage({viewport:{width,height:844},locale:'de-DE',serviceWorkers:'block'});
+ page.setDefaultTimeout(7500);
+ const user='44af9ae4-e03c-4903-b4df-0d7cb61e19a8', event='076d7d1d-c2a8-47f4-a4a6-dd44bcd93ca5',
+  ids=['a4d6ff57-f7f2-4cbd-961f-9f69760853dc','d40cedbc-38df-4dc9-b390-2413dad29acb','99fc2138-3d5d-4c0c-ba98-3c31307bb330'];
+ const rows=ids.map((id,i)=>({id,author_id:user,body:'Message '+(i+1),created_at:'2026-01-01T10:00:0'+i+'Z'}));
+ let serverPin=ids[0],lose=false;
+ const writes=[],errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.context().route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),method=req.method();
+  const headers={'access-control-allow-origin':'https://zazimo.test','access-control-allow-methods':'GET,POST,PATCH,DELETE',
+   'access-control-allow-headers':'apikey,authorization,content-type,prefer'};
+  const reply=json=>route.fulfill({headers,json});
+  if(url.href==='https://zazimo.test/')return route.fulfill({path:path.join(__dirname,'..','index.html')});
+  if(method==='OPTIONS')return route.fulfill({headers,status:204});
+  if(url.pathname==='/rest/v1/event_chat_messages'){
+   const filter=url.searchParams.get('id');return reply(filter?rows.filter(row=>'eq.'+row.id===filter):rows.slice().reverse());
+  }
+  if(url.pathname==='/rest/v1/event_chat_pins'){
+   if(method==='GET')return reply(serverPin?[{message_id:serverPin}]:[]);
+   assert.equal(url.searchParams.get('select'),'event_id,message_id');
+   assert.match(req.headers().prefer,/return=representation/);
+   const body=method==='DELETE'?null:req.postDataJSON();
+   writes.push({method,expected:url.searchParams.get('message_id'),body});
+   if(method==='POST'){
+    assert.match(req.headers().prefer,/resolution=ignore-duplicates/);
+    assert.equal(body.event_id,event);
+    if(serverPin)return reply([]);
+    serverPin=body.message_id;
+   }else{
+    assert.equal(url.searchParams.get('event_id'),'eq.'+event);
+    if(!serverPin||url.searchParams.get('message_id')!=='eq.'+serverPin)return reply([]);
+    if(method==='DELETE'){const deleted=serverPin;serverPin=null;return reply([{event_id:event,message_id:deleted}]);}
+    assert.equal(method,'PATCH');assert.deepEqual(Object.keys(body),['message_id']);serverPin=body.message_id;
+   }
+   if(lose){lose=false;return route.abort();}
+   return reply([{event_id:event,message_id:serverPin}]);
+  }
+  if(url.pathname.startsWith('/rest/v1/'))return reply([]);
+  return route.abort();
+ });
+ await page.goto('https://zazimo.test/');
+ await page.locator('#languageSelect').selectOption('de');
+ await page.evaluate(({user,event})=>{session={user:{id:user},access_token:'synthetic'};openEventChat({id:event,name:'Trip',organizer_id:user});},{user,event});
+ const chat=page.locator('dialog[data-event-chat]'),region=chat.locator('[role="region"]');
+ const control=n=>chat.getByRole('log').locator('article').filter({hasText:'Message '+n}).locator('[data-event-chat-pin]');
+ const remove=chat.locator('[data-event-chat-pin="remove"]');
+ const pinned=async n=>{await region.getByText('Message '+n,{exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('[data-event-chat-pin="remove"]')?.disabled);};
+ async function replace(n){page.once('dialog',dialog=>dialog.accept());await control(n).click();}
+ await pinned(1);
+ serverPin=ids[2];await replace(2);await pinned(3);
+ assert.equal(serverPin,ids[2]);assert.equal(writes.length,1);assert.equal(writes[0].expected,'eq.'+ids[0]);
+ lose=true;await replace(2);await pinned(2);
+ assert.equal(serverPin,ids[1]);assert.equal(writes.length,2);assert.equal(writes[1].expected,'eq.'+ids[2]);
+ serverPin=ids[0];await remove.click();await pinned(1);
+ assert.equal(serverPin,ids[0]);assert.equal(writes[2].expected,'eq.'+ids[1]);
+ await remove.click();await region.waitFor({state:'hidden'});
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-event-chat-pin="replace"]')).every(x=>!x.disabled));
+ assert.equal(serverPin,null);assert.equal(writes[3].expected,'eq.'+ids[0]);
+ serverPin=ids[2];await control(2).click();await pinned(3);
+ assert.equal(serverPin,ids[2]);assert.equal(writes[4].method,'POST');assert.equal(writes.length,5);
+ await page.evaluate(()=>{window.retiredPin=document.querySelector('[data-event-chat-pin="replace"]');++avatarAccountEpoch;});
+ await page.evaluate(()=>window.retiredPin.onclick());assert.equal(writes.length,5);
+ assert.deepEqual(errors,[]);await page.close();
+ console.log('Concurrent moderator pin replacement, unpin, creation and retired controls passed at '+width+'px');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    for (const width of [390, 1280]) { await check(browser, width); await checkChatControls(browser, width); }
+    for (const width of [390, 1280]) { await check(browser, width); await checkChatControls(browser, width); await checkPinRace(browser, width); }
     await checkPhotos(browser);
     await checkPhotos(browser, true);
     for (const width of [390, 1280]) await checkReopenedPhoto(browser, width);

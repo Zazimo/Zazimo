@@ -2030,6 +2030,23 @@ function eventChatBooleanControl({button,note,active,read,write,labels,terminal=
  };
  return {refresh:()=>run(),retire:()=>{scope.abort();known=null;button.disabled=true;}};
 }
+// A moderator may act only on the pin shown in the confirmed snapshot.
+// RLS remains authoritative; conditional writes avoid overwriting a newer pin.
+async function writeEventChatPin(eventId,expected,desired,request){
+ const id=value=>typeof value==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+ if(!id(eventId)||(expected!==null&&!id(expected))||(desired!==null&&!id(desired))||expected===desired)throw Error("Invalid pin change");
+ const filters=new URLSearchParams({select:"event_id,message_id"});
+ let options;
+ if(expected===null){
+  options={method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({event_id:eventId,message_id:desired})};
+ }else{
+  filters.set("event_id","eq."+eventId);filters.set("message_id","eq."+expected);
+  options=desired===null?{method:"DELETE",headers:{Prefer:"return=representation"}}:
+   {method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({message_id:desired})};
+ }
+ const rows=await request("/rest/v1/event_chat_pins?"+filters,options);
+ if(!Array.isArray(rows)||rows.length!==1||rows[0]?.event_id!==eventId||rows[0].message_id!==(desired??expected))throw Error("Pin change unconfirmed");
+}
 function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;if(!user||!eventId||logoutInProgress)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";const fileLabels=eventFileLabels();attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const chatActive=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const t=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
  const mute=document.createElement("button"),muteNote=document.createElement("span");
@@ -2074,6 +2091,28 @@ function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,
   }else pinned.append(announcementControl.ack,announcementControl.note);
  }
  d.addEventListener("close",()=>{muteControl.retire();retireAnnouncement();},{once:true});
+ let pinMutation=null,pinGeneration=0,pinSnapshotReady=false;
+ function syncPinButtons(){
+  for(const control of d.querySelectorAll("[data-event-chat-pin]"))
+   control.disabled=!chatActive()||!!pinMutation||!pinSnapshotReady||control.dataset.eventChatPin==="selected";
+ }
+ async function changePin(button,expected,desired){
+  if(!chatActive()||!button.isConnected||button.disabled||pinMutation||!pinSnapshotReady)return;
+  if(expected&&desired&&!confirm(t("Aktuell angeheftete Mitteilung ersetzen?","Nahradiť aktuálne pripnuté oznámenie?","Replace the current pinned announcement?")))return;
+  if(!chatActive()||!button.isConnected||button.disabled||pinMutation||!pinSnapshotReady)return;
+  if(!navigator.onLine){status.textContent=t("Keine Internetverbindung.","Bez internetového pripojenia.","No internet connection.");return;}
+  const scope=new AbortController(),op={scope};pinMutation=op;++pinGeneration;pinSnapshotReady=false;syncPinButtons();status.textContent="";
+  try{
+   await readEventAttachmentMetadata((signal,valid)=>writeEventChatPin(eventId,expected,desired,
+    (path,options)=>api(path,{cache:"no-store",...options,signal},valid)),scope,
+    ()=>chatActive()&&pinMutation===op&&button.isConnected&&navigator.onLine,15000);
+  }catch{if(chatActive())status.textContent=t("Änderung nicht bestätigt. Bitte aktuelle Mitteilung prüfen.","Zmena sa nepotvrdila. Skontroluj aktuálne oznámenie.","Change unconfirmed. Check the current announcement.");}
+  finally{
+   scope.abort();if(pinMutation===op){pinMutation=null;++pinGeneration;pinSnapshotReady=false;
+    if(chatActive()){syncPinButtons();await load();}}
+  }
+ }
+ d.addEventListener("close",()=>pinMutation?.scope.abort(),{once:true});
  const reportStatus=document.createElement("div");reportStatus.setAttribute("role","status");
  for(const pending of [...recentChatReports,...pendingChatReports.values()]){
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
@@ -2136,13 +2175,13 @@ d.addEventListener("close",()=>document.removeEventListener("visibilitychange",m
 const loadErrorMessage=currentLanguage==="sk"?"Správy sa nepodarilo načítať.":"Chat konnte nicht geladen werden.";
 let busy=false,loadQueued=false;
 async function load(){
- if(!d.open||session?.user?.id!==user)return;
+ if(!chatActive())return;
  if(busy){loadQueued=true;return;}
- busy=true;
+ busy=true;const pinRevision=pinGeneration;
  try{
   const {rows,pinId,pinRows,coordinatorIds}=await photos.snapshot();
-  if(!d.open||session?.user?.id!==user)return;
-  if(!pinRows.length||announcementControl?.id!==pinId)retireAnnouncement();pinned.replaceChildren();pinned.hidden=!pinRows.length;if(pinRows.length){const pinHeading=document.createElement("strong");pinHeading.textContent=currentLanguage==="sk"?"📌 Dôležité organizačné oznámenie":"📌 Wichtige organisatorische Mitteilung";const pinBody=document.createElement("p");pinBody.textContent=pinRows[0].body;pinBody.style.whiteSpace="pre-wrap";pinned.setAttribute("role","region");pinned.setAttribute("aria-label",pinHeading.textContent);const pinMeta=document.createElement("div");pinMeta.className="chat-identity";const pinAuthor=pinRows[0].author_id;const pinLabel=document.createElement("span");pinLabel.className="small";pinLabel.textContent=(publicProfiles.find(p=>p.id===pinAuthor)?.display_name||"ZAZIMO Mitglied")+" · "+new Date(pinRows[0].created_at).toLocaleString();pinMeta.append(presenceAvatar(pinAuthor,pinAuthor===a.organizer_id?"organizer":coordinatorIds.has(pinAuthor)?"coordinator":""),pinLabel);pinned.append(pinHeading,pinMeta,pinBody);photos.attach(pinned,pinRows[0],"pin");announcementAcknowledgement(pinId);if(a.organizer_id===user||coordinatorIds.has(user)){const unpin=document.createElement("button");unpin.textContent=currentLanguage==="sk"?"Odopnúť oznámenie":"Lösen";unpin.onclick=async()=>{if(!d.open||session?.user?.id!==user||unpin.disabled)return;unpin.disabled=true;try{const coordinatorsNow=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(a.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id").catch(()=>[]);if(!d.open||session?.user?.id!==user)return;if(a.organizer_id!==user&&!coordinatorsNow.some(c=>c.user_id===user)){status.textContent=currentLanguage==="sk"?"Nemáš oprávnenie odopnúť oznámenie.":"Keine Berechtigung zum Lösen.";return;}await api("/rest/v1/event_chat_pins?event_id=eq."+encodeURIComponent(a.id),{method:"DELETE"});if(d.open&&session?.user?.id===user)await load();}catch{if(d.open&&session?.user?.id===user)status.textContent=currentLanguage==="sk"?"Odopnutie sa nepodarilo.":"Lösen fehlgeschlagen.";}finally{unpin.disabled=false;}};pinned.append(unpin);}}const followLatest=!list.childNodes.length||chatListAtBottom(),previousScroll=list.scrollTop;list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);photos.attach(item,m,"thread");if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.textContent=currentLanguage==="sk"?"📌 Pripnúť oznámenie":"📌 Anheften";pin.disabled=m.id===pinId;if(pin.disabled)pin.textContent=currentLanguage==="sk"?"✓ Pripnuté":"✓ Angeheftet";pin.onclick=async()=>{if(!d.open||session?.user?.id!==user||pin.disabled)return;if(pinId&&pinId!==m.id&&!confirm(currentLanguage==="sk"?"Nahradiť aktuálne pripnuté oznámenie?":"Aktuell angeheftete Mitteilung ersetzen?"))return;pin.disabled=true;try{await api("/rest/v1/event_chat_pins",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({event_id:a.id,message_id:m.id})});await load();}catch{status.textContent="Anheften fehlgeschlagen.";}finally{pin.disabled=false;}};item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent=currentLanguage==="de"?"Löschen":currentLanguage==="sk"?"Odstrániť":"Delete";
+  if(!chatActive())return;
+  if(!pinRows.length||announcementControl?.id!==pinId)retireAnnouncement();pinned.replaceChildren();pinned.hidden=!pinRows.length;if(pinRows.length){const pinHeading=document.createElement("strong");pinHeading.textContent=currentLanguage==="sk"?"📌 Dôležité organizačné oznámenie":"📌 Wichtige organisatorische Mitteilung";const pinBody=document.createElement("p");pinBody.textContent=pinRows[0].body;pinBody.style.whiteSpace="pre-wrap";pinned.setAttribute("role","region");pinned.setAttribute("aria-label",pinHeading.textContent);const pinMeta=document.createElement("div");pinMeta.className="chat-identity";const pinAuthor=pinRows[0].author_id;const pinLabel=document.createElement("span");pinLabel.className="small";pinLabel.textContent=(publicProfiles.find(p=>p.id===pinAuthor)?.display_name||"ZAZIMO Mitglied")+" · "+new Date(pinRows[0].created_at).toLocaleString();pinMeta.append(presenceAvatar(pinAuthor,pinAuthor===a.organizer_id?"organizer":coordinatorIds.has(pinAuthor)?"coordinator":""),pinLabel);pinned.append(pinHeading,pinMeta,pinBody);photos.attach(pinned,pinRows[0],"pin");announcementAcknowledgement(pinId);if(a.organizer_id===user||coordinatorIds.has(user)){const unpin=document.createElement("button");unpin.type="button";unpin.textContent=t("Lösen","Odopnúť oznámenie","Unpin");unpin.dataset.eventChatPin="remove";unpin.onclick=()=>changePin(unpin,pinId,null);pinned.append(unpin);}}const followLatest=!list.childNodes.length||chatListAtBottom(),previousScroll=list.scrollTop;list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);photos.attach(item,m,"thread");if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.type="button";pin.dataset.eventChatPin=m.id===pinId?"selected":"replace";pin.textContent=m.id===pinId?t("✓ Angeheftet","✓ Pripnuté","✓ Pinned"):t("📌 Anheften","📌 Pripnúť oznámenie","📌 Pin announcement");pin.onclick=()=>changePin(pin,pinId??null,m.id);item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent=currentLanguage==="de"?"Löschen":currentLanguage==="sk"?"Odstrániť":"Delete";
 del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm(currentLanguage==="de"?"Nachricht und zugehöriges Foto löschen?":currentLanguage==="sk"?"Odstrániť správu aj s prípadnou fotkou?":"Delete the message and any attached photo?"))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}},()=>d.open&&session?.user?.id===user&&item.isConnected);await load();}catch{status.textContent="Löschen fehlgeschlagen.";}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent="Melden";report.onclick=()=>{const key=JSON.stringify([user,m.id]);
  if(!d.open||session?.user?.id!==user)return;
  if(pendingChatReports.has(key)){
@@ -2167,11 +2206,12 @@ del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm(currentLang
   setTimeout(()=>{recentChatReports.delete(entry);result.remove();},10000);
  }
 }};rd.append(heading,reason,submit,cancel,note);document.body.append(rd);rd.addEventListener("close",()=>{d.removeEventListener("close",closeReport);rd.remove();});rd.showModal();};item.append(report);}list.append(item);}photos.prune();if(!rows.length)list.textContent="Noch keine sichtbaren Nachrichten.";list.scrollTop=followLatest?list.scrollHeight:previousScroll;displayedReadTime=rows.length?rows[rows.length-1].created_at:null;
+pinSnapshotReady=pinRevision===pinGeneration&&!pinMutation;syncPinButtons();
 if(status.textContent===loadErrorMessage)status.textContent="";
 void markVisibleChatRead();
 }catch{
- if(d.open&&session?.user?.id===user&&!status.textContent)status.textContent=loadErrorMessage;
-}finally{busy=false;if(loadQueued){loadQueued=false;if(d.open&&session?.user?.id===user)queueMicrotask(load);}}}refresh.onclick=load;
+ if(chatActive()){pinSnapshotReady=false;syncPinButtons();if(!status.textContent)status.textContent=loadErrorMessage;}
+}finally{busy=false;if(loadQueued){loadQueued=false;if(chatActive())queueMicrotask(load);}}}refresh.onclick=load;
 let draftRevision=0;
 input.addEventListener("input",()=>{draftRevision++;});
 form.onsubmit=async e=>{e.preventDefault();if(session?.user?.id!==user||!d.open||send.disabled)return;
