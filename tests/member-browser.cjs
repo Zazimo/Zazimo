@@ -31,7 +31,8 @@ async function checkDirectory(browser, viewport) {
           ++demo.recommendationProfileReads;
           return response([{ ...profile(3, 'Roma'), avatar_path: uid(3) + '/fixture.jpg' }]);
         }
-        return response(searchParams.has('id') ? [] : people);
+        // The base table has unique primary keys. Keep duplicate search RPC candidates below.
+        return response(searchParams.has('id') ? [] : [profile(3, 'Roma'), profile(4, 'Blocked')]);
       }
       if (pathname.endsWith('/user_blocks')) return response(searchParams.has('blocked_id') ? [] : [{ blocked_id: uid(4) }]);
       if (pathname.endsWith('/is_platform_admin')) return response(false);
@@ -89,6 +90,19 @@ async function checkDirectory(browser, viewport) {
   await page.waitForFunction(() => demo.searches.length === 1 && memberSearchResult !== null);
   const names = page.locator('#peopleResults h3');
   assert.deepEqual(await names.allTextContents(), ['Roma']);
+  // A malformed base snapshot must preserve the last valid directory on both viewports.
+  const profileSnapshotCheck = await page.evaluate(async () => {
+    retireProfileRefresh(); await refreshProfiles();
+    const before = JSON.stringify(publicProfiles);
+    const original = api;
+    api = async (path,...args) => path.startsWith('/rest/v1/profiles?select=id,display_name')
+      ? [{id:'bad',display_name:'Duplicate'},{id:'bad',display_name:'Second duplicate'}]
+      : original(path,...args);
+    try { await refreshProfiles(); return {before,after:JSON.stringify(publicProfiles)}; }
+    finally {api=original;}
+  });
+  assert.match(profileSnapshotCheck.before,/Roma/);
+  assert.equal(profileSnapshotCheck.after,profileSnapshotCheck.before);
   // A malformed oversized RPC page must not be published; retry uses the current query.
   await page.evaluate(async()=>{
     const original=api;
