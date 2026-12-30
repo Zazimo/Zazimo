@@ -222,6 +222,7 @@ async function api(path,options={},canSend=null,onHeaders=null){
  );
  if(!allowed())throw Error("Logout in progress");
  const {signal}=options;
+ const {strictJson,...fetchOptions}=options;
  if(signal?.aborted)throw signal.reason??Error("Request aborted");
  if(session?.refresh_token&&session.expires_at&&Date.now()/1000>session.expires_at-90&&!auth){
   if(!sessionRefreshPromise){
@@ -260,8 +261,8 @@ async function api(path,options={},canSend=null,onHeaders=null){
   }
   if(!allowed())throw Error("Logout in progress");
  }
- if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")
-  ?await response.blob():await response.json().catch(()=>null);if(!response.ok){
+ if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...fetchOptions,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")
+  ?await response.blob():await response.json().catch(()=>{if(response.ok&&strictJson)throw Error("Invalid JSON response");return null;});if(!response.ok){
   const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
   error.status=response.status;
   if(typeof body?.code==="string"&&/^PGRST[0-9]{3}$/.test(body.code))error.postgrestCode=body.code;
@@ -7337,7 +7338,7 @@ async function refreshDeletionStatus(prefix=""){
  const scope=accountDeletionScope=new AbortController();
  const active=()=>sameAccount()&&privacyBox.open&&accountDeletionScope===scope&&!scope.signal.aborted;
  const bounded=(task,current=active)=>readEventAttachmentMetadata(task,scope,current,15000);
- const rpc=(action,signal,valid)=>request("/rest/v1/rpc/manage_deletion_request",{method:"POST",signal,body:JSON.stringify({action,expected_user:user})},valid);
+ const rpc=(action,signal,valid)=>request("/rest/v1/rpc/manage_deletion_request",{method:"POST",signal,strictJson:true,body:JSON.stringify({action,expected_user:user})},valid);
  deletionCheck.disabled=true;
  deletionResult.textContent=prefix+"Antragsstatus wird geprüft…";
  try{

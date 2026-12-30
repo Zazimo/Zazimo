@@ -800,6 +800,7 @@ test("account deletion request view retires on close and reconciles ambiguous re
         if(body.action==="status"){
           f.reads++;
           if(f.mode==="invalid")return Response.json(false);
+          if(f.mode==="badJson")return new Response("not JSON",{status:200,headers:{"Content-Type":"application/json"}});
           if(f.mode==="stallStatus"){await new Promise(resolve=>f.wait=resolve);return Response.json("2020-01-01T00:00:00Z");}
           return Response.json(f.stamp);
         }
@@ -820,6 +821,9 @@ test("account deletion request view retires on close and reconciles ambiguous re
   await page.evaluate(()=>window.retiredDeleteRequest.onclick());await tick(page);
   assert.deepEqual(await page.evaluate(()=>window.deleteFixture.writes),[]);
   await page.evaluate(()=>window.deleteFixture.mode="invalid");await check.tap();
+  await page.waitForFunction(()=>!document.getElementById("accountDeletionButton").disabled);
+  assert.equal(await request.count(),0);assert.match(await result.textContent(),/Prüfung fehlgeschlagen/);
+  await page.evaluate(()=>window.deleteFixture.mode="badJson");await check.tap();
   await page.waitForFunction(()=>!document.getElementById("accountDeletionButton").disabled);
   assert.equal(await request.count(),0);assert.match(await result.textContent(),/Prüfung fehlgeschlagen/);
   await page.evaluate(()=>window.deleteFixture.mode="stallStatus");await check.tap();
