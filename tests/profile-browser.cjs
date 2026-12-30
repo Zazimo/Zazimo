@@ -643,7 +643,8 @@ test("account transition retires personal export and old completion cannot unloc
 
 test("ownership view clears synchronously and a detached old button cannot submit on account return", async t => {
   const { owner, other, page, login } = await setup(t,"ok",1,10);
-  await page.evaluate(({origin,owner,other})=>{
+  const group=randomUUID(),requestId=randomUUID();
+  await page.evaluate(({origin,owner,other,group,requestId})=>{
     const originalFetch=window.fetch;
     window.transferWrites=[];
     window.confirm=()=>true;
@@ -652,9 +653,9 @@ test("ownership view clears synchronously and a detached old button cannot submi
       if(url.origin!==origin)return originalFetch(input,init);
       const actor=session?.user?.id;
       if(url.pathname==="/rest/v1/community_groups"&&url.searchParams.get("owner_id")==="eq."+actor&&url.searchParams.has("offset"))
-        return Response.json([{owner_id:actor,id:"group-"+actor,name:"Group "+actor}]);
+        return Response.json([{owner_id:actor,id:group,name:"Group "+actor}]);
       if(url.pathname==="/rest/v1/ownership_transfer_requests"){
-        return Response.json([{id:"request-one",requester_id:owner,recipient_id:other,group_id:"group-"+owner,event_id:null,status:"pending",created_at:new Date().toISOString()}]);
+        return Response.json([{id:requestId,requester_id:owner,recipient_id:other,group_id:group,event_id:null,status:"pending",created_at:new Date().toISOString(),resolved_at:null}]);
       }
       if(url.pathname==="/rest/v1/profiles"&&url.searchParams.get("select")==="id,display_name")
         return Response.json([{id:owner,display_name:"Alex"},{id:other,display_name:"Sam"}]);
@@ -664,7 +665,7 @@ test("ownership view clears synchronously and a detached old button cannot submi
       }
       return originalFetch(input,init);
     };
-  },{origin:api,owner:owner.id,other:other.id});
+  },{origin:api,owner:owner.id,other:other.id,group,requestId});
   const privacy=page.locator("#accountPrivacy"),transfers=page.locator("#accountTransferPanel"),root=page.locator("#accountTransferRoot");
   const open=async()=>{await privacy.locator(":scope > summary").tap();await transfers.locator(":scope > summary").tap();};
   await open();
@@ -682,7 +683,7 @@ test("ownership view clears synchronously and a detached old button cannot submi
   assert.deepEqual(await page.evaluate(()=>window.transferWrites),[]);
   await cancel.tap();
   await page.waitForFunction(()=>window.transferWrites.length===1);
-  assert.deepEqual(await page.evaluate(()=>window.transferWrites),[{actor:owner.id,body:{request_id:"request-one",decision:"cancelled"}}]);
+  assert.deepEqual(await page.evaluate(()=>window.transferWrites),[{actor:owner.id,body:{request_id:requestId,decision:"cancelled"}}]);
   await privacy.locator(":scope > summary").tap();
   await page.waitForFunction(()=>document.getElementById("accountTransferRoot").textContent==="");
 });
