@@ -693,3 +693,57 @@ test('unread badge times out, ignores hidden/logout and malformed replies, then 
  await ctx.refresh();release([{id:3}]);await Promise.resolve();
  assert.deepEqual(ctx.counts,[2]);assert.equal(calls,3);
 });
+
+const receivedStart=html.indexOf('let retryReceivedLikes=null,'),receivedEnd=html.indexOf('let interestCatalogCache',receivedStart);
+assert.ok(receivedStart>=0&&receivedEnd>receivedStart);
+function receivedHarness(api){
+ const nodes=new Map();
+ function node(){
+  return {open:true,children:[],textContent:'',disabled:false,hidden:false,
+   append(...xs){this.children.push(...xs);},replaceChildren(){this.children=[];},
+   contains(x){return this.children.includes(x);},addEventListener(){},setAttribute(){}};
+ }
+ const document={getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);},createElement:node};
+ const ctx={document,window:{addEventListener(){}},api,session:{user:{id:id(1)}},avatarAccountEpoch:1,receivedLikesRequest:0,refreshLikeProfiles:null,logoutInProgress:false,blockedIds:[],publicProfiles:[{id:id(3),display_name:'Current'}],presenceAvatar:node,openMemberProfile(){},AbortController,setTimeout,clearTimeout};
+ vm.runInNewContext(html.slice(receivedStart,receivedEnd)+'\nthis.load=loadReceivedLikes;',ctx);
+ return {ctx,root:()=>document.getElementById('receivedLikesList'),panel:()=>document.getElementById('receivedLikes')};
+}
+const receivedRow=(n,profile=1)=>({profile_id:id(profile),user_id:id(n),created_at:'2026-12-29T08:24:00.123456+00:00'});
+test('received likes reject foreign rows, recover and paginate through a lower server cap',async()=>{
+ const paths=[];const h=receivedHarness(async(path,options,guard)=>{
+  assert.equal(guard(),true);paths.push(path);
+  return paths.length===1?[receivedRow(3,9)]:paths.length===2?[receivedRow(3)]:paths.length===3?[receivedRow(2)]:[];
+ });
+ await h.ctx.load();const [list,status,more]=h.root().children;
+ assert.equal(list.children.length,0);assert.match(status.textContent,/nicht verfügbar/);
+ await more.onclick();assert.equal(list.children.length,1);assert.equal(more.hidden,false);
+ await more.onclick();assert.equal(list.children.length,2);
+ assert.ok(decodeURIComponent(paths[2]).includes('user_id.lt.'+id(3)));
+ await more.onclick();assert.equal(more.hidden,true);assert.match(status.textContent,/Alle Foto-Likes/);
+});
+test('received likes ignore same-account retired pages and prevent retained pagination actions',async()=>{
+ let release,guard,calls=0;
+ const h=receivedHarness(async(path,options,canSend)=>{
+  calls++;if(calls===1){guard=canSend;return new Promise(resolve=>release=resolve);}return [receivedRow(3)];
+ });
+ const old=h.ctx.load(),retired=h.root().children[2];
+ h.ctx.avatarAccountEpoch+=2;await h.ctx.load();assert.equal(guard(),false);
+ release([receivedRow(2)]);await old;await retired.onclick();
+ assert.equal(calls,2);assert.equal(h.root().children[0].children.length,1);
+ h.ctx.logoutInProgress=true;await h.root().children[2].onclick();assert.equal(calls,2);
+});
+test('received likes timeout aborts delayed dispatch; malformed repeats retain the cursor and retry',async()=>{
+ let expire,release,signal,guard,calls=0;
+ const h=receivedHarness(async(path,options,canSend)=>{
+  if(++calls===1){signal=options.signal;guard=canSend;return new Promise(resolve=>release=resolve);}
+  return calls===2||calls===3?[receivedRow(3)]:[];
+ });
+ h.ctx.setTimeout=fn=>{expire=fn;return 1;};h.ctx.clearTimeout=()=>{};
+ const pending=h.ctx.load();expire();await pending;
+ assert.equal(signal.aborted,true);assert.equal(guard(),false);
+ const [list,status,more]=h.root().children;
+ await more.onclick();assert.equal(list.children.length,1);
+ release([receivedRow(2)]);await Promise.resolve();
+ await more.onclick();assert.equal(list.children.length,1);assert.match(status.textContent,/nicht verfügbar/);
+ await more.onclick();assert.equal(more.hidden,true);assert.equal(list.children.length,1);
+});

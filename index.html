@@ -6573,71 +6573,82 @@ window.addEventListener("offline",()=>{
 });
 window.addEventListener("online",refreshVisibleQuotas);
 setInterval(refreshVisibleQuotas,60000);
-let retryReceivedLikes=null;
+let retryReceivedLikes=null,receivedLikesController=null;
 window.addEventListener("online",()=>retryReceivedLikes?.());
 document.getElementById("receivedLikes").addEventListener("toggle",loadReceivedLikes);
+function validReceivedLikesPage(rows,user,seen){
+ if(!Array.isArray(rows)||rows.length>100)return false;
+ const ids=new Set(seen);
+ const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+ const timestamp=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+ return rows.every(row=>{
+  if(!row||row.profile_id!==user||typeof row.user_id!=="string"||!uuid.test(row.user_id)||
+     typeof row.created_at!=="string"||!timestamp.test(row.created_at)||!Number.isFinite(Date.parse(row.created_at))||ids.has(row.user_id))return false;
+  ids.add(row.user_id);return true;
+ });
+}
 async function loadReceivedLikes(){
- refreshLikeProfiles=null;
- retryReceivedLikes=null;
- const request=++receivedLikesRequest;
+ receivedLikesController?.abort();receivedLikesController=null;
+ refreshLikeProfiles=null;retryReceivedLikes=null;
+ const request=++receivedLikesRequest,epoch=avatarAccountEpoch;
  const panel=document.getElementById("receivedLikes"),root=document.getElementById("receivedLikesList"),user=session?.user?.id;
  root.replaceChildren();
- if(!panel.open||!user)return;
- const active=()=>request===receivedLikesRequest&&session?.user?.id===user&&panel.open;
- const entries=[];
+ if(!panel.open||!user||logoutInProgress)return;
+ const entries=[],seen=new Set();
+ const status=document.createElement("p");status.setAttribute("role","status");
+ const list=document.createElement("div"),more=document.createElement("button");
+ more.type="button";root.append(list,status,more);
+ const active=()=>request===receivedLikesRequest&&session?.user?.id===user&&avatarAccountEpoch===epoch&&panel.open&&root.contains(list)&&!logoutInProgress;
  refreshLikeProfiles=()=>{
   if(!active())return;
   const profiles=new Map(publicProfiles.map(p=>[p.id,p]));
   for(const {button,id,date} of entries){
    const profile=profiles.get(id);
    button.textContent=(profile?.display_name||"ZAZIMO Mitglied")+" · "+date;
-   button.disabled=!profile;
+   button.disabled=!profile||blockedIds.includes(id);
   }
  };
- const status=document.createElement("p");
- status.setAttribute("role","status");
- const list=document.createElement("div"),more=document.createElement("button");
- more.type="button";
- root.append(list,status,more);
  let cursor=null,busy=false,done=false;
  async function nextPage(){
   if(!active()||busy||done)return;
-  retryReceivedLikes=null;
-  busy=true;
-  more.disabled=true;
-  more.hidden=!cursor;
+  retryReceivedLikes=null;busy=true;more.disabled=true;more.hidden=!cursor;
   status.textContent="Foto-Likes werden geladen …";
+  const controller=new AbortController();receivedLikesController=controller;
+  const canSend=()=>active()&&!controller.signal.aborted;
+  let timer;
   try{
    const after=cursor?"&or="+encodeURIComponent("(created_at.lt."+cursor.created_at+",and(created_at.eq."+cursor.created_at+",user_id.lt."+cursor.user_id+"))"):"";
-   const rows=await api("/rest/v1/profile_photo_likes?profile_id=eq."+encodeURIComponent(user)+"&select=user_id,created_at&order=created_at.desc,user_id.desc&limit=101"+after,{},active);
-   if(!active())return;
-   const page=rows.slice(0,100);
-   const items=page.map(x=>{
-    const row=document.createElement("div");
-    row.className="chat-identity";
-    const button=document.createElement("button");
-    button.type="button";
+   const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Received likes timed out"));},15000);});
+   const rows=await Promise.race([api("/rest/v1/profile_photo_likes?profile_id=eq."+encodeURIComponent(user)+"&select=profile_id,user_id,created_at&order=created_at.desc,user_id.desc&limit=100"+after,{signal:controller.signal,cache:"no-store"},canSend),deadline]);
+   if(!canSend())return;
+   if(!validReceivedLikesPage(rows,user,seen))throw Error("Invalid likes page");
+   const items=rows.map(x=>{
+    const row=document.createElement("div");row.className="chat-identity";
+    const button=document.createElement("button");button.type="button";
     button.onclick=()=>{
-     if(!active())return;
+     if(!active()||blockedIds.includes(x.user_id))return;
      const profile=publicProfiles.find(p=>p.id===x.user_id);
      if(profile)openMemberProfile(profile);
     };
     row.append(presenceAvatar(x.user_id),button);
     return {row,button,id:x.user_id,date:new Date(x.created_at).toLocaleDateString()};
    });
-   list.append(...items.map(item=>item.row));
-   entries.push(...items);
+   list.append(...items.map(item=>item.row));entries.push(...items);
+   for(const row of rows)seen.add(row.user_id);
    refreshLikeProfiles();
-   if(page.length)cursor=page[page.length-1];
-   done=rows.length<=100;
+   if(rows.length)cursor=rows[rows.length-1];
+   // A PostgREST server cap may be lower than the requested page size.
+   // Only an empty keyset page proves the list has ended.
+   done=rows.length===0;
    status.textContent=!cursor?"Noch keine Foto-Likes.":done?"Alle Foto-Likes geladen.":"";
    more.textContent="Ältere Foto-Likes laden";
   }catch{
    if(!active())return;
-   status.textContent="Likes nicht verfügbar.";
-   more.textContent="Erneut versuchen";
+   status.textContent="Likes nicht verfügbar.";more.textContent="Erneut versuchen";
    retryReceivedLikes=nextPage;
   }finally{
+   clearTimeout(timer);
+   if(receivedLikesController===controller)receivedLikesController=null;
    busy=false;
    if(active()){more.disabled=false;more.hidden=done;}
   }

@@ -215,6 +215,30 @@ async function checkDirectory(browser, viewport) {
     }finally{api=original;session=originalSession;profileRefreshFlight=null;await refreshProfiles();}
   });
   assert.deepEqual(snapshot,{rotated:true,retired:true,calls:2,ids:['fresh-fixture'],options:['fresh-fixture']});
+  // Received-like reads reject foreign rows and recover on actual mobile/desktop DOM.
+  await page.evaluate(()=>{
+    const original=api;demo.receivedReadCalls=0;
+    api=async(path,options,guard,...rest)=>{
+      if(path.startsWith('/rest/v1/profile_photo_likes?profile_id=eq.')){
+        if(!guard())throw Error('Retired received-like request');
+        const owner=session.user.id,peer='aaaabbbb-cccc-4ddd-8eee-000000000003';
+        const n=++demo.receivedReadCalls;
+        return n===1?[{profile_id:peer,user_id:peer,created_at:'2026-12-29T08:24:00+00:00'}]:
+          n===2?[{profile_id:owner,user_id:peer,created_at:'2026-12-29T08:24:00+00:00'}]:[];
+      }
+      return original(path,options,guard,...rest);
+    };
+    document.getElementById('receivedLikes').open=true;
+  });
+  const received=page.locator('#receivedLikesList');
+  await page.waitForFunction(()=>document.querySelector('#receivedLikesList p')?.textContent==='Likes nicht verfügbar.');
+  await page.evaluate(()=>document.querySelector('#receivedLikesList > button').click());
+  await page.waitForFunction(()=>document.querySelectorAll('#receivedLikesList .chat-identity').length===1);
+  await page.evaluate(()=>{demo.retiredReceivedButton=document.querySelector('#receivedLikesList > button');demo.retiredReceivedButton.click();});
+  await page.waitForFunction(()=>document.querySelector('#receivedLikesList p')?.textContent==='Alle Foto-Likes geladen.');
+  await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await demo.retiredReceivedButton.onclick();});
+  assert.equal(await page.evaluate(()=>demo.receivedReadCalls),3);
+  assert.equal(await received.locator('.chat-identity').count(),0);
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();
