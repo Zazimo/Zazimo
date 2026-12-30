@@ -323,3 +323,50 @@ test("fresh activity roster can open a profile and remove exactly the requested 
  h.context.respond=async path=>{if(path.includes("/event_coordinators"))throw Error("temporary");return [{user_id:"participant"}];};
  const failed=h.open();await tick();assert.match(failed.children[1].textContent,/nicht geladen/);assert.equal(h.controls(failed).length,0);
 });
+
+
+function activityActionsHarness(sourceText=source){
+ const start=sourceText.indexOf("function activityActionContext("),end=sourceText.indexOf('\ndocument.getElementById("closeDetail")',start);assert.ok(start>=0&&end>start);
+ const fields={},calls=[],opened=[],prompts=[],alerts=[],clipboard=[];
+ const node=()=>({open:false,isConnected:true,hidden:false,disabled:false,textContent:"",children:[],classList:{toggle(){}},replaceChildren(){this.children=[];},append(...a){this.children.push(...a);},setAttribute(){},addEventListener(_,fn){this.handler=fn;},showModal(){this.open=true;},click(){opened.push("anchor");},remove(){this.isConnected=false;}});
+ const el=id=>fields[id]??=node();
+ const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentEventId:null,currentLanguage:"en",participants:[],publicProfiles:[],attendanceRequestsPending:new Set(),URL,location:new URL("https://app.invalid"),history:{replaceState(){}},navigator:{onLine:true,clipboard:{writeText:async v=>clipboard.push(v)}},window:{isSecureContext:true,open:()=>opened.push("map")},document:{getElementById:el,createElement:node,body:{append(){}}},uiText:x=>x,activityDisplay:x=>x,activityCategoryLabel:()=>"",activityDateText:()=>"",eventCountdownText:()=>"",activityMapPoint:()=>null,eventShareLink:()=>"https://app.invalid/?event=event",meetingPointLink:()=>"",resetEventComment(){},loadComments(){},showEventMembers:()=>opened.push("members"),openEventChat:()=>opened.push("chat"),downloadEventCalendar:()=>opened.push("calendar"),prompt:m=>prompts.push(m),alert:m=>alerts.push(m),render(){},refreshRemote:async()=>{},api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ context.respond=async(path)=>path.includes("/events?")?[{id:"event",capacity:3}]:[];
+ vm.runInNewContext(sourceText.slice(start,end),context);
+ const event={id:"event",name:"Hike",place:"Place",description:"Description",date:"2099-01-01",capacity:3,organizer_id:"owner"};
+ return {context,el,node,calls,opened,prompts,alerts,clipboard,event,show:()=>context.showDetails(event)};
+}
+test("retired same-event detail actions cannot open or share information and coordinator access is rechecked",async()=>{
+ const h=activityActionsHarness();let finish;
+ h.context.respond=()=>new Promise(r=>finish=r);h.show();
+ const old=Object.fromEntries(["eventMembersOpen","eventChatOpen","detailCalendar","detailCopy","detailDirections","detailWhatsApp","detailShare"].map(id=>[id,h.el(id).onclick]));
+ const firstGuard=h.calls[0].guard;
+ h.context.avatarAccountEpoch+=2;h.context.respond=async()=>[];h.show();
+ assert.equal(firstGuard(),false);
+ finish([{user_id:"viewer"}]);await tick();
+ assert.equal(h.el("eventChatOpen").hidden,true);
+ for(const fn of Object.values(old))await fn();
+ assert.deepEqual(h.opened,[]);assert.deepEqual(h.clipboard,[]);assert.deepEqual(h.prompts,[]);
+ h.el("eventMembersOpen").onclick();h.el("detailCalendar").onclick();
+ assert.deepEqual(h.opened,["members","calendar"]);
+});
+test("failed clipboard operation cannot open a prompt after detail retirement",async()=>{
+ const h=activityActionsHarness();h.show();let reject;
+ h.context.navigator.clipboard.writeText=()=>new Promise((_,r)=>reject=r);
+ const pending=h.el("detailCopy").onclick();h.context.avatarAccountEpoch++;
+ reject(Error("denied"));await pending;assert.deepEqual(h.prompts,[]);assert.deepEqual(h.alerts,[]);
+});
+test("retired activity cards and delayed attendance preflight cannot act under another epoch; fresh admission works",async()=>{
+ const h=activityActionsHarness(),button=h.node(),details=h.node();let finish;
+ h.context.bindActivityDetails(details,h.event);h.context.bindActivityAttendance(button,h.event,false);
+ h.context.respond=path=>path.includes("/events?")?new Promise(r=>finish=r):Promise.resolve([]);
+ const pending=button.handler();assert.equal(h.calls.length,2);
+ h.context.avatarAccountEpoch+=2;assert.equal(h.calls[0].guard(),false);
+ finish([{id:"event",capacity:3}]);await pending;
+ details.handler();assert.equal(h.el("eventDialog").open,false);
+ assert.equal(h.calls.length,2);
+ const fresh=h.node();h.context.respond=async path=>path.includes("/events?")?[{id:"event",capacity:3}]:[];
+ h.context.bindActivityAttendance(fresh,h.event,false);await fresh.handler();
+ const writes=h.calls.filter(c=>c.options?.method==="POST");
+ assert.equal(writes.length,1);assert.deepEqual(JSON.parse(writes[0].options.body),{event_id:"event",user_id:"viewer"});assert.equal(writes[0].guard(),true);
+});
