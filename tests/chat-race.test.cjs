@@ -102,3 +102,51 @@ async function simulate() {
   assert.equal(rendered, 'latest poll', 'slow polling result must not replace newer result');
 }
 simulate().then(() => console.log('Chat race regression checks passed')).catch(error => { console.error(error); process.exitCode = 1; });
+
+ 
+// Exercise the actual overview implementation with simulated responses, not
+// a second implementation. The lease helper covers delayed timeout callbacks.
+const vm = require('node:vm');
+const {test} = require('node:test');
+test('conversation overview validates and retires requests before publishing', async () => {
+  const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert.ok(i>=0&&j>i);return source.slice(i,j);};
+  let wall=0,mono=0,requests=[],renders=0,hidden=false;
+  const panel={classList:{contains:()=>hidden}},summary={textContent:''};
+  const context=vm.createContext({
+    AbortController, setTimeout, clearTimeout, Date:{now:()=>wall,parse:Date.parse},performance:{now:()=>mono},
+    session:{user:{id:'alice'},access_token:'one'},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},
+    document:{hidden:false,getElementById:id=>id==='messagesPanel'?panel:summary},
+    messageCache:[],chatText:()=> 'unavailable',updateMessageSummary:()=>{renders++;},
+    api:(path,options,guard)=>{assert.ok(guard());const d=deferred();requests.push({path,options,guard,...d});return d.promise;}
+  });
+  vm.runInContext(section('async function readEventAttachmentMetadata(', '// Storage list rows are untrusted metadata.')+
+    section('let conversationOverviewGeneration=0,overviewRequest=null;', 'const chatMessages='),context);
+  const row=(id,peer='bob',viewer='alice')=>({id,sender_id:peer,recipient_id:viewer,created_at:'2026-12-30T12:00:00Z',read_at:null});
+  const initial=context.loadConversationOverview();requests.at(-1).resolve([row('1')]);await initial;
+  assert.equal(context.messageCache[0].id,'1');assert.equal(renders,1);
+  assert.equal(requests[0].options.cache,'no-store');assert.equal(requests[0].options.strictJson,true);
+  for(const malformed of [[row('x','bob','foreign')],[row('x'),row('x')],[{...row('x'),created_at:'invalid'}],Array.from({length:501},(_,i)=>row(String(i))),null]){
+    const p=context.loadConversationOverview();requests.at(-1).resolve(malformed);await p;
+    assert.equal(context.messageCache[0].id,'1');assert.equal(renders,1);assert.equal(summary.textContent,'unavailable');
+  }
+  const expired=context.loadConversationOverview();const old=requests.at(-1);
+  // A monotonic deadline can pass even if the wall clock rolls backwards and
+  // the real setTimeout callback has not yet fired.
+  mono+=12001;wall-=100;old.resolve([row('expired')]);await expired;
+  assert.equal(context.messageCache[0].id,'1');
+  const pending=context.loadConversationOverview();const retired=requests.at(-1);
+  const count=requests.length;await context.loadConversationOverview(true);assert.equal(requests.length,count);
+  const next=context.loadConversationOverview();assert.equal(retired.options.signal.aborted,true);
+  requests.at(-1).resolve([row('2')]);await next;retired.resolve([row('old')]);await pending;
+  assert.equal(context.messageCache[0].id,'2');
+  const rotated=context.loadConversationOverview();context.session.access_token='two';
+  requests.at(-1).resolve([row('3')]);await rotated;assert.equal(context.messageCache[0].id,'3');
+  const close=context.loadConversationOverview();const closed=requests.at(-1);hidden=true;context.retireConversationOverview();
+  await close;closed.resolve([row('closed')]);hidden=false;assert.equal(context.messageCache[0].id,'3');
+  const switched=context.loadConversationOverview();const wrong=requests.at(-1);
+  context.avatarAccountEpoch++;context.session={user:{id:'carol'},access_token:'three'};context.retireConversationOverview();
+  context.messageCache=[];await switched;wrong.resolve([row('previous')]);
+  const fresh=context.loadConversationOverview();requests.at(-1).resolve([row('4','bob','carol')]);await fresh;
+  assert.equal(context.messageCache[0].id,'4');
+  context.navigator.onLine=false;const before=requests.length;await context.loadConversationOverview();assert.equal(requests.length,before);
+});

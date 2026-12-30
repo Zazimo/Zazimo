@@ -2872,26 +2872,47 @@ async function refreshUnreadBadge(){
 }
 function updateMessageSummary(){if(!session?.user)return;const latest=new Map();let incoming=0;for(const m of messageCache){const peer=m.sender_id===session.user.id?m.recipient_id:m.sender_id;if(!latest.has(peer))latest.set(peer,m);if(m.recipient_id===session.user.id&&!m.read_at)incoming++;}const summary=document.getElementById("messageSummary");summary.textContent=((labels)=>labels[0]+": "+latest.size+" · "+labels[1]+": "+incoming)(({"de":["Konversationen","ungelesene Nachrichten"],"en":["Conversations","Unread messages"],"sk":["Konverzácie","Neprečítané správy"],"cs":["Konverzace","Nepřečtené zprávy"],"pl":["Rozmowy","Nieprzeczytane wiadomości"],"hu":["Beszélgetések","Olvasatlan üzenetek"],"fr":["Conversations","Messages non lus"],"es":["Conversaciones","Mensajes sin leer"],"pt":["Conversas","Mensagens não lidas"],"it":["Conversazioni","Messaggi non letti"],"tr":["Sohbetler","Okunmamış mesajlar"],"uk":["Розмови","Непрочитані повідомлення"],"ru":["Беседы","Непрочитанные сообщения"],"ar":["المحادثات","الرسائل غير المقروءة"],"hi":["बातचीत","अपठित संदेश"],"zh":["会话","未读消息"],"ja":["会話","未読メッセージ"],"ko":["대화","읽지 않은 메시지"],"id":["Percakapan","Pesan belum dibaca"]})[currentLanguage]||(["Conversations","Unread messages"]));const select=document.getElementById("messageRecipient");const previous=select.value;const peers=[...latest.keys()];const options=[...select.options];options.sort((a,b)=>{const ai=peers.indexOf(a.value),bi=peers.indexOf(b.value);return (ai<0?9999:ai)-(bi<0?9999:bi)||a.textContent.localeCompare(b.textContent,"de");});select.replaceChildren(...options);if([...select.options].some(o=>o.value===previous))select.value=previous;}
 let conversationOverviewGeneration=0,overviewRequest=null;
+function retireConversationOverview(){
+ ++conversationOverviewGeneration;
+ const previous=overviewRequest;overviewRequest=null;
+ previous?.scope.abort();
+}
+function validConversationOverview(rows,viewer){
+ const id=value=>typeof value==="string"&&value.length>0;
+ const date=value=>typeof value==="string"&&Number.isFinite(Date.parse(value));
+ return Array.isArray(rows)&&rows.length<=500&&new Set(rows.map(row=>row?.id)).size===rows.length&&
+  rows.every(row=>row&&id(row.id)&&id(row.sender_id)&&id(row.recipient_id)&&
+   (row.sender_id===viewer||row.recipient_id===viewer)&&date(row.created_at)&&
+   (row.read_at==null||date(row.read_at)));
+}
 async function loadConversationOverview(periodic=false){
-  const viewer=session?.user?.id;
-  if(!viewer)return;
-  const token=session.access_token;
-  if(periodic && overviewRequest?.viewer===viewer && overviewRequest.token===token &&
-     Date.now()-overviewRequest.started<45000)return;
-  const generation=++conversationOverviewGeneration;
-  overviewRequest={viewer,token,generation,started:Date.now()};
-  const active=()=>session?.user?.id===viewer && session.access_token===token &&
-    generation===conversationOverviewGeneration;
-  try{
-    const rows=await api("/rest/v1/direct_messages?or=("+encodeURIComponent("sender_id.eq."+viewer+",recipient_id.eq."+viewer)+")&select=id,sender_id,recipient_id,created_at,read_at&order=created_at.desc&limit=500",{},active);
-    if(!active())return;
-    messageCache=rows;
-    updateMessageSummary();
-  }catch(e){
-    if(active())document.getElementById("messageSummary").textContent=chatText(0);
-  }finally{
-    if(overviewRequest?.generation===generation)overviewRequest=null;
-  }
+ const viewer=session?.user?.id,epoch=avatarAccountEpoch;
+ const visible=()=>!document.hidden&&!document.getElementById("messagesPanel").classList.contains("hidden");
+ if(!viewer||logoutInProgress||!navigator.onLine||!visible())return;
+ if(periodic&&overviewRequest?.viewer===viewer&&overviewRequest.epoch===epoch)return;
+ retireConversationOverview();
+ const scope=new AbortController(),generation=conversationOverviewGeneration;
+ const flight={viewer,epoch,scope,generation};overviewRequest=flight;
+ // The API may rotate the token for the same verified account. Bind to the
+ // account epoch and scope instead of rejecting a legitimate refresh.
+ const active=()=>overviewRequest===flight&&generation===conversationOverviewGeneration&&
+  session?.user?.id===viewer&&avatarAccountEpoch===epoch&&!scope.signal.aborted&&
+  !logoutInProgress&&navigator.onLine&&visible();
+ try{
+  const path="/rest/v1/direct_messages?or=("+encodeURIComponent("sender_id.eq."+viewer+",recipient_id.eq."+viewer)+")&select=id,sender_id,recipient_id,created_at,read_at&order=created_at.desc,id.desc&limit=500";
+  const rows=await readEventAttachmentMetadata((signal,valid)=>api(path,{signal,cache:"no-store",redirect:"error",strictJson:true},valid),scope,active,12000);
+  if(!active())return;
+  if(!validConversationOverview(rows,viewer))throw Error("Invalid conversation overview");
+  messageCache=rows;
+  updateMessageSummary();
+ }catch{
+  // Preserve the last known same-account rows/order, not a malformed or late
+  // result. The next interval, reopen or reconnect performs a fresh read.
+  if(active())document.getElementById("messageSummary").textContent=chatText(0);
+ }finally{
+  if(overviewRequest===flight)overviewRequest=null;
+  scope.abort();
+ }
 }
 const chatMessages={"en":["Conversations could not be loaded.","Contact unblocked.","Contact blocked.","Could not change blocking settings."],"sk":["Konverzácie sa nepodarilo načítať.","Kontakt odblokovaný.","Kontakt zablokovaný.","Nastavenie blokovania sa nepodarilo zmeniť."],"cs":["Konverzace se nepodařilo načíst.","Kontakt odblokován.","Kontakt zablokován.","Nastavení blokování se nepodařilo změnit."],"pl":["Nie udało się wczytać rozmów.","Kontakt odblokowany.","Kontakt zablokowany.","Nie udało się zmienić ustawień blokowania."],"hu":["A beszélgetések nem tölthetők be.","Kapcsolat feloldva.","Kapcsolat letiltva.","A tiltási beállítás nem módosítható."],"fr":["Impossible de charger les conversations.","Contact débloqué.","Contact bloqué.","Impossible de modifier le blocage."],"es":["No se pudieron cargar las conversaciones.","Contacto desbloqueado.","Contacto bloqueado.","No se pudo cambiar el bloqueo."],"pt":["Não foi possível carregar as conversas.","Contacto desbloqueado.","Contacto bloqueado.","Não foi possível alterar o bloqueio."],"it":["Impossibile caricare le conversazioni.","Contatto sbloccato.","Contatto bloccato.","Impossibile modificare il blocco."],"tr":["Konuşmalar yüklenemedi.","Kişinin engeli kaldırıldı.","Kişi engellendi.","Engelleme ayarı değiştirilemedi."],"uk":["Не вдалося завантажити розмови.","Контакт розблоковано.","Контакт заблоковано.","Не вдалося змінити блокування."],"ru":["Не удалось загрузить беседы.","Контакт разблокирован.","Контакт заблокирован.","Не удалось изменить блокировку."],"ar":["تعذر تحميل المحادثات.","تم إلغاء حظر جهة الاتصال.","تم حظر جهة الاتصال.","تعذر تغيير إعداد الحظر."],"hi":["बातचीत लोड नहीं हो सकी।","संपर्क अनब्लॉक किया गया।","संपर्क ब्लॉक किया गया।","ब्लॉक सेटिंग नहीं बदली जा सकी।"],"zh":["无法加载会话。","已解除屏蔽联系人。","已屏蔽联系人。","无法更改屏蔽设置。"],"ja":["会話を読み込めませんでした。","連絡先のブロックを解除しました。","連絡先をブロックしました。","ブロック設定を変更できませんでした。"],"ko":["대화를 불러오지 못했습니다.","연락처 차단을 해제했습니다.","연락처를 차단했습니다.","차단 설정을 변경하지 못했습니다."],"id":["Percakapan gagal dimuat.","Kontak dibuka blokirnya.","Kontak diblokir.","Pengaturan blokir gagal diubah."],"de":["Konversationen konnten nicht geladen werden.","Kontakt freigegeben.","Kontakt blockiert.","Blockierung konnte nicht geändert werden."]};function chatText(index){return (chatMessages[currentLanguage]||chatMessages.en)[index];}
 const sendMessages={"de":["Kontakt ist blockiert.","Offline. Nachricht wurde nicht gesendet. Entwurf bleibt erhalten.","Nachricht gesendet.","Nachricht bereits zugestellt.","Zustellung nicht bestätigt. Bitte Konversation prüfen; Entwurf bleibt erhalten."],"en":["Contact is blocked.","Offline. Message not sent. Draft retained.","Message sent.","Message already delivered.","Delivery unconfirmed. Check the conversation; draft retained."],"sk":["Kontakt je zablokovaný.","Bez internetu. Správa neodoslaná. Koncept zachovaný.","Správa odoslaná.","Správa už doručená.","Doručenie nepotvrdené. Skontroluj konverzáciu; koncept zachovaný."],"cs":["Kontakt je zablokován.","Offline. Zpráva neodeslána. Koncept zachován.","Zpráva odeslána.","Zpráva již doručena.","Doručení nepotvrzeno. Zkontroluj konverzaci; koncept zachován."],"pl":["Kontakt jest zablokowany.","Brak internetu. Wiadomość nie została wysłana. Szkic zachowany.","Wiadomość wysłana.","Wiadomość już dostarczona.","Dostarczenie niepotwierdzone. Sprawdź rozmowę; szkic zachowany."],"hu":["A kapcsolat le van tiltva.","Nincs internet. Az üzenet nem lett elküldve. A piszkozat megmaradt.","Üzenet elküldve.","Az üzenet már kézbesítve.","A kézbesítés nem igazolt. Ellenőrizd a beszélgetést; a piszkozat megmaradt."],"fr":["Contact bloqué.","Hors ligne. Message non envoyé. Brouillon conservé.","Message envoyé.","Message déjà livré.","Livraison non confirmée. Vérifiez la conversation ; brouillon conservé."],"es":["Contacto bloqueado.","Sin conexión. Mensaje no enviado. Borrador conservado.","Mensaje enviado.","Mensaje ya entregado.","Entrega sin confirmar. Revisa la conversación; borrador conservado."],"pt":["Contacto bloqueado.","Sem ligação. Mensagem não enviada. Rascunho mantido.","Mensagem enviada.","Mensagem já entregue.","Entrega não confirmada. Verifique a conversa; rascunho mantido."],"it":["Contatto bloccato.","Offline. Messaggio non inviato. Bozza conservata.","Messaggio inviato.","Messaggio già consegnato.","Consegna non confermata. Controlla la conversazione; bozza conservata."],"tr":["Kişi engellendi.","Çevrimdışı. Mesaj gönderilmedi. Taslak korundu.","Mesaj gönderildi.","Mesaj zaten teslim edildi.","Teslimat doğrulanmadı. Sohbeti kontrol edin; taslak korundu."],"uk":["Контакт заблоковано.","Немає зв’язку. Повідомлення не надіслано. Чернетку збережено.","Повідомлення надіслано.","Повідомлення вже доставлено.","Доставку не підтверджено. Перевірте розмову; чернетку збережено."],"ru":["Контакт заблокирован.","Нет связи. Сообщение не отправлено. Черновик сохранён.","Сообщение отправлено.","Сообщение уже доставлено.","Доставка не подтверждена. Проверьте беседу; черновик сохранён."],"ar":["جهة الاتصال محظورة.","لا يوجد اتصال. لم تُرسل الرسالة. تم الاحتفاظ بالمسودة.","تم إرسال الرسالة.","تم تسليم الرسالة بالفعل.","لم يتم تأكيد التسليم. تحقق من المحادثة؛ تم الاحتفاظ بالمسودة."],"hi":["संपर्क ब्लॉक है।","ऑफ़लाइन। संदेश नहीं भेजा गया। मसौदा सुरक्षित है।","संदेश भेजा गया।","संदेश पहले ही पहुँच चुका है।","डिलीवरी की पुष्टि नहीं हुई। बातचीत जाँचें; मसौदा सुरक्षित है।"],"zh":["联系人已被屏蔽。","离线。消息未发送，草稿已保留。","消息已发送。","消息已送达。","尚未确认送达。请检查会话，草稿已保留。"],"ja":["連絡先はブロックされています。","オフラインです。未送信の下書きは保持されます。","メッセージを送信しました。","メッセージは既に配信済みです。","配信未確認です。会話を確認してください。下書きは保持されています。"],"ko":["차단된 연락처입니다.","오프라인입니다. 메시지는 전송되지 않았으며 초안은 유지됩니다.","메시지를 보냈습니다.","이미 전달된 메시지입니다.","전달이 확인되지 않았습니다. 대화를 확인하세요. 초안은 유지됩니다."],"id":["Kontak diblokir.","Offline. Pesan tidak terkirim. Draf disimpan.","Pesan terkirim.","Pesan sudah diterima.","Pengiriman belum dikonfirmasi. Periksa percakapan; draf disimpan."]};function sendText(i){return (sendMessages[currentLanguage]||sendMessages.en)[i];}
@@ -3205,16 +3226,15 @@ watchChatReads(thread,conversation,viewer,other,accessToken,()=>!blockedIds.incl
  }
 }
 document.addEventListener("visibilitychange",()=>{
- if(document.hidden){stopChatReads();closeChatLocations();return;}
- if(session?.user&&!document.getElementById("messagesPanel").classList.contains("hidden"))loadMessages();
+ if(document.hidden){retireConversationOverview();stopChatReads();closeChatLocations();return;}
+ if(session?.user&&!document.getElementById("messagesPanel").classList.contains("hidden")){void loadConversationOverview();loadMessages();}
 });
 function closeChatLocations(){
  for(const button of document.querySelectorAll("#messageThread button[data-live-share]"))button._closeLocation?.();
 }
-window.addEventListener("offline",closeChatLocations);
+window.addEventListener("offline",()=>{retireConversationOverview();closeChatLocations();});
 function stopMessageRefresh(){
- ++conversationOverviewGeneration;
- overviewRequest=null;
+ retireConversationOverview();
  messageRequest=null;
  document.getElementById("messageLoadStatus").textContent="";
  clearChatPhoto();
