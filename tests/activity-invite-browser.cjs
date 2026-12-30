@@ -17,7 +17,7 @@ async function inviteFlow(browser, variant) {
   await page.addInitScript(mode => {
     const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
       organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
-    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], commentDeletes:[], commentPosts:[], signedIn:false };
+    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], commentDeletes:[], commentPosts:[], staffReads:0, eventWrites:[], signedIn:false };
     if(mode==='recovery'){
       window.activityPositions=[];
       Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(success,fail){window.activityPositions.push({success,fail});}}});
@@ -50,6 +50,13 @@ async function inviteFlow(browser, variant) {
         ++log.rosterReads;
         if(options.method==='DELETE'){++log.rosterDeletes;return Response.json([{user_id:'participant'}]);}
         return Response.json([{user_id:'participant'}]);
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/event_coordinators'&&searchParams.get('event_id')==='eq.fixture-3'&&searchParams.get('select')==='event_id,user_id'){
+        ++log.staffReads;return Response.json([]);
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/events'&&options.method==='PATCH'){
+        log.eventWrites.push({params:Object.fromEntries(searchParams),payload:JSON.parse(options.body)});
+        return Response.json([{id:'fixture-3',organizer_id:'member'}]);
       }
       if(mode==='recovery'&&pathname==='/rest/v1/events'&&searchParams.get('id')==='eq.fixture-3'&&searchParams.get('select')==='id,organizer_id')return Response.json([{id:'fixture-3',organizer_id:'member'}]);
       if (pathname === '/rest/v1/events') {
@@ -196,6 +203,38 @@ async function inviteFlow(browser, variant) {
     await page.waitForFunction(()=>activityTest.commentDeletes.length===1);
     assert.deepEqual(await page.evaluate(()=>activityTest.commentDeletes),[{id:'eq.comment-fixture',event_id:'eq.fixture-3',user_id:'eq.member'}]);
     await page.locator('#closeDetail').click();
+
+    // Real retained mobile card nodes cannot act in the replacement session.
+    await page.evaluate(()=>{
+      const card=[...document.querySelectorAll('#activities .card')].find(x=>x.textContent.includes('Other activity'));
+      window.retiredOwnerEdit=[...card.querySelectorAll('button')].find(b=>b.textContent==='Bearbeiten');
+      window.retiredOwnerDelete=[...card.querySelectorAll('button')].find(b=>b.textContent===uiText('Aktivität löschen'));
+      window.retiredStaff=[...card.querySelectorAll('details')].find(d=>d.querySelector('summary')?.textContent==='Coordinators');
+      if(!window.retiredOwnerEdit||!window.retiredOwnerDelete||!window.retiredStaff)throw Error('Missing staff controls');
+    });
+    const staffReads=await page.evaluate(()=>activityTest.staffReads);
+    await page.evaluate(async()=>{
+      await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});await refreshRemote();
+      window.retiredOwnerEdit.click();window.retiredOwnerDelete.click();
+      window.retiredStaff.open=true;window.retiredStaff.dispatchEvent(new Event('toggle'));
+    });
+    assert.equal(await page.locator('#editEventId').inputValue(),'');
+    assert.equal(await page.evaluate(()=>activityTest.staffReads),staffReads);
+    assert.deepEqual(await page.evaluate(()=>activityTest.eventWrites),[]);
+    const freshCard=page.locator('#activities .card').filter({hasText:'Other activity'});
+    await freshCard.locator('summary').filter({hasText:'Coordinators'}).click();
+    await page.waitForFunction(count=>activityTest.staffReads>count,staffReads);
+    await freshCard.locator('button').filter({hasText:/^Bearbeiten$/}).click();
+    assert.equal(await page.locator('#editEventId').inputValue(),'fixture-3');
+    await page.locator('#name').fill('Edited synthetic activity');
+    await page.locator('#description').fill('Synthetic description');
+    await page.locator('#activityForm button[type="submit"]').click();
+    await page.waitForFunction(()=>activityTest.eventWrites.length===1);
+    await page.locator('#form').waitFor({state:'hidden'});
+    const edited=await page.evaluate(()=>activityTest.eventWrites[0]);
+    assert.deepEqual(edited.params,{id:'eq.fixture-3'});
+    assert.equal(edited.payload.title,'Edited synthetic activity');
+    assert.equal(edited.payload.organizer_id,undefined);
 
   }
   await page.evaluate(() => setSession(null));
