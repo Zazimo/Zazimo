@@ -465,15 +465,21 @@ const privatePanelStart=html.indexOf('let visitPanelGeneration=0,organizerStatsG
 const privatePanelEnd=html.indexOf('document.getElementById("saveBadgePreference").onclick=',privatePanelStart);
 assert.ok(privatePanelStart>=0&&privatePanelEnd>privatePanelStart);
 const privatePanelSource=html.slice(privatePanelStart,privatePanelEnd);
+const preferenceControllerStart=html.indexOf('async function boundedMemberPreferenceRequest(');
+const preferenceControllerEnd=html.indexOf('const relationshipPreferenceView=',preferenceControllerStart);
+const visitPreferenceStart=html.indexOf('const visitPreferenceView=',preferenceControllerEnd);
+const visitPreferenceEnd=html.indexOf('const historyPreferenceView=',visitPreferenceStart);
+assert.ok(preferenceControllerStart>=0&&preferenceControllerEnd>preferenceControllerStart&&visitPreferenceStart>preferenceControllerEnd&&visitPreferenceEnd>visitPreferenceStart);
+const visitPreferenceSource=html.slice(preferenceControllerStart,preferenceControllerEnd)+'\n'+html.slice(visitPreferenceStart,visitPreferenceEnd);
 function privatePanelHarness(api){
  const nodes=new Map();
  function node(){
    return {disabled:false,checked:false,textContent:'',children:[],append(x){this.children.push(x)},replaceChildren(){this.textContent='';this.children=[]},addEventListener(){}};
  }
  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)},createElement:node,createTextNode:text=>({textContent:text})};
- const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,publicProfiles:[],setAvatarSource(){}};
+ const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,publicProfiles:[],setAvatarSource(){},AbortController,setTimeout,clearTimeout,navigator:{onLine:true}};
  vm.createContext(ctx);
- vm.runInContext(accountReaderCode+'\n'+privatePanelSource,ctx);
+ vm.runInContext(accountReaderCode+'\n'+privatePanelSource+'\n'+visitPreferenceSource+'\nthis.visitPreference=visitPreferenceView;',ctx);
  return {ctx,element:id=>document.getElementById(id)};
 }
 test('retired visitor result does not trigger a membership or visitor-list read on the next account',async()=>{
@@ -509,20 +515,31 @@ test('new visitor request supersedes a delayed same-account count and rejects fo
  assert.equal(h.element('visitorsList').children.length,0);
 });
 test('visit sharing save and organizer stats do not render or unlock across an account epoch',async()=>{
- let oldSave,newSave,stats;
- const h=privatePanelHarness(async(path)=>{
-   if(path.includes('visit_preferences'))return new Promise(resolve=>{if(!oldSave)oldSave=resolve;else newSave=resolve;});
+ let oldSave,newSave,stats,writes=0,share=false;
+ const h=privatePanelHarness(async(path,options,guard)=>{
+   if(path.includes('visit_preferences')){
+     if(options.method==='POST'){
+       const desired=JSON.parse(options.body).share_visits;
+       return new Promise(resolve=>{if(++writes===1)oldSave=resolve;else newSave=()=>{share=desired;resolve(null);};});
+     }
+     return [{user_id:'one',share_visits:share}];
+   }
    return new Promise(resolve=>stats=resolve);
  });
- const button=h.element('visitSettingsSave'),old=h.element('visitSettingsSave').onclick();
+ await h.ctx.visitPreference.load();
+ const button=h.element('visitSettingsSave'),field=h.element('shareVisits'),status=h.element('visitPreferenceStatus');
+ field.checked=true;const old=button.onclick();
  const oldStats=h.element('organizerStatsOpen').onclick();
- h.ctx.avatarAccountEpoch+=2;button.disabled=false;
+ h.ctx.avatarAccountEpoch+=2;h.ctx.visitPreference.reset();
  h.element('organizerStats').replaceChildren();
- const latest=button.onclick();oldSave(null);stats({events:99,registrations:99,capacity:99});
+ await h.ctx.visitPreference.load();
+ field.checked=true;const latest=button.onclick();
+ oldSave(null);stats({events:99,registrations:99,capacity:99});
  await Promise.all([old,oldStats]);assert.equal(button.disabled,true);
  assert.equal(h.element('organizerStats').children.length,0);assert.equal(h.element('organizerStats').textContent,'');
- newSave(null);await latest;assert.equal(button.disabled,false);
- assert.equal(h.element('visitorsList').textContent,'Datenschutz gespeichert.');
+ newSave();await latest;assert.equal(button.disabled,false);
+ assert.equal(status.textContent,'Aktuelle Einstellung bestätigt.');
+ assert.equal(field.checked,true);assert.equal(writes,2);
 });
 
 test('activity pagination survives verified same-account token rotation', async () => {
