@@ -21,6 +21,7 @@ async function checkDirectory(browser, viewport) {
       session: n => ({ user: { id: uid(n), email: n + '@example.invalid' }, access_token: 'fixture-' + n }),
       searches: [], sends: 0, likes: 0, nearbyCalls: 0, recommendationProfileReads:0, notificationWrites:0, recommendationWrites:0, recommendationEnabled:true
     };
+    const notificationRows = new Map();
     const people = [profile(3, '  '), profile(3, 'Roma'), profile(4, 'Blocked')];
     window.fetch = async (url, opts = {}) => {
       const { pathname, searchParams } = new URL(url, location.href);
@@ -61,8 +62,15 @@ async function checkDirectory(browser, viewport) {
         return response([1, 3, 3, 4].map(n => ({ member_id:uid(n), distance_band:'10–25 km' })));
       }
       if (pathname.endsWith('/notification_preferences')) {
-        if(opts.method==='PATCH'){++demo.notificationWrites;return response(null);}
-        return response([{messages:true,friends:true,chats:true,transfers:true,friend_events:false,friend_posts:false,reminders:false,event_changes:true,quiet_enabled:false,quiet_start:'22:00:00',quiet_end:'07:00:00'}]);
+        const owner=searchParams.get('user_id')?.slice(3);
+        if(!owner)return response([]);
+        const row=notificationRows.get(owner)||{user_id:owner,messages:true,friends:true,chats:true,transfers:true,friend_events:false,friend_posts:false,reminders:false,event_changes:true,quiet_enabled:false,quiet_start:'22:00:00',quiet_end:'07:00:00',timezone:'UTC'};
+        if(opts.method==='PATCH'){
+          ++demo.notificationWrites;
+          Object.assign(row,JSON.parse(opts.body));
+          notificationRows.set(owner,row);
+        }
+        return response([{...row}]);
       }
       if (pathname.endsWith('/direct_messages') && opts.method === 'POST') ++demo.sends;
       if (pathname.endsWith('/profile_photo_likes') && opts.method === 'POST') {
