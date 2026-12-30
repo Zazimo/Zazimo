@@ -10,6 +10,8 @@ Starting integration HEAD `88684429df9917d8d1aa7d5001f1f8f15969bd66`; main uncha
 
 **Successor evidence and correction:** [262bb39](https://github.com/Zazimo/Zazimo/commit/262bb39c2a85cb5468b98af01f5a1cad7e375c46) corrected existing fixtures. [Offline chat 52861482646](https://github.com/Zazimo/Zazimo/actions/runs/52861482646) succeeded. Functional-head contacts 52861167643 succeeded; browser 52861167705 passed all actual Chrome steps including 360/390/1280 GPS logout and 390/1280 contact-limit cases, then failed the same extracted GPS receiver fixture at the final Node step. The first fixture-only correction accidentally inserted a literal escaped newline into a comment, hiding the source declaration; GPS regression 52861482660 failed accordingly. This successor restores the actual newline, verifies that the declaration is on its own line, and changes no application code or security assertion. Await corrected exact-head GPS/browser CI. No promotion.
 
+**Final GPS fixture adjustment:** [3e8e755](https://github.com/Zazimo/Zazimo/commit/3e8e75583e21929f70112ddb5f0cd50bfa90f0ea) corrected the escaped newline. [GPS 52861631043](https://github.com/Zazimo/Zazimo/actions/runs/52861631043) proceeded through sender and receiver behavior but failed the final exact-string assertion for tab hide: the production handler now explicitly retires the overview before the same unchanged chat read and GPS closure calls. Update the assertion to require all three calls and the early return (not relax it); no runtime change. Await exact corrected GPS and browser runs; do not promote.
+
 
 ## Shared public profile snapshot and recovery · 30 December 2026
 
