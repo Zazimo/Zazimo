@@ -258,7 +258,7 @@ async function inviteFlow(browser, variant) {
     await page.evaluate(()=>{publicProfiles.push({id:'coordinator',display_name:'Synthetic Coordinator'});});
     await freshCard.locator('summary').filter({hasText:'Coordinators'}).click();
     await page.waitForFunction(count=>activityTest.staffReads>count,staffReads);
-    const staff=freshCard.locator('details').filter({has:freshCard.locator('summary').filter({hasText:'Coordinators'})});
+    const staff=freshCard.locator('details').filter({has:page.locator('summary').filter({hasText:'Coordinators'})});
     await staff.getByRole('combobox',{name:'Select coordinator'}).selectOption('coordinator');
     await staff.getByRole('button',{name:'Add coordinator',exact:true}).click();
     await page.waitForFunction(()=>activityTest.coordinatorAssigned);
