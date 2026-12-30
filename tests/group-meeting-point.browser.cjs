@@ -456,6 +456,45 @@ async function scenario(browser,width){
    }finally{window.setTimeout=originalTimer;api=original;showDetails=originalDetails;renderGroups();}
   });
   assert.deepEqual(activityLists,{foreign:true,duplicates:true,details:true,timeout:true,late:true,retiredSafe:true,reads:6});
+  // Group city and radius: malformed coordinates, no stale distance, timeout and retry.
+  const radiusRecovery=await page.evaluate(async()=>{
+   const originalGeocode=geocodeGroupCity,originalTimer=window.setTimeout,originalProfiles=publicProfiles,originalGroup={...groupTest.other};
+   const panel=document.getElementById("groupsPanel"),root=document.getElementById("groupResults"),radius=document.getElementById("groupRadius"),sort=document.getElementById("groupSort"),status=document.getElementById("groupRadiusStatus");
+   panel.classList.remove("hidden");
+   Object.assign(groupTest.other,{city:"Near city",latitude:48.2,longitude:11.5});
+   publicProfiles=[{id:"member",city:"Fixture home",interests:[]}];await loadGroups();
+   let mode="stall",calls=0,entered,release,expire;
+   geocodeGroupCity=async(city,guard,signal)=>{
+    calls++;if(!guard()||!signal)throw Error("Missing bounded geocode scope");
+    if(mode==="stall"){entered();await new Promise(resolve=>release=resolve);return {latitude:1,longitude:2};}
+    if(mode==="empty")return null;
+    return {latitude:48.2,longitude:11.5};
+   };
+   const found=()=>root.textContent.includes(groupTest.other.name),pause=()=>new Promise(resolve=>originalTimer(resolve,0));
+   let invalid=0;for(const data of [[{lat:null,lon:"0"}],[{lat:"",lon:"0"}],[{lat:true,lon:0}],[{lat:"91",lon:"0"}],[{lat:"0",lon:"181"}],[{lat:"0",lon:"0"},{lat:"1",lon:"1"}]])try{parseGroupCityCoordinates(data);}catch{invalid++;}
+   const parsed=parseGroupCityCoordinates([{lat:"0",lon:"0"}]);
+   try{
+    radius.value="10";const waiting=new Promise(resolve=>entered=resolve);
+    window.setTimeout=(fn,ms,...args)=>{if(ms===15000&&!expire){expire=()=>fn(...args);return originalTimer(()=>{},60000);}return originalTimer(fn,ms,...args);};
+    const pending=updateGroupRadius();await waiting;expire();await pending;
+    const timeout=!found()&&!!status.querySelector("button")&&groupRadiusScope===null;
+    window.setTimeout=originalTimer;mode="normal";await status.querySelector("button").onclick();release();await pause();
+    const retry=found()&&groupHomeCoordinates?.latitude===48.2&&status.textContent.includes("Fixture home");
+    publicProfiles=[{id:"member",city:"Different city",interests:[]}];renderGroups();
+    const staleHidden=!found();
+    mode="empty";await updateGroupRadius();const emptyRetry=!!status.querySelector("button")&&!found();
+    mode="stall";const waitingAgain=new Promise(resolve=>entered=resolve);const retired=updateGroupRadius();await waitingAgain;
+    document.getElementById("resetGroupFilters").click();await retired;release();await pause();
+    const retiredSafe=groupRadiusScope===null&&groupHomeCoordinates===null&&!status.textContent&&radius.value==="0"&&found();
+    sort.value="distance";mode="normal";await updateGroupRadius();const sorted=found()&&groupHomeCity==="Different city"&&root.textContent.includes("0 km");
+    return {invalid,parsed,timeout,retry,staleHidden,emptyRetry,retiredSafe,sorted,calls};
+   }finally{
+    retireGroupRadiusRead();window.setTimeout=originalTimer;geocodeGroupCity=originalGeocode;publicProfiles=originalProfiles;
+    for(const key of Object.keys(groupTest.other))delete groupTest.other[key];Object.assign(groupTest.other,originalGroup);
+    document.getElementById("resetGroupFilters").click();await loadGroups();
+   }
+  });
+  assert.deepEqual(radiusRecovery,{invalid:6,parsed:{latitude:0,longitude:0},timeout:true,retry:true,staleHidden:true,emptyRetry:true,retiredSafe:true,sorted:true,calls:5});
   // Actual owner controls: lost edit and removal receipts, fresh-owner checks and stale controls.
   const ownerRecovery=await page.evaluate(async()=>{
    const original=api,originalConfirm=window.confirm,panel=document.getElementById("groupsPanel"),card=document.createElement("article");
