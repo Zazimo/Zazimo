@@ -731,3 +731,51 @@ test("visitor and organizer statistics cannot cross an account transition", asyn
   const reads=await page.evaluate(()=>window.privateReads);
   assert.equal(reads.filter(r=>r.path.endsWith("premium_entitlements")&&r.actor===owner.id).length,0);
 });
+
+test("closing or timing out an export aborts the same-account operation and permits a fresh complete download", async t => {
+  const { owner, page } = await setup(t,"ok",1,10);
+  await page.evaluate(({origin,id})=>{
+    const originalFetch=window.fetch, originalClick=HTMLAnchorElement.prototype.click, originalTimer=window.setTimeout;
+    window.exportWaits=[];window.exportResults=[];window.exportDeadlines=[];
+    window.setTimeout=(fn,ms,...args)=>{
+      if(ms===60000){window.exportDeadlines.push(()=>fn(...args));return originalTimer(()=>{},120000);}
+      return originalTimer(fn,ms,...args);
+    };
+    window.fetch=async(input,init)=>{
+      const url=new URL(String(input),location.href);
+      if(url.origin===origin&&url.pathname==="/rest/v1/events"&&url.searchParams.get("organizer_id")==="eq."+id&&url.searchParams.get("select")?.includes("description")&&url.searchParams.has("offset")){
+        const n=window.exportWaits.length;
+        await new Promise(resolve=>window.exportWaits.push(resolve));
+        return Response.json([{organizer_id:id,id:"activity-"+n,title:"Export "+n}]);
+      }
+      return originalFetch(input,init);
+    };
+    HTMLAnchorElement.prototype.click=function(){
+      if(this.download!=="zazimo-account.json")return originalClick.call(this);
+      originalFetch(this.href).then(r=>r.json()).then(data=>window.exportResults.push(data));
+    };
+  },{origin:api,id:owner.id});
+  const privacy=page.locator("#accountPrivacy"),button=page.locator("#accountExportButton"),summary=privacy.locator(":scope > summary");
+  const ready=n=>page.waitForFunction(n=>window.exportWaits.length===n,n);
+  await summary.tap();await button.tap();await ready(1);
+  await summary.tap();
+  await page.waitForFunction(()=>!document.getElementById("accountExportButton").disabled);
+  await summary.tap();await button.tap();await ready(2);
+  await page.evaluate(()=>window.exportWaits[0]());await tick(page);
+  assert.equal(await button.isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.exportResults),[]);
+  await page.evaluate(()=>window.exportDeadlines[1]());
+  await page.locator("#accountExportButton:enabled").waitFor();
+  assert.match(await page.locator("#accountExportStatus").textContent(),/Zeitlimit/);
+  assert.deepEqual(await page.evaluate(()=>window.exportResults),[]);
+  await button.tap();await ready(3);
+  await page.evaluate(()=>window.exportWaits[1]());await tick(page);
+  assert.equal(await button.isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.exportResults),[]);
+  await page.evaluate(()=>window.exportWaits[2]());
+  await page.waitForFunction(()=>window.exportResults.length===1);
+  const [data]=await page.evaluate(()=>window.exportResults);
+  assert.equal(data.profile.id,owner.id);
+  assert.deepEqual(data.events,[{organizer_id:owner.id,id:"activity-2",title:"Export 2"}]);
+  await page.locator("#accountExportButton:enabled").waitFor();
+});
