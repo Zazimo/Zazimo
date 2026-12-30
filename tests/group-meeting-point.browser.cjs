@@ -14,8 +14,8 @@ async function scenario(browser,width){
   return route.abort();
  });
  await page.addInitScript(()=>{
-  const group={id:"test-group",name:"Synthetic group",owner_id:"member"};
-  const other={id:"test-other",name:"Synthetic other",owner_id:"other",city:"",description:""};const state=window.groupTest={group,other,posts:[],writes:[],gpsCalls:0,interactionCalls:[],directoryCalls:[]};
+  const group={id:"test-group",name:"Synthetic group",owner_id:"member",city:"",description:""};
+  const other={id:"test-other",name:"Synthetic other",owner_id:"other",city:"",description:""};const state=window.groupTest={group,other,posts:[],writes:[],gpsCalls:0,interactionCalls:[],directoryCalls:[],joined:false,lostMembershipReceipt:true,directoryFailure:false};
   Object.defineProperty(navigator,"geolocation",{configurable:true,value:{getCurrentPosition(success){
    state.gpsCalls++;
    success({coords:{latitude:48.2,longitude:17.1}});
@@ -30,7 +30,17 @@ async function scenario(browser,width){
     }
     return Response.json(state.posts);
    }
-   if(path==="/rest/v1/community_groups"||path==="/rest/v1/community_members"){state.directoryCalls.push({path,method:options.method||"GET",body:options.body||null});if(path.endsWith("community_groups")&&!options.method)return Response.json([group,other]);return Response.json([]);}
+   if(path==="/rest/v1/community_groups"||path==="/rest/v1/community_members"){
+    state.directoryCalls.push({path,method:options.method||"GET",body:options.body||null});
+    if(path.endsWith("community_groups")&&!options.method){
+     if(state.directoryFailure)return Response.json({message:"Synthetic read failure"},{status:503});
+     return Response.json([group,other]);
+    }
+    const row={group_id:"test-other",user_id:"member"},q=new URL(url,location.href).searchParams;
+    if(options.method==="POST"){state.joined=true;if(state.lostMembershipReceipt){state.lostMembershipReceipt=false;throw Error("Lost membership receipt");}return Response.json([row]);}
+    if(options.method==="DELETE"){state.joined=false;return Response.json([row]);}
+    return Response.json(state.joined&&(!q.has("group_id")||q.get("group_id")==="eq.test-other")?[row]:[]);
+   }
    if(path==="/rest/v1/community_post_reactions"||path==="/rest/v1/community_post_comments"){state.interactionCalls.push({path,method:options.method||"GET"});return Response.json([]);}
    if(path.endsWith("/is_platform_admin"))return Response.json(false);
    return Response.json([]);
@@ -367,6 +377,15 @@ async function scenario(browser,width){
    const fresh=[...root.querySelectorAll("article")].find(card=>card.querySelector("h3")?.textContent===groupTest.other.name);
    await fresh.querySelector("button").onclick();
    const freshCalls=groupTest.directoryCalls.slice(before+retired.length);
+   const recovered=groupTest.joined&&memberships.some(row=>row.group_id===groupTest.other.id)&&document.getElementById("groupStatus").textContent.includes("overený");
+   const confirmOriginal=window.confirm;window.confirm=()=>true;
+   try{await [...root.querySelectorAll("article")].find(card=>card.querySelector("h3")?.textContent===groupTest.other.name).querySelector("button").onclick();}
+   finally{window.confirm=confirmOriginal;}
+   const left=!groupTest.joined&&!memberships.some(row=>row.group_id===groupTest.other.id);
+   groupTest.directoryFailure=true;await loadGroups();
+   const retry=root.querySelector("button");const failed=!!retry&&root.querySelectorAll("article").length===0;
+   renderGroups();const retrySurvived=retry.isConnected;
+   groupTest.directoryFailure=false;await retry.onclick();await loadGroups();
    // Simulate the shared renewal wait at the actual API dispatch boundary.
    const apiOriginal=api;let entered,release;
    const waiting=new Promise(resolve=>entered=resolve);
@@ -392,11 +411,12 @@ async function scenario(browser,width){
    // Re-enter the original account for the existing feed retirement assertion.
    session={user:{id:"member"},access_token:"fixture-only"};
    await refreshSocialFeed();
-   return {retired,freshCalls,cleared,staleDispatches};
+   return {retired,freshCalls,cleared,staleDispatches,recovered,left,failed,retrySurvived};
   });
   assert.deepEqual(directory.retired,[]);
   assert.ok(directory.freshCalls.some(x=>x.path.endsWith("community_members")&&x.method==="POST"));
   assert.equal(directory.cleared,true);assert.equal(directory.staleDispatches,0);
+  assert.equal(directory.recovered,true);assert.equal(directory.left,true);assert.equal(directory.failed,true);assert.equal(directory.retrySurvived,true);
   // Group/photo scope, malformed signed response, and logout at the dispatch boundary.
   const privacy=await page.evaluate(async()=>{
    const p={id:"photo-post",group_id:groupTest.group.id,author_id:"member",body:"Fixture photo",created_at:"2026-12-29T12:00:00Z",photo_path:"test-group/member/fixture.jpg"};
