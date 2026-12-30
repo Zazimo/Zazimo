@@ -67,7 +67,13 @@ async function inviteFlow(browser, variant) {
         return Response.json([{user_id:'participant'}]);
       }
       if(mode==='recovery'&&pathname==='/rest/v1/event_coordinators'&&searchParams.get('event_id')==='eq.fixture-3'&&searchParams.get('select')==='event_id,user_id'){
-        ++log.staffReads;return Response.json([]);
+        ++log.staffReads;
+        return Response.json(log.coordinatorAssigned&&(!searchParams.has('user_id')||searchParams.get('user_id')==='eq.coordinator')?[{event_id:'fixture-3',user_id:'coordinator'}]:[]);
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/event_coordinators'&&options.method==='POST'){
+        log.coordinatorWrites=(log.coordinatorWrites||0)+1;
+        const payload=JSON.parse(options.body);if(payload.event_id!=='fixture-3'||payload.user_id!=='coordinator')throw Error('wrong assignment');
+        log.coordinatorAssigned=true;throw Error('Synthetic lost assignment receipt');
       }
       if(mode==='recovery'&&pathname==='/rest/v1/events'&&options.method==='PATCH'){
         log.eventWrites.push({params:Object.fromEntries(searchParams),payload:JSON.parse(options.body)});
@@ -249,8 +255,15 @@ async function inviteFlow(browser, variant) {
     assert.equal(await page.evaluate(()=>activityTest.staffReads),staffReads);
     assert.deepEqual(await page.evaluate(()=>activityTest.eventWrites),[]);
     const freshCard=page.locator('#activities .card').filter({hasText:'Other activity'});
+    await page.evaluate(()=>{publicProfiles.push({id:'coordinator',display_name:'Synthetic Coordinator'});});
     await freshCard.locator('summary').filter({hasText:'Coordinators'}).click();
     await page.waitForFunction(count=>activityTest.staffReads>count,staffReads);
+    const staff=freshCard.locator('details').filter({has:freshCard.locator('summary').filter({hasText:'Coordinators'})});
+    await staff.getByRole('combobox',{name:'Select coordinator'}).selectOption('coordinator');
+    await staff.getByRole('button',{name:'Add coordinator',exact:true}).click();
+    await page.waitForFunction(()=>activityTest.coordinatorAssigned);
+    await staff.locator('.chat-identity').filter({hasText:'Synthetic Coordinator'}).waitFor();
+    assert.equal(await page.evaluate(()=>activityTest.coordinatorWrites),1);
     await freshCard.locator('button').filter({hasText:/^Bearbeiten$/}).click();
     assert.equal(await page.locator('#editEventId').inputValue(),'fixture-3');
     await page.locator('#name').fill('Edited synthetic activity');

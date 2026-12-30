@@ -2362,98 +2362,100 @@ function bindActivityOwnerControls(card,a){
  });
  card.append(edit,remove);
 }
+const activityCoordinatorPending=new Set();
 function bindActivityCoordinatorControls(card,a){
  const coord=document.createElement("details"),heading=document.createElement("summary"),body=document.createElement("div");
- const {user:viewer,active,accountActive}=activityActionContext(coord),eventId=a.id,owner=a.organizer_id;
+ const {user:viewer,epoch,active,accountActive}=activityActionContext(coord),eventId=a.id;
+ const copy=(sk,de,en)=>currentLanguage==="sk"?sk:currentLanguage==="en"?en:de;
  heading.textContent=({sk:"Koordinátori",cs:"Koordinátoři",en:"Coordinators",pl:"Koordynatorzy"})[currentLanguage]||"Koordinatoren";
  coord.append(heading,body);card.append(coord);
- let request=0;
- const rowMatches=(rows,user)=>Array.isArray(rows)&&rows.length===1&&rows[0]?.event_id===eventId&&rows[0]?.user_id===user;
- async function loadCoordinators(){
+ const key=JSON.stringify([viewer,epoch,eventId]);
+ const relation="/rest/v1/event_coordinators",base=relation+"?event_id=eq."+encodeURIComponent(eventId);
+ const eventPath="/rest/v1/events?id=eq."+encodeURIComponent(eventId)+"&select=id,organizer_id&limit=2";
+ const validId=id=>typeof id==="string"&&id.length>0;
+ const validRows=rows=>Array.isArray(rows)&&rows.every(row=>row?.event_id===eventId&&validId(row.user_id))&&new Set(rows.map(row=>row.user_id)).size===rows.length;
+ const validEvent=rows=>Array.isArray(rows)&&rows.length===1&&rows[0]?.id===eventId&&validId(rows[0].organizer_id);
+ const pairRows=(rows,target)=>validRows(rows)&&rows.length<=1&&rows.every(row=>row.user_id===target);
+ let revision=0,scope=null;
+ const request=(s,guard,task)=>readEventAttachmentMetadata((signal,fresh)=>task((path,options={})=>api(path,{...options,signal,strictJson:true,cache:"no-store"},fresh)),s,guard,15000);
+ async function loadCoordinators(note=""){
   if(!viewer||!active()||!coord.open)return;
-  const seq=++request,current=()=>active()&&coord.open&&seq===request;
-  body.textContent="Laden…";
-  try{
-   const rows=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&select=event_id,user_id",{cache:"no-store"},current);
-   if(!current())return;
-   if(!Array.isArray(rows)||rows.some(row=>row?.event_id!==eventId||typeof row.user_id!=="string"))throw Error("Invalid coordinators");
-   body.replaceChildren();
-   if(!rows.length)body.textContent=currentLanguage==="sk"?"Zatiaľ žiadni koordinátori.":"Noch keine Koordinatoren.";
-   if(owner===viewer||rows.some(row=>row.user_id===viewer)){
-    const manage=document.createElement("details"),label=document.createElement("summary");
-    label.textContent=currentLanguage==="sk"?"Spravovať účastníkov":"Teilnehmende verwalten";manage.append(label);
-    for(const participant of participants.filter(p=>p.event_id===eventId&&p.user_id!==viewer&&p.user_id!==owner)){
-     const line=document.createElement("p"),remove=document.createElement("button"),target=participant.user_id;
-     line.textContent=publicProfiles.find(p=>p.id===target)?.display_name||uiText("ZAZIMO Mitglied");
-     remove.type="button";remove.textContent=currentLanguage==="sk"?"Odobrať účastníka":"Teilnahme entfernen";
-     remove.onclick=async()=>{
-      const allowed=()=>current()&&remove.isConnected;
-      if(!allowed()||remove.disabled||!confirm("Teilnahme wirklich entfernen?")||!allowed())return;
-      remove.disabled=true;
-      try{
-       const deleted=await api("/rest/v1/event_participants?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(target)+"&select=event_id,user_id",{method:"DELETE",headers:{"Prefer":"return=representation"}},allowed);
-       if(!accountActive())return;
-       if(!rowMatches(deleted,target))throw Error("Teilnahme konnte nicht entfernt werden.");
-       await refreshParticipants();
-      }catch(e){if(allowed())alert(e.message);}
-      finally{if(allowed())remove.disabled=false;}
-     };
-     line.append(" ",remove);manage.append(line);
+  scope?.abort();const s=scope=new AbortController(),seq=++revision;
+  const current=()=>active()&&coord.open&&scope===s&&!s.signal.aborted&&seq===revision;
+  body.replaceChildren();body.textContent=copy("Načítava sa…","Laden…","Loading…");
+  const status=document.createElement("p"),retry=document.createElement("button");
+  status.setAttribute("role","status");status.textContent=note;
+  retry.type="button";retry.textContent=copy("Obnoviť koordinátorov","Koordinatoren aktualisieren","Refresh coordinators");
+  retry.onclick=()=>{if(current()&&!activityCoordinatorPending.has(key))void loadCoordinators();};
+  const canAct=node=>current()&&node.isConnected&&!activityCoordinatorPending.has(key);
+  async function mutate(target,desired,node){
+   if(!canAct(node)||node.disabled)return;
+   if(!navigator.onLine){status.textContent=copy("Potrebuješ internet.","Internetverbindung erforderlich.","Connect to the internet.");return;}
+   activityCoordinatorPending.add(key);node.disabled=true;retry.disabled=true;
+   const pair=base+"&user_id=eq."+encodeURIComponent(target)+"&select=event_id,user_id";
+   let attempted=false,confirmed=false;
+   try{
+    const [events,rows]=await request(s,current,read=>Promise.all([read(eventPath),read(pair+"&limit=2")]));
+    if(!validEvent(events)||!pairRows(rows,target))throw Error("Invalid coordinator authorization");
+    const owner=events[0].organizer_id;
+    if((desired&&(viewer!==owner||target===owner))||(!desired&&viewer!==owner&&viewer!==target))throw Error("No permission");
+    if(Boolean(rows.length)===desired){confirmed=true;return;}
+    if(!current())return;
+    attempted=true;
+    const receipt=await request(s,current,read=>read(desired?relation:pair,{method:desired?"POST":"DELETE",headers:{Prefer:"return=representation"},...(desired?{body:JSON.stringify({event_id:eventId,user_id:target})}:{})}));
+    if(!pairRows(receipt,target)||receipt.length!==1)throw Error("Unconfirmed coordinator receipt");
+    confirmed=true;
+   }catch{}finally{
+    activityCoordinatorPending.delete(key);
+    if(current()){
+     const message=confirmed?copy("Členstvo koordinátora bolo overené.","Koordinationsstatus geprüft.","Coordinator status checked."):attempted?copy("Odpoveď nepotvrdená. Skontroluj aktuálny zoznam; zmena sa automaticky neopakuje.","Antwort nicht bestätigt. Prüfe die aktuelle Liste; keine automatische Wiederholung.","Response unconfirmed. Check the refreshed list; no automatic replay."):copy("Oprávnenie alebo členstvo sa nepodarilo overiť.","Berechtigung oder Mitgliedschaft konnte nicht geprüft werden.","Could not verify permission or membership.");
+     await loadCoordinators(message);
     }
-    body.append(manage);
    }
-   if(owner!==viewer&&rows.some(row=>row.user_id===viewer)){
-    const edit=document.createElement("button");edit.type="button";edit.textContent=currentLanguage==="sk"?"Upraviť aktivitu":"Aktivität bearbeiten";
-    edit.onclick=()=>{if(current()&&edit.isConnected)populateActivityEditor(a);};body.append(edit);
+  }
+  try{
+   const [events,rows]=await request(s,current,read=>Promise.all([read(eventPath),read(base+"&select=event_id,user_id&order=user_id.asc&limit=1000")]));
+   if(!validEvent(events)||!validRows(rows))throw Error("Invalid coordinators");
+   if(!current())return;
+   const owner=events[0].organizer_id,assigned=rows.some(row=>row.user_id===viewer);
+   body.replaceChildren();
+   if(owner===viewer||assigned){
+    // Use the canonical bounded roster, not the stale feed's duplicate DELETE path.
+    const manage=document.createElement("button");manage.type="button";manage.textContent=copy("Spravovať účastníkov","Teilnehmende verwalten","Manage participants");
+    manage.onclick=()=>{if(canAct(manage))showEventMembers(a);};body.append(manage);
+   }
+   if(owner!==viewer&&assigned){
+    const edit=document.createElement("button");edit.type="button";edit.textContent=copy("Upraviť aktivitu","Aktivität bearbeiten","Edit activity");
+    edit.onclick=()=>{if(canAct(edit))populateActivityEditor(a);};body.append(edit);
    }
    for(const row of rows){
     const line=document.createElement("p"),target=row.user_id;line.className="chat-identity";
-    line.append(presenceAvatar(target,"coordinator"),document.createTextNode((publicProfiles.find(p=>p.id===target)?.display_name||uiText("ZAZIMO Mitglied"))+(target===viewer?(currentLanguage==="sk"?" (ty)":" (du)"):"")));
+    line.append(presenceAvatar(target,"coordinator"),document.createTextNode((publicProfiles.find(p=>p.id===target)?.display_name||uiText("ZAZIMO Mitglied"))+(target===viewer?copy(" (ty)"," (du)"," (you)"):"")));
     if(owner===viewer||target===viewer){
-     const b=document.createElement("button");b.type="button";b.textContent=currentLanguage==="sk"?"Odobrať":"Entfernen";
-     b.onclick=async()=>{
-      const allowed=()=>current()&&b.isConnected;
-      if(!allowed()||b.disabled||!confirm(currentLanguage==="sk"?"Ukončiť koordinovanie tejto aktivity?":"Koordination beenden?")||!allowed())return;
-      b.disabled=true;
-      try{
-       const deleted=await api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(target)+"&select=event_id,user_id",{method:"DELETE",headers:{"Prefer":"return=representation"}},allowed);
-       if(!allowed())return;
-       if(!rowMatches(deleted,target))throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo odobrať.":"Koordination konnte nicht entfernt werden.");
-       await loadCoordinators();
-      }catch(e){if(allowed())alert(e.message);}
-      finally{if(allowed())b.disabled=false;}
-     };
-     line.append(" ",b);
+     const button=document.createElement("button");button.type="button";button.textContent=copy("Odobrať","Entfernen","Remove");
+     button.onclick=()=>{if(canAct(button)&&confirm(copy("Ukončiť koordinovanie tejto aktivity?","Koordination beenden?","End coordination of this activity?"))&&canAct(button))return mutate(target,false,button);};
+     line.append(" ",button);
     }
     body.append(line);
    }
+   if(!rows.length){const empty=document.createElement("p");empty.textContent=copy("Zatiaľ žiadni koordinátori.","Noch keine Koordinatoren.","No coordinators yet.");body.append(empty);}
    if(owner===viewer){
     const search=document.createElement("input"),select=document.createElement("select"),placeholder=document.createElement("option"),add=document.createElement("button");
-    search.type="search";search.placeholder=currentLanguage==="sk"?"Hľadať člena":"Mitglied suchen";search.setAttribute("aria-label",search.placeholder);
-    select.setAttribute("aria-label",currentLanguage==="sk"?"Vybrať koordinátora":"Koordinator auswählen");
-    placeholder.value="";placeholder.textContent=currentLanguage==="sk"?"Vybrať člena":"Mitglied auswählen";select.append(placeholder);
+    search.type="search";search.placeholder=copy("Hľadať člena","Mitglied suchen","Search member");search.setAttribute("aria-label",search.placeholder);
+    select.setAttribute("aria-label",copy("Vybrať koordinátora","Koordinator auswählen","Select coordinator"));
+    placeholder.value="";placeholder.textContent=copy("Vybrať člena","Mitglied auswählen","Select member");select.append(placeholder);
     const candidates=publicProfiles.filter(p=>p.id!==viewer&&!rows.some(row=>row.user_id===p.id));
-    for(const p of candidates){const o=document.createElement("option");o.value=p.id;o.textContent=(p.display_name||uiText("ZAZIMO Mitglied"))+(p.city?" · "+p.city:"");select.append(o);}
-    add.type="button";add.textContent=currentLanguage==="sk"?"Pridať koordinátora":"Koordinator hinzufügen";
-    add.onclick=async()=>{
-     const allowed=()=>current()&&add.isConnected;
-     const selected=select.value,candidate=candidates.find(p=>p.id===selected);
-     if(!allowed()||add.disabled||!candidate||!confirm((currentLanguage==="sk"?"Prideliť oprávnenia koordinátora členovi ":"Koordinatorrechte vergeben an ")+(candidate.display_name||uiText("ZAZIMO Mitglied"))+"?")||!allowed())return;
-     add.disabled=true;
-     try{
-      const inserted=await api("/rest/v1/event_coordinators",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify({event_id:eventId,user_id:selected})},allowed);
-      if(!allowed())return;
-      if(!rowMatches(inserted,selected))throw Error(currentLanguage==="sk"?"Koordinátora sa nepodarilo pridať.":"Koordinator konnte nicht hinzugefügt werden.");
-      await loadCoordinators();
-     }catch(e){if(allowed())alert(e.message);}
-     finally{if(allowed())add.disabled=false;}
-    };
-    search.addEventListener("input",()=>{if(!current())return;const q=search.value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLocaleLowerCase();for(const o of select.options)o.hidden=!!o.value&&!o.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase().includes(q);if(select.selectedOptions[0]?.hidden)select.value="";});
+    for(const p of candidates){const option=document.createElement("option");option.value=p.id;option.textContent=(p.display_name||uiText("ZAZIMO Mitglied"))+(p.city?" · "+p.city:"");select.append(option);}
+    add.type="button";add.textContent=copy("Pridať koordinátora","Koordinator hinzufügen","Add coordinator");
+    add.onclick=()=>{const candidate=candidates.find(p=>p.id===select.value);if(canAct(add)&&candidate&&confirm(copy("Prideliť oprávnenia koordinátora členovi ","Koordinatorrechte vergeben an ","Grant coordinator rights to ")+(candidate.display_name||uiText("ZAZIMO Mitglied"))+"?")&&canAct(add))return mutate(candidate.id,true,add);};
+    search.addEventListener("input",()=>{if(!current())return;const norm=value=>String(value).normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLocaleLowerCase();const q=norm(search.value);for(const option of select.options)option.hidden=!!option.value&&!norm(option.textContent).includes(q);if(select.selectedOptions[0]?.hidden)select.value="";});
     body.append(search,select,add);
    }
-  }catch(e){if(current())body.textContent=(currentLanguage==="sk"?"Koordinátorov sa nepodarilo načítať: ":"Koordinatoren konnten nicht geladen werden: ")+e.message;}
+   if(rows.length>=1000)status.textContent=copy("Zobrazuje sa najviac 1000 záznamov.","Es werden höchstens 1000 Einträge angezeigt.","Showing up to 1000 entries.");
+   body.append(status,retry);
+  }catch{if(current()){body.replaceChildren();status.textContent=copy("Koordinátorov sa nepodarilo načítať.","Koordinatoren konnten nicht geladen werden.","Could not load coordinators.");body.append(status,retry);}}
  }
- coord.addEventListener("toggle",()=>{if(coord.open)return loadCoordinators();++request;});
+ coord.addEventListener("toggle",()=>{if(coord.open)return loadCoordinators();scope?.abort();++revision;});
  return coord;
 }
 function bindActivityDetails(button,a){

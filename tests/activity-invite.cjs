@@ -455,9 +455,9 @@ function editorStaffHarness(sourceText=source){
  const node=tag=>({tag,children:[],handlers:{},isConnected:true,disabled:false,open:false,value:"",hidden:false,textContent:"",classList:{add(){},remove(){}},
   append(...children){this.children.push(...children);},replaceChildren(){this.children=[];this.textContent="";},setAttribute(){},addEventListener(name,fn){this.handlers[name]=fn;},querySelector(){return this.submit??=node("submit");},reset(){}});
  const el=id=>fields[id]??=node(id);
- const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"de",activityEditorRevision:0,draftFields:["name","place","date","capacity","description","category","subcategory"],savedActivities:[],storageKey:"guest",publicProfiles:[{id:"target",display_name:"Target"}],participants:[],uiText:x=>x,presenceAvatar:()=>node("avatar"),document:{getElementById:el,createElement:node,createTextNode:x=>x},window:{localStorage:{setItem(){}},scrollTo(){}},syncSubcategoryOptions(){},showForm:mode=>opens.push(mode),clearActivityDraft(){},render(){},updateActivityPreview(){},refreshRemote:async()=>refreshes.push("remote"),refreshParticipants:async()=>refreshes.push("participants"),confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
- context.respond=async()=>[];
- vm.runInNewContext(sourceText.slice(helperStart,helperEnd)+"\n"+sourceText.slice(saveStart,saveEnd),context);
+ const context={AbortController,performance,setTimeout,clearTimeout,navigator:{onLine:true},showEventMembers:()=>opens.push("roster"),session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"de",activityEditorRevision:0,draftFields:["name","place","date","capacity","description","category","subcategory"],savedActivities:[],storageKey:"guest",publicProfiles:[{id:"target",display_name:"Target"}],participants:[],uiText:x=>x,presenceAvatar:()=>node("avatar"),document:{getElementById:el,createElement:node,createTextNode:x=>x},window:{localStorage:{setItem(){}},scrollTo(){}},syncSubcategoryOptions(){},showForm:mode=>opens.push(mode),clearActivityDraft(){},render(){},updateActivityPreview(){},refreshRemote:async()=>refreshes.push("remote"),refreshParticipants:async()=>refreshes.push("participants"),confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ context.respond=async path=>path.includes("/events?")?[{id:"event",organizer_id:"viewer"}]:[];
+ const deadlineStart=sourceText.indexOf("async function readEventAttachmentMetadata("),deadlineEnd=sourceText.indexOf("\nfunction validEventAttachmentName",deadlineStart);assert.ok(deadlineStart>=0&&deadlineEnd>deadlineStart);vm.runInNewContext(sourceText.slice(deadlineStart,deadlineEnd)+"\n"+sourceText.slice(helperStart,helperEnd)+"\n"+sourceText.slice(saveStart,saveEnd),context);
  function fill(name="Event",group="",edit=""){
   for(const [id,value] of Object.entries({name,place:"Place",date:"2027-01-01T10:00",description:"Description",capacity:"20",category:"Sonstiges",subcategory:"",eventGroupId:group,editEventId:edit}))el(id).value=value;
  }
@@ -468,13 +468,13 @@ function editorStaffHarness(sourceText=source){
 test("retired staff card cannot query or mutate after same-account epoch reset; fresh exact assignment and owner edit work",async()=>{
  const h=editorStaffHarness(),card=h.node("card"),coord=h.context.bindActivityCoordinatorControls(card,h.event);h.context.bindActivityOwnerControls(card,h.event);
  coord.open=true;await coord.handlers.toggle();
- const body=coord.children[1],select=body.children.find(n=>n.tag==="select"),add=body.children.find(n=>n.tag==="button");select.value="target";
+ const body=coord.children[1],select=body.children.find(n=>n.tag==="select"),add=body.children.find(n=>n.textContent==="Koordinator hinzufügen");select.value="target";
  h.context.avatarAccountEpoch+=2;await coord.handlers.toggle();await add.onclick();await card.children[1].handlers.click();await card.children[2].handlers.click();
- assert.equal(h.calls.length,1);assert.equal(h.calls[0].guard(),false);assert.deepEqual(h.opens,[]);
+ assert.equal(h.calls.length,2);assert.equal(h.calls[0].guard(),false);assert.deepEqual(h.opens,[]);
  const fresh=h.node("card"),newCoord=h.context.bindActivityCoordinatorControls(fresh,h.event);h.context.bindActivityOwnerControls(fresh,h.event);
- h.context.respond=async(path,options)=>options?.method==="POST"?[{event_id:"event",user_id:"target"}]:[];
+ h.context.respond=async(path,options)=>options?.method==="POST"?[{event_id:"event",user_id:"target"}]:path.includes("/events?")?[{id:"event",organizer_id:"viewer"}]:[];
  newCoord.open=true;await newCoord.handlers.toggle();
- const controls=newCoord.children[1].children;controls.find(n=>n.tag==="select").value="target";await controls.find(n=>n.tag==="button").onclick();
+ const controls=newCoord.children[1].children;controls.find(n=>n.tag==="select").value="target";await controls.find(n=>n.textContent==="Koordinator hinzufügen").onclick();
  const writes=h.calls.filter(c=>c.options?.method==="POST");assert.equal(writes.length,1);assert.deepEqual(JSON.parse(writes[0].options.body),{event_id:"event",user_id:"target"});
  fresh.children[1].handlers.click();assert.deepEqual(h.opens,["edit"]);assert.equal(h.el("editEventId").value,"event");
 });
@@ -505,4 +505,24 @@ test("coordinator edit rejects mismatched event or assignment and dispatches exa
  await h.submit();assert.equal(h.calls.length,3);assert.equal(h.calls.filter(c=>c.options?.method==="PATCH").length,0);
  h.context.respond=async(path,options)=>options?.method==="PATCH"?[{id:"event",organizer_id:"owner"}]:path.includes("event_coordinators")?[{event_id:"event",user_id:"viewer"}]:[{id:"event",organizer_id:"owner"}];
  await h.submit();const writes=h.calls.filter(c=>c.options?.method==="PATCH");assert.equal(writes.length,1);assert.equal(writes[0].path,"/rest/v1/events?id=eq.event");assert.equal(JSON.parse(writes[0].options.body).organizer_id,undefined);
+});
+
+test("coordinator assignment reconciles a lost receipt and stale ownership blocks a later write",async()=>{
+ const h=editorStaffHarness(),card=h.node("card"),coord=h.context.bindActivityCoordinatorControls(card,h.event);coord.open=true;
+ let owner="viewer",assigned=false,fail=false;
+ h.context.respond=async(path,options)=>{
+  if(options?.method==="POST"){assigned=true;throw Error("lost receipt");}
+  if(fail)throw Error("failed read");
+  return path.includes("/events?")?[{id:"event",organizer_id:owner}]:assigned?[{event_id:"event",user_id:"target"}]:[];
+ };
+ await coord.handlers.toggle();let body=coord.children[1],children=body.children;
+ children.find(n=>n.textContent==="Teilnehmende verwalten").onclick();assert.deepEqual(h.opens,["roster"]);
+ children.find(n=>n.tag==="select").value="target";const add=children.find(n=>n.textContent==="Koordinator hinzufügen");
+ await add.onclick();assert.equal(h.calls.filter(c=>c.options?.method==="POST").length,1);
+ assert.ok(body.children.some(n=>n.tag==="p"&&n.children.some(c=>c==="Target")));
+ await add.onclick();assert.equal(h.calls.filter(c=>c.options?.method==="POST").length,1);
+ const remove=body.children.find(n=>n.tag==="p"&&n.children.some(c=>c==="Target")).children.find(n=>n.tag==="button");
+ owner="other";await remove.onclick();assert.equal(h.calls.filter(c=>c.options?.method==="DELETE").length,0);
+ fail=true;await coord.handlers.toggle();assert.equal(body.children.some(n=>n.textContent==="Koordinator hinzufügen"),false);
+ assert.ok(body.children.some(n=>n.textContent==="Koordinatoren konnten nicht geladen werden."));
 });
