@@ -28,6 +28,8 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] Update an existing installed app, reopen offline after worker activation, and check guest favorites. Verify storage error feedback, recovery and keyboard focus.
 - [ ] Group membership and organizer roles are enforced server-side.
 - [ ] Duplicate clicks do not create duplicate joins or posts.
+- [ ] With existing eligible members, exercise ownership request, acceptance, decline and cancellation on a phone and desktop. Close the privacy panel or change accounts while a request is loading; verify stale controls cannot act and a lost receipt reconciles without an automatic second request.
+- [ ] After the approved group-photo policy rollout, confirm an owner who is not a separate group member can publish a photo, an enrolled member can publish, and a nonmember or mismatched author cannot upload. Interrupt text/photo post replies, change the draft, and reopen the discussion. Confirm a fresh view and no automatic duplicate post or deletion of a possibly published photo.
 
 ## Messaging and free tier
 - [ ] At the contact limit try a new text message and a photo. Confirm prompt feedback, preserved drafts and immediate access to an existing conversation.
