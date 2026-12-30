@@ -150,3 +150,33 @@ test('conversation overview validates and retires requests before publishing', a
   assert.equal(context.messageCache[0].id,'4');
   context.navigator.onLine=false;const before=requests.length;await context.loadConversationOverview();assert.equal(requests.length,before);
 });
+
+test('unread badge keeps a valid count across interrupted and malformed reads', async () => {
+  const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i);assert.ok(i>=0&&j>i);return source.slice(i,j);};
+  let wall=0,mono=0,requests=[],count=0;
+  const context=vm.createContext({
+    AbortController,setTimeout,clearTimeout,Date:{now:()=>wall,parse:Date.parse},performance:{now:()=>mono},
+    session:{user:{id:'alice'}},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},document:{hidden:false},
+    syncMessageCount:value=>{count=value;},
+    api:(path,options,guard)=>{assert.ok(guard());const d=deferred();requests.push({path,options,guard,...d});return d.promise;}
+  });
+  vm.runInContext(section('async function readEventAttachmentMetadata(', '// Storage list rows are untrusted metadata.')+
+    section('let unreadBadgeGeneration=0,unreadBadgeFlight=null;', 'function updateMessageSummary()'),context);
+  const load=()=>context.refreshUnreadBadge();
+  const first=load();requests.at(-1).resolve([{id:'one'},{id:'two'}]);await first;assert.equal(count,2);
+  assert.equal(requests[0].options.cache,'no-store');assert.equal(requests[0].options.strictJson,true);
+  for(const rows of [null,[{id:'one'},{id:'one'}],[{}],Array.from({length:1001},(_,i)=>({id:String(i)}))]){
+    const p=load();requests.at(-1).resolve(rows);await p;assert.equal(count,2);
+  }
+  const expired=load();const late=requests.at(-1);mono+=15001;wall-=100;late.resolve([]);await expired;assert.equal(count,2);
+  const old=load(),retired=requests.at(-1);const fresh=load();assert.equal(retired.options.signal.aborted,true);
+  requests.at(-1).resolve([{id:'three'}]);await fresh;retired.resolve([]);await old;assert.equal(count,1);
+  const switched=load(),wrong=requests.at(-1);context.avatarAccountEpoch++;context.session={user:{id:'carol'}};
+  context.retireUnreadBadge();count=0;await switched;wrong.resolve([{id:'previous'}]);assert.equal(count,0);
+  const next=load();requests.at(-1).resolve([{id:'new-account'}]);await next;assert.equal(count,1);
+  const hidden=load(),hiddenRequest=requests.at(-1);context.document.hidden=true;context.retireUnreadBadge();
+  await hidden;hiddenRequest.resolve([]);assert.equal(count,1);
+  const before=requests.length;await load();assert.equal(requests.length,before);
+  context.document.hidden=false;context.navigator.onLine=false;await load();assert.equal(requests.length,before);
+  context.navigator.onLine=true;const zero=load();requests.at(-1).resolve([]);await zero;assert.equal(count,0);
+});
