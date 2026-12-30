@@ -17,8 +17,8 @@ async function inviteFlow(browser, variant) {
   await page.addInitScript(mode => {
     const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
       organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
-    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, signedIn:false };
-    window.fetch = async url => {
+    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, signedIn:false };
+    window.fetch = async (url,options={}) => {
       const {pathname,searchParams} = new URL(url, location.href);
       if (pathname === '/auth/v1/token') {
         log.signedIn = true;
@@ -29,6 +29,12 @@ async function inviteFlow(browser, variant) {
         log.guestReads.push(pathname);
         return Response.json({ message:'permission denied for table events' }, {status:403});
       }
+      if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&searchParams.get('event_id')==='eq.fixture-3'&&searchParams.get('select')==='user_id'){
+        ++log.rosterReads;
+        if(options.method==='DELETE'){++log.rosterDeletes;return Response.json([{user_id:'participant'}]);}
+        return Response.json([{user_id:'participant'}]);
+      }
+      if(mode==='recovery'&&pathname==='/rest/v1/events'&&searchParams.get('id')==='eq.fixture-3'&&searchParams.get('select')==='id,organizer_id')return Response.json([{id:'fixture-3',organizer_id:'member'}]);
       if (pathname === '/rest/v1/events') {
         if (searchParams.has('id') && searchParams.get('id').startsWith('eq.')) {
           ++log.lookups;
@@ -100,6 +106,19 @@ async function inviteFlow(browser, variant) {
     assert.equal(await page.evaluate(()=>activityTest.feeds),2);
   }
   await page.locator('#activities').filter({hasText:'Other activity'}).waitFor();
+  if(variant==='recovery'){
+    page.on('dialog', dialog=>dialog.accept());
+    const roster=()=>page.evaluate(()=>showEventMembers({id:'fixture-3',name:'Other activity',organizer_id:'member'}));
+    const remove=page.locator('dialog[data-member-profile-dialog] button').filter({hasText:'Entfernen'});
+    await roster();await remove.waitFor();
+    await page.evaluate(()=>{window.retiredRosterRemove=[...document.querySelectorAll('dialog[data-member-profile-dialog] button')].find(b=>b.textContent==='Entfernen');});
+    await page.evaluate(async()=>{await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});await window.retiredRosterRemove.onclick();});
+    assert.equal(await page.evaluate(()=>activityTest.rosterDeletes),0);
+    await roster();await remove.waitFor();await remove.click();
+    await page.waitForFunction(()=>activityTest.rosterDeletes===1);
+    await remove.waitFor({state:'detached'});
+    await page.locator('dialog[data-member-profile-dialog] button').filter({hasText:'Schließen'}).click();
+  }
   await page.evaluate(() => setSession(null));
   assert.doesNotMatch(await page.locator('#activities').innerText(), /Other activity/);
   if(variant==='recovery')assert.equal(await page.locator('#myEventsOnly').isChecked(),false);
