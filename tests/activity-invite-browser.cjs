@@ -116,7 +116,7 @@ async function inviteFlow(browser, variant) {
     const remove=page.locator('dialog[data-member-profile-dialog] button').filter({hasText:'Entfernen'});
     await roster();await remove.waitFor();
     await page.evaluate(()=>{window.retiredRosterRemove=[...document.querySelectorAll('dialog[data-member-profile-dialog] button')].find(b=>b.textContent==='Entfernen');});
-    await page.evaluate(async()=>{await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});await window.retiredRosterRemove.onclick();});
+    await page.evaluate(async()=>{await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});await refreshRemote();await window.retiredRosterRemove.onclick();});
     assert.equal(await page.evaluate(()=>activityTest.rosterDeletes),0);
     await roster();await remove.waitFor();await remove.click();
     await page.waitForFunction(()=>activityTest.rosterDeletes===1);
@@ -132,7 +132,7 @@ async function inviteFlow(browser, variant) {
       window.retiredJoin=[...card.querySelectorAll('button')].find(b=>b.textContent===uiText('Teilnehmen'));
       if(!window.retiredJoin)throw Error('Missing admission control');
     });
-    await page.evaluate(async()=>{await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});});
+    await page.evaluate(async()=>{await setSession(null);await setSession({user:{id:'member',email:'member@example.invalid'},access_token:'synthetic'});await refreshRemote();});
     await page.locator('#activities').filter({hasText:'Other activity'}).waitFor();
     const stale=await page.evaluate(()=>{
       showDetails(remoteActivities.find(x=>x.id==='fixture-3'));
