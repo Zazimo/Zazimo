@@ -5462,7 +5462,69 @@ function appendGroupMeetingLink(body,value){
 }
 const groupMeetingConsent="Treffpunkt hinzufügen? Alle Personen mit Zugriff auf den veröffentlichten Beitrag können die Koordinaten sehen.";
 
-function groupReactions(p,g,active){const root=document.createElement("div");root.style.cssText="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0";const types=[["like","👍","Gefällt mir"],["love","❤️","Liebe"],["laugh","😂","Lustig"],["wow","😮","Wow"]];const status=document.createElement("span");status.className="small";status.setAttribute("role","status");let rows=[],busy=false;const buttons=types.map(([key,emoji,label])=>{const b=document.createElement("button");b.type="button";b.className="favorite";b.setAttribute("aria-label",label);b.textContent=emoji;b.disabled=true;b.onclick=async()=>{if(busy||!active())return;busy=true;buttons.forEach(x=>x.disabled=true);try{const own=rows.find(x=>x.user_id===session.user.id);const path="/rest/v1/community_post_reactions?post_id=eq."+encodeURIComponent(p.id)+"&user_id=eq."+encodeURIComponent(session.user.id);if(own?.reaction===key)await api(path,{method:"DELETE"},active);else if(own)await api(path,{method:"PATCH",body:JSON.stringify({reaction:key})},active);else await api("/rest/v1/community_post_reactions",{method:"POST",body:JSON.stringify({post_id:p.id,user_id:session.user.id,reaction:key})},active);if(active())await load();}catch(e){if(active())status.textContent=e.message;}finally{busy=false;if(active())buttons.forEach(x=>x.disabled=false);}};root.append(b);return b;});root.append(status);async function load(){if(!active())return;try{const next=await api("/rest/v1/community_post_reactions?post_id=eq."+encodeURIComponent(p.id)+"&select=user_id,reaction&limit=1000",{},active);if(!active())return;rows=next;types.forEach(([key,emoji],i)=>{buttons[i].textContent=emoji+" "+rows.filter(x=>x.reaction===key).length;buttons[i].setAttribute("aria-pressed",String(rows.some(x=>x.user_id===session?.user?.id&&x.reaction===key)));buttons[i].disabled=false;});status.textContent=rows.length===1000?"Anzeige auf 1000 Reaktionen begrenzt.":"";}catch(e){if(active())status.textContent=e.message;}}load();return root;}
+function groupReactions(p,g,active){
+ const root=document.createElement("div");root.style.cssText="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0";
+ const types=[["like","👍","Gefällt mir"],["love","❤️","Liebe"],["laugh","😂","Lustig"],["wow","😮","Wow"]];
+ const status=document.createElement("span");status.className="small";status.setAttribute("role","status");
+ const retry=document.createElement("button");retry.type="button";retry.hidden=true;retry.textContent=({sk:"Skúsiť znova",en:"Try again",cs:"Zkusit znovu"})[currentLanguage]||"Erneut versuchen";
+ const viewer=session?.user?.id,current=()=>!!viewer&&active()&&session?.user?.id===viewer;
+ const message=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
+ const base="/rest/v1/community_post_reactions?post_id=eq."+encodeURIComponent(p.id);
+ let own=null,ready=false,busy=false;
+ const buttons=types.map(([key,emoji,label])=>{
+  const b=document.createElement("button");b.type="button";b.className="favorite";b.setAttribute("aria-label",label);b.textContent=emoji;b.disabled=true;
+  b.onclick=async()=>{
+   if(busy||!ready||!current())return;busy=true;ready=false;updateControls();
+   let uncertain=false;
+   try{
+    const path=base+"&user_id=eq."+encodeURIComponent(viewer);
+    if(own?.reaction===key)await api(path,{method:"DELETE"},current);
+    else if(own)await api(path,{method:"PATCH",body:JSON.stringify({reaction:key})},current);
+    else await api("/rest/v1/community_post_reactions",{method:"POST",body:JSON.stringify({post_id:p.id,user_id:viewer,reaction:key})},current);
+   }catch{uncertain=true;}
+   // Never repeat a possibly committed write. Refresh authoritative state before another action.
+   try{if(current())await readSnapshot(uncertain);}
+   finally{busy=false;updateControls();}
+  };
+  root.append(b);return b;
+ });
+ root.append(status,retry);
+ function updateControls(){if(!current())return;buttons.forEach(b=>b.disabled=busy||!ready);retry.hidden=ready;retry.disabled=busy;}
+ function validRows(rows,max){
+  if(!Array.isArray(rows)||rows.length>max)return false;
+  const seen=new Set();
+  return rows.every(row=>row&&typeof row.user_id==="string"&&row.user_id&&types.some(([key])=>key===row.reaction)&&!seen.has(row.user_id)&&(seen.add(row.user_id),true));
+ }
+ async function readSnapshot(uncertain=false){
+  ready=false;updateControls();
+  const controller=new AbortController(),valid=()=>current()&&!controller.signal.aborted;
+  let timer;
+  try{
+   const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Reaction read timed out"));},15000);});
+   const read=async()=>{
+    const options={signal:controller.signal,cache:"no-store"};
+    const rows=await api(base+"&select=user_id,reaction&order=user_id.asc&limit=1000",options,valid);
+    if(!valid()||!validRows(rows,1000))throw Error("Invalid reactions");
+    let selected=rows.find(x=>x.user_id===viewer)||null;
+    // A full count page cannot prove that the current viewer has no reaction.
+    if(!selected&&rows.length===1000){
+     const result=await api(base+"&user_id=eq."+encodeURIComponent(viewer)+"&select=user_id,reaction&limit=1",options,valid);
+     if(!valid()||!validRows(result,1)||(result.length&&result[0].user_id!==viewer))throw Error("Invalid own reaction");
+     selected=result[0]||null;
+    }
+    return {rows,selected};
+   };
+   const {rows,selected}=await Promise.race([read(),deadline]);
+   if(!valid())return;own=selected;
+   types.forEach(([key,emoji],i)=>{buttons[i].textContent=emoji+" "+rows.filter(x=>x.reaction===key).length;buttons[i].setAttribute("aria-pressed",String(own?.reaction===key));});
+   status.textContent=(uncertain?message("Änderung nicht bestätigt; aktuelle Reaktionen geladen. ","Zmenu sa nepodarilo potvrdiť; aktuálne reakcie boli načítané. ","Change not confirmed; current reactions loaded. "):"")+(rows.length===1000?message("Anzeige auf 1000 Reaktionen begrenzt.","Zobrazenie je obmedzené na 1000 reakcií.","Display limited to 1000 reactions."):"");
+   ready=true;
+  }catch{if(current())status.textContent=message("Reaktionen konnten nicht geladen werden. Bitte erneut versuchen.","Reakcie sa nepodarilo načítať. Skús znova.","Could not load reactions. Try again.");}
+  finally{clearTimeout(timer);}
+ }
+ async function load(){if(busy||!current())return;busy=true;ready=false;updateControls();try{await readSnapshot();}finally{busy=false;updateControls();}}
+ retry.onclick=load;load();return root;
+}
 function groupCommentControls(p,g,active){const box=document.createElement("details");const summary=document.createElement("summary");summary.textContent="Kommentare";const list=document.createElement("div");const form=document.createElement("form");const input=document.createElement("textarea");input.required=true;input.maxLength=1000;input.placeholder="Kommentar schreiben";const submit=document.createElement("button");submit.type="submit";submit.textContent="Senden";const status=document.createElement("p");status.className="small";status.setAttribute("role","status");form.append(input,submit);box.append(summary,list,form,status);let loadGeneration=0;async function load(){if(!active()||!box.open)return;const generation=++loadGeneration;const current=()=>active()&&box.open&&generation===loadGeneration;try{const rows=await api("/rest/v1/community_post_comments?post_id=eq."+encodeURIComponent(p.id)+"&select=id,author_id,body,created_at&order=created_at.asc&limit=100",{},current);if(!current())return;list.replaceChildren();const visibleComments=rows.filter(c=>!blockedIds.includes(c.author_id));if(!visibleComments.length)list.textContent="Keine sichtbaren Kommentare.";for(const c of visibleComments){const item=document.createElement("div");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(x=>x.id===c.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(c.created_at).toLocaleString("de-DE");const body=document.createElement("p");body.className="detail-description";body.textContent=c.body;item.append(author,time,body);if(c.author_id===session?.user?.id||g.owner_id===session?.user?.id){const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent=currentLanguage==="sk"?"Odstrániť":"Löschen";del.onclick=async()=>{const viewer=session?.user?.id;if(!viewer||!current()||del.disabled||!(c.author_id===viewer||g.owner_id===viewer))return;if(!confirm(currentLanguage==="sk"?"Odstrániť komentár?":"Kommentar löschen?"))return;if(!current())return;if(!navigator.onLine){status.textContent=currentLanguage==="sk"?"Na odstránenie komentára potrebuješ internet.":"Zum Löschen des Kommentars ist Internet erforderlich.";return;}del.disabled=true;try{const deleted=await api("/rest/v1/community_post_comments?id=eq."+encodeURIComponent(c.id)+"&post_id=eq."+encodeURIComponent(p.id)+"&select=id",{method:"DELETE",headers:{"Prefer":"return=representation"}},current);if(!current())return;if(!Array.isArray(deleted)||!deleted.some(x=>String(x.id)===String(c.id)))throw Error(currentLanguage==="sk"?"Komentár sa nepodarilo odstrániť.":"Kommentar konnte nicht gelöscht werden.");await load();}catch(e){if(current())status.textContent=e.message;}finally{del.disabled=false;}};item.append(del);}list.append(item);}}catch(e){if(current())status.textContent=e.message;}}box.ontoggle=()=>{if(box.open)return load();else ++loadGeneration;};form.onsubmit=async e=>{e.preventDefault();const body=input.value.trim();if(!body||!active()||!box.open||submit.disabled)return;submit.disabled=true;try{await api("/rest/v1/community_post_comments",{method:"POST",body:JSON.stringify({post_id:p.id,author_id:session.user.id,body})},()=>active()&&box.open);if(!active()||!box.open)return;if(input.value.trim()===body)input.value="";status.textContent="";await load();}catch(err){if(active()&&box.open)status.textContent=err.message;}finally{if(active())submit.disabled=false;}};return box;}
 // Only sign the post's own group/author object. Treat Storage responses as untrusted.
 function communityPhotoPath(post,groupId){

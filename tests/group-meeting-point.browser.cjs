@@ -114,6 +114,58 @@ async function scenario(browser,width){
   });
   assert.deepEqual(isolation.retiredCalls,[]);
   assert.ok(isolation.freshCalls.some(x=>x.path.endsWith("community_post_reactions")&&x.method==="POST"));
+  // A failed read and an ambiguous write must never make stale reaction controls actionable.
+  const reactionRecovery=await page.evaluate(async()=>{
+   const p={id:"reaction-fixture"},g=groupTest.group,original=api;
+   let failRead=true,failWrite=false,own=null,writes=0,reads=0;
+   api=async(path,options,canSend,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_post_reactions"))return original(path,options,canSend,...rest);
+    if(canSend&&!canSend())throw Error("retired");
+    if(options?.method){
+     writes++;
+     if(options.method==="DELETE")own=null;
+     else own={user_id:"member",reaction:JSON.parse(options.body).reaction};
+     if(failWrite)throw Error("response lost");
+     return null;
+    }
+    reads++;
+    if(failRead)throw Error("offline");
+    return own?[own]:[];
+   };
+   let active=true;const root=groupReactions(p,g,()=>active);document.body.append(root);
+   const like=root.querySelector('button[aria-label="Gefällt mir"]'),retry=root.querySelector('button:not([aria-label])');
+   await new Promise(resolve=>setTimeout(resolve,30));
+   const initialBlocked=like.disabled&&!retry.hidden;
+   await like.onclick();const noInitialWrite=writes===0;
+   failRead=false;await retry.onclick();const loaded=!like.disabled&&retry.hidden;
+   failWrite=true;failRead=true;await like.onclick();
+   const ambiguousBlocked=like.disabled&&!retry.hidden;await like.onclick();
+   const noDuplicate=writes===1;
+   failRead=false;failWrite=false;await retry.onclick();
+   const recovered=!like.disabled&&retry.hidden&&like.getAttribute("aria-pressed")==="true";
+   await like.onclick();const removed=like.getAttribute("aria-pressed")==="false"&&writes===2;
+   active=false;root.remove();api=original;
+   return {initialBlocked,noInitialWrite,loaded,ambiguousBlocked,noDuplicate,recovered,removed,reads};
+  });
+  assert.deepEqual(reactionRecovery,{initialBlocked:true,noInitialWrite:true,loaded:true,ambiguousBlocked:true,noDuplicate:true,recovered:true,removed:true,reads:5});
+  // A full page without the viewer's reaction needs an exact own-row lookup before mutation.
+  const reactionCap=await page.evaluate(async()=>{
+   const original=api;let ownReads=0,writes=[];
+   api=async(path,options,canSend,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_post_reactions"))return original(path,options,canSend,...rest);
+    if(options?.method){writes.push(options.method);return null;}
+    if(path.includes("&user_id=eq.member")){ownReads++;return [{user_id:"member",reaction:"love"}];}
+    return Array.from({length:1000},(_,i)=>({user_id:"other-"+i,reaction:"like"}));
+   };
+   const root=groupReactions({id:"reaction-cap"},groupTest.group,()=>true);document.body.append(root);
+   const love=root.querySelector('button[aria-label="Liebe"]');
+   await new Promise(resolve=>setTimeout(resolve,30));
+   const selected=love.getAttribute("aria-pressed")==="true"&&!love.disabled;
+   await love.onclick();
+   root.remove();api=original;
+   return {selected,ownReads,writes};
+  });
+  assert.deepEqual(reactionCap,{selected:true,ownReads:2,writes:["DELETE"]});
   // Group directory cards and pending reads belong to the account that loaded them.
   const directory=await page.evaluate(async()=>{
    const panel=document.getElementById("groupsPanel"),root=document.getElementById("groupResults");
