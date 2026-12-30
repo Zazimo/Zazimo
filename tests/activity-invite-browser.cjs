@@ -17,7 +17,7 @@ async function inviteFlow(browser, variant) {
   await page.addInitScript(mode => {
     const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
       organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
-    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], commentDeletes:[], commentPosts:[], staffReads:0, eventWrites:[], signedIn:false };
+    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], attendance:false, attendanceReadsFail:false, attendanceWrites:0, commentDeletes:[], commentPosts:[], staffReads:0, eventWrites:[], signedIn:false };
     if(mode==='recovery'){
       window.activityPositions=[];
       Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(success,fail){window.activityPositions.push({success,fail});}}});
@@ -42,8 +42,18 @@ async function inviteFlow(browser, variant) {
       if(mode==='recovery'&&pathname==='/rest/v1/event_comments'&&options.method==='POST'){
         log.commentPosts.push(JSON.parse(options.body));return Response.json([]);
       }
-      if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&options.method==='POST'){
-        log.admissions.push(JSON.parse(options.body));return Response.json([]);
+      if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&searchParams.get('select')==='event_id,user_id'){
+        const own={event_id:'fixture-3',user_id:'member'};
+        if(options.method==='POST'){
+          log.admissions.push(JSON.parse(options.body));log.attendance=true;++log.attendanceWrites;
+          log.attendanceReadsFail=true;throw Error('Synthetic lost join receipt');
+        }
+        if(options.method==='DELETE'){
+          ++log.attendanceWrites;log.attendance=false;return Response.json([own]);
+        }
+        if(searchParams.get('user_id')==='eq.member'&&log.attendanceReadsFail)
+          return Response.json({message:'Temporary attendance read failure'},{status:503});
+        return Response.json(log.attendance?[own]:[]);
       }
       if(mode==='recovery'&&pathname==='/rest/v1/events'&&searchParams.get('id')==='eq.fixture-3'&&searchParams.get('select')==='id,capacity')return Response.json([{id:'fixture-3',capacity:8}]);
       if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&searchParams.get('event_id')==='eq.fixture-3'&&searchParams.get('select')==='user_id'){
@@ -174,6 +184,16 @@ async function inviteFlow(browser, variant) {
     });
     await page.waitForFunction(()=>activityTest.admissions.length===1);
     assert.deepEqual(await page.evaluate(()=>activityTest.admissions),[{event_id:'fixture-3',user_id:'member'}]);
+    const attendanceCard=page.locator('#activities .card').filter({hasText:'Other activity'});
+    const check=attendanceCard.getByRole('button',{name:'Check attendance',exact:true});
+    await check.waitFor();
+    await page.evaluate(()=>{activityTest.attendanceReadsFail=false;});
+    await check.click();
+    await page.waitForFunction(()=>participants.some(p=>p.event_id==='fixture-3'&&p.user_id==='member'));
+    assert.equal(await page.evaluate(()=>activityTest.attendanceWrites),1);
+    await attendanceCard.getByRole('button',{name:await page.evaluate(()=>uiText('Teilnahme absagen')),exact:true}).click();
+    await page.waitForFunction(()=>activityTest.attendanceWrites===2&&!participants.some(p=>p.event_id==='fixture-3'&&p.user_id==='member'));
+    assert.equal(await page.evaluate(()=>activityTest.attendance),false);
     // A real mobile DOM can retain a removed handler and deliver a delayed
     // geolocation callback after a logout/login to the same member.
     const openComments=()=>page.evaluate(()=>showDetails(remoteActivities.find(x=>x.id==='fixture-3')));

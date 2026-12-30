@@ -322,7 +322,7 @@ async function fetchAllRestRows(path,pageSize=500,maxPages=100,canContinue=()=>t
   throw Error("Pagination safety limit reached");
  }finally{clearTimeout(timer);controller.abort();}
 }
-const attendanceRequestsPending=new Set();
+const attendanceRequestsPending=new Set(),attendanceUnconfirmed=new Set();
 let occupancyRefreshFlight=null;
 async function refreshActivityOccupancy(){
  const viewer=session?.user?.id,epoch=avatarAccountEpoch;
@@ -565,7 +565,7 @@ async function setAvatarSource(img,path){
  }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetSocialFeed();if(typeof resetGroupDirectory==="function")resetGroupDirectory();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;if(typeof retireAccountExport==="function")retireAccountExport();if(typeof retireAccountDeletion==="function")retireAccountDeletion();if(typeof retireTransfers==="function")retireTransfers();document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult","accountTransferRoot","organizerStats"])document.getElementById(id)?.replaceChildren();for(const id of ["accountExportButton","accountDeletionButton"]){const button=document.getElementById(id);if(button)button.disabled=false;}const transfers=document.getElementById("accountTransferPanel");if(transfers)transfers.open=false;document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){if(typeof retireActivityEditor==="function")retireActivityEditor();activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});void refreshBadgePreference();if(previousUserId!==s?.user?.id)document.getElementById("visitorsList").replaceChildren();void refreshVisitPreference();syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetSocialFeed();if(typeof resetGroupDirectory==="function")resetGroupDirectory();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;attendanceUnconfirmed.clear();resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;if(typeof retireAccountExport==="function")retireAccountExport();if(typeof retireAccountDeletion==="function")retireAccountDeletion();if(typeof retireTransfers==="function")retireTransfers();document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult","accountTransferRoot","organizerStats"])document.getElementById(id)?.replaceChildren();for(const id of ["accountExportButton","accountDeletionButton"]){const button=document.getElementById(id);if(button)button.disabled=false;}const transfers=document.getElementById("accountTransferPanel");if(transfers)transfers.open=false;document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){if(typeof retireActivityEditor==="function")retireActivityEditor();activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});void refreshBadgePreference();if(previousUserId!==s?.user?.id)document.getElementById("visitorsList").replaceChildren();void refreshVisitPreference();syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -2388,30 +2388,73 @@ function bindActivityDetails(button,a){
  const {active}=activityActionContext(button);
  button.addEventListener("click",()=>{if(active())showDetails(a);});
 }
+function validOwnAttendance(rows,eventId,user){
+ return Array.isArray(rows)&&rows.length<=1&&rows.every(p=>p&&p.event_id===eventId&&p.user_id===user);
+}
 function bindActivityAttendance(join,a,joined){
  const {user:viewer,epoch,accountActive,active}=activityActionContext(join),eventId=a.id;
+ const key=JSON.stringify([viewer,epoch,eventId]);
+ const label=(sk,de,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
+ const checkLabel=label("Overiť účasť","Teilnahme prüfen","Check attendance");
+ if(viewer&&attendanceUnconfirmed.has(key)){join.textContent=checkLabel;join.disabled=false;}
+ if(attendanceRequestsPending.has(key))join.disabled=true;
  join.addEventListener("click",async()=>{
-  if(!viewer||!active()||join.disabled)return;
-  if(!navigator.onLine){alert(currentLanguage==="sk"?"Offline. Účasť môžeš zmeniť až po pripojení na internet.":"Offline. Teilnahme kann erst mit Internetverbindung geändert werden.");return;}
-  if(!joined&&participants.filter(p=>String(p.event_id)===String(eventId)).length>=Number(a.capacity)){alert(currentLanguage==="sk"?"Aktivita je už obsadená.":"Diese Aktivität ist bereits ausgebucht.");render();return;}
-  const attendanceKey=JSON.stringify([viewer,epoch,eventId]);if(attendanceRequestsPending.has(attendanceKey))return;attendanceRequestsPending.add(attendanceKey);join.disabled=true;
-  const eventFilter=encodeURIComponent(eventId),userFilter=encodeURIComponent(viewer);
+  if(!viewer||!active()||join.disabled||attendanceRequestsPending.has(key))return;
+  if(!navigator.onLine){alert(label("Na zmenu účasti potrebuješ internet.","Zum Ändern der Teilnahme ist Internet erforderlich.","Connect to the internet to change attendance."));return;}
+  const recoveryOnly=attendanceUnconfirmed.has(key),desired=!joined;
+  attendanceRequestsPending.add(key);join.disabled=true;
+  const scope=new AbortController(),eventFilter=encodeURIComponent(eventId),userFilter=encodeURIComponent(viewer);
+  const ownPath="/rest/v1/event_participants?event_id=eq."+eventFilter+"&user_id=eq."+userFilter+"&select=event_id,user_id";
+  const request=(path,options={},guard=accountActive)=>readEventAttachmentMetadata((signal,current)=>api(path,{cache:"no-store",...options,signal,strictJson:true},current),scope,guard,15000);
+  const readOwn=async guard=>{
+   const rows=await request(ownPath+"&limit=2",{},guard);
+   if(!validOwnAttendance(rows,eventId,viewer))throw Error("Invalid attendance snapshot");
+   return rows.length===1;
+  };
+  const publish=present=>{
+   if(!accountActive())return;
+   // Invalidate any earlier list/occupancy response before patching only this pair.
+   ++participantRefreshGeneration;++activitySnapshotRevision;
+   participants=participants.filter(p=>p.event_id!==eventId||p.user_id!==viewer);
+   if(present)participants.push({event_id:eventId,user_id:viewer});
+   attendanceUnconfirmed.delete(key);
+  };
+  let attempted=false,verified=false,refresh=false;
   try{
-   if(joined){
-    await api("/rest/v1/event_participants?event_id=eq."+eventFilter+"&user_id=eq."+userFilter,{method:"DELETE"},active);
-   }else{
-    const [latestEvent,latestParticipants]=await Promise.all([api("/rest/v1/events?id=eq."+eventFilter+"&select=id,capacity&limit=1",{cache:"no-store"},active),api("/rest/v1/event_participants?event_id=eq."+eventFilter+"&select=user_id&limit=1000",{cache:"no-store"},active)]);
-    if(!active())return;
-    if(!Array.isArray(latestEvent)||latestEvent.length!==1||latestEvent[0]?.id!==eventId||!Array.isArray(latestParticipants)||latestParticipants.some(p=>!p||typeof p.user_id!=="string"))throw Error(currentLanguage==="sk"?"Účasť sa nepodarilo overiť.":"Teilnahme konnte nicht geprüft werden.");
-    const cap=Number(latestEvent[0].capacity);
-    if(!latestParticipants.some(p=>p.user_id===viewer)){
-     if(!Number.isFinite(cap)||cap<=0||latestParticipants.length>=cap)throw Error(currentLanguage==="sk"?"Aktivita už nemá voľné miesta.":"Diese Aktivität hat keine freien Plätze mehr.");
-     if(active())await api("/rest/v1/event_participants",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:viewer})},active);
-    }
+   const before=await readOwn(active);
+   if(!active())return;
+   if(recoveryOnly||before===desired){publish(before);verified=true;refresh=true;return;}
+   if(desired){
+    const latest=await request("/rest/v1/events?id=eq."+eventFilter+"&select=id,capacity&limit=1",{},active);
+    if(!Array.isArray(latest)||latest.length!==1||latest[0]?.id!==eventId||!Number.isInteger(latest[0].capacity)||latest[0].capacity<1)throw Error("Invalid activity");
+    // The row-locking capacity trigger remains authoritative; blocked participants
+    // are intentionally not visible to the client and must not be counted here.
    }
-   if(accountActive())await refreshRemote();
-  }catch(e){if(active())alert(e.message);}
-  finally{attendanceRequestsPending.delete(attendanceKey);if(active())join.disabled=false;}
+   if(!active())return;
+   attempted=true;
+   try{
+    const rows=await request(desired?"/rest/v1/event_participants?select=event_id,user_id":ownPath,{method:desired?"POST":"DELETE",headers:{Prefer:"return=representation"},...(desired?{body:JSON.stringify({event_id:eventId,user_id:viewer})}:{})},active);
+    if(!validOwnAttendance(rows,eventId,viewer)||rows.length!==1)throw Error("Unconfirmed attendance receipt");
+    publish(desired);verified=true;refresh=true;
+   }catch{
+    if(!accountActive())return;
+    attendanceUnconfirmed.add(key);
+    // A transmitted mutation may still complete. Never replay it automatically.
+    const actual=await readOwn(accountActive);
+    publish(actual);verified=true;refresh=true;
+    if(actual!==desired&&active())alert(label("Zmenu účasti sa nepodarilo potvrdiť. Skontroluj stav pred ďalším pokusom.","Teilnahmeänderung nicht bestätigt. Prüfe den Status vor einem neuen Versuch.","Attendance change unconfirmed. Check the status before trying again."));
+   }
+  }catch{
+   if(accountActive()&&(attempted||recoveryOnly))attendanceUnconfirmed.add(key);
+   if(active())alert(label("Účasť sa nepodarilo overiť. Skús to znova.","Teilnahme konnte nicht geprüft werden. Versuche es erneut.","Could not verify attendance. Try again."));
+  }finally{
+   scope.abort();attendanceRequestsPending.delete(key);
+   if(accountActive()){
+    if(verified||attendanceUnconfirmed.has(key)||!active())render();
+    else join.disabled=false;
+    if(refresh)void refreshParticipants();
+   }
+  }
  });
 }
 function showDetails(a){
