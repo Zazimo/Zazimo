@@ -849,7 +849,7 @@ function memberPreferenceHarness(api){
  const nodes=new Map();
  function node(){return {open:true,checked:false,value:'friends',disabled:false,hidden:false,textContent:'',addEventListener(){}};}
  const document={getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}};
- const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},relationshipMatchFlight:null,AbortController,setTimeout,clearTimeout,matchRefreshes:0,searchRefreshes:0,directoryVisible:()=>true,clearMemberSearch(){},loadPeoplePremium:async()=>{},renderPeople(){}};
+ const ctx={document,api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},relationshipMatchFlight:null,resetPrivateProfileReads(){},AbortController,setTimeout,clearTimeout,matchRefreshes:0,searchRefreshes:0,directoryVisible:()=>true,clearMemberSearch(){},loadPeoplePremium:async()=>{},renderPeople(){}};
  ctx.refreshRelationshipMatches=()=>{ctx.matchRefreshes++;};ctx.scheduleMemberSearch=()=>{ctx.searchRefreshes++;};
  vm.runInNewContext(html.slice(preferenceStart,preferenceEnd)+'\nthis.badge=badgePreferenceView;this.relationship=relationshipPreferenceView;this.reset=resetMemberPreferenceViews;',ctx);
  return {ctx,el:id=>document.getElementById(id)};
