@@ -1029,3 +1029,70 @@ test("mismatched profile receipt and authoritative snapshot require reload inste
  assert.equal(await page.locator("#city").inputValue(),owner.city);
  assert.deepEqual(state.writes,[]);
 });
+
+test("mobile notification pages and preference save recover without duplicate dispatch",async t=>{
+ const {owner,page}=await setup(t,"ok",1,10);
+ await page.locator("#profileSaveButton:enabled").waitFor();
+ await page.evaluate(({origin,user})=>{
+  const original=window.fetch,originalTimer=window.setTimeout;
+  const fixture=window.notificationPreferenceFixture={writes:[],pages:[],row:{user_id:user,messages:true,friends:true,chats:true,
+   transfers:true,friend_events:false,friend_posts:false,reminders:false,event_changes:true,
+   quiet_enabled:false,quiet_start:"22:00:00",quiet_end:"07:00:00",timezone:"UTC"}};
+  window.setTimeout=(fn,ms,...args)=>{
+   if(ms===20000&&new Error().stack.includes("saveNotificationSettings")){
+    window.notificationPreferenceDeadline=()=>fn(...args);
+    return originalTimer(()=>{},120000);
+   }
+   return originalTimer(fn,ms,...args);
+  };
+  window.fetch=async(input,init)=>{
+   const url=new URL(String(input),location.href),method=init?.method||"GET";
+   if(url.origin!==origin)return original(input,init);
+   if(url.pathname==="/rest/v1/notification_preferences"){
+    if(method==="GET")return Response.json([{...fixture.row}]);
+    if(method==="PATCH"){
+     const patch=JSON.parse(init.body);fixture.writes.push(patch);Object.assign(fixture.row,patch);
+     if(fixture.writes.length===1){
+      await new Promise(resolve=>window.releaseNotificationPreference=resolve);
+      return Response.json([{...fixture.row,reminders:false}]);
+     }
+     return Response.json([{...fixture.row}]);
+    }
+   }
+   if(url.pathname==="/rest/v1/event_change_notifications"&&method==="GET"){
+    const older=url.searchParams.has("or");fixture.pages.push(older);
+    const count=older?1:101;
+    const rows=Array.from({length:Math.min(count,100)},(_,i)=>{
+     const n=count-i;return {id:String(n).padStart(4,"0"),title:"Activity "+n,kind:"changed",
+      time_changed:true,location_changed:false,created_at:"2026-01-02T03:04:05.001+00:00"};
+    });
+    return Response.json(rows,{headers:{"Content-Range":"0-"+(rows.length-1)+"/"+count}});
+   }
+   return original(input,init);
+  };
+ },{origin:api,user:owner.id});
+ await page.locator("#notificationsOpen").tap();
+ const list=page.locator("#notificationsList");
+ await list.getByRole("button",{name:"Načítať staršie upozornenia"}).waitFor();
+ await list.getByRole("button",{name:"Načítať staršie upozornenia"}).tap();
+ await list.locator("p").filter({hasText:/Activity 1$/}).waitFor();
+ assert.equal(await list.locator("p").filter({hasText:/Activity 1$/}).count(),1);
+ const details=page.locator("#notificationsPanel details").first();
+ await details.locator("summary").tap();
+ const choices=details.locator('input[type="checkbox"]'),reminders=choices.nth(6),changes=choices.nth(7);
+ await reminders.waitFor();assert.equal(await reminders.isChecked(),false);
+ await reminders.check();
+ await page.waitForFunction(()=>window.notificationPreferenceFixture.writes.length===1&&typeof window.releaseNotificationPreference==="function"&&typeof window.notificationPreferenceDeadline==="function");
+ assert.equal(await changes.isDisabled(),true);
+ await page.evaluate(()=>window.notificationPreferenceDeadline());
+ await page.waitForFunction(()=>!document.querySelector("#notificationsPanel details input[type=checkbox]").disabled);
+ assert.equal(await reminders.isChecked(),true);
+ assert.equal(await page.evaluate(user=>localStorage.getItem("zazimo.reminders."+user),owner.id),"true");
+ await page.evaluate(()=>window.releaseNotificationPreference());await tick(page);
+ assert.equal(await reminders.isChecked(),true);
+ await changes.uncheck();
+ await page.waitForFunction(user=>localStorage.getItem("zazimo.eventChanges."+user)==="false",owner.id);
+ await list.locator("p").filter({hasText:/Activity 1$/}).waitFor({state:"detached"});
+ assert.deepEqual(await page.evaluate(()=>window.notificationPreferenceFixture.writes),[{reminders:true},{event_changes:false}]);
+ assert.equal(await page.evaluate(()=>window.notificationPreferenceFixture.pages.filter(Boolean).length),1);
+});
