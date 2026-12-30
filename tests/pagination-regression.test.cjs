@@ -398,3 +398,65 @@ test('invalid byte-reader preconditions cancel the body; a complete original is 
   const good=privateDownloadHarness(async()=>new Response(original));
   assert.deepEqual(await good.readEventAttachmentDownload(signAttachment,new AbortController(),()=>true,attachmentPath,10,1000),original);
 });
+
+const accountReaderStart=html.indexOf('function accountReader(){');
+const accountReaderEnd=html.indexOf('const privacyBox=',accountReaderStart);
+assert.ok(accountReaderStart>=0&&accountReaderEnd>accountReaderStart);
+const accountReaderCode=html.slice(accountReaderStart,accountReaderEnd);
+function accountReaderHarness(api){
+ const ctx={api,session:{user:{id:'one'}},avatarAccountEpoch:1,logoutInProgress:false};
+ vm.createContext(ctx);
+ vm.runInContext(accountReaderCode+'\nthis.reader=accountReader();',ctx);
+ return ctx;
+}
+test('account export reads retain a stable owner and guarded, uncached dispatch on all pages',async()=>{
+ const offsets=[];
+ const ctx=accountReaderHarness(async(path,options,canSend)=>{
+   assert.equal(canSend(),true);assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
+   const p=new URL(path,'https://example.test').searchParams;
+   assert.equal(p.get('owner_id'),'eq.one');
+   const offset=Number(p.get('offset'));offsets.push(offset);
+   return Array.from({length:Math.min(200,201-offset)},(_,i)=>({owner_id:'one',id:String(offset+i)}));
+ });
+ const rows=await ctx.reader.read('events','owner_id','id','id');
+ assert.equal(rows.length,201);assert.deepEqual(offsets,[0,200]);
+});
+test('retired account export cannot dispatch after token wait, including same-account return',async()=>{
+ for(const mode of ['switch','return','logout']){
+   let resume,sent=0;
+   const ctx=accountReaderHarness(async(path,options,canSend)=>{
+     await new Promise(resolve=>resume=resolve);
+     if(!canSend())throw Error('Request context changed');
+     sent++;return [];
+   });
+   const pending=ctx.reader.read('events','owner_id','id','id');
+   if(mode==='switch'){ctx.session={user:{id:'two'}};ctx.avatarAccountEpoch++;}
+   if(mode==='return'){ctx.avatarAccountEpoch+=2;}
+   if(mode==='logout')ctx.logoutInProgress=true;
+   resume();
+   await assert.rejects(pending,/context changed/i);assert.equal(sent,0);
+ }
+});
+test('account export rejects foreign or duplicate rows, invalid pages and retired view results',async()=>{
+ for(const result of [[{owner_id:'two',id:'a'}],[{owner_id:'one',id:'a'},{owner_id:'one',id:'a'}],Array.from({length:201},(_,i)=>({owner_id:'one',id:String(i)})),[null],null]){
+   const ctx=accountReaderHarness(async()=>result);
+   await assert.rejects(ctx.reader.read('events','owner_id','id','id'),/account data/i);
+ }
+ const duplicate=Array.from({length:200},(_,i)=>({owner_id:'one',id:String(i)}));
+ const ctx=accountReaderHarness(async()=>duplicate);
+ await assert.rejects(ctx.reader.read('events','owner_id','id','id'),/repeated account data/i);
+ let visible=true;
+ const retired=accountReaderHarness(async()=>{visible=false;return [];});
+ await assert.rejects(retired.reader.read('events','owner_id','id','id',()=>visible),/context changed/i);
+});
+test('ownership operation checks view guard again after shared token renewal',async()=>{
+ let resume,dispatches=0,visible=true;
+ const ctx=accountReaderHarness(async(path,options,canSend)=>{
+   await new Promise(resolve=>resume=resolve);
+   if(!canSend())throw Error('Request context changed');
+   dispatches++;return true;
+ });
+ const pending=ctx.reader.request('/rest/v1/rpc/accept_ownership_transfer',{method:'POST'},()=>visible);
+ visible=false;resume();await assert.rejects(pending,/context changed/i);
+ assert.equal(dispatches,0);
+});
