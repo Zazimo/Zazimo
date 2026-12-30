@@ -2326,3 +2326,44 @@ test('Premium status rejects foreign and duplicate rows, then retires late resul
  assert.equal(byId('premiumAccountStatus').textContent,'Dein aktueller Tarif: Free');
  assert.equal(byId('premiumExpiryHint').textContent,'');
 });
+
+test('Member search deadline retires a stalled response and permits explicit first-page retry', async t => {
+  let pending=null;
+  const app=await openDirectory(t,(url,opts)=>{
+    if(url.endsWith('/search_members_advanced')&&pending)return pending.promise;
+  });
+  pending=Promise.withResolvers();
+  const old=app.run('runMemberSearch()');
+  await app.tick();
+  await app.tick(15001);
+  await old;
+  assert.equal(app.run('memberMore.disabled'),false);
+  assert.equal(app.run('memberSearchRetry'),true);
+  assert.match(app.byId('peopleStatus').textContent,/Serversuche nicht verfügbar/);
+  const late=pending;pending=null;
+  await app.run('memberMore.onclick()');
+  assert.equal(app.run('memberSearchRetry'),false);
+  late.resolve(Response.json([profile(99,'Late result')]));
+  await app.tick();
+  assert.deepEqual(app.names(),['Bravo','Valid']);
+});
+
+test('Nearby deadline releases the flight and late results cannot replace a retry', async t => {
+  let pending=null;
+  const app=await openDirectory(t,url=>{
+    if(url.endsWith('/nearby_members')&&pending)return pending.promise;
+  });
+  app.byId('nearbyPanel').open=true;
+  pending=Promise.withResolvers();
+  const old=app.run('searchNearby()');
+  await app.tick();
+  await app.tick(15001);
+  await old;
+  assert.equal(app.run('nearbyFlight'),null);
+  assert.match(app.byId('nearbyStatus').textContent,/nicht verfügbar/);
+  const late=pending;pending=null;
+  await app.byId('nearbyResults').children[0].onclick();
+  late.resolve(Response.json([{member_id:uid(99),distance_band:'0–5 km'}]));
+  await app.tick();
+  assert.deepEqual(nearbyNames(app.byId),['Bravo','Valid']);
+});

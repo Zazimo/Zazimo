@@ -72,6 +72,17 @@ async function checkDirectory(browser, viewport) {
   await page.waitForFunction(() => demo.searches.length === 1 && memberSearchResult !== null);
   const names = page.locator('#peopleResults h3');
   assert.deepEqual(await names.allTextContents(), ['Roma']);
+  // A malformed oversized RPC page must not be published; retry uses the current query.
+  await page.evaluate(async()=>{
+    const original=api;
+    api=async(path,...args)=>path.endsWith('/search_members_advanced')?Array.from({length:31},()=>({id:'invalid',display_name:'Invalid page'})):original(path,...args);
+    try{await runMemberSearch();}finally{api=original;}
+  });
+  assert.equal(await page.evaluate(()=>memberMore.classList.contains('hidden')),false);
+  assert.match(await page.locator('#peopleStatus').textContent(),/Serversuche nicht verfügbar/);
+  await page.evaluate(()=>memberMore.onclick());
+  assert.deepEqual(await names.allTextContents(),['Roma']);
+  assert.equal(await page.evaluate(()=>memberSearchRetry),false);
   await page.evaluate(() => { document.getElementById('premiumPeopleFilters').open = true; });
   await page.locator('#premiumCity').fill('Rome');
   await page.waitForFunction(() => demo.searches.at(-1).premium_city === 'Rome');

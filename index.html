@@ -5405,11 +5405,11 @@ async function searchNearby(){
   directoryVisible()&&navigator.onLine&&radius===Number(nearbyRadius.value);
  nearbyStatus.textContent="Mitglieder im Umkreis werden gesucht…";
  try{
-  const rows=await api("/rest/v1/rpc/nearby_members",{
-   method:"POST",body:JSON.stringify({radius_km:radius}),signal:flight.signal
-  },current);
+  const rows=await readEventAttachmentMetadata((signal,valid)=>api("/rest/v1/rpc/nearby_members",{
+   method:"POST",body:JSON.stringify({radius_km:radius}),signal,strictJson:true,cache:"no-store",redirect:"error"
+  },valid),flight,current,15000);
   if(!current())return;
-  if(!Array.isArray(rows)){nearbyStatus.textContent="Umkreissuche derzeit nicht verfügbar.";return;}
+  if(!Array.isArray(rows)||rows.length>100)throw Error("Invalid nearby search response");
   const bands=new Map();
   for(const row of rows){
    const id=row?.member_id,band=typeof row?.distance_band==="string"?row.distance_band.trim():"";
@@ -5418,7 +5418,12 @@ async function searchNearby(){
   }
   nearbyPage={user,epoch,radius,bands};
   renderNearbyPage();
- }catch(e){if(current())nearbyStatus.textContent=e.message;}
+ }catch{if(current()){
+  nearbyStatus.textContent="Umkreissuche derzeit nicht verfügbar.";
+  const retry=document.createElement("button");retry.type="button";retry.textContent="Erneut versuchen";
+  retry.onclick=()=>{if(epoch===avatarAccountEpoch&&session?.user?.id===user&&directoryVisible()&&nearbyPanel.open&&navigator.onLine&&radius===Number(nearbyRadius.value)&&nearbyRoot.contains(retry)&&!nearbyFlight)return searchNearby();};
+  nearbyRoot.replaceChildren(retry);
+ }}
  finally{if(nearbyFlight===flight)nearbyFlight=null;}
 }
 function scheduleNearbySearch(){
@@ -5606,7 +5611,7 @@ async function refreshRelationshipMatches(){
  finally{if(relationshipMatchFlight===controller)relationshipMatchFlight=null;}
 }
 relationshipOnly.addEventListener("change",refreshRelationshipMatches);
-let memberSearchGeneration=0,memberSearchTimer=null,memberSearchResult=null;const memberMore=document.createElement("button");memberMore.type="button";memberMore.className="favorite hidden";memberMore.textContent="Weitere Mitglieder laden";document.getElementById("peopleResults").after(memberMore);function memberSearchFilters(){const premium=peoplePremiumUntil>Date.now();return {friends_only:document.getElementById("friendsOnly").checked,requests_only:document.getElementById("requestsOnly").checked,relationship_only:document.getElementById("relationshipOnly").checked,premium_city:premium?document.getElementById("premiumCity").value:"",premium_interest:premium?document.getElementById("premiumInterest").value:"",premium_shared:premium&&document.getElementById("premiumShared").checked};}
+let memberSearchGeneration=0,memberSearchTimer=null,memberSearchResult=null,memberSearchScope=null,memberSearchRetry=false;const memberMore=document.createElement("button");memberMore.type="button";memberMore.className="favorite hidden";memberMore.textContent="Weitere Mitglieder laden";document.getElementById("peopleResults").after(memberMore);function memberSearchFilters(){const premium=peoplePremiumUntil>Date.now();return {friends_only:document.getElementById("friendsOnly").checked,requests_only:document.getElementById("requestsOnly").checked,relationship_only:document.getElementById("relationshipOnly").checked,premium_city:premium?document.getElementById("premiumCity").value:"",premium_interest:premium?document.getElementById("premiumInterest").value:"",premium_shared:premium&&document.getElementById("premiumShared").checked};}
 // Profiles from RLS and search RPCs are scoped to this session. Keep the
 // viewer in publicProfiles for scoring, never in the directory itself.
 function hasDirectoryName(name){
@@ -5625,6 +5630,7 @@ function visibleDirectoryProfiles(rows,viewer){
 }
 function clearMemberSearch(){
  ++memberSearchGeneration;
+ memberSearchScope?.abort();memberSearchScope=null;memberSearchRetry=false;
  clearTimeout(memberSearchTimer);
  memberSearchTimer=null;
  memberSearchResult=null;
@@ -5676,34 +5682,35 @@ function directoryVisible(){
 }
 async function runMemberSearch(append=false){
  const user=session?.user?.id;
- if(!user)return;
+ if(!user||!directoryVisible()||logoutInProgress)return;
  if(!navigator.onLine){clearMemberSearch();renderPeople();return;}
  const query=document.getElementById("peopleSearch").value.trim();
  const sort=document.getElementById("peopleSort").value;
  const filters=memberSearchFilters(),filterKey=JSON.stringify(filters),seq=++memberSearchGeneration;
- const current=()=>seq===memberSearchGeneration&&session?.user?.id===user&&navigator.onLine&&
+ memberSearchScope?.abort();const scope=memberSearchScope=new AbortController(),epoch=avatarAccountEpoch;
+ const current=()=>seq===memberSearchGeneration&&memberSearchScope===scope&&!scope.signal.aborted&&epoch===avatarAccountEpoch&&session?.user?.id===user&&directoryVisible()&&navigator.onLine&&!logoutInProgress&&
   document.getElementById("peopleSearch").value.trim()===query&&document.getElementById("peopleSort").value===sort&&
   JSON.stringify(memberSearchFilters())===filterKey;
  const previous=append&&memberSearchResult?.user===user&&memberSearchResult.query===query&&
   memberSearchResult.sort===sort&&memberSearchResult.filterKey===filterKey?memberSearchResult:null;
  memberMore.disabled=true;
  try{
-  const rows=await api("/rest/v1/rpc/search_members_advanced",{method:"POST",body:JSON.stringify({
+  const rows=await readEventAttachmentMetadata((signal,valid)=>api("/rest/v1/rpc/search_members_advanced",{method:"POST",signal,cache:"no-store",redirect:"error",strictJson:true,body:JSON.stringify({
    query_text:query,page_size:30,page_offset:previous?.offset||0,sort_mode:sort,...filters
-  })},current);
+  })},valid),scope,current,15000);
   if(!current())return;
-  if(!Array.isArray(rows))throw Error("Invalid search response");
+  if(!Array.isArray(rows)||rows.length>30)throw Error("Invalid search response");
+  memberSearchRetry=false;
   const merged=visibleDirectoryProfiles([...(previous?.rows||[]),...rows],user);
   // Offsets always count raw server rows, including hidden and duplicate profiles.
   memberSearchResult={user,query,sort,filterKey,rows:merged,offset:(previous?.offset||0)+rows.length,more:rows.length===30};
   renderPeople();
  }catch{
   if(current()){
-   memberSearchResult=previous;
+   memberSearchResult=previous;memberSearchRetry=true;
    renderPeople();
-   document.getElementById("peopleStatus").textContent+=previous?" · Weitere Mitglieder konnten nicht geladen werden. Bitte erneut versuchen.":" · Serversuche nicht verfügbar; lokale Ergebnisse.";
   }
- }finally{if(seq===memberSearchGeneration)memberMore.disabled=false;}
+ }finally{if(memberSearchScope===scope){memberSearchScope=null;memberMore.disabled=false;}}
 }
 function scheduleMemberSearch(){
  clearMemberSearch();
@@ -5755,7 +5762,7 @@ window.addEventListener("online",()=>{if(directoryVisible())void refreshDirector
 
 
 
-memberMore.onclick=()=>runMemberSearch(true);
+memberMore.onclick=()=>{if(!memberMore.disabled&&directoryVisible())return runMemberSearch(Boolean(memberSearchResult?.more));};
 function directoryFiltersChanged(){
  scheduleMemberSearch();
  renderPeople();
@@ -5777,7 +5784,7 @@ function renderPeople(){
  const rows=remote?profiles:profiles.filter(localMemberFilter(mine));
  const scores=new Map(rows.map(p=>[p.id,sharedInterestCount(mine,p.interests)]));const byName=(a,b)=>a.display_name.localeCompare(b.display_name,"de")||a.id.localeCompare(b.id);const myCity=normalizeMemberText(me?.city);
  const sameCity=p=>Boolean(myCity)&&normalizeMemberText(p.city)===myCity;
- if(!remote)rows.sort((a,b)=>{const sort=document.getElementById("peopleSort").value;if(sort==="shared")return scores.get(b.id)-scores.get(a.id)||byName(a,b);if(sort==="city")return Number(sameCity(b))-Number(sameCity(a))||scores.get(b.id)-scores.get(a.id)||byName(a,b);return byName(a,b);});status.textContent=rows.length+" Mitglieder gefunden"+(navigator.onLine?"":" · "+memberNotice("offlineSearch"));memberMore.classList.toggle("hidden",!navigator.onLine||!remote?.more);for(const p of rows.slice(0,remote?rows.length:60)){const epoch=avatarAccountEpoch;const card=document.createElement("article");card.className="card";card.append(presenceAvatar(p.id,"",p));const name=document.createElement("h3");name.textContent=p.display_name+(premiumMemberIds.has(p.id)?' ★ Premium':'');const city=document.createElement("p");city.className="small";city.textContent=p.city||"";const bio=document.createElement("p");bio.textContent=p.bio||"";const interests=document.createElement("p");interests.className="small";interests.textContent=memberInterests(p.interests).join(" · ");const msg=document.createElement("button");msg.type="button";msg.textContent="Nachricht schreiben";msg.onclick=async()=>{if(epoch!==avatarAccountEpoch||blockedIds.includes(p.id))return;if(!session?.user){showAuth();return;}if(!navigator.onLine){status.textContent=memberNotice("offlineChat");return;}await openMessagePanel(p.id);};const view=document.createElement("button");view.type="button";view.textContent="Profil ansehen";view.onclick=()=>{if(epoch===avatarAccountEpoch)openMemberProfile(p);};const shared=document.createElement("p");shared.className="small";shared.textContent=scores.get(p.id)+" gemeinsame Interessen";card.append(name,city,bio,interests,shared,msg,friendControls(p),view);root.append(card);}if(!remote&&rows.length>60)status.textContent+=" · Erste 60 angezeigt, bitte Suche eingrenzen.";}
+ if(!remote)rows.sort((a,b)=>{const sort=document.getElementById("peopleSort").value;if(sort==="shared")return scores.get(b.id)-scores.get(a.id)||byName(a,b);if(sort==="city")return Number(sameCity(b))-Number(sameCity(a))||scores.get(b.id)-scores.get(a.id)||byName(a,b);return byName(a,b);});status.textContent=rows.length+" Mitglieder gefunden"+(navigator.onLine?"":" · "+memberNotice("offlineSearch"));if(memberSearchRetry&&navigator.onLine)status.textContent+=remote?" · Weitere Mitglieder konnten nicht geladen werden. Bitte erneut versuchen.":" · Serversuche nicht verfügbar; lokale Ergebnisse.";memberMore.textContent=memberSearchRetry?"Erneut versuchen":"Weitere Mitglieder laden";memberMore.classList.toggle("hidden",!navigator.onLine||(!remote?.more&&!memberSearchRetry));for(const p of rows.slice(0,remote?rows.length:60)){const epoch=avatarAccountEpoch;const card=document.createElement("article");card.className="card";card.append(presenceAvatar(p.id,"",p));const name=document.createElement("h3");name.textContent=p.display_name+(premiumMemberIds.has(p.id)?' ★ Premium':'');const city=document.createElement("p");city.className="small";city.textContent=p.city||"";const bio=document.createElement("p");bio.textContent=p.bio||"";const interests=document.createElement("p");interests.className="small";interests.textContent=memberInterests(p.interests).join(" · ");const msg=document.createElement("button");msg.type="button";msg.textContent="Nachricht schreiben";msg.onclick=async()=>{if(epoch!==avatarAccountEpoch||blockedIds.includes(p.id))return;if(!session?.user){showAuth();return;}if(!navigator.onLine){status.textContent=memberNotice("offlineChat");return;}await openMessagePanel(p.id);};const view=document.createElement("button");view.type="button";view.textContent="Profil ansehen";view.onclick=()=>{if(epoch===avatarAccountEpoch)openMemberProfile(p);};const shared=document.createElement("p");shared.className="small";shared.textContent=scores.get(p.id)+" gemeinsame Interessen";card.append(name,city,bio,interests,shared,msg,friendControls(p),view);root.append(card);}if(!remote&&rows.length>60)status.textContent+=" · Erste 60 angezeigt, bitte Suche eingrenzen.";}
 document.getElementById("peopleClose").onclick=()=>{
  ++directoryOpenRequest;
  clearNearbySearch();
