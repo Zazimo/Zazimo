@@ -47,6 +47,7 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] After B initiates, delete the last message or remove the accepted friendship. At five other contacts A can still write to B and re-establish friendship. Confirm the original contact time is unchanged, a block still prevents contact and a genuinely new sixth contact is denied.
 - [ ] With A already at five new contacts, have B write to A before accepting A's invitation. Confirm acceptance succeeds, the exchange costs one slot to B only and a genuinely new sixth contact stays pending. Repeat with the message sent before A's request.
 - [ ] Open the same private chat on two devices. Read a message on one while the other is refreshing. Verify the unread count after refresh, switching chats and signing out. Confirm that a deleted message cannot mark another message as read.
+- [ ] On phone and desktop, interrupt a private-message overview or unread-count request, switch chats, close and reopen the messages panel, background/resume, reconnect and switch accounts. Verify the last same-account count/cache is not replaced by a failed reply, late replies cannot publish for the old account, and a fresh successful read recovers the overview and unread count.
 - [ ] A free account can initiate contact with at most 5 distinct new members per day.
 - [ ] A free account can like at most 5 distinct profile photos per day.
 - [ ] Repeated likes/contact attempts do not consume extra quota.
