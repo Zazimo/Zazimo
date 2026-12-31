@@ -34,12 +34,15 @@ async function scenario(browser,width){
     state.directoryCalls.push({path,method:options.method||"GET",body:options.body||null});
     if(path.endsWith("community_groups")&&!options.method){
      if(state.directoryFailure)return Response.json({message:"Synthetic read failure"},{status:503});
-     return Response.json([group,other]);
+     const filter=new URL(url,location.href).searchParams.get("id");
+     const selected=filter?.startsWith("in.(")?filter.slice(4,-1).split(","):null;
+     return Response.json([group,other].filter(g=>!selected||selected.includes(g.id)));
     }
     const row={group_id:"test-other",user_id:"member"},q=new URL(url,location.href).searchParams;
     if(options.method==="POST"){state.joined=true;if(state.lostMembershipReceipt){state.lostMembershipReceipt=false;throw Error("Lost membership receipt");}return Response.json([row]);}
     if(options.method==="DELETE"){state.joined=false;return Response.json([row]);}
-    return Response.json(state.joined&&(!q.has("group_id")||q.get("group_id")==="eq.test-other")?[row]:[]);
+    const filter=q.get("group_id"),included=filter?.startsWith("in.(")&&filter.slice(4,-1).split(",").includes(row.group_id);
+    return Response.json(state.joined&&(!filter||filter==="eq.test-other"||included)?[row]:[]);
    }
    if(path==="/rest/v1/community_post_reactions"||path==="/rest/v1/community_post_comments"){state.interactionCalls.push({path,method:options.method||"GET"});return Response.json([]);}
    if(path.endsWith("/is_platform_admin"))return Response.json(false);
@@ -725,6 +728,40 @@ async function scenario(browser,width){
    }finally{window.setTimeout=timer;api=original;}
   });
   assert.deepEqual(feedLease,{timedOut:true,lateSafe:true,retired:true,retry:true});
+  // A group-scoped feed must reject unexpected posts, metadata and memberships
+  // before displaying text or requesting a private photo. Exercise recovery.
+  const feedScopeCheck=await page.evaluate(async()=>{
+   const original=api,root=document.getElementById("feedPosts"),status=document.getElementById("feedStatus");
+   const user=session.user.id,g=groupTest.other,post={id:"feed-fixture",group_id:g.id,author_id:"other",body:"Scoped feed fixture",created_at:"2026-12-29T12:00:00Z",photo_path:null};
+   let mode="foreignMembership",scopedReads=0,signs=0;
+   api=async(path,options,guard,...rest)=>{
+    if(path.startsWith("/rest/v1/community_posts?")&&path.includes("limit=30")){
+     if(!guard()||!options.strictJson)throw Error("Unscoped posts read");
+     return mode==="duplicatePost"?[post,post]:[post];
+    }
+    if(path.startsWith("/rest/v1/community_groups?")&&path.includes("&id=in.")){
+     scopedReads++;const q=new URL("https://app.invalid"+path).searchParams;
+     if(q.get("id")!=="in.("+g.id+")")throw Error("Unexpected group projection");
+     return mode==="foreignGroup"?[groupTest.group]:[g];
+    }
+    if(path.startsWith("/rest/v1/community_members?")&&path.includes("&group_id=in.")){
+     scopedReads++;const q=new URL("https://app.invalid"+path).searchParams;
+     if(q.get("group_id")!=="in.("+g.id+")"||q.get("user_id")!=="eq."+user)throw Error("Unexpected membership projection");
+     return [{group_id:g.id,user_id:mode==="foreignMembership"?"other":user}];
+    }
+    if(path.startsWith("/storage/v1/object/sign/community-photos/"))signs++;
+    return original(path,options,guard,...rest);
+   };
+   const empty=()=>root.querySelectorAll("article").length===0&&status.textContent.includes("Feed konnte nicht geladen");
+   try{
+    await refreshSocialFeed();const foreignMember=empty();
+    mode="foreignGroup";await refreshSocialFeed();const foreignGroup=empty();
+    mode="duplicatePost";const prior=scopedReads;await refreshSocialFeed();const duplicatePost=empty()&&scopedReads===prior;
+    mode="valid";await refreshSocialFeed();const recovered=root.querySelectorAll("article").length===1&&root.textContent.includes("Scoped feed fixture");
+    return {foreignMember,foreignGroup,duplicatePost,recovered,scopedReads,signs};
+   }finally{api=original;await refreshSocialFeed();}
+  });
+  assert.deepEqual(feedScopeCheck,{foreignMember:true,foreignGroup:true,duplicatePost:true,recovered:true,scopedReads:6,signs:0});
   // The actual account transition must synchronously retire feed cards.
   const reset=await page.evaluate(async()=>{
    const oldFeed=document.getElementById("feedPosts");
