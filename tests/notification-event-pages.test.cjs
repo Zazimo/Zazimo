@@ -517,3 +517,43 @@ test("detached mark-read button cannot dispatch",async()=>{
  h.reset();await button.onclick();
  assert.equal(h.calls.filter(c=>c.options.method==="PATCH").length,0);
 });
+
+test("friend and group read acknowledgements validate exact owner/pairs and reconcile lost responses",async()=>{
+ const source=block("function friendReadKey","function notificationQuietHours")+
+  block("function eventChangeTimestampKey","function compareEventChangeKeys");
+ const cached=Object.create(null),writes=[];
+ let active=true;
+ const user="owner",id="00000000-0000-4000-8000-000000000001",other="00000000-0000-4000-8000-000000000002";
+ const row={user_id:user,kind:"event",item_id:id},stamp="2026-12-31T10:00:00.123456+00:00",receipt={...row,read_at:stamp};
+ const env={avatarAccountEpoch:0,friendNotificationSeen:()=>({...cached}),localStorage:{setItem(key,value){writes.push([key,value]);Object.assign(cached,JSON.parse(value));}}};
+ const app=vm.runInNewContext(source+"\n({validateFriendReadRows,mergeFriendReadRows,syncFriendReads,acknowledgeFriendReads})",env);
+ assert.throws(()=>app.validateFriendReadRows([{...receipt,user_id:"other"}],user),/Invalid/);
+ assert.throws(()=>app.validateFriendReadRows([receipt,receipt],user),/Invalid/);
+ assert.throws(()=>app.validateFriendReadRows([{...receipt,read_at:"not a timestamp"}],user),/Invalid/);
+ assert.throws(()=>app.validateFriendReadRows([{...receipt,item_id:"__proto__"}],user),/Invalid/);
+ const calls=[];
+ const within=async(check,task)=>task({},check);
+ const request=async(path,options)=>{calls.push([path,options]);if(options.method==="POST")throw Error("lost receipt");return [receipt];};
+ const result=await app.acknowledgeFriendReads(user,[row],()=>active,request,within);
+ assert.equal(result.get("event:"+id),Date.parse(stamp));
+ assert.equal(calls.length,2);
+ assert.equal(calls[0][1].headers.Prefer,"resolution=ignore-duplicates,return=minimal");
+ assert.match(calls[1][0],/kind=eq.event/);
+ assert.equal(calls[1][1].strictJson,true);
+ assert.equal(calls[1][1].redirect,"error");
+ app.mergeFriendReadRows(user,result);
+ assert.equal(writes.length,1);
+ await assert.rejects(app.acknowledgeFriendReads(user,[row],()=>active,async(path,options)=>options.method==="POST"?null:[],within),/unconfirmed/);
+ await assert.rejects(app.acknowledgeFriendReads(user,[row],()=>active,async(path,options)=>options.method==="POST"?null:[{...receipt,item_id:other}],within),/Invalid/);
+ await assert.rejects(app.acknowledgeFriendReads(user,[row,row],()=>active,request,within),/Invalid/);
+ await assert.rejects(app.acknowledgeFriendReads(user,[row],()=>active,async()=>{active=false;return null;},within),/retired/);
+ assert.equal(writes.length,1);
+ active=true;
+ cached["event:"+id]=Date.parse(stamp)+1000;
+ await app.syncFriendReads(user,async()=>[receipt],()=>active);
+ assert.equal(cached["event:"+id],Date.parse(stamp)+1000);
+ await assert.rejects(app.syncFriendReads(user,async()=>[{...receipt,user_id:"other"}],()=>active),/Invalid/);
+ const before=writes.length;
+ await app.syncFriendReads(user,async()=>{env.avatarAccountEpoch++;return [receipt];},()=>active);
+ assert.equal(writes.length,before);
+});

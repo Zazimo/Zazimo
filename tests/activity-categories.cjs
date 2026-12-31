@@ -212,6 +212,39 @@ async function checkNoticePages(browser, width) {
   assert.ok(await more.isHidden());
   await page.evaluate(() => { session=null; resetNotificationView(); });
   assert.equal(await notices.textContent(),'');
+  // Exercise the actual mark-read control, including an unconfirmed 2xx.
+  await page.evaluate(async () => {
+    const user='00000000-0000-4000-8000-000000000111',friend='00000000-0000-4000-8000-000000000222',
+      item='00000000-0000-4000-8000-000000000333';
+    session={user:{id:user},access_token:'dummy'};
+    localStorage.setItem('zazimo.notifications.'+user,JSON.stringify({friendEvents:true}));
+    localStorage.setItem('zazimo.eventChanges.'+user,'false');
+    window.friendMarkWrites=0;window.friendMarkCommitted=false;
+    window.fetch=async (input,options={})=>{
+      const url=new URL(input,location.href);
+      if(url.pathname==='/rest/v1/friendships'&&url.searchParams.get('status')==='eq.accepted')
+        return Response.json([{requester_id:user,recipient_id:friend}]);
+      if(url.pathname==='/rest/v1/events'&&url.searchParams.has('organizer_id'))
+        return Response.json([{id:item,title:'Friend fixture',organizer_id:friend,created_at:new Date().toISOString()}]);
+      if(url.pathname==='/rest/v1/friend_notification_reads'){
+        if(options.method==='POST'){window.friendMarkWrites++;if(window.friendMarkWrites===2)window.friendMarkCommitted=true;return new Response(null,{status:201});}
+        return Response.json(window.friendMarkCommitted?[{user_id:user,kind:'event',item_id:item,read_at:new Date().toISOString()}]:[]);
+      }
+      return Response.json([]);
+    };
+    document.getElementById('notificationsPanel').classList.remove('hidden');
+    await refreshNotifications();
+  });
+  const mark=notices.getByRole('button',{name:'Označiť aktivity priateľov a skupín ako prečítané'});
+  await mark.click();
+  const retry=notices.getByRole('button',{name:'Uloženie zlyhalo. Skús znova.'});
+  await retry.waitFor();
+  assert.equal(await page.evaluate(()=>window.friendMarkWrites),1);
+  assert.match(await notices.textContent(),/Friend fixture/);
+  await retry.click();
+  await notices.getByText('Žiadne nové upozornenia.').waitFor();
+  assert.equal(await page.evaluate(()=>window.friendMarkWrites),2);
+  assert.doesNotMatch(await notices.textContent(),/Friend fixture/);
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Older notices and account reset passed at ' + width + 'px');
