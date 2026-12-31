@@ -1862,7 +1862,7 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision,textBusy=
    // Decoding and canvas encoding can stall on mobile. Once retired,
    // a late bitmap must never replace a newer selection.
    const blob=await readEventAttachmentMetadata(
-    (_,valid)=>prepareProfilePhoto(file,valid),draft.preparing,current,20000);
+    (signal,valid)=>prepareProfilePhoto(file,valid,signal),draft.preparing,current,20000);
    if(!current())return;
    draft.blob=blob;draft.url=URL.createObjectURL(blob);
    preview.src=draft.url;preview.hidden=false;input.required=false;
