@@ -520,14 +520,16 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(()=>{
     retireNotificationRefresh();
     const original=api,state=demo.notificationPoll={reads:0,entered:false,original};
+    const user=session.user.id;
+    state.row=n=>({id:'aaaabbbb-cccc-4ddd-8eee-'+String(n).padStart(12,'0'),recipient_id:user,status:'pending'});
     api=async(path,options,guard,...rest)=>{
-      if(path.startsWith('/rest/v1/friendships?recipient_id=eq.')&&path.includes('status=eq.pending&select=id&limit=1000')){
+      if(path.startsWith('/rest/v1/friendships?recipient_id=eq.')&&path.includes('status=eq.pending&select=id,recipient_id,status&limit=1000')){
         ++state.reads;
         if(state.reads===1){
           state.signal=options.signal;state.guard=guard;state.entered=true;
           return new Promise(resolve=>state.release=resolve);
         }
-        return [{id:'fresh-notice-1'},{id:'fresh-notice-2'}];
+        return [state.row(801),state.row(802)];
       }
       return original(path,options,guard,...rest);
     };
@@ -542,7 +544,7 @@ async function checkDirectory(browser, viewport) {
     const snapshot=await page.evaluate(()=>({bell:document.getElementById('notificationsOpen').textContent,list:document.getElementById('notificationsList').textContent}));
     assert.match(snapshot.bell,/2/);
     await page.evaluate(async()=>{
-      demo.notificationPoll.release([{id:'stale-notice'}]);
+      demo.notificationPoll.release([demo.notificationPoll.row(803)]);
       await demo.notificationPoll.old;
       await new Promise(resolve=>setTimeout(resolve,0));
     });
