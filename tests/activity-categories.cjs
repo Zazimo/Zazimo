@@ -263,7 +263,7 @@ async function checkNoticePages(browser, width) {
     window.announcementWrites=0;window.announcementCommitted=false;
     window.fetch=async (input,options={})=>{
       const url=new URL(input,location.href);
-      if(url.pathname==='/rest/v1/event_chat_pins')return Response.json([{event_id:event,message_id:message}]);
+      if(url.pathname==='/rest/v1/event_chat_pins')return Response.json([{event_id:event,message_id:message,event_chat_messages:{event_id:event,author_id:"00000000-0000-4000-8000-000000000666"}}]);
       if(url.pathname==='/rest/v1/event_announcement_reads'){
         if(options.method==='POST'){
           window.announcementWrites++;
@@ -286,6 +286,26 @@ async function checkNoticePages(browser, width) {
   await announcementRetry.click();
   await notices.getByText('Žiadne nové upozornenia.').waitFor();
   assert.equal(await page.evaluate(()=>window.announcementWrites),2);
+  // A malformed or unavailable mute snapshot cannot announce an unmuted chat.
+  await page.evaluate(async()=>{
+    const user='00000000-0000-4000-8000-000000000111',event='00000000-0000-4000-8000-000000000555';
+    window.chatSnapshotMode='invalid';
+    window.fetch=async input=>{
+      const url=new URL(input,location.href);
+      if(url.pathname==='/rest/v1/rpc/event_chat_unread')return Response.json([{event_id:event,unread:window.chatSnapshotMode==='invalid'?'bad':2}]);
+      if(url.pathname==='/rest/v1/event_chat_mutes')return Response.json(window.chatSnapshotMode==='foreign'?[{event_id:event,user_id:event,muted:true}]:window.chatSnapshotMode==='muted'?[{event_id:event,user_id:user,muted:true}]:[]);
+      return Response.json([]);
+    };
+    await refreshNotifications();
+  });
+  assert.match(await page.textContent('#notificationsOpen'),/\?/);
+  assert.doesNotMatch(await notices.textContent(),/NaN|bad/);
+  await page.evaluate(async()=>{window.chatSnapshotMode='foreign';await refreshNotifications();});
+  assert.match(await page.textContent('#notificationsOpen'),/\?/);
+  await page.evaluate(async()=>{window.chatSnapshotMode='valid';await refreshNotifications();});
+  assert.equal(await page.textContent('#notificationsOpen'),'🔔 2');
+  await page.evaluate(async()=>{window.chatSnapshotMode='muted';await refreshNotifications();});
+  assert.equal(await page.textContent('#notificationsOpen'),'🔔');
   await page.evaluate(async()=>{
     const user='00000000-0000-4000-8000-000000000111',event='00000000-0000-4000-8000-000000000555';
     localStorage.setItem('zazimo.notifications.'+user,JSON.stringify({friendEvents:false,chats:false}));

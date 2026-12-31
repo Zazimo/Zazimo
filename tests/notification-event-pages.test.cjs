@@ -24,8 +24,10 @@ class Element{
  append(...nodes){this.children.push(...nodes);}
  contains(node){return this===node||this.children.some(child=>child.contains(node));}
 }
+const fixtureEvent="00000000-0000-4000-8000-000000000101",fixturePin="00000000-0000-4000-8000-000000000102",fixtureAuthor="00000000-0000-4000-8000-000000000103";
+const fixturePinRow={event_id:fixtureEvent,message_id:fixturePin,event_chat_messages:{event_id:fixtureEvent,author_id:fixtureAuthor}};
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],eventLookup=null,pageTransform=null,patchReply=null}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],muteRows=[],readRows=[],eventLookup=null,pageTransform=null,patchReply=null}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
  const calls=[],actions=[],session={user:{id:"A"}};
@@ -44,8 +46,8 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   fetch:async(path,options)=>{
    if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>Array(other).fill({})};
    const category=Object.entries({eventChat:"/rest/v1/rpc/event_chat_unread",mutes:"/rest/v1/event_chat_mutes",transfers:"/rest/v1/ownership_transfer_requests",pins:"/rest/v1/event_chat_pins",reads:"/rest/v1/event_announcement_reads"}).find(([,prefix])=>path.startsWith(prefix))?.[0];
-   if(category){if(category==="reads"&&options.method==="POST"){actions.push("ack");return {ok:true,json:async()=>null};}return {ok:!failCategory(category),status:503,json:async()=>category==="eventChat"?chatRows:category==="pins"?pinRows:[]};}
-   if(path.startsWith("/rest/v1/events?")){actions.push("lookup");const rows=eventLookup?await eventLookup():null;return {ok:true,json:async()=>rows??[{id:"event",title:"Activity",organizer_id:"owner"}]};}
+   if(category){if(category==="reads"&&options.method==="POST"){actions.push("ack");return {ok:true,json:async()=>null};}return {ok:!failCategory(category),status:503,json:async()=>category==="eventChat"?chatRows:category==="pins"?pinRows:category==="mutes"?muteRows:category==="reads"?readRows:[]};}
+   if(path.startsWith("/rest/v1/events?")){actions.push("lookup");const rows=eventLookup?await eventLookup():null;return {ok:true,json:async()=>rows??[{id:fixtureEvent,title:"Activity",organizer_id:"owner"}]};}
    const url=new URL(path,"https://mock.invalid"),params=url.searchParams;
    calls.push({params,options,url});
    if(pause)await pause(params);
@@ -319,19 +321,19 @@ test("account reset aborts the poll immediately, even when signing back in as th
 });
 
 test("detached notification chat and announcement actions cannot read or acknowledge, even in the same account",async()=>{
- const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:2}],pinRows:[{event_id:"event",message_id:"pin"}]});
+ const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:fixtureEvent,unread:2}],pinRows:[fixturePinRow]});
  await h.load();
  const chat=h.list.children[0],announcement=h.list.children[1],open=announcement.children[1],ack=announcement.children[2];
  await h.load();
  await Promise.all([chat.onclick(),open.onclick(),ack.onclick()]);
  assert.deepEqual(h.actions,[]);
  const fresh=h.list.children[0];await fresh.onclick();
- assert.deepEqual(h.actions,["lookup","event"]);
+ assert.deepEqual(h.actions,["lookup",fixtureEvent]);
 });
 test("notification lookup finishing after A-B-A account reset cannot open the old chat",async()=>{
  let release;
  const held=new Promise(resolve=>release=resolve);
- const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:1}],eventLookup:()=>held});
+ const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:fixtureEvent,unread:1}],eventLookup:()=>held});
  await h.load();const chat=h.list.children[0],pending=chat.onclick();
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(h.actions,["lookup"]);
@@ -340,16 +342,16 @@ test("notification lookup finishing after A-B-A account reset cannot open the ol
  release();await pending;
  assert.deepEqual(h.actions,["lookup"]);
  await h.load();await h.list.children[0].onclick();
- assert.deepEqual(h.actions,["lookup","lookup","event"]);
+ assert.deepEqual(h.actions,["lookup","lookup",fixtureEvent]);
 });
 test("notification actions cannot dispatch during logout cleanup",async()=>{
- const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:1}],pinRows:[{event_id:"event",message_id:"pin"}]});
+ const h=inbox({total:0,prefs:{chats:true},chatRows:[{event_id:fixtureEvent,unread:1}],pinRows:[fixturePinRow]});
  await h.load();const chat=h.list.children[0],ack=h.list.children[1].children[2];
  vm.runInContext("logoutInProgress=true;logoutCleanupSession=session",h.context);
  await chat.onclick();await ack.onclick();
  assert.deepEqual(h.actions,[]);
  vm.runInContext("logoutInProgress=false;logoutCleanupSession=null",h.context);
- await chat.onclick();assert.deepEqual(h.actions,["lookup","event"]);
+ await chat.onclick();assert.deepEqual(h.actions,["lookup",fixtureEvent]);
 });
 
 function settingsFixture({hold=null,patchReply=null,readReply=null,clock=null}={}){
@@ -435,15 +437,15 @@ test("invalid first page is not rendered as an authoritative count",async()=>{
 test("notification chat lookup rejects foreign event and a stalled read can be retried",async()=>{
  const clock=notificationClock();let mode="foreign",release;
  const held=new Promise(resolve=>{release=resolve;});
- const h=inbox({clock,total:0,prefs:{chats:true},chatRows:[{event_id:"event",unread:1}],
+ const h=inbox({clock,total:0,prefs:{chats:true},chatRows:[{event_id:fixtureEvent,unread:1}],
   eventLookup:async()=>mode==="foreign"?[{id:"other",title:"Other",organizer_id:"owner"}]:mode==="hold"?held:undefined});
  await h.load();const button=h.list.children[0];
- await button.onclick();assert.equal(h.actions.includes("other"),false);assert.equal(h.actions.includes("event"),false);
+ await button.onclick();assert.equal(h.actions.includes("other"),false);assert.equal(h.actions.includes(fixtureEvent),false);
  mode="hold";const stalled=button.onclick();await new Promise(resolve=>setImmediate(resolve));
  clock.expire();await stalled;assert.equal(button.disabled,false);
- mode="valid";await button.onclick();assert.equal(h.actions.filter(x=>x==="event").length,1);
- release([{id:"event",title:"Late",organizer_id:"owner"}]);await new Promise(resolve=>setImmediate(resolve));
- assert.equal(h.actions.filter(x=>x==="event").length,1);assert.equal(clock.size(),0);
+ mode="valid";await button.onclick();assert.equal(h.actions.filter(x=>x===fixtureEvent).length,1);
+ release([{id:fixtureEvent,title:"Late",organizer_id:"owner"}]);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.actions.filter(x=>x===fixtureEvent).length,1);assert.equal(clock.size(),0);
 });
 
 test("notification settings reject a foreign or malformed preference row before any write",async()=>{
@@ -682,4 +684,44 @@ test("friend activity and reminder notifications batch only verified relationshi
   blockedIds.push(id(1));return [duplicate];
  });
  assert.equal(lateBlocked.length,0);
+});
+
+test("chat notification snapshots validate counts, exact pin context and complete own mute/receipt state",async()=>{
+ const good={event_id:fixtureEvent,unread:2};
+ const read={user_id:"A",message_id:fixturePin};
+ const mute={user_id:"A",event_id:fixtureEvent,muted:true};
+ const h=inbox({total:0,prefs:{chats:true},chatRows:[good],pinRows:[fixturePinRow]});
+ await h.load();assert.equal(h.bell.textContent,"🔔 3");
+ const snap=h.context.notificationChatSnapshot;
+ const check=(events,mutes,pins,reads)=>snap("A",events,mutes,pins,reads);
+ assert.equal(check([{...good,unread:"2"}],[],[],[]).eventUnread[0].unread,2);
+ for(const bad of [null,0,-1,1.5,"2.0","",false,"9007199254740992",{},Infinity]){
+  const result=check([{...good,unread:bad}],[],[],[]);
+  assert.equal(result.partial,true);assert.equal(result.eventUnread.length,0);
+ }
+ for(const rows of [[good,good],[{...good,event_id:"foreign/invalid"}]]){
+  assert.equal(check(rows,[],[],[]).partial,true);
+ }
+ for(const bad of [null,[{...mute,user_id:"B"}],[{...mute,muted:false}],[mute,mute]]){
+  const result=check([good],bad,[fixturePinRow],[]);
+  assert.equal(result.partial,true);assert.equal(result.eventUnread.length,0);assert.equal(result.unreadAnnouncements.length,0);
+ }
+ const muted=check([good],[mute],[fixturePinRow],[]);
+ assert.equal(muted.partial,false);assert.equal(muted.eventUnread.length,0);assert.equal(muted.unreadAnnouncements.length,0);
+ for(const bad of [[{...fixturePinRow,event_chat_messages:{event_id:fixturePin,author_id:fixtureAuthor}}],[{...fixturePinRow,event_chat_messages:null}],[fixturePinRow,fixturePinRow]]){
+  const result=check([good],[],bad,[]);
+  assert.equal(result.partial,true);assert.equal(result.eventUnread.length,1);assert.equal(result.unreadAnnouncements.length,0);
+ }
+ for(const bad of [null,[{...read,user_id:"B"}],[read,read]]){
+  const result=check([good],[],[fixturePinRow],bad);
+  assert.equal(result.partial,true);assert.equal(result.eventUnread.length,1);assert.equal(result.unreadAnnouncements.length,0);
+ }
+ assert.equal(check([good],[],[fixturePinRow],[read]).unreadAnnouncements.length,0);
+ const long=Array.from({length:1000},(_,i)=>({event_id:"00000000-0000-4000-8000-"+String(i).padStart(12,"0"),user_id:"A",muted:true}));
+ assert.equal(check([good],long,[fixturePinRow],[]).partial,true);
+ assert.equal(check([good],long,[fixturePinRow],[]).eventUnread.length,0);
+ const malformed=inbox({total:1,prefs:{chats:true},chatRows:[{...good,unread:"oops"}]});
+ await malformed.load();assert.equal(malformed.bell.textContent,"🔔 1+");assert.doesNotMatch(malformed.list.textContent,/NaN|oops/);
+ const foreign=inbox({total:1,prefs:{chats:true},chatRows:[good],pinRows:[fixturePinRow],muteRows:[{...mute,user_id:"B"}]});
+ await foreign.load();assert.equal(foreign.bell.textContent,"🔔 1+");
 });
