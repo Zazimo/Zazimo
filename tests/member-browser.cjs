@@ -164,6 +164,47 @@ async function checkDirectory(browser, viewport) {
   await nearby.first().waitFor();
   assert.equal(await nearby.count(), 1);
   assert.match(await nearby.first().textContent(), /Roma.*10–25 km/);
+  // An obsolete provider callback must not opt in or turn invalid coordinates into a null revoke.
+  const nearbyLocationRecovery=await page.evaluate(async()=>{
+    const original=api,originalGeo=navigator.geolocation,originalTimer=window.setTimeout,originalClear=window.clearTimeout;
+    const hiddenDescriptor=Object.getOwnPropertyDescriptor(document,"hidden");
+    let success,expire,throwProvider=false,writes=[],calls=0;
+    const fix={coords:{latitude:48.12345,longitude:11.56789}};
+    const flush=async()=>{await nearbyLocationWrite;await Promise.resolve();};
+    const restoreHidden=()=>{if(hiddenDescriptor)Object.defineProperty(document,"hidden",hiddenDescriptor);else delete document.hidden;};
+    api=async(path,options,guard,...rest)=>{
+      if(path.endsWith("/set_member_location")){if(!guard())throw Error("Retired");writes.push(JSON.parse(options.body));return null;}
+      return original(path,options,guard,...rest);
+    };
+    Object.defineProperty(navigator,"geolocation",{configurable:true,value:{getCurrentPosition(ok){calls++;success=ok;if(throwProvider)throw Error("Provider failed");}}});
+    window.setTimeout=(fn,ms,...args)=>{if(ms===15000){expire=()=>fn(...args);return 123456787;}return originalTimer(fn,ms,...args);};
+    window.clearTimeout=id=>{if(id!==123456787)originalClear(id);};
+    try{
+      nearbyEnable.onclick();const late=success;expire();late(fix);await flush();
+      const timeout=!nearbyEnable.disabled&&writes.length===0;
+      nearbyEnable.onclick();success({coords:{latitude:NaN,longitude:NaN}});await flush();
+      const invalid=!nearbyEnable.disabled&&writes.length===0;
+      nearbyEnable.onclick();const hiddenReply=success;
+      Object.defineProperty(document,"hidden",{configurable:true,value:true});
+      document.dispatchEvent(new Event("visibilitychange"));hiddenReply(fix);await flush();
+      const hidden=!nearbyEnable.disabled&&writes.length===0;restoreHidden();
+      throwProvider=true;nearbyEnable.onclick();throwProvider=false;
+      const thrown=!nearbyEnable.disabled&&writes.length===0;
+      nearbyEnable.onclick();const revokedReply=success;await nearbyDisable.onclick();revokedReply(fix);await flush();
+      const revoked=writes.length===1&&writes[0].a===null&&writes[0].b===null;
+      nearbyEnable.onclick();const duplicate=success;success(fix);duplicate({coords:{latitude:0,longitude:0}});await flush();
+      const once=writes.length===2&&writes[1].a===48.12&&writes[1].b===11.57&&!nearbyEnable.disabled;
+      // A stale queued opt-in must not be sent after closing and reopening the view.
+      let release;nearbyLocationWrite=new Promise(r=>release=r);
+      nearbyEnable.onclick();success(fix);retireNearbyAcquisition();release();await flush();
+      const queuedRetired=writes.length===2&&!nearbyEnable.disabled;
+      return {timeout,invalid,hidden,thrown,revoked,once,queuedRetired};
+    }finally{
+      retireNearbyAcquisition();restoreHidden();window.setTimeout=originalTimer;window.clearTimeout=originalClear;api=original;
+      if(originalGeo)Object.defineProperty(navigator,"geolocation",{configurable:true,value:originalGeo});else delete navigator.geolocation;
+    }
+  });
+  assert.deepEqual(nearbyLocationRecovery,{timeout:true,invalid:true,hidden:true,thrown:true,revoked:true,once:true,queuedRetired:true});
   await page.evaluate(() => { document.getElementById('nearbyPanel').open = false; });
   await page.waitForFunction(() => !document.getElementById('nearbyResults').childElementCount);
   await page.locator('#peopleSearch').fill('');
