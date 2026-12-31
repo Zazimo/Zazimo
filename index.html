@@ -7097,7 +7097,36 @@ notificationSettings.addEventListener("toggle",()=>{
  groupNotificationSettings(user,groupRoot,()=>active(groupRoot),requestFor(groupRoot));
 });
 document.getElementById("logout").addEventListener("click",()=>{notificationSettings.open=false;notificationSettingsBody.replaceChildren();});
-async function recentFriendEvents(user,posts=false,request=api){const f=await request("/rest/v1/friendships?select=requester_id,recipient_id&status=eq.accepted&or="+encodeURIComponent("(requester_id.eq."+user+",recipient_id.eq."+user+")"));const ids=[...new Set(f.map(x=>x.requester_id===user?x.recipient_id:x.requester_id))].filter(x=>x!==user&&!blockedIds.includes(x));if(!ids.length)return [];const since=new Date(Date.now()-86400000).toISOString();if(posts)return request("/rest/v1/community_posts?select=id,author_id,created_at&author_id=in.("+ids.map(encodeURIComponent).join(",")+")&created_at=gte."+encodeURIComponent(since)+"&order=created_at.desc&limit=50");return request("/rest/v1/events?select=id,title,organizer_id,created_at&organizer_id=in.("+ids.map(encodeURIComponent).join(",")+")&created_at=gte."+encodeURIComponent(since)+"&order=created_at.desc&limit=50");}
+async function recentFriendEvents(user,posts=false,request=api){
+ const rows=await request("/rest/v1/friendships?select=requester_id,recipient_id,status&status=eq.accepted&or="+encodeURIComponent("(requester_id.eq."+user+",recipient_id.eq."+user+")"),{strictJson:true});
+ if(!Array.isArray(rows)||rows.some(row=>!validGroupNotificationId(row?.requester_id)||!validGroupNotificationId(row?.recipient_id)||row.status!=="accepted"||row.requester_id===row.recipient_id||(row.requester_id!==user&&row.recipient_id!==user)))throw Error("Invalid friend notification memberships");
+ const ids=[...new Set(rows.map(row=>row.requester_id===user?row.recipient_id:row.requester_id))].filter(id=>!blockedIds.includes(id));
+ const since=new Date(Date.now()-86400000).toISOString();
+ const result=await relatedNotificationRows(ids,posts?
+  {table:"community_posts",columns:"id,author_id,created_at",owner:"author_id",time:"created_at",lower:since,limit:50}:
+  {table:"events",columns:"id,title,organizer_id,created_at",owner:"organizer_id",time:"created_at",lower:since,limit:50,title:true},request);
+ return result.filter(row=>!blockedIds.includes(row[posts?"author_id":"organizer_id"]));
+}
+// Bound the URL length, validate the relationship for every returned row and
+// preserve the category's original global limit even across many batches.
+async function relatedNotificationRows(ids,config,request){
+ const {table,columns,owner,time,lower,upper,limit,ascending,title}=config;
+ const direction=ascending?"asc":"desc",result=[],seen=new Set();
+ const key=row=>({id:row.id,created_at:row[time]});
+ const compare=(a,b)=>compareEventChangeKeys(key(a),key(b));
+ const compareBound=(row,bound)=>compareEventChangeKeys(key(row),{id:row.id,created_at:bound});
+ for(let offset=0;offset<ids.length;offset+=50){
+  const batch=ids.slice(offset,offset+50),allowed=new Set(batch);
+  const path="/rest/v1/"+table+"?select="+columns+"&"+owner+"=in.("+batch.join(",")+")&"+time+"=gte."+encodeURIComponent(lower)+(upper?"&"+time+"=lte."+encodeURIComponent(upper):"")+"&order="+time+"."+direction+",id."+direction+"&limit="+limit;
+  const rows=await request(path,{strictJson:true});
+  if(!Array.isArray(rows)||rows.length>limit)throw Error("Invalid related notifications");
+  for(const row of rows){
+   if(!validGroupNotificationId(row?.id)||!allowed.has(row[owner])||seen.has(row.id)||(title&&typeof row.title!=="string")||!eventChangeTimestampKey(row[time])||compareBound(row,lower)<0||(upper&&compareBound(row,upper)>0))throw Error("Invalid related notification");
+   seen.add(row.id);result.push(row);
+  }
+ }
+ return result.sort((a,b)=>ascending?compare(a,b):compare(b,a)).slice(0,limit);
+}
 function friendNotificationSeen(user){
  const seen=Object.create(null);
  try{
@@ -7109,7 +7138,12 @@ function friendNotificationSeen(user){
  }catch{}
  return seen;
 }
-async function upcomingNotificationEvents(user,request=api){const rows=await request("/rest/v1/event_participants?select=event_id&user_id=eq."+encodeURIComponent(user));const ids=[...new Set(rows.map(x=>x.event_id))];if(!ids.length)return [];const now=new Date(),end=new Date(now.getTime()+86400000);return request("/rest/v1/events?select=id,title,starts_at&id=in.("+ids.map(encodeURIComponent).join(",")+")&starts_at=gte."+encodeURIComponent(now.toISOString())+"&starts_at=lte."+encodeURIComponent(end.toISOString())+"&order=starts_at.asc&limit=100");}
+async function upcomingNotificationEvents(user,request=api){
+ const rows=await request("/rest/v1/event_participants?select=event_id,user_id&user_id=eq."+encodeURIComponent(user),{strictJson:true});
+ if(!Array.isArray(rows)||rows.some(row=>!validGroupNotificationId(row?.event_id)||row.user_id!==user))throw Error("Invalid reminder memberships");
+ const ids=[...new Set(rows.map(row=>row.event_id))],now=new Date(),end=new Date(now.getTime()+86400000);
+ return relatedNotificationRows(ids,{table:"events",columns:"id,title,starts_at",owner:"id",time:"starts_at",lower:now.toISOString(),upper:end.toISOString(),limit:100,ascending:true,title:true},request);
+}
 function groupNotificationIds(user){
  try{
   const value=JSON.parse(localStorage.getItem("zazimo.groupNotifications."+user)||"[]");

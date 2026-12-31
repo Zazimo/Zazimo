@@ -226,13 +226,13 @@ async function checkNoticePages(browser, width) {
     session={user:{id:user},access_token:'dummy'};
     localStorage.setItem('zazimo.notifications.'+user,JSON.stringify({friendEvents:true}));
     localStorage.setItem('zazimo.eventChanges.'+user,'false');
-    window.friendMarkWrites=0;window.friendMarkCommitted=false;
+    window.friendMarkWrites=0;window.friendMarkCommitted=false;window.friendMarkForeign=true;
     window.fetch=async (input,options={})=>{
       const url=new URL(input,location.href);
       if(url.pathname==='/rest/v1/friendships'&&url.searchParams.get('status')==='eq.accepted')
-        return Response.json([{requester_id:user,recipient_id:friend}]);
+        return Response.json([{requester_id:user,recipient_id:friend,status:'accepted'}]);
       if(url.pathname==='/rest/v1/events'&&url.searchParams.has('organizer_id'))
-        return Response.json([{id:item,title:'Friend fixture',organizer_id:friend,created_at:new Date().toISOString()}]);
+        return Response.json([{id:item,title:window.friendMarkForeign?'Foreign friend fixture':'Friend fixture',organizer_id:window.friendMarkForeign?item:friend,created_at:new Date().toISOString()}]);
       if(url.pathname==='/rest/v1/friend_notification_reads'){
         if(options.method==='POST'){window.friendMarkWrites++;if(window.friendMarkWrites===2)window.friendMarkCommitted=true;return new Response(null,{status:201});}
         return Response.json(window.friendMarkCommitted?[{user_id:user,kind:'event',item_id:item,read_at:new Date().toISOString()}]:[]);
@@ -242,6 +242,9 @@ async function checkNoticePages(browser, width) {
     document.getElementById('notificationsPanel').classList.remove('hidden');
     await refreshNotifications();
   });
+  assert.match(await page.textContent('#notificationsOpen'),/\?/);
+  assert.doesNotMatch(await notices.textContent(),/Foreign friend fixture/);
+  await page.evaluate(async()=>{window.friendMarkForeign=false;await refreshNotifications();});
   const mark=notices.getByRole('button',{name:'Označiť aktivity priateľov a skupín ako prečítané'});
   await mark.click();
   const retry=notices.getByRole('button',{name:'Uloženie zlyhalo. Skús znova.'});
@@ -283,6 +286,24 @@ async function checkNoticePages(browser, width) {
   await announcementRetry.click();
   await notices.getByText('Žiadne nové upozornenia.').waitFor();
   assert.equal(await page.evaluate(()=>window.announcementWrites),2);
+  await page.evaluate(async()=>{
+    const user='00000000-0000-4000-8000-000000000111',event='00000000-0000-4000-8000-000000000555';
+    localStorage.setItem('zazimo.notifications.'+user,JSON.stringify({friendEvents:false,chats:false}));
+    localStorage.setItem('zazimo.reminders.'+user,'true');
+    window.reminderForeign=true;
+    window.fetch=async input=>{
+      const url=new URL(input,location.href);
+      if(url.pathname==='/rest/v1/event_participants')return Response.json([{user_id:user,event_id:event}]);
+      if(url.pathname==='/rest/v1/events'&&url.searchParams.has('starts_at'))return Response.json([{id:window.reminderForeign?user:event,title:window.reminderForeign?'Foreign reminder':'Joined reminder',starts_at:new Date(Date.now()+3600000).toISOString()}]);
+      return Response.json([]);
+    };
+    await refreshNotifications();
+  });
+  assert.match(await page.textContent('#notificationsOpen'),/\?/);
+  assert.doesNotMatch(await notices.textContent(),/Foreign reminder/);
+  await page.evaluate(async()=>{window.reminderForeign=false;await refreshNotifications();});
+  assert.match(await notices.textContent(),/Joined reminder/);
+  assert.equal(await page.textContent('#notificationsOpen'),'🔔 1');
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Older notices and account reset passed at ' + width + 'px');

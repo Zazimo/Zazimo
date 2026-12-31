@@ -625,3 +625,61 @@ test("group notification choices recover malformed storage and batch only curren
  await assert.rejects(h.recentGroupNotifications(user,async(path)=>path.includes("community_members")?[{group_id:groups[0]}]:[{id:id(101),group_id:id(777),author_id:id(998),created_at:stamp}]),/Invalid group notification/);
  await assert.rejects(h.recentGroupNotifications(user,async()=>[null]),/Invalid group notification memberships/);
 });
+
+
+test("friend activity and reminder notifications batch only verified relationships, with deterministic global limits",async()=>{
+ const source=block("async function recentFriendEvents(","function friendNotificationSeen(user)")+
+  block("async function upcomingNotificationEvents(","function groupNotificationIds(user)")+
+  block("function validGroupNotificationId(","async function groupNotificationMemberships(")+
+  block("function eventChangeTimestampKey(","async function acknowledgeEventChange(");
+ const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),user=id(999);
+ const blockedIds=[id(51)],ctx={blockedIds,encodeURIComponent};
+ const h=vm.runInNewContext(source+"\n({recentFriendEvents,upcomingNotificationEvents})",ctx);
+ const friends=Array.from({length:52},(_,i)=>id(i+1));
+ const friendships=friends.map(recipient_id=>({requester_id:user,recipient_id,status:"accepted"}));
+ const calls=[],stamp=new Date().toISOString();
+ const request=async(path,options)=>{
+  calls.push(path);assert.equal(options.strictJson,true);
+  if(path.includes("/friendships?"))return [...friendships,{requester_id:friends[0],recipient_id:user,status:"accepted"}];
+  const query=new URL("https://example.test"+path),posts=query.pathname.endsWith("community_posts"),owner=posts?"author_id":"organizer_id";
+  const selected=query.searchParams.get(owner).slice(4,-1).split(",");
+  assert.ok(selected.length<=50);assert.ok(!selected.includes(id(51)));
+  assert.equal(query.searchParams.get("order"),"created_at.desc,id.desc");
+  return selected.map(friend=>({id:friend,[owner]:friend,created_at:stamp,title:"Fixture"}));
+ };
+ for(const posts of [false,true]){
+  calls.length=0;const rows=await h.recentFriendEvents(user,posts,request);
+  assert.equal(calls.length,3);assert.equal(rows.length,50);assert.equal(rows[0].id,id(52));assert.equal(rows[49].id,id(2));
+ }
+ for(const bad of [null,[{requester_id:id(777),recipient_id:id(778),status:"accepted"}],[{...friendships[0],status:"pending"}]]){
+  let count=0;await assert.rejects(h.recentFriendEvents(user,false,async()=>{count++;return bad;}),/Invalid friend/);assert.equal(count,1);
+ }
+ for(const bad of [null,[{id:id(1),organizer_id:id(777),title:"Foreign",created_at:stamp}],
+  [{id:id(1),organizer_id:id(1),title:"Old",created_at:"2000-01-01T00:00:00Z"}],
+  [{id:id(1),organizer_id:id(1),title:null,created_at:stamp}]]){
+  await assert.rejects(h.recentFriendEvents(user,false,async path=>path.includes("/friendships?")?[friendships[0]]:bad),/Invalid related/);
+ }
+ const members=Array.from({length:101},(_,i)=>({event_id:id(i+1),user_id:user})),starts=new Date(Date.now()+3600000).toISOString();
+ calls.length=0;
+ const reminderRequest=async(path,options)=>{
+  calls.push(path);assert.equal(options.strictJson,true);
+  if(path.includes("/event_participants?"))return [...members,members[0]];
+  const query=new URL("https://example.test"+path),selected=query.searchParams.get("id").slice(4,-1).split(",");
+  assert.ok(selected.length<=50);assert.equal(query.searchParams.get("order"),"starts_at.asc,id.asc");
+  assert.equal(query.searchParams.getAll("starts_at").length,2);
+  return selected.map(event=>({id:event,title:"Reminder",starts_at:starts}));
+ };
+ const upcoming=await h.upcomingNotificationEvents(user,reminderRequest);
+ assert.equal(calls.length,4);assert.equal(upcoming.length,100);assert.equal(upcoming[0].id,id(1));assert.equal(upcoming[99].id,id(100));
+ await assert.rejects(h.upcomingNotificationEvents(user,async()=>[{...members[0],user_id:id(998)}]),/Invalid reminder/);
+ for(const bad of [[{id:id(777),title:"Foreign",starts_at:starts}],[{id:id(1),title:"Expired",starts_at:"2000-01-01T00:00:00Z"}],[{id:id(1),title:"Far future",starts_at:"2099-01-01T00:00:00Z"}]]){
+  await assert.rejects(h.upcomingNotificationEvents(user,async path=>path.includes("/event_participants?")?[members[0]]:bad),/Invalid related/);
+ }
+ const duplicate={id:id(1),organizer_id:id(1),title:"Duplicate",created_at:stamp};
+ await assert.rejects(h.recentFriendEvents(user,false,async path=>path.includes("/friendships?")?[friendships[0]]:[duplicate,duplicate]),/Invalid related/);
+ const lateBlocked=await h.recentFriendEvents(user,false,async path=>{
+  if(path.includes("/friendships?"))return [friendships[0]];
+  blockedIds.push(id(1));return [duplicate];
+ });
+ assert.equal(lateBlocked.length,0);
+});
