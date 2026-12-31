@@ -482,6 +482,42 @@ async function checkDirectory(browser, viewport) {
   assert.equal(await page.locator('#premiumExpiryHint').textContent(),'');
   await page.locator('#premiumClose').click();
   assert.equal(await page.locator('#premiumAccountStatus').textContent(),'');
+  // Exercise the real notification poll across a genuine browser offline event.
+  // The fake transport deliberately ignores AbortSignal and returns its old reply later.
+  await page.evaluate(()=>{
+    retireNotificationRefresh();
+    const original=api,state=demo.notificationPoll={reads:0,entered:false,original};
+    api=async(path,options,guard,...rest)=>{
+      if(path.startsWith('/rest/v1/friendships?recipient_id=eq.')&&path.includes('status=eq.pending&select=id&limit=1000')){
+        ++state.reads;
+        if(state.reads===1){
+          state.signal=options.signal;state.guard=guard;state.entered=true;
+          return new Promise(resolve=>state.release=resolve);
+        }
+        return [{id:'fresh-notice-1'},{id:'fresh-notice-2'}];
+      }
+      return original(path,options,guard,...rest);
+    };
+    state.old=refreshNotifications();
+  });
+  try {
+    await page.waitForFunction(()=>demo.notificationPoll.entered);
+    await page.context().setOffline(true);
+    await page.waitForFunction(()=>!navigator.onLine&&demo.notificationPoll.signal.aborted&&!demo.notificationPoll.guard()&&!notificationRefreshRunning);
+    await page.context().setOffline(false);
+    await page.waitForFunction(()=>navigator.onLine&&demo.notificationPoll.reads>=2&&!notificationRefreshRunning&&document.getElementById('notificationsList').textContent.includes('2'));
+    const snapshot=await page.evaluate(()=>({bell:document.getElementById('notificationsOpen').textContent,list:document.getElementById('notificationsList').textContent}));
+    assert.match(snapshot.bell,/2/);
+    await page.evaluate(async()=>{
+      demo.notificationPoll.release([{id:'stale-notice'}]);
+      await demo.notificationPoll.old;
+      await new Promise(resolve=>setTimeout(resolve,0));
+    });
+    assert.deepEqual(await page.evaluate(()=>({bell:document.getElementById('notificationsOpen').textContent,list:document.getElementById('notificationsList').textContent})),snapshot);
+  } finally {
+    await page.context().setOffline(false);
+    await page.evaluate(()=>{retireNotificationRefresh();demo.notificationPoll.release?.([]);api=demo.notificationPoll.original;});
+  }
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();
