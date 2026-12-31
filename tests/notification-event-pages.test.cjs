@@ -25,7 +25,7 @@ class Element{
  contains(node){return this===node||this.children.some(child=>child.contains(node));}
 }
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],eventLookup=null,pageTransform=null}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],eventLookup=null,pageTransform=null,patchReply=null}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
  const calls=[],actions=[],session={user:{id:"A"}};
@@ -52,7 +52,8 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
    if(fail())return {ok:false,status:503,json:async()=>({})};
    if(options.method==="PATCH"){
     remaining--;
-    return {ok:true,json:async()=>null};
+    const receipt={id:params.get("id").slice(3),user_id:params.get("user_id").slice(3),read_at:JSON.parse(options.body).read_at};
+    return {ok:true,json:async()=>patchReply?patchReply(receipt):[receipt]};
    }
    const after=params.get("or")?.match(/id\.lt\.(\d+)/);
    const count=after?Number(after[1])-1:remaining;
@@ -483,4 +484,36 @@ test("an older preference poll cannot overwrite the confirmed settings cache",as
  assert.equal(h.storage.get("zazimo.reminders.A"),"true");
  release([previous]);await Promise.allSettled([poll]);
  assert.equal(h.storage.get("zazimo.reminders.A"),"true");
+});
+
+test("event-change pages enforce descending microseconds and cursor ordering",async()=>{
+ const h=inbox({total:3,pageTransform:rows=>rows.map((r,i)=>({...r,id:String(i+1),created_at:"2026-01-02T03:04:05.00100"+(3-i)+"Z"}))});
+ await h.load();assert.equal(h.bell.textContent,"🔔 3");
+ for(const transform of [
+  rows=>[rows[1],rows[0],...rows.slice(2)],
+  rows=>rows.map((r,i)=>({...r,created_at:"2026-01-02T03:04:05.00100"+(i+1)+"Z"}))
+ ]){
+  const bad=inbox({total:3,pageTransform:transform});await bad.load();
+  assert.equal(bad.bell.textContent,"🔔 ?");
+ }
+ let bad=true;
+ const paged=inbox({pageTransform:(rows,params)=>bad&&params.has("or")?[{...rows[0],id:"9999"}]:rows});
+ await paged.load();await paged.more().onclick();assert.equal(paged.entries().length,100);
+ bad=false;await paged.more().onclick();assert.equal(paged.entries().length,101);
+});
+test("mark read uses an exact receipt and reconciles ambiguous responses without replay",async()=>{
+ for(const patchReply of [null,r=>[{...r,user_id:"B"}],r=>[{...r,read_at:null}],r=>[],()=>{throw Error("lost receipt")} ]){
+  const h=inbox({total:2,patchReply});await h.load();
+  await h.entries()[0].children[1].onclick();await new Promise(resolve=>setImmediate(resolve));
+  const writes=h.calls.filter(c=>c.options.method==="PATCH");
+  assert.equal(writes.length,1);assert.equal(writes[0].options.headers.Prefer,"return=representation");
+  assert.equal(writes[0].params.get("select"),"id,user_id,read_at");
+  assert.equal(writes[0].options.cache,"no-store");assert.equal(writes[0].options.redirect,"error");
+  assert.equal(h.bell.textContent,"🔔 1");
+ }
+});
+test("detached mark-read button cannot dispatch",async()=>{
+ const h=inbox({total:2});await h.load();const button=h.entries()[0].children[1];
+ h.reset();await button.onclick();
+ assert.equal(h.calls.filter(c=>c.options.method==="PATCH").length,0);
 });

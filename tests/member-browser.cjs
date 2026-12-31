@@ -551,6 +551,31 @@ async function checkDirectory(browser, viewport) {
     await page.context().setOffline(false);
     await page.evaluate(()=>{retireNotificationRefresh();demo.notificationPoll.release?.([]);api=demo.notificationPoll.original;});
   }
+  // Real DOM notification acknowledgement: malformed receipt is reconciled, never replayed.
+  await page.evaluate(async()=>{
+    retireNotificationRefresh();
+    const original=api,originalRefresh=refreshNotifications,user=session.user.id;
+    const id='00000000-0000-4000-8000-000000000221';
+    const list=document.getElementById('notificationsList');
+    let writes=0,refreshes=0;
+    try{
+      api=async(path,options,guard)=>{
+        if(!guard()||options.signal.aborted||options.redirect!=='error'||options.headers.Prefer!=='return=representation')
+          throw Error('Missing notification receipt guard');
+        writes++;
+        return [{id,user_id:'wrong-account',read_at:JSON.parse(options.body).read_at}];
+      };
+      refreshNotifications=()=>{refreshes++;};
+      list.replaceChildren();
+      renderEventChanges(list,{rows:[{id,title:'receipt browser fixture',kind:'changed',time_changed:true,location_changed:false,created_at:'2026-01-02T03:04:05.001002Z'}],total:1,more:false,partial:false},user,null);
+      const mark=list.querySelector('button');
+      if(!mark)throw Error('Missing notification acknowledgement');
+      await mark.onclick();
+      if(writes!==1||refreshes!==1||mark.disabled)throw Error('Ambiguous notification receipt did not reconcile');
+      list.replaceChildren();await mark.onclick();
+      if(writes!==1)throw Error('Detached notification acknowledgement dispatched');
+    }finally{api=original;refreshNotifications=originalRefresh;list.replaceChildren();void refreshNotifications();}
+  });
   // Private warning history must not republish a closed panel's delayed response.
   await page.evaluate(()=>{
     const panel=document.getElementById('memberWarnings'),original=api;

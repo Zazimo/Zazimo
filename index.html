@@ -7039,7 +7039,7 @@ async function refreshNotifications(){
   const valid=()=>active()&&(!canSend||canSend());
   if(!valid())throw Error("Notification refresh retired");
   const read=!options.method||options.method==="GET"||path==="/rest/v1/rpc/event_chat_unread";
-  const result=await api(path,{...options,...(read?{strictJson:true,cache:"no-store"}:{}),signal},valid,onHeaders?headers=>{if(valid())onHeaders(headers);}:null);
+  const result=await api(path,{...options,...(read?{strictJson:true,cache:"no-store",redirect:"error"}:{}),signal},valid,onHeaders?headers=>{if(valid())onHeaders(headers);}:null);
   if(!valid())throw Error("Notification refresh retired");
   return result;
  };
@@ -7073,7 +7073,9 @@ const eventNoticeMessages={"de":["Freundes- und Gruppenaktivitäten als gelesen 
 async function notificationRead(active,task,timeout=20000){
  const controller=new AbortController(),signal=controller.signal;
  const wall=Date.now()+timeout,mono=performance.now()+timeout;
- const valid=()=>!signal.aborted&&active()&&Date.now()<wall&&performance.now()<mono;
+ let remaining=timeout;
+ const valid=()=>!signal.aborted&&active()&&
+  (remaining=Math.max(0,Math.min(remaining,wall-Date.now(),mono-performance.now())))>0;
  let timer;
  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error("Notification read timed out"));},timeout);});
  try{
@@ -7092,6 +7094,32 @@ async function notificationEventLookup(id,active){
   throw Error("Aktivität nicht verfügbar.");
  return {id,name:rows[0].title,organizer_id:rows[0].organizer_id};
 }
+// PostgreSQL orders timestamptz to microsecond precision, not JavaScript's milliseconds.
+function eventChangeTimestampKey(value){
+ if(typeof value!=="string")return null;
+ const match=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,6}))?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+ const ms=Date.parse(value);
+ return match&&Number.isFinite(ms)?[ms,Number((match[1]||"").padEnd(6,"0").slice(3))]:null;
+}
+function compareEventChangeKeys(left,right){
+ const a=eventChangeTimestampKey(left.created_at),b=eventChangeTimestampKey(right.created_at);
+ if(!a||!b)throw Error("Invalid notification timestamp");
+ return a[0]-b[0]||a[1]-b[1]||(left.id<right.id?-1:left.id>right.id?1:0);
+}
+async function acknowledgeEventChange(user,id,active,request=api){
+ const readAt=new Date().toISOString();
+ const path="/rest/v1/event_change_notifications?id=eq."+encodeURIComponent(id)+
+  "&user_id=eq."+encodeURIComponent(user)+"&read_at=is.null&select=id,user_id,read_at";
+ return notificationRead(active,async(signal,valid)=>{
+  const rows=await request(path,{method:"PATCH",headers:{Prefer:"return=representation"},
+   body:JSON.stringify({read_at:readAt}),signal,strictJson:true,cache:"no-store",redirect:"error"},valid);
+  const row=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+  const actual=eventChangeTimestampKey(row?.read_at),expected=eventChangeTimestampKey(readAt);
+  if(!valid()||row?.id!==id||row.user_id!==user||!actual||actual[0]!==expected[0]||actual[1]!==expected[1])
+   throw Error("Notification acknowledgement unconfirmed");
+  return true;
+ });
+}
 const eventChangePageSize=100;
 const olderNoticeLabels={
  de:"Ältere Benachrichtigungen laden",en:"Load older notifications",sk:"Načítať staršie upozornenia",
@@ -7107,13 +7135,12 @@ async function eventChangePage(user,active,cursor=null,request=api){
   encodeURIComponent(user)+"&read_at=is.null&order=created_at.desc,id.desc&limit="+eventChangePageSize+after;
  let range;
  const rows=await request(path,{headers:{Prefer:"count=exact"},cache:"no-store",redirect:"error",strictJson:true},active,h=>{range=h?.get("Content-Range")});
- const ids=new Set();
- if(!Array.isArray(rows)||rows.length>eventChangePageSize||rows.some(row=>{
+ const ids=new Set();let previous=cursor;
+ if(!active()||!Array.isArray(rows)||rows.length>eventChangePageSize||rows.some(row=>{
   if(!row||typeof row.id!=="string"||! /^[a-zA-Z0-9-]+$/.test(row.id)||ids.has(row.id)||row.id===cursor?.id||
-    typeof row.title!=="string"||typeof row.created_at!=="string"||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(row.created_at)||
-    !Number.isFinite(Date.parse(row.created_at)))return true;
-  ids.add(row.id);return false;
+    typeof row.title!=="string"||!eventChangeTimestampKey(row.created_at)||
+    (previous&&compareEventChangeKeys(row,previous)>=0))return true;
+  ids.add(row.id);previous=row;return false;
  }))throw Error("Invalid notification page");
  // Only the first page contributes to the bell. Later totals are relative to the cursor.
  const match=/^(?:0-(\d+)|\*)\/(\d+)$/.exec(range||"");
@@ -7159,15 +7186,22 @@ function renderEventChanges(list,page,user,previous){
    p.textContent=(event.kind==="cancelled"?eventNoticeText(3):eventNoticeText(4)+[event.time_changed?eventNoticeText(5):"",event.location_changed?eventNoticeText(6):""].filter(Boolean).join(", ")+"): ")+event.title;
    b.type="button";b.className="favorite";b.textContent=eventNoticeText(7);
    b.onclick=async()=>{
-    if(!active()||b.disabled)return;
+    const foreground=()=>navigator.onLine!==false&&!document.hidden;
+    const canWrite=()=>active()&&foreground()&&entries.contains(b);
+    if(!canWrite()||b.disabled)return;
     b.disabled=true;
     try{
-     await api("/rest/v1/event_change_notifications?id=eq."+encodeURIComponent(event.id)+"&user_id=eq."+encodeURIComponent(user)+"&read_at=is.null",
-      {method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({read_at:new Date().toISOString()})},sameAccount);
-     // A successful write must invalidate even a page without an exact total.
-     eventChangeViews.delete(box);
-     if(sameAccount())refreshNotifications();
-    }catch{if(active()){b.disabled=false;b.textContent=eventNoticeText(8);}}
+     await acknowledgeEventChange(user,event.id,canWrite);
+    }catch{
+     // A lost or invalid receipt is ambiguous, not proof of failure.
+     // Re-read authoritative unread rows; never automatically replay PATCH.
+     if(canWrite()){b.disabled=false;b.textContent=eventNoticeText(8);}
+    }finally{
+     if(sameAccount()){
+      eventChangeViews.delete(box);
+      if(foreground())refreshNotifications();
+     }
+    }
    };
    row.append(p,b);entries.append(row);cursor=event;
   }
