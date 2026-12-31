@@ -6,7 +6,7 @@ const vm = require('node:vm')
 
 test('report filters ignore late results and retry the same query', async () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
-  const start = html.indexOf('const pendingRestrictions=new Set();')
+  const start = html.indexOf('const pendingRestrictions=new Set(),pendingWarnings=new Set();')
   const end = html.indexOf(';document.getElementById("memberWarnings")', start)
   assert.ok(start >= 0 && end > start)
   const requests = []
