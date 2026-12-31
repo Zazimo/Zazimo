@@ -1766,7 +1766,7 @@ function rememberActivityPhoto(fingerprint,key){
 }
 // The chat list embeds attachment IDs only. Bytes are fetched on demand with
 // the viewer's session and never persisted to browser storage.
-function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
+function activityChatPhotos({d,a,user,input,send,form,load,getRevision,textBusy=()=>false}){
  const epoch=avatarAccountEpoch;
  const active=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const allowed=()=>active()&&!!session.access_token&&!blockedIds.includes(a.organizer_id);
@@ -1811,13 +1811,13 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
   remove.hidden=preview.hidden=true;preview.removeAttribute("src");note.textContent=plan;
  }
  function buttons(){
-  picker.disabled=pick.disabled=remove.disabled=posting;
-  send.disabled=posting||!!(selection&&!selection.blob);
+  picker.disabled=pick.disabled=remove.disabled=posting||textBusy();
+  send.disabled=posting||textBusy()||!!(selection&&!selection.blob);
  }
  remove.onclick=()=>{if(!posting){reset();buttons();}};
  pick.onclick=()=>{if(!posting&&allowed()&&(!send.disabled||selection))picker.click();};
  picker.onchange=async()=>{
-  const file=picker.files[0];if(!file||!allowed()||posting)return;
+  const file=picker.files[0];if(!file||!allowed()||posting||textBusy())return;
   reset();
   const draft=selection={pending:new Map(),preparing:new AbortController()};
   const current=()=>allowed()&&selection===draft;
@@ -2045,7 +2045,7 @@ function activityChatPhotos({d,a,user,input,send,form,load,getRevision}){
    if(active())buttons();
   }
  }
- return {get selected(){return !!selection;},attach,prune,snapshot,submit};
+ return {get selected(){return !!selection;},attach,prune,snapshot,submit,syncButtons:buttons};
 }
 // Chat settings and announcement acknowledgements use verified, account-scoped
 // snapshots. A lost write receipt is reconciled by reading, never replaying.
@@ -2100,6 +2100,19 @@ async function writeEventChatPin(eventId,expected,desired,request){
  }
  const rows=await request("/rest/v1/event_chat_pins?"+filters,options);
  if(!Array.isArray(rows)||rows.length!==1||rows[0]?.event_id!==eventId||rows[0].message_id!==(desired??expected))throw Error("Pin change unconfirmed");
+}
+// Text messages have a server-generated ID. Require the exact representation
+// before clearing the draft; an interrupted write is not safe to replay.
+async function sendEventChatText(eventId,user,body,scope,current,request=api,within=readEventAttachmentMetadata){
+ const rows=await within((signal,valid)=>request("/rest/v1/event_chat_messages?select=id,event_id,author_id,body",{
+  method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({event_id:eventId,author_id:user,body}),
+  signal,cache:"no-store",redirect:"error",strictJson:true
+ },valid),scope,current,15000);
+ if(!current()||scope.signal.aborted||!Array.isArray(rows)||rows.length!==1||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(rows[0]?.id||"")||
+    rows[0].event_id!==eventId||rows[0].author_id!==user||rows[0].body!==body)
+  throw Error("Unconfirmed activity chat message");
+ return rows[0].id;
 }
 function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;if(!user||!eventId||logoutInProgress)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";const fileLabels=eventFileLabels();attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const chatActive=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const t=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
@@ -2171,7 +2184,9 @@ function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,
  for(const pending of [...recentChatReports,...pendingChatReports.values()]){
   if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
- const photos=activityChatPhotos({d,a,user,input,send,form,load,getRevision:()=>draftRevision});
+ let textSend=null,uncertainText=null;
+ d.addEventListener("close",()=>{textSend?.abort();uncertainText=null;},{once:true});
+ const photos=activityChatPhotos({d,a,user,input,send,form,load,getRevision:()=>draftRevision,textBusy:()=>!!textSend});
 if(currentLanguage!=="de"){
  const sk=currentLanguage==="sk";
  input.placeholder=sk?"Napíš správu":"Write a message";
@@ -2268,11 +2283,32 @@ void markVisibleChatRead();
 }finally{busy=false;if(loadQueued){loadQueued=false;if(chatActive())queueMicrotask(load);}}}refresh.onclick=load;
 let draftRevision=0;
 input.addEventListener("input",()=>{draftRevision++;});
-form.onsubmit=async e=>{e.preventDefault();if(session?.user?.id!==user||!d.open||send.disabled)return;
-const submittedRevision=draftRevision;
-const body=input.value.trim();
-if(photos.selected){await photos.submit(body);return;}
-if(!body)return;send.disabled=true;try{await api("/rest/v1/event_chat_messages",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({event_id:a.id,author_id:user,body})},()=>d.open&&session?.user?.id===user);if(d.open&&session?.user?.id===user){if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";status.textContent="";await load();}}catch{if(d.open&&session?.user?.id===user)status.textContent="Nachricht konnte nicht gesendet werden.";}finally{send.disabled=false;}};d.showModal();void muteControl.refresh();load();const poll=setInterval(()=>{if(!chatActive()){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
+form.onsubmit=async e=>{
+ e.preventDefault();if(!chatActive()||send.disabled||textSend)return;
+ const submittedRevision=draftRevision,body=input.value.trim();
+ if(photos.selected){await photos.submit(body);return;}
+ if(!body)return;
+ if(navigator.onLine===false){status.textContent=t("Keine Internetverbindung.","Bez internetového pripojenia.","No internet connection.");return;}
+ if(uncertainText===body&&!confirm(t("Der letzte Versand ist nicht bestätigt. Bitte Chat prüfen. Trotzdem erneut senden (möglicherweise doppelt)?","Predchádzajúce odoslanie sa nepotvrdilo. Skontroluj čet. Odoslať znova (môže vzniknúť duplikát)?","Last delivery is unconfirmed. Check the chat. Send again (may duplicate)?")))return;
+ if(!chatActive()||send.disabled||textSend||photos.selected||draftRevision!==submittedRevision||input.value.trim()!==body)return;
+ const scope=textSend=new AbortController(),current=()=>chatActive()&&textSend===scope&&!scope.signal.aborted&&navigator.onLine!==false;
+ photos.syncButtons();
+ try{
+  await sendEventChatText(eventId,user,body,scope,current);
+  if(!current())return;
+  if(uncertainText===body)uncertainText=null;
+  if(draftRevision===submittedRevision&&input.value.trim()===body)input.value="";
+  status.textContent="";
+ }catch{
+  if(chatActive()&&textSend===scope){
+   uncertainText=body;
+   status.textContent=t("Versand nicht bestätigt. Entwurf behalten; Chat vor erneutem Senden prüfen.","Odoslanie sa nepotvrdilo. Návrh zostal; pred opakovaním skontroluj čet.","Delivery unconfirmed. Draft kept; check the chat before retrying.");
+  }
+ }finally{
+  scope.abort();
+  if(textSend===scope){textSend=null;if(chatActive()){photos.syncButtons();void load();}}
+ }
+};d.showModal();void muteControl.refresh();load();const poll=setInterval(()=>{if(!chatActive()){clearInterval(poll);if(d.open)d.close();return;}if(!document.hidden)load();},10000);d.addEventListener("close",()=>clearInterval(poll),{once:true});}
 function showEventMembers(a){
  const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;
  if(!user||!eventId||logoutInProgress)return;

@@ -692,10 +692,53 @@ async function checkPinRace(browser,width) {
  console.log('Concurrent moderator pin replacement, unpin, creation and retired controls passed at '+width+'px');
 }
 
+async function checkTextDelivery(browser,width){
+ const page=await browser.newPage({viewport:{width,height:844},locale:'de-DE',serviceWorkers:'block'});
+ page.setDefaultTimeout(7500);
+ const user='44af9ae4-e03c-4903-b4df-0d7cb61e19a8',event='076d7d1d-c2a8-47f4-a4a6-dd44bcd93ca5',id='a4d6ff57-f7f2-4cbd-961f-9f69760853dc';
+ let posts=0,wrong=true;const errors=[],rows=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.context().route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),method=req.method();
+  const headers={'access-control-allow-origin':'https://zazimo.test','access-control-allow-methods':'GET,POST,PATCH','access-control-allow-headers':'apikey,authorization,content-type,prefer'};
+  const reply=(json,status=200)=>route.fulfill({json,status,headers});
+  if(url.href==='https://zazimo.test/')return route.fulfill({path:path.join(__dirname,'..','index.html')});
+  if(method==='OPTIONS')return route.fulfill({status:204,headers});
+  if(url.pathname==='/rest/v1/event_chat_messages'){
+   if(method==='GET')return reply(rows);
+   if(method==='POST'){
+    posts++;const payload=req.postDataJSON();
+    assert.equal(req.headers().prefer,'return=representation');
+    assert.equal(payload.event_id,event);assert.equal(payload.author_id,user);
+    const row={...payload,id,created_at:'2026-01-01T10:00:00Z'};
+    if(wrong)return reply([{...row,author_id:'another-account'}],201);
+    rows.unshift(row);return reply([row],201);
+   }
+  }
+  if(url.pathname.startsWith('/rest/v1/'))return reply([]);
+  return route.abort();
+ });
+ await page.goto('https://zazimo.test/');
+ await page.locator('#languageSelect').selectOption('de');
+ await page.evaluate(({user,event})=>{session={user:{id:user},access_token:'synthetic'};openEventChat({id:event,name:'Trip',organizer_id:user});},{user,event});
+ const chat=page.locator('dialog[data-event-chat]'),editor=chat.locator('textarea'),send=chat.locator('button[type="submit"]');
+ const submit=()=>chat.locator('form').evaluate(form=>form.onsubmit({preventDefault(){}}));
+ await editor.fill('Keep draft');await submit();
+ assert.equal(posts,1);assert.equal(await editor.inputValue(),'Keep draft');assert.ok(await send.isEnabled());
+ await chat.getByText('Versand nicht bestätigt. Entwurf behalten; Chat vor erneutem Senden prüfen.',{exact:true}).waitFor();
+ page.once('dialog',dialog=>dialog.dismiss());await submit();assert.equal(posts,1);
+ wrong=false;
+ page.once('dialog',dialog=>dialog.accept());await submit();
+ assert.equal(posts,2);assert.equal(await editor.inputValue(),'');
+ await chat.getByRole('log').getByText('Keep draft',{exact:true}).waitFor();
+ assert.deepEqual(errors,[]);await page.close();
+ console.log('Activity text receipt validation and deliberate retry passed at '+width+'px');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    for (const width of [390, 1280]) { await check(browser, width); await checkChatControls(browser, width); await checkPinRace(browser, width); }
+    for (const width of [390, 1280]) { await check(browser, width); await checkChatControls(browser, width); await checkPinRace(browser, width); await checkTextDelivery(browser, width); }
     await checkPhotos(browser);
     await checkPhotos(browser, true);
     for (const width of [390, 1280]) await checkReopenedPhoto(browser, width);
