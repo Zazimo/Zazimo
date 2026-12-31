@@ -1010,3 +1010,96 @@ test("warning timeout and retired panel reject noncooperative old replies; expli
  h.panel.open=true;h.ctx.avatarAccountEpoch+=2;h.ctx.api=async()=>[warningRow(7)];await h.ctx.load();
  late([warningRow(88)]);await Promise.resolve();assert.match(h.parts()[0].children[0].textContent,/warning 7/);
 });
+
+const sanctionsStart=html.indexOf('document.getElementById("sanctionsOpen").onclick='),sanctionsEnd=html.indexOf("const memberNotices=",sanctionsStart);
+assert.ok(sanctionsStart>=0&&sanctionsEnd>sanctionsStart);
+const moderationId=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),moderationOwner=moderationId(100),moderationSanction=moderationId(101);
+const sanctionRow=(user=moderationOwner)=>({id:moderationSanction,user_id:user,reason:"restriction fixture",expires_at:"2099-01-02T03:04:05.123456Z",revoked_at:null});
+const appealRow=(n=1,user=moderationOwner,status="pending")=>({id:moderationId(n),sanction_id:n===1?moderationSanction:moderationId(n+1000),user_id:user,reason:"appeal fixture "+n,status,decision_reason:null,created_at:"2026-01-02T03:04:05.123456Z"});
+function sanctionsHarness(api){
+ const dialogs=[];
+ class Node{
+  constructor(tag="div"){this.tag=tag;this.children=[];this.value="";this.listeners={};this.open=false;this.isConnected=true;this.disabled=false;this.hidden=false;}
+  set textContent(value){this.value=String(value);this.children=[];}
+  get textContent(){return this.value+this.children.map(x=>typeof x==="string"?x:x.textContent).join("");}
+  append(...v){this.children.push(...v);}
+  replaceChildren(...v){this.value="";this.children=v;}
+  setAttribute(){}
+  addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);}
+  showModal(){this.open=true;}
+  close(){this.open=false;for(const f of this.listeners.close||[])f();}
+  remove(){this.isConnected=false;}
+ }
+ const open=new Node("button"),body=new Node(),document={body,getElementById:id=>id==="sanctionsOpen"?open:null,createElement:tag=>{const n=new Node(tag);if(tag==="dialog")dialogs.push(n);return n;},querySelectorAll:()=>dialogs.filter(d=>d.isConnected)};
+ const ctx={api,session:{user:{id:moderationOwner}},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},document,AbortController,setTimeout,clearTimeout,performance:require("node:perf_hooks").performance,URLSearchParams,prompt:()=>"appeal reason",confirm:()=>true,alert:()=>{}};
+ vm.runInNewContext(html.slice(warningLeaseStart,warningLeaseEnd)+html.slice(html.indexOf("function warningTimestamp("),html.indexOf("function validMemberWarningsPage("))+html.slice(sanctionsStart,sanctionsEnd),ctx);
+ const all=(n)=>[n,...n.children.filter(x=>typeof x!=="string").flatMap(all)];
+ return {ctx,open,dialog:()=>dialogs.at(-1),button:label=>all(dialogs.at(-1)).find(n=>n.tag==="button"&&n.textContent===label&&!n.hidden),all:()=>all(dialogs.at(-1))};
+}
+test("sanctions member view rejects foreign snapshots and retries with an exact owned projection",async()=>{
+ let foreign=true;
+ const h=sanctionsHarness(async(path,options,guard)=>{
+  assert.equal(guard(),true);assert.equal(options.strictJson,true);
+  if(path.endsWith("is_platform_admin"))return false;
+  if(path.endsWith("list_communication_sanctions"))return [sanctionRow(foreign?moderationId(999):moderationOwner)];
+  assert.match(path,/user_id=eq\./);return [];
+ });
+ await h.open.onclick();assert.match(h.dialog().textContent,/Nicht verfügbar/);assert.doesNotMatch(h.dialog().textContent,/restriction fixture/);
+ foreign=false;h.button("Erneut versuchen").onclick();await new Promise(resolve=>setImmediate(resolve));
+ assert.match(h.dialog().textContent,/restriction fixture/);assert.ok(h.button("Einspruch einlegen"));
+});
+test("lost sanction appeal receipt reconciles the exact own row once without replaying submission",async()=>{
+ let writes=0,exists=false;
+ const h=sanctionsHarness(async(path,options,guard)=>{
+  assert.equal(guard(),true);
+  if(path.endsWith("is_platform_admin"))return false;
+  if(path.endsWith("list_communication_sanctions"))return [sanctionRow()];
+  if(path.endsWith("submit_sanction_appeal")){writes++;assert.deepEqual(JSON.parse(options.body),{sanction:moderationSanction,reason_text:"appeal reason"});exists=true;throw Error("lost receipt");}
+  if(path.includes("select=id,sanction_id,user_id&")){assert.match(path,/user_id=eq\./);return exists?[{id:moderationId(1),sanction_id:moderationSanction,user_id:moderationOwner}]:[];}
+  return exists?[appealRow()]:[];
+ });
+ await h.open.onclick();await h.button("Einspruch einlegen").onclick();
+ assert.equal(writes,1);const saved=h.button("Einspruch gespeichert");assert.equal(saved.disabled,true);
+ await saved.onclick();assert.equal(writes,1);
+});
+test("sanctions appeal page rejects foreign and duplicate cursor rows; retry keeps exact cursor",async()=>{
+ const rows=Array.from({length:51},(_,i)=>appealRow(51-i)),queries=[];let calls=0;
+ const h=sanctionsHarness(async(path,options,guard)=>{
+  assert.equal(guard(),true);
+  if(path.endsWith("is_platform_admin"))return false;
+  if(path.endsWith("list_communication_sanctions"))return [];
+  queries.push(new URL(path,"https://fixture.invalid").searchParams);switch(++calls){case 1:return rows;case 2:return [rows[49],rows[50]];case 3:return [{...rows[50],user_id:moderationId(999)}];default:return [rows[50]];}
+ });
+ await h.open.onclick();assert.equal(h.all().filter(n=>n.tag==="article").length,50);
+ await h.button("Weitere Einsprüche laden").onclick();assert.equal(h.all().filter(n=>n.tag==="article").length,50);
+ await h.button("Erneut versuchen").onclick();assert.equal(h.all().filter(n=>n.tag==="article").length,50);
+ await h.button("Erneut versuchen").onclick();assert.equal(h.all().filter(n=>n.tag==="article").length,51);
+ assert.equal(queries[0].get("user_id"),"eq."+moderationOwner);assert.equal(queries[1].get("or"),queries[2].get("or"));assert.equal(queries[2].get("or"),queries[3].get("or"));
+});
+test("retired sanctions dialog aborts a pending read and cannot publish to a new same-account dialog",async()=>{
+ let release,signal,guard,loads=0;
+ const h=sanctionsHarness(async(path,options,current)=>{
+  if(path.endsWith("is_platform_admin"))return false;
+  if(path.endsWith("list_communication_sanctions")){if(++loads===1){signal=options.signal;guard=current;return new Promise(done=>release=done);}return [];}
+  return [];
+ });
+ const old=h.open.onclick(),previous=h.dialog();previous.close();await old;
+ assert.equal(signal.aborted,true);assert.equal(guard(),false);
+ await h.open.onclick();release([sanctionRow()]);await Promise.resolve();
+ assert.doesNotMatch(h.dialog().textContent,/restriction fixture/);assert.match(h.dialog().textContent,/Keine Beschränkungen/);
+});
+test("admin uncertain decision and revocation refresh authoritative state without automatic replay",async()=>{
+ let decisions=0,revocations=0,decided=false,revoked=false;
+ const h=sanctionsHarness(async(path,options,guard)=>{
+  assert.equal(guard(),true);
+  if(path.endsWith("is_platform_admin"))return true;
+  if(path.endsWith("list_communication_sanctions"))return [{...sanctionRow(),revoked_at:revoked?"2026-01-02T03:04:05Z":null}];
+  if(path.endsWith("resolve_sanction_appeal")){decisions++;decided=true;throw Error("lost decision");}
+  if(path.endsWith("revoke_suspension")){revocations++;revoked=true;return false;}
+  return [appealRow(1,moderationOwner,decided?"accepted":"pending")];
+ });
+ await h.open.onclick();const old=h.button("Einspruch akzeptieren");await old.onclick();
+ assert.equal(decisions,1);assert.match(h.dialog().textContent,/Entscheidung nicht bestätigt/);assert.match(h.dialog().textContent,/accepted/);
+ await old.onclick();assert.equal(decisions,1);
+ await h.button("Aufheben").onclick();assert.equal(revocations,1);assert.match(h.dialog().textContent,/Aufhebung nicht bestätigt/);assert.match(h.dialog().textContent,/Beendet/);assert.equal(h.button("Aufheben"),undefined);
+});

@@ -545,6 +545,33 @@ async function checkDirectory(browser, viewport) {
   } finally {
     await page.evaluate(()=>{retireMemberWarnings();demo.warningRead.release?.();api=demo.warningRead.original;document.getElementById('memberWarnings').open=false;});
   }
+  // A lost appeal submission receipt must reconcile the member's exact row, not resend.
+  await page.evaluate(()=>{
+    const original=api,originalPrompt=window.prompt,owner=session.user.id;
+    const id='00000000-0000-4000-8000-000000000101',appealId='00000000-0000-4000-8000-000000000102';
+    const state=demo.sanctionsFixture={original,originalPrompt,writes:0,exists:false};
+    const row={id:appealId,sanction_id:id,user_id:owner,reason:'appeal browser fixture',status:'pending',decision_reason:null,created_at:'2026-01-02T03:04:05.123456Z'};
+    window.prompt=()=>row.reason;
+    api=async(path,options,guard,...rest)=>{
+      if(path.endsWith('/is_platform_admin'))return false;
+      if(path.endsWith('/list_communication_sanctions'))return [{id,user_id:owner,reason:'restriction browser fixture',expires_at:'2099-01-02T03:04:05Z',revoked_at:null}];
+      if(path.endsWith('/submit_sanction_appeal')){++state.writes;state.exists=true;throw Error('lost receipt fixture');}
+      if(path.startsWith('/rest/v1/sanction_appeals?'))return state.exists?[row]:[];
+      return original(path,options,guard,...rest);
+    };
+  });
+  try {
+    await page.evaluate(()=>document.getElementById('sanctionsOpen').onclick());
+    const dialog=page.locator('dialog[data-sanctions-dialog]');
+    await dialog.getByRole('button',{name:'Einspruch einlegen'}).click();
+    await dialog.getByRole('button',{name:'Einspruch gespeichert'}).waitFor();
+    assert.equal(await dialog.getByRole('button',{name:'Einspruch gespeichert'}).isDisabled(),true);
+    await page.waitForFunction(()=>document.querySelector('dialog[data-sanctions-dialog]')?.textContent.includes('appeal browser fixture'));
+    assert.equal(await page.evaluate(()=>demo.sanctionsFixture.writes),1);
+    await dialog.getByRole('button',{name:'Schließen'}).click();
+  } finally {
+    await page.evaluate(()=>{for(const dialog of document.querySelectorAll('dialog[data-sanctions-dialog]'))dialog.close();api=demo.sanctionsFixture.original;window.prompt=demo.sanctionsFixture.originalPrompt;});
+  }
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();
