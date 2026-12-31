@@ -6470,11 +6470,24 @@ document.getElementById("groupForm").onsubmit=async e=>{
 document.getElementById("logout").addEventListener("click",resetGroupDirectory);
 let discussionGroup=null;
 let pendingGroupUpload=null,groupPublishScope=null;
-let discussionRevision=0,groupDraftRevision=0,groupGpsRevision=0;
+let discussionRevision=0,groupDraftRevision=0,groupGpsRevision=0,groupGpsTimer=null;
 function cancelGroupGps(){
  ++groupGpsRevision;
+ if(groupGpsTimer!==null){clearTimeout(groupGpsTimer);groupGpsTimer=null;}
  document.getElementById("groupLocation").disabled=false;
 }
+// A one-time group meeting point is not live sharing. Invalidate its
+// local acquisition/chooser on draft, account, publication or visibility changes.
+function groupMeetingContext(){
+ if(!session?.user?.id||logoutInProgress||!discussionGroup||groupPublishScope||document.hidden||document.getElementById("groupDiscussion").classList.contains("hidden"))return null;
+ return [discussionRevision,groupDraftRevision,groupGpsRevision,groupAccountGeneration].join(":");
+}
+function retireGroupMeetingPoint(){
+ cancelGroupGps();
+ if(manualContext?.groupPost&&manualDialog.open)manualDialog.close();
+}
+window.addEventListener("pagehide",retireGroupMeetingPoint);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)retireGroupMeetingPoint();});
 function resetGroupComposer(){
  groupPublishScope?.abort();groupPublishScope=null;pendingGroupUpload=null;
  ++discussionRevision;
@@ -6790,7 +6803,32 @@ async function loadGroupPosts(prefix=""){
 async function openDiscussion(g,origin=()=>true){const user=session?.user?.id,account=groupAccountGuard(user);if(!g?.id||!account()||!origin())return;resetGroupComposer();const revision=discussionRevision;retireGroupPosts();discussionGroup=g;document.getElementById("groupDiscussionTitle").textContent=g.name+" · Diskussion";document.getElementById("groupPosts").replaceChildren();document.getElementById("groupPostBody").value="";document.getElementById("groupPostPhoto").value="";document.getElementById("groupPostStatus").textContent="";const panel=document.getElementById("groupDiscussion");panel.classList.remove("hidden");await refreshProfiles();if(!account()||!origin()||revision!==discussionRevision||discussionGroup!==g)return;await loadGroupPosts();if(account()&&origin()&&revision===discussionRevision&&discussionGroup===g)panel.scrollIntoView({behavior:"smooth"});}
 function closeDiscussion(){resetGroupComposer();retireGroupPosts();discussionGroup=null;document.getElementById("groupDiscussion").classList.add("hidden");document.getElementById("groupPosts").replaceChildren();document.getElementById("groupPostBody").value="";}
 document.getElementById("discussionClose").onclick=closeDiscussion;document.getElementById("logout").addEventListener("click",closeDiscussion);document.getElementById("groupsClose").addEventListener("click",closeDiscussion);
-document.getElementById("groupLocation").onclick=()=>{const user=session?.user?.id,g=discussionGroup,field=document.getElementById("groupPostBody"),status=document.getElementById("groupPostStatus"),button=document.getElementById("groupLocation");if(!user||!g)return;if(!navigator.geolocation){status.textContent=uiText("Standort nicht verfügbar.");return;}if(!confirm(uiText(groupMeetingConsent)))return;const draft=field.value,request=++groupGpsRevision;button.disabled=true;navigator.geolocation.getCurrentPosition(pos=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id!==user||discussionGroup!==g||field.value!==draft)return;applyGroupMeetingPoint(field,pos.coords.latitude,pos.coords.longitude,status);},()=>{if(request!==groupGpsRevision)return;button.disabled=false;if(session?.user?.id===user&&discussionGroup===g)status.textContent=uiText("Standort nicht verfügbar.");},{enableHighAccuracy:false,timeout:15000,maximumAge:0});};
+document.getElementById("groupLocation").onclick=()=>{
+ const user=session?.user?.id,g=discussionGroup,account=groupAccountGuard(user),field=document.getElementById("groupPostBody"),status=document.getElementById("groupPostStatus"),button=document.getElementById("groupLocation");
+ const before=groupMeetingContext();
+ if(!before||!account()||button.disabled)return;
+ const unavailable=()=>status.textContent=uiText("Standort nicht verfügbar.");
+ if(!navigator.geolocation){unavailable();return;}
+ if(!confirm(uiText(groupMeetingConsent))||!account()||groupMeetingContext()!==before)return;
+ cancelGroupGps();
+ const draft=field.value,request=groupGpsRevision,context=groupMeetingContext(),mono=performance.now()+15000,wall=Date.now()+15000;
+ button.disabled=true;
+ const settle=(position,failed=false)=>{
+  if(request!==groupGpsRevision)return;
+  const current=account()&&discussionGroup===g&&context!==null&&groupMeetingContext()===context&&field.value===draft;
+  const expired=performance.now()>=mono||Date.now()>=wall;
+  cancelGroupGps();
+  if(!current)return;
+  const lat=position?.coords?.latitude,lon=position?.coords?.longitude;
+  if(failed||expired||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){unavailable();return;}
+  applyGroupMeetingPoint(field,lat,lon,status);
+ };
+ // Browser geolocation timeout may exclude permission prompts or suspension.
+ // Independently bound UI recovery and reject callbacks after either clock expires.
+ groupGpsTimer=setTimeout(()=>settle(null,true),15000);
+ try{navigator.geolocation.getCurrentPosition(position=>settle(position),()=>settle(null,true),{enableHighAccuracy:false,timeout:15000,maximumAge:0});}
+ catch{settle(null,true);}
+};
 
 // A group post's ID and timestamp are assigned by the server, not the client.
 function validGroupPostReceipt(rows,groupId,user,body,path){
@@ -9419,7 +9457,7 @@ function mountLocationMap(){
   status.textContent=uiText("Karte verschieben, zoomen und Treffpunkt antippen.");
   requestAnimationFrame(()=>locationMap?.invalidateSize());
 }
-for(const [id,fieldId,cancelGps,getContext] of [["messageLocation","messageBody",invalidateMessageLocation,()=>document.getElementById("messageRecipient").value],["groupLocation","groupPostBody",cancelGroupGps,()=>discussionGroup?discussionRevision+":"+groupDraftRevision:null],["eventLocation","commentBody",invalidateEventLocation,()=>document.getElementById("eventDialog").open?currentEventId:null]]){const button=document.createElement("button");button.type="button";button.className="favorite";button.textContent="Ort auf Karte wählen";document.getElementById(id).after(button);button.onclick=()=>{const user=session?.user?.id,context=getContext();if(!user||!context)return;const field=document.getElementById(fieldId);const groupPost=id==="groupLocation";if(groupPost){if(!confirm(uiText(groupMeetingConsent)))return;}else if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;cancelGps();releaseLocationMap();resetLocationLookup();locationQuery.value="";manualContext={user,context,getContext,field,draft:field.value,groupPost};document.getElementById("manualLocationForm").reset();prepareLocationMap();};}document.getElementById("manualLocationCancel").onclick=()=>manualDialog.close();
+for(const [id,fieldId,cancelGps,getContext] of [["messageLocation","messageBody",invalidateMessageLocation,()=>document.getElementById("messageRecipient").value],["groupLocation","groupPostBody",cancelGroupGps,groupMeetingContext],["eventLocation","commentBody",invalidateEventLocation,()=>document.getElementById("eventDialog").open?currentEventId:null]]){const button=document.createElement("button");button.type="button";button.className="favorite";button.textContent="Ort auf Karte wählen";document.getElementById(id).after(button);button.onclick=()=>{const user=session?.user?.id,context=getContext();if(!user||!context)return;const field=document.getElementById(fieldId);const groupPost=id==="groupLocation";if(groupPost){if(!confirm(uiText(groupMeetingConsent)))return;}else if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;cancelGps();releaseLocationMap();resetLocationLookup();locationQuery.value="";manualContext={user,context:groupPost?getContext():context,getContext,field,draft:field.value,groupPost};document.getElementById("manualLocationForm").reset();prepareLocationMap();};}document.getElementById("manualLocationCancel").onclick=()=>manualDialog.close();
 manualDialog.addEventListener("close",()=>{
   if(manualDialog.open)return;
   releaseLocationMap();

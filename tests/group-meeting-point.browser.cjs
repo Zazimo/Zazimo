@@ -81,6 +81,42 @@ async function scenario(browser,width){
   assert.equal(await field.inputValue(),"Stretneme sa pri vchode.\n\n📍 Standort: 48.20000, 17.10000");
   assert.equal(await page.evaluate(()=>groupTest.gpsCalls),1);
   assert.equal(await page.evaluate(()=>groupTest.writes.length),0);
+  // A browser provider can ignore its timeout, throw synchronously or return after suspension.
+  const gpsRecovery=await page.evaluate(()=>{
+   const field=document.getElementById("groupPostBody"),button=document.getElementById("groupLocation"),status=document.getElementById("groupPostStatus");
+   const originalGeo=navigator.geolocation,originalConfirm=window.confirm,originalTimeout=window.setTimeout,originalClear=window.clearTimeout;
+   let success,expire,calls=0,throwProvider=false;
+   const descriptor=Object.getOwnPropertyDescriptor(document,"hidden");
+   window.confirm=()=>true;
+   Object.defineProperty(navigator,"geolocation",{configurable:true,value:{getCurrentPosition(ok){calls++;success=ok;if(throwProvider)throw Error("Provider failed");}}});
+   window.setTimeout=(fn,ms,...args)=>{if(ms===15000){expire=()=>fn(...args);return 123456789;}return originalTimeout(fn,ms,...args);};
+   window.clearTimeout=id=>{if(id!==123456789)originalClear(id);};
+   const position={coords:{latitude:0,longitude:0}};
+   const edit=text=>{field.value=text;field.dispatchEvent(new Event("input",{bubbles:true}));};
+   try{
+    edit("Timeout draft");button.onclick();const pending=button.disabled;const late=success;expire();late(position);
+    const timeout=pending&&!button.disabled&&field.value==="Timeout draft"&&!!status.textContent;
+    button.onclick();const duplicate=success;success(position);const applied=field.value.includes("0.00000, 0.00000");duplicate({coords:{latitude:1,longitude:1}});
+    const once=applied&&field.value.includes("0.00000, 0.00000")&&!button.disabled;
+    edit("Hidden draft");button.onclick();const hiddenReply=success;
+    Object.defineProperty(document,"hidden",{configurable:true,value:true});
+    document.dispatchEvent(new Event("visibilitychange"));hiddenReply(position);
+    const hidden=field.value==="Hidden draft"&&!button.disabled;
+    if(descriptor)Object.defineProperty(document,"hidden",descriptor);else delete document.hidden;
+    edit("Throw draft");throwProvider=true;button.onclick();throwProvider=false;
+    const thrown=!button.disabled&&field.value==="Throw draft";
+    edit("Invalid draft");button.onclick();success({coords:{latitude:91,longitude:0}});
+    const invalid=!button.disabled&&field.value==="Invalid draft";
+    edit("Publishing draft");const before=groupMeetingContext(),count=calls;groupPublishScope=new AbortController();button.onclick();
+    const publishing=before!==null&&groupMeetingContext()===null&&calls===count;groupPublishScope=null;
+    return {timeout,once,hidden,thrown,invalid,publishing};
+   }finally{
+    cancelGroupGps();groupPublishScope=null;window.confirm=originalConfirm;window.setTimeout=originalTimeout;window.clearTimeout=originalClear;
+    Object.defineProperty(navigator,"geolocation",{configurable:true,value:originalGeo});
+    if(descriptor)Object.defineProperty(document,"hidden",descriptor);else delete document.hidden;
+   }
+  });
+  assert.deepEqual(gpsRecovery,{timeout:true,once:true,hidden:true,thrown:true,invalid:true,publishing:true});
   await field.fill("x".repeat(1990));
   await consent(map,true);await point("48.13715","11.57549");
   assert.equal(await dialog.isVisible(),true);assert.equal(await field.inputValue(),"x".repeat(1990));
