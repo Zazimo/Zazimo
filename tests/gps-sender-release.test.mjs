@@ -3011,7 +3011,9 @@ async function runBlockLifecycleTests(html){
  if(start<0||end<=start)throw Error("Missing block lifecycle module");
  const actions=html.indexOf("let friendships=[];"),afterActions=html.indexOf("async function friendshipSnapshot(",actions);
  if(actions<0||afterActions<=actions)throw Error("Missing bounded friendship operations");
- const source=html.slice(actions,afterActions)+"\n"+html.slice(start,end);
+ const leaseStart=html.indexOf("function eventAttachmentLease("),leaseEnd=html.indexOf("\n// Storage list rows",leaseStart);
+ if(leaseStart<0||leaseEnd<=leaseStart)throw Error("Missing actual operation lease");
+ const source=html.slice(leaseStart,leaseEnd)+"\n"+html.slice(actions,afterActions)+"\n"+html.slice(start,end);
  const alice="00000000-0000-4000-8000-000000000001";
  const bob="00000000-0000-4000-8000-000000000002";
  const charlie="00000000-0000-4000-8000-000000000003";
