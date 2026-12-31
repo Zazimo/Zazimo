@@ -1,5 +1,9 @@
 # ZAZIMO development status
 
+## Event-comment native fixture compatibility · 31 December 2026
+
+Exact functional candidate [732233e](https://github.com/Zazimo/Zazimo/commit/732233ed228a686e4024d6b118325c533bc01b2f) passed eight push workflows: GPS 53041011039, chat 53041011075, contacts 53041011068, pagination 53041011008, reconnect 53041011006, static 53041011034, offline 53041011035, application 53041011025. Browser workflow 53041011016 failed in the pre-browser extracted Node harness (five activity-invite comment tests: missing document.addEventListener). The first candidate browser run was cancelled by the subsequent push; the latest native browser run remains required for both modules. This correction provides real callback registration stubs on document/window in the existing isolated harness and adds assertions for timer expiry, duplicate callback, visibility and pagehide. Runtime code unchanged. Updated test file parsed; native rerun required. No hosted or production changes.
+
 ## Event-comment one-time location acquisition · 31 December 2026
 
 Second independent block in the same cycle. Previous group reaction/comment candidate [ba46c35](https://github.com/Zazimo/Zazimo/commit/ba46c359254a077b65c666340d6fdf99a51dc201) had seven successful exact-head workflows (GPS, static, pagination, reconnect, offline, application, chat); browser 53040774731 and contact 53040774729 were pending at block selection. Rechecked #59 and integration/work branch claims; no overlapping interactive draft. Existing hosted GPS, #55 and cover release gates unchanged. Production and staging unchanged.

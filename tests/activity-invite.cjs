@@ -406,7 +406,7 @@ function commentHarness(sourceText=source){
  const fields={},calls=[],alerts=[],positions=[];
  const node=tag=>({tag,children:[],handlers:{},isConnected:true,open:false,disabled:false,value:"",textContent:"",append(...children){this.children.push(...children);},replaceChildren(){for(const child of this.children)child.isConnected=false;this.children=[];this.textContent="";},addEventListener(name,fn){this.handlers[name]=fn;},dispatchEvent(e){this.handlers[e.type]?.(e);},querySelector(){return this.submit??=node("submit");}});
  const el=id=>fields[id]??=node(id);
- const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,publicProfiles:[],uiText:x=>x,activityLocale:()=>"en",Event:class{constructor(type){this.type=type;}},document:{getElementById:el,createElement:node},navigator:{onLine:true,geolocation:{getCurrentPosition:(success,fail)=>positions.push({success,fail})}},AbortController,setTimeout,clearTimeout,performance,confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,publicProfiles:[],uiText:x=>x,activityLocale:()=>"en",Event:class{constructor(type){this.type=type;}},document:{getElementById:el,createElement:node,hidden:false,handlers:{},addEventListener(name,fn){this.handlers[name]=fn;}},window:{handlers:{},addEventListener(name,fn){this.handlers[name]=fn;}},navigator:{onLine:true,geolocation:{getCurrentPosition:(success,fail)=>positions.push({success,fail})}},AbortController,setTimeout,clearTimeout,performance,confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
  context.respond=async()=>[{id:"own",event_id:"event",user_id:"viewer",body:"Comment",created_at:"2026-01-01"}];
  const helperStart=sourceText.indexOf("async function readEventAttachmentMetadata("),helperEnd=sourceText.indexOf("\nfunction validEventAttachmentName",helperStart);
  assert.ok(helperStart>=0&&helperEnd>helperStart);
@@ -478,6 +478,24 @@ test("old comment send cannot clear a new draft or unlock a new pending send",as
  assert.equal(h.el("commentBody").value,"");assert.equal(h.el("commentForm").querySelector().disabled,false);
 });
 
+
+test("event comment location expires independently and cannot survive visibility or repeated callbacks",async()=>{
+ const h=commentHarness();await h.open();
+ const button=h.el("eventLocation"),field=h.el("commentBody"),fix={coords:{latitude:0,longitude:0}};
+ let expire;const originalTimer=h.context.setTimeout,originalClear=h.context.clearTimeout;
+ h.context.setTimeout=(fn,ms,...args)=>{if(ms===15000){expire=()=>fn(...args);return 123456788;}return originalTimer(fn,ms,...args);};
+ h.context.clearTimeout=id=>{if(id!==123456788)originalClear(id);};
+ try{
+  field.value="Keep";button.onclick();assert.equal(button.disabled,true);
+  const old=h.positions.at(-1);expire();old.success(fix);assert.equal(field.value,"Keep");assert.equal(button.disabled,false);
+  button.onclick();const duplicate=h.positions.at(-1);duplicate.success(fix);duplicate.success({coords:{latitude:1,longitude:1}});
+  assert.equal(field.value,"📍 Standort: 0.00000, 0.00000");
+  field.value="Hidden";button.onclick();const hidden=h.positions.at(-1);h.context.document.hidden=true;h.context.document.handlers.visibilitychange();hidden.success(fix);
+  assert.equal(field.value,"Hidden");assert.equal(button.disabled,false);
+  h.context.document.hidden=false;button.onclick();const leaving=h.positions.at(-1);h.context.window.handlers.pagehide();leaving.success(fix);
+  assert.equal(field.value,"Hidden");assert.equal(button.disabled,false);
+ }finally{h.context.resetEventComment();h.context.setTimeout=originalTimer;h.context.clearTimeout=originalClear;}
+});
 
 function editorStaffHarness(sourceText=source){
  const helperStart=sourceText.indexOf("function activityActionContext("),helperEnd=sourceText.indexOf("function bindActivityDetails(",helperStart);
