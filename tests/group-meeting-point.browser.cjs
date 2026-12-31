@@ -592,6 +592,64 @@ async function scenario(browser,width){
    return {valid,wrong,wrongOwner,invalid,wrongCapability,duplicate,good:!!good,count,hidden,stillHidden,signs,dispatches,staleNav};
   });
   assert.deepEqual(privacy,{valid:"test-group/member/fixture.jpg",wrong:null,wrongOwner:null,invalid:null,wrongCapability:null,duplicate:null,good:true,count:2,hidden:true,stillHidden:true,signs:1,dispatches:0,staleNav:0});
+  // A noncooperative Storage response cannot publish a capability after a
+  // timeout or parent view retirement. The next explicit refresh can retry.
+  const photoLease=await page.evaluate(async()=>{
+   const original=api,timer=window.setTimeout,root=document.getElementById("feedPosts");
+   const p={id:"lease-photo",group_id:"test-group",author_id:"member",body:"Fixture",created_at:"2026-12-29T12:00:00Z",photo_path:"test-group/member/lease.jpg"};
+   const pending=[];let calls=0;
+   const mount=()=>{const card=document.createElement("article");root.append(card);return card;};
+   const pause=()=>new Promise(resolve=>timer(resolve,30));
+   window.setTimeout=(fn,ms,...args)=>timer(fn,ms===15000?5:ms,...args);
+   api=async(path,options,guard,...rest)=>{
+    if(!path.startsWith("/storage/v1/object/sign/community-photos/"))return original(path,options,guard,...rest);
+    if(!guard()||!options.signal||!options.strictJson||options.cache!=="no-store"||options.redirect!=="error")throw Error("Missing photo lease");
+    calls++;return new Promise(resolve=>pending.push({resolve,signal:options.signal}));
+   };
+   const reply={signedURL:"/object/sign/community-photos/test-group/member/lease.jpg?token=fixture"};
+   const first=mount(),second=mount(),third=mount();
+   try{
+    const a=new AbortController(),one=appendCommunityPhoto(first,p,p.group_id,()=>true,a);
+    await one;
+    const timedOut=pending[0].signal.aborted&&first.querySelector("img").hidden&&!!first.querySelector("p")&&!first.querySelector("img").hasAttribute("src");
+    pending[0].resolve(reply);await pause();
+    const lateSafe=!first.querySelector("img").hasAttribute("src");
+    const b=new AbortController(),two=appendCommunityPhoto(second,p,p.group_id,()=>true,b);
+    await Promise.resolve();b.abort();await two;
+    pending[1].resolve(reply);await pause();
+    const retired=pending[1].signal.aborted&&!second.querySelector("img").hasAttribute("src")&&!second.querySelector("p");
+    window.setTimeout=timer;
+    const c=new AbortController(),three=appendCommunityPhoto(third,p,p.group_id,()=>true,c);
+    await Promise.resolve();pending[2].resolve(reply);await three;
+    return {timedOut,lateSafe,retired,retry:third.querySelector("img").getAttribute("src")?.includes("token=fixture")===true,calls};
+   }finally{window.setTimeout=timer;api=original;first.remove();second.remove();third.remove();}
+  });
+  assert.deepEqual(photoLease,{timedOut:true,lateSafe:true,retired:true,retry:true,calls:3});
+  const feedLease=await page.evaluate(async()=>{
+   const original=api,timer=window.setTimeout,root=document.getElementById("feedPosts"),status=document.getElementById("feedStatus");
+   const pending=[];let hold=true;
+   window.setTimeout=(fn,ms,...args)=>timer(fn,ms===15000?5:ms,...args);
+   api=async(path,options,guard,...rest)=>{
+    if(hold&&path.startsWith("/rest/v1/community_posts?")&&path.includes("limit=30")){
+     if(!guard()||!options.signal||!options.strictJson)throw Error("Missing feed lease");
+     return new Promise(resolve=>pending.push({resolve,signal:options.signal}));
+    }
+    return original(path,options,guard,...rest);
+   };
+   try{
+    await refreshSocialFeed();
+    const timedOut=pending[0].signal.aborted&&status.textContent.includes("Feed konnte nicht geladen")&&!root.querySelector("article");
+    pending[0].resolve(groupTest.posts);await new Promise(resolve=>timer(resolve,30));
+    const lateSafe=!root.querySelector("article");
+    window.setTimeout=timer;
+    const old=refreshSocialFeed();await Promise.resolve();resetSocialFeed();await old;
+    pending[1].resolve(groupTest.posts);
+    const retired=pending[1].signal.aborted&&!root.querySelector("article");
+    hold=false;await refreshSocialFeed();
+    return {timedOut,lateSafe,retired,retry:!!root.querySelector("article")};
+   }finally{window.setTimeout=timer;api=original;}
+  });
+  assert.deepEqual(feedLease,{timedOut:true,lateSafe:true,retired:true,retry:true});
   // The actual account transition must synchronously retire feed cards.
   const reset=await page.evaluate(async()=>{
    const oldFeed=document.getElementById("feedPosts");

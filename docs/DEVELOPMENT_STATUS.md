@@ -1,5 +1,11 @@
 # ZAZIMO development status
 
+## Community feed and private photo transport · 31 December 2026
+
+Starting integration HEAD `0bf5e74aab5b052734cbcae2b8f3fbaf3693c582`; main `48f591956984b156f7fb1d2b30638b98804f1c9e`. Prior activity comment mobile [browser 52869929854](https://github.com/Zazimo/Zazimo/actions/runs/52869929854) completed SUCCESS; no repeat of the December 26 activity chat photo fix. GPS #54, contact #55 and cover #52 hosted acceptance/release gates remain unchanged. Production GPS cron active and last completed purge successful at 01:20 UTC; staging zero shares/expired shares. Production 37 public tables all RLS enabled, latest migration 20261223075309. No new database or hosted account writes.
+
+**Branch implementation, CI pending:** reuse the 15-second dual-clock metadata lease for group-discussion and feed private photo signing, including strict JSON, current view and parent abort checks. The feed now owns an abortable scope for its list reads, membership navigation and signed capabilities; explicit refresh or account reset retires the old scope. Noncooperative old responses cannot publish a capability or feed snapshot after timeout/retirement. Existing five-minute Storage URL lifetime and RLS remain unchanged; already-issued URLs are not revocable by this client. Added simulated mobile/desktop Chromium cases for timeout, late response, cancellation and fresh retry, using existing synthetic browser fixtures only. Parsed 2 inline scripts and the changed test file; native CI must complete before calling this technically verified. No production deployment or product rule change. Supabase changelog reviewed; no new API behavior adopted.
+
 ## Activity comment transport recovery · 31 December 2026
 
 Starting integration HEAD `aa021bfdfa5346bfd56a92beafd8ad6755c2e01f`, main unchanged `48f591956984b156f7fb1d2b30638b98804f1c9e` (14 returned successful exact-head push workflows). Reviewed four open issues, open PRs including #53/#54/#55 and cover #52, previous status and production migrations. The previously pending [message recovery browser workflow 52862607116](https://github.com/Zazimo/Zazimo/actions/runs/52862607116) completed successfully; its job 163647680610 passed the actual mobile/desktop overview and badge step. Do not reimplement that block.

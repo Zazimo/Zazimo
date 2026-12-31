@@ -6541,18 +6541,20 @@ function communityPhotoSignedURL(result,path){
   return API+"/storage/v1"+prefix+path+"?"+new URLSearchParams({token:url.searchParams.get("token")});
  }catch{return null;}
 }
-function appendCommunityPhoto(card,post,groupId,active){
+function appendCommunityPhoto(card,post,groupId,active,scope){
  if(!post?.photo_path)return;
  const path=communityPhotoPath(post,groupId);
- const current=()=>active()&&card.isConnected&&!blockedIds.includes(post.author_id);
+ const current=()=>!scope.signal.aborted&&active()&&card.isConnected&&!blockedIds.includes(post.author_id);
  const fail=()=>{if(current()){const note=document.createElement("p");note.className="small";note.textContent=uiText("Foto konnte nicht geladen werden.");card.append(note);}};
  const img=document.createElement("img");img.alt=uiText("Beitragsfoto");img.loading="lazy";img.decoding="async";img.hidden=true;img.referrerPolicy="no-referrer";img.style.cssText="width:100%;max-height:420px;object-fit:contain;border-radius:12px";card.append(img);
  // The card is appended by the caller before this microtask. No detached view signs a new capability.
- Promise.resolve().then(async()=>{
-  if(!current())return;
+ return Promise.resolve().then(async()=>{
+  if(!current()||scope.signal.aborted)return;
   if(!path){fail();return;}
   try{
-   const result=await api("/storage/v1/object/sign/community-photos/"+path,{method:"POST",cache:"no-store",redirect:"error",body:JSON.stringify({expiresIn:300})},current);
+   // Retire pending private capabilities with the parent view, including a
+   // token refresh or Storage signer that never settles.
+   const result=await readEventAttachmentMetadata((signal,valid)=>api("/storage/v1/object/sign/community-photos/"+path,{method:"POST",signal,cache:"no-store",redirect:"error",strictJson:true,body:JSON.stringify({expiresIn:300})},valid),scope,current,15000);
    if(!current())return;
    const url=communityPhotoSignedURL(result,path);
    if(!url){fail();return;}
@@ -6596,7 +6598,7 @@ async function loadGroupPosts(prefix=""){
    const author=document.createElement("strong");author.textContent=publicProfiles.find(x=>x.id===p.author_id)?.display_name||"ZAZIMO Mitglied";
    const time=document.createElement("p");time.className="small";time.textContent=new Date(p.created_at).toLocaleString("de-DE");
    const body=document.createElement("p");body.className="detail-description";body.textContent=p.body;appendGroupMeetingLink(body,p.body);
-   card.append(author,time,body);appendCommunityPhoto(card,p,g.id,active);
+   card.append(author,time,body);appendCommunityPhoto(card,p,g.id,active,scope);
    if(p.author_id===user||g.owner_id===user){
     const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent=message("Löschen","Odstrániť","Delete");
     const current=()=>active()&&card.isConnected&&!blockedIds.includes(p.author_id)&&(p.author_id===user||g.owner_id===user);
@@ -7061,17 +7063,20 @@ function resetNotificationView(){
 }
 function syncNotifications(){const active=!!session?.user;document.getElementById("notificationsOpen").classList.toggle("hidden",!active);if(notificationTimer){clearInterval(notificationTimer);notificationTimer=null;}if(active){refreshNotifications();notificationTimer=setInterval(()=>{if(!document.hidden&&navigator.onLine!==false&&session?.user)refreshNotifications();},30000);}else{document.getElementById("notificationsPanel").classList.add("hidden");document.getElementById("notificationsList").replaceChildren();}}
 document.getElementById("notificationsOpen").onclick=()=>{const panel=document.getElementById("notificationsPanel");panel.classList.remove("hidden");refreshNotifications();panel.scrollIntoView({behavior:"smooth"});};document.getElementById("notificationsClose").onclick=()=>document.getElementById("notificationsPanel").classList.add("hidden");
-let feedGeneration=0;
-function resetSocialFeed(){++feedGeneration;document.getElementById("feedPosts").replaceChildren();document.getElementById("feedStatus").textContent="";document.getElementById("socialFeed").classList.add("hidden");}
+let feedGeneration=0,feedScope=null;
+function retireSocialFeed(){++feedGeneration;feedScope?.abort();feedScope=null;}
+function resetSocialFeed(){retireSocialFeed();document.getElementById("feedPosts").replaceChildren();document.getElementById("feedStatus").textContent="";document.getElementById("socialFeed").classList.add("hidden");}
 const feedMessages={"de":["Beiträge werden geladen…","Neueste Beiträge aus deinen Gruppen","Noch keine Beiträge. Entdecke Gruppen und werde Teil der Community.","ZAZIMO Mitglied"],"en":["Loading posts…","Latest posts from your groups","No posts yet. Discover groups and join the community.","ZAZIMO member"],"sk":["Načítavam príspevky…","Najnovšie príspevky z tvojich skupín","Zatiaľ žiadne príspevky. Objav skupiny a pridaj sa ku komunite.","Člen ZAZIMO"],"cs":["Načítám příspěvky…","Nejnovější příspěvky z tvých skupin","Zatím žádné příspěvky. Objev skupiny a přidej se ke komunitě.","Člen ZAZIMO"],"pl":["Wczytywanie postów…","Najnowsze posty z Twoich grup","Brak postów. Odkrywaj grupy i dołącz do społeczności.","Członek ZAZIMO"],"hu":["Bejegyzések betöltése…","Csoportjaid legújabb bejegyzései","Még nincsenek bejegyzések. Fedezz fel csoportokat és csatlakozz a közösséghez.","ZAZIMO-tag"],"fr":["Chargement des publications…","Dernières publications de vos groupes","Aucune publication. Découvrez des groupes et rejoignez la communauté.","Membre ZAZIMO"],"es":["Cargando publicaciones…","Últimas publicaciones de tus grupos","Aún no hay publicaciones. Descubre grupos y únete a la comunidad.","Miembro de ZAZIMO"],"pt":["A carregar publicações…","Últimas publicações dos teus grupos","Ainda sem publicações. Descobre grupos e junta-te à comunidade.","Membro ZAZIMO"],"it":["Caricamento dei post…","Ultimi post dei tuoi gruppi","Nessun post. Scopri i gruppi e unisciti alla comunità.","Membro ZAZIMO"],"tr":["Gönderiler yükleniyor…","Gruplarındaki son gönderiler","Henüz gönderi yok. Grupları keşfet ve topluluğa katıl.","ZAZIMO üyesi"],"uk":["Завантаження дописів…","Останні дописи ваших груп","Дописів ще немає. Знайдіть групи та долучіться до спільноти.","Учасник ZAZIMO"],"ru":["Загрузка публикаций…","Последние публикации ваших групп","Публикаций пока нет. Найдите группы и присоединяйтесь к сообществу.","Участник ZAZIMO"],"ar":["جارٍ تحميل المنشورات…","أحدث منشورات مجموعاتك","لا توجد منشورات بعد. اكتشف المجموعات وانضم إلى المجتمع.","عضو ZAZIMO"],"hi":["पोस्ट लोड हो रही हैं…","आपके समूहों की नवीनतम पोस्ट","अभी कोई पोस्ट नहीं है। समूह खोजें और समुदाय से जुड़ें।","ZAZIMO सदस्य"],"zh":["正在加载帖子…","你的群组最新帖子","暂无帖子。发现群组并加入社区。","ZAZIMO 成员"],"ja":["投稿を読み込み中…","参加グループの最新投稿","まだ投稿がありません。グループを見つけてコミュニティに参加しましょう。","ZAZIMO メンバー"],"ko":["게시물 불러오는 중…","내 그룹의 최신 게시물","아직 게시물이 없습니다. 그룹을 찾아 커뮤니티에 참여하세요.","ZAZIMO 회원"],"id":["Memuat postingan…","Postingan terbaru dari grup Anda","Belum ada postingan. Temukan grup dan bergabunglah dengan komunitas.","Anggota ZAZIMO"]};function feedText(i){return (feedMessages[currentLanguage]||feedMessages.en)[i];}
 async function refreshSocialFeed(){
- const generation=++feedGeneration,user=session?.user?.id,account=groupAccountGuard(user);
+ retireSocialFeed();const generation=feedGeneration,user=session?.user?.id,account=groupAccountGuard(user);
  const panel=document.getElementById("socialFeed"),root=document.getElementById("feedPosts"),status=document.getElementById("feedStatus");
  panel.classList.toggle("hidden",!account());root.replaceChildren();if(!account()){status.textContent="";return;}
- const active=()=>account()&&generation===feedGeneration&&!panel.classList.contains("hidden");
+ const scope=feedScope=new AbortController();
+ const active=()=>!scope.signal.aborted&&account()&&generation===feedGeneration&&!panel.classList.contains("hidden");
+ const read=(path,current=active)=>readEventAttachmentMetadata((signal,valid)=>api(path,{signal,cache:"no-store",redirect:"error",strictJson:true},valid),scope,current,15000);
  status.textContent=feedText(0);
  try{
-  const [posts,availableGroups]=await Promise.all([api("/rest/v1/community_posts?select=id,group_id,author_id,body,created_at,photo_path&order=created_at.desc&limit=30",{cache:"no-store"},active),api("/rest/v1/community_groups?select=id,name,owner_id&limit=1000",{cache:"no-store"},active),refreshProfiles()]);
+  const [posts,availableGroups]=await Promise.all([read("/rest/v1/community_posts?select=id,group_id,author_id,body,created_at,photo_path&order=created_at.desc&limit=30"),read("/rest/v1/community_groups?select=id,name,owner_id&limit=1000"),refreshProfiles()]);
   if(!active())return;
   if(!Array.isArray(posts)||!Array.isArray(availableGroups))throw Error("Invalid community feed");
   const groupsById=new Map(availableGroups.filter(g=>g&&typeof g.id==="string"&&typeof g.owner_id==="string"&&typeof g.name==="string").map(g=>[g.id,g]));
@@ -7083,7 +7088,7 @@ async function refreshSocialFeed(){
    const heading=document.createElement("strong");heading.textContent=publicProfiles.find(x=>x.id===p.author_id)?.display_name||feedText(3);
    const meta=document.createElement("p");meta.className="small";meta.textContent=g.name+" · "+new Date(p.created_at).toLocaleString(currentLanguage);
    const body=document.createElement("p");body.className="detail-description";body.textContent=p.body;appendGroupMeetingLink(body,p.body);card.append(heading,meta,body);
-   appendCommunityPhoto(card,p,g.id,current);
+   appendCommunityPhoto(card,p,g.id,current,scope);
    const open=document.createElement("button");open.type="button";open.textContent="Diskussion öffnen";
    open.onclick=async()=>{
     if(!current()||open.disabled)return;open.disabled=true;
@@ -7091,8 +7096,8 @@ async function refreshSocialFeed(){
     try{
      // Recheck the selected group and membership before opening a formerly visible post.
      const [fresh,member]=await Promise.all([
-      api("/rest/v1/community_groups?id=eq."+encodeURIComponent(g.id)+"&select=id,name,owner_id&limit=1",{cache:"no-store"},current),
-      api("/rest/v1/community_members?group_id=eq."+encodeURIComponent(g.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=group_id,user_id&limit=1",{cache:"no-store"},current)
+      read("/rest/v1/community_groups?id=eq."+encodeURIComponent(g.id)+"&select=id,name,owner_id&limit=1",current),
+      read("/rest/v1/community_members?group_id=eq."+encodeURIComponent(g.id)+"&user_id=eq."+encodeURIComponent(user)+"&select=group_id,user_id&limit=1",current)
      ]);
      if(!current())return;
      const target=Array.isArray(fresh)&&fresh.find(x=>x?.id===g.id&&typeof x.name==="string"&&typeof x.owner_id==="string");
