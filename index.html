@@ -5211,18 +5211,29 @@ let friendshipMutation=null;
 // Bound both the shared token-refresh wait and the request/body read. Aborting
 // does not prove that the server rolled back a write; reconciliation is read-only.
 async function friendshipOperation(operation,canSend){
- const controller=new AbortController();
+ const controller=new AbortController(),lease=eventAttachmentLease(15000);
+ const connectionGeneration=friendshipConnectionGeneration;
  let live=true,timer;
- const allowed=()=>live&&canSend();
- const request=(path,options={})=>{
-  if(!allowed())throw Error(memberNotice("friendUnknown"));
-  return api(path,{...options,signal:controller.signal},allowed);
+ const unknown=()=>Error(memberNotice("friendUnknown"));
+ const allowed=()=>live&&!controller.signal.aborted&&lease.remaining()>0&&
+  connectionGeneration===friendshipConnectionGeneration&&canSend();
+ const request=async(path,options={})=>{
+  if(!allowed())throw unknown();
+  const read=!options.method||options.method==="GET";
+  const result=await api(path,{...options,cache:"no-store",redirect:"error",...(read?{strictJson:true}:{}),signal:controller.signal},allowed);
+  // A delayed timer or noncooperative transport cannot authorize another page
+  // or make a stale mutation acknowledgement authoritative.
+  if(!allowed())throw unknown();
+  return result;
  };
  const deadline=new Promise((_,reject)=>{
-  timer=setTimeout(()=>{live=false;reject(Error(memberNotice("friendUnknown")));controller.abort();},15000);
+  timer=setTimeout(()=>{live=false;reject(unknown());controller.abort();},lease.remaining());
  });
- try{return await Promise.race([operation(request,allowed),deadline]);}
- finally{live=false;clearTimeout(timer);}
+ try{
+  const result=await Promise.race([operation(request,allowed),deadline]);
+  if(!allowed())throw unknown();
+  return result;
+ }finally{live=false;clearTimeout(timer);controller.abort();}
 }
 function friendshipRequest(path,options,canSend){
  return friendshipOperation(request=>request(path,options),canSend);

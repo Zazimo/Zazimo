@@ -2418,3 +2418,51 @@ test('Recommendation preference timeout fails closed with a read-only retry',asy
  assert.equal(writes,0);assert.equal(app.byId('recommendationsEnabled').checked,true);
  assert.match(app.byId('recommendationsResults').textContent,/Bravo/);
 });
+
+
+// Exercise the real transport lease in isolation with clocks that advance
+// without executing timer callbacks (e.g. a throttled/suspended browser).
+function friendshipLeaseHarness(api){
+ const start=html.indexOf('async function friendshipOperation(');
+ const end=html.indexOf('\nfunction friendshipRequest(',start);
+ const leaseStart=html.indexOf('function eventAttachmentLease(');
+ const leaseEnd=html.indexOf('\n// Storage list rows',leaseStart);
+ assert.ok(start>=0&&end>start&&leaseStart>=0&&leaseEnd>leaseStart);
+ let wall=0,mono=0,aborts=0;
+ const env={api,AbortController,Date:{now:()=>wall},performance:{now:()=>mono},
+  friendshipConnectionGeneration:0,memberNotice:()=> 'unknown friendship state',
+  setTimeout:()=>1,clearTimeout:()=>{},Error};
+ vm.createContext(env);
+ vm.runInContext(html.slice(leaseStart,leaseEnd)+'\n'+html.slice(start,end)+'\nthis.operate=friendshipOperation;',env);
+ return {env,advance:(w,m)=>{wall+=w;mono+=m;}};
+}
+test('Friendship transport refuses a delayed acknowledgement even before its timer runs',async()=>{
+ let resolve,signal;
+ const h=friendshipLeaseHarness((path,opts)=>{signal=opts.signal;return new Promise(r=>resolve=r);});
+ const pending=h.env.operate(request=>request('/rest/v1/friendships',{method:'DELETE'}),()=>true);
+ h.advance(15001,0);
+ resolve(null);
+ await assert.rejects(pending,/unknown friendship state/);
+ assert.equal(signal.aborted,true);
+});
+test('Friendship pagination cannot start a second request after monotonic expiry or a connection gap',async()=>{
+ for(const mode of ['clock','connection']){
+  let calls=0;
+  const h=friendshipLeaseHarness(async(path,opts)=>{
+   calls++;assert.equal(opts.strictJson,true);assert.equal(opts.cache,'no-store');assert.equal(opts.redirect,'error');
+   if(mode==='clock')h.advance(0,15001);else h.env.friendshipConnectionGeneration++;
+   return [];
+  });
+  await assert.rejects(h.env.operate(async request=>{await request('/one');return request('/two');},()=>true),/unknown friendship state/);
+  assert.equal(calls,1);
+ }
+});
+test('Friendship writes still accept a valid empty response inside the lease',async()=>{
+ let calls=0;
+ const h=friendshipLeaseHarness(async(path,opts,allowed)=>{
+  calls++;assert.equal(opts.strictJson,undefined);assert.equal(opts.cache,'no-store');assert.equal(allowed(),true);
+  return null;
+ });
+ assert.equal(await h.env.operate(request=>request('/rest/v1/friendships',{method:'DELETE'}),()=>true),null);
+ assert.equal(calls,1);
+});
