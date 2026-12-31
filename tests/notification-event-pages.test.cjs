@@ -367,7 +367,7 @@ function settingsFixture({hold=null,patchReply=null,readReply=null,clock=null}={
   localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
   notificationText:i=>String(i),refreshNotifications:()=>{},
   document:{createElement:()=>new Element(),createTextNode:value=>{const el=new Element();el.textContent=value;return el;},getElementById:()=>logout},
-  api:async(path,options={},active)=>{if(active&&!active())throw Error("retired");calls.push({path,method:options.method||"GET",body:options.body});if(hold)await hold(path,options);if(path.includes("/notification_preferences")){if(options.method==="PATCH"){Object.assign(row,JSON.parse(options.body));return patchReply?patchReply({...row}):[{...row}];}return readReply?readReply({...row}):[{...row}];}if(path.includes("/community_members"))return [{group_id:"00000000-0000-4000-8000-000000000001"}];if(path.includes("/community_groups"))return [{id:"00000000-0000-4000-8000-000000000001",name:"Group"}];return [];}
+  api:async(path,options={},active)=>{if(active&&!active())throw Error("retired");calls.push({path,method:options.method||"GET",body:options.body});if(hold)await hold(path,options);if(path.includes("/notification_preferences")){if(options.method==="PATCH"){Object.assign(row,JSON.parse(options.body));return patchReply?patchReply({...row}):[{...row}];}return readReply?readReply({...row}):[{...row}];}if(path.includes("/community_members"))return [{group_id:"00000000-0000-4000-8000-000000000001",user_id:session.user.id}];if(path.includes("/community_groups"))return [{id:"00000000-0000-4000-8000-000000000001",name:"Group"}];return [];}
  };
  vm.runInNewContext(block("async function notificationRead","async function notificationEventLookup")+
   block("const notificationKeys=","function notificationQuietHours")+
@@ -616,7 +616,7 @@ test("group notification choices recover malformed storage and batch only curren
  const requests=[],stamp=new Date().toISOString();
  const request=async(path,options)=>{
   requests.push(path);assert.equal(options.strictJson,true);
-  if(path.includes("community_members"))return groups.map(group_id=>({group_id}));
+  if(path.includes("community_members")){assert.match(path,/select=group_id,user_id&/);assert.match(path,/&limit=1000$/);return groups.map(group_id=>({group_id,user_id:user}));}
   const query=new URL("https://example.test"+path);
   const selected=query.searchParams.get("group_id").slice(4,-1).split(",");
   assert.ok(selected.length<=50);assert.ok(!selected.includes(id(777)));
@@ -625,8 +625,11 @@ test("group notification choices recover malformed storage and batch only curren
  const result=await h.recentGroupNotifications(user,request);
  assert.equal(requests.length,3);assert.equal(result.length,50);
  assert.equal(result[0].id,id(51));assert.equal(result[49].id,id(2));
- await assert.rejects(h.recentGroupNotifications(user,async(path)=>path.includes("community_members")?[{group_id:groups[0]}]:[{id:id(101),group_id:id(777),author_id:id(998),created_at:stamp}]),/Invalid group notification/);
+ await assert.rejects(h.recentGroupNotifications(user,async(path)=>path.includes("community_members")?[{group_id:groups[0],user_id:user}]:[{id:id(101),group_id:id(777),author_id:id(998),created_at:stamp}]),/Invalid group notification/);
  await assert.rejects(h.recentGroupNotifications(user,async()=>[null]),/Invalid group notification memberships/);
+ for(const invalid of [[{group_id:groups[0]}],[{group_id:groups[0],user_id:id(998)}],Array.from({length:1000},(_,i)=>({group_id:id(i+1),user_id:user}))]){
+  let calls=0;await assert.rejects(h.recentGroupNotifications(user,async()=>{calls++;return invalid;}),/Invalid group notification memberships/);assert.equal(calls,1);
+ }
 });
 
 
@@ -643,7 +646,7 @@ test("friend activity and reminder notifications batch only verified relationshi
  const calls=[],stamp=new Date().toISOString();
  const request=async(path,options)=>{
   calls.push(path);assert.equal(options.strictJson,true);
-  if(path.includes("/friendships?"))return [...friendships,{requester_id:friends[0],recipient_id:user,status:"accepted"}];
+  if(path.includes("/friendships?")){assert.match(path,/&limit=1000$/);return [...friendships,{requester_id:friends[0],recipient_id:user,status:"accepted"}];}
   const query=new URL("https://example.test"+path),posts=query.pathname.endsWith("community_posts"),owner=posts?"author_id":"organizer_id";
   const selected=query.searchParams.get(owner).slice(4,-1).split(",");
   assert.ok(selected.length<=50);assert.ok(!selected.includes(id(51)));
@@ -666,7 +669,7 @@ test("friend activity and reminder notifications batch only verified relationshi
  calls.length=0;
  const reminderRequest=async(path,options)=>{
   calls.push(path);assert.equal(options.strictJson,true);
-  if(path.includes("/event_participants?"))return [...members,members[0]];
+  if(path.includes("/event_participants?")){assert.match(path,/&limit=1000$/);return [...members,members[0]];}
   const query=new URL("https://example.test"+path),selected=query.searchParams.get("id").slice(4,-1).split(",");
   assert.ok(selected.length<=50);assert.equal(query.searchParams.get("order"),"starts_at.asc,id.asc");
   assert.equal(query.searchParams.getAll("starts_at").length,2);
@@ -675,6 +678,9 @@ test("friend activity and reminder notifications batch only verified relationshi
  const upcoming=await h.upcomingNotificationEvents(user,reminderRequest);
  assert.equal(calls.length,4);assert.equal(upcoming.length,100);assert.equal(upcoming[0].id,id(1));assert.equal(upcoming[99].id,id(100));
  await assert.rejects(h.upcomingNotificationEvents(user,async()=>[{...members[0],user_id:id(998)}]),/Invalid reminder/);
+ for(const [operation,rows,error] of [[h.upcomingNotificationEvents,Array(1000).fill(members[0]),/Invalid reminder/],[(u,r)=>h.recentFriendEvents(u,false,r),Array(1000).fill(friendships[0]),/Invalid friend/]]){
+  let reads=0;await assert.rejects(operation(user,async()=>{reads++;return rows;}),error);assert.equal(reads,1);
+ }
  for(const bad of [[{id:id(777),title:"Foreign",starts_at:starts}],[{id:id(1),title:"Expired",starts_at:"2000-01-01T00:00:00Z"}],[{id:id(1),title:"Far future",starts_at:"2099-01-01T00:00:00Z"}]]){
   await assert.rejects(h.upcomingNotificationEvents(user,async path=>path.includes("/event_participants?")?[members[0]]:bad),/Invalid related/);
  }

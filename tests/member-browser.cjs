@@ -373,6 +373,22 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(()=>{document.getElementById('notificationsOpen').click();notificationSettings.open=true;});
   await page.waitForFunction(()=>notificationSettingsBody.querySelectorAll('input[type=checkbox]').length>=9);
   await page.evaluate(async()=>{const before=demo.notificationWrites,old=demo.retiredNotificationSetting,fresh=notificationSettingsBody.querySelector('input[type=checkbox]');if(old.isConnected)throw Error('Retired setting still connected');old.checked=false;await old.onchange();if(demo.notificationWrites!==before)throw Error('Retired preference dispatched');fresh.checked=false;await fresh.onchange();if(demo.notificationWrites!==before+1)throw Error('Fresh preference did not dispatch');});
+  // Group settings must not trust a membership response for another account.
+  await page.evaluate(async()=>{
+    const user=session.user.id,group='00000000-0000-4000-8000-000000000123';
+    const root=document.createElement('div');
+    let reads=0;
+    await groupNotificationSettings(user,root,()=>true,async(path)=>{
+      reads++;if(!path.includes('select=group_id,user_id&'))throw Error('Missing membership owner projection');
+      return [{group_id:group,user_id:'00000000-0000-4000-8000-000000000999'}];
+    });
+    if(reads!==1||root.querySelector('input')||!root.textContent)throw Error('Foreign membership exposed a group choice');
+    root.replaceChildren();reads=0;
+    await groupNotificationSettings(user,root,()=>true,async(path)=>{
+      reads++;return path.includes('/community_members?')?[{group_id:group,user_id:user}]:[{id:group,name:'Fixture group'}];
+    });
+    if(reads!==2||root.querySelectorAll('input').length!==1||!root.textContent.includes('Fixture group'))throw Error('Valid group choice did not recover');
+  });
   // Shared recipient snapshot survives a valid token rotation but not a retired epoch.
   const snapshot=await page.evaluate(async()=>{
     const original=api,originalSession=session;

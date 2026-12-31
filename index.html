@@ -7204,8 +7204,8 @@ notificationSettings.addEventListener("toggle",()=>{
 });
 document.getElementById("logout").addEventListener("click",()=>{notificationSettings.open=false;notificationSettingsBody.replaceChildren();});
 async function recentFriendEvents(user,posts=false,request=api){
- const rows=await request("/rest/v1/friendships?select=requester_id,recipient_id,status&status=eq.accepted&or="+encodeURIComponent("(requester_id.eq."+user+",recipient_id.eq."+user+")"),{strictJson:true});
- if(!Array.isArray(rows)||rows.some(row=>!validGroupNotificationId(row?.requester_id)||!validGroupNotificationId(row?.recipient_id)||row.status!=="accepted"||row.requester_id===row.recipient_id||(row.requester_id!==user&&row.recipient_id!==user)))throw Error("Invalid friend notification memberships");
+ const rows=await request("/rest/v1/friendships?select=requester_id,recipient_id,status&status=eq.accepted&or="+encodeURIComponent("(requester_id.eq."+user+",recipient_id.eq."+user+")")+"&limit=1000",{strictJson:true});
+ if(!Array.isArray(rows)||rows.length>=1000||rows.some(row=>!validGroupNotificationId(row?.requester_id)||!validGroupNotificationId(row?.recipient_id)||row.status!=="accepted"||row.requester_id===row.recipient_id||(row.requester_id!==user&&row.recipient_id!==user)))throw Error("Invalid friend notification memberships");
  const ids=[...new Set(rows.map(row=>row.requester_id===user?row.recipient_id:row.requester_id))].filter(id=>!blockedIds.includes(id));
  const since=new Date(Date.now()-86400000).toISOString();
  const result=await relatedNotificationRows(ids,posts?
@@ -7245,8 +7245,8 @@ function friendNotificationSeen(user){
  return seen;
 }
 async function upcomingNotificationEvents(user,request=api){
- const rows=await request("/rest/v1/event_participants?select=event_id,user_id&user_id=eq."+encodeURIComponent(user),{strictJson:true});
- if(!Array.isArray(rows)||rows.some(row=>!validGroupNotificationId(row?.event_id)||row.user_id!==user))throw Error("Invalid reminder memberships");
+ const rows=await request("/rest/v1/event_participants?select=event_id,user_id&user_id=eq."+encodeURIComponent(user)+"&limit=1000",{strictJson:true});
+ if(!Array.isArray(rows)||rows.length>=1000||rows.some(row=>!validGroupNotificationId(row?.event_id)||row.user_id!==user))throw Error("Invalid reminder memberships");
  const ids=[...new Set(rows.map(row=>row.event_id))],now=new Date(),end=new Date(now.getTime()+86400000);
  return relatedNotificationRows(ids,{table:"events",columns:"id,title,starts_at",owner:"id",time:"starts_at",lower:now.toISOString(),upper:end.toISOString(),limit:100,ascending:true,title:true},request);
 }
@@ -7260,8 +7260,9 @@ function validGroupNotificationId(id){
  return typeof id==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id);
 }
 async function groupNotificationMemberships(user,request){
- const rows=await request("/rest/v1/community_members?select=group_id&user_id=eq."+encodeURIComponent(user),{strictJson:true});
- if(!Array.isArray(rows)||rows.some(row=>!validGroupNotificationId(row?.group_id)))throw Error("Invalid group notification memberships");
+ const rows=await request("/rest/v1/community_members?select=group_id,user_id&user_id=eq."+encodeURIComponent(user)+"&limit=1000",{strictJson:true});
+ // A capped snapshot cannot establish the complete set of memberships.
+ if(!Array.isArray(rows)||rows.length>=1000||rows.some(row=>!validGroupNotificationId(row?.group_id)||row.user_id!==user))throw Error("Invalid group notification memberships");
  return [...new Set(rows.map(row=>row.group_id))];
 }
 async function groupNotificationSettings(user,root,active,request){
