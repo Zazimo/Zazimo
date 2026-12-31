@@ -7110,7 +7110,67 @@ function friendNotificationSeen(user){
  return seen;
 }
 async function upcomingNotificationEvents(user,request=api){const rows=await request("/rest/v1/event_participants?select=event_id&user_id=eq."+encodeURIComponent(user));const ids=[...new Set(rows.map(x=>x.event_id))];if(!ids.length)return [];const now=new Date(),end=new Date(now.getTime()+86400000);return request("/rest/v1/events?select=id,title,starts_at&id=in.("+ids.map(encodeURIComponent).join(",")+")&starts_at=gte."+encodeURIComponent(now.toISOString())+"&starts_at=lte."+encodeURIComponent(end.toISOString())+"&order=starts_at.asc&limit=100");}
-function groupNotificationIds(user){try{return JSON.parse(localStorage.getItem("zazimo.groupNotifications."+user)||"[]")}catch{return []}}async function groupNotificationSettings(user,root,active,request){try{if(!active())return;const memberships=await request("/rest/v1/community_members?select=group_id&user_id=eq."+encodeURIComponent(user));const ids=[...new Set(memberships.map(x=>x.group_id))];if(!ids.length||!active())return;const groups=await request("/rest/v1/community_groups?select=id,name&id=in.("+ids.map(encodeURIComponent).join(",")+")");if(!active())return;for(const g of groups){const label=document.createElement("label"),cb=document.createElement("input");label.style.display="block";cb.type="checkbox";cb.style.width="auto";cb.checked=groupNotificationIds(user).includes(g.id);cb.onchange=()=>{if(!active()||!root.contains(cb))return;try{const next=new Set(groupNotificationIds(user));if(cb.checked)next.add(g.id);else next.delete(g.id);localStorage.setItem("zazimo.groupNotifications."+user,JSON.stringify([...next]));refreshNotifications();}catch{cb.checked=!cb.checked;}};label.append(cb,document.createTextNode(g.name));root.append(label);}}catch{if(active())root.textContent="Gruppen konnten nicht geladen werden.";}}async function recentGroupNotifications(user,request=api){const ids=groupNotificationIds(user);if(!ids.length)return [];const memberships=await request("/rest/v1/community_members?select=group_id&user_id=eq."+encodeURIComponent(user));const allowed=memberships.map(x=>x.group_id).filter(x=>ids.includes(x));if(!allowed.length)return [];return request("/rest/v1/community_posts?select=id,group_id,author_id,created_at&group_id=in.("+allowed.map(encodeURIComponent).join(",")+")&author_id=neq."+encodeURIComponent(user)+"&created_at=gte."+encodeURIComponent(new Date(Date.now()-86400000).toISOString())+"&order=created_at.desc&limit=50");}
+function groupNotificationIds(user){
+ try{
+  const value=JSON.parse(localStorage.getItem("zazimo.groupNotifications."+user)||"[]");
+  return Array.isArray(value)?[...new Set(value.filter(validGroupNotificationId))]:[];
+ }catch{return [];}
+}
+function validGroupNotificationId(id){
+ return typeof id==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id);
+}
+async function groupNotificationMemberships(user,request){
+ const rows=await request("/rest/v1/community_members?select=group_id&user_id=eq."+encodeURIComponent(user),{strictJson:true});
+ if(!Array.isArray(rows)||rows.some(row=>!validGroupNotificationId(row?.group_id)))throw Error("Invalid group notification memberships");
+ return [...new Set(rows.map(row=>row.group_id))];
+}
+async function groupNotificationSettings(user,root,active,request){
+ try{
+  if(!active())return;
+  const ids=await groupNotificationMemberships(user,request);
+  if(!ids.length||!active())return;
+  const groups=[],seen=new Set();
+  for(let offset=0;offset<ids.length;offset+=50){
+   if(!active())return;
+   const batch=ids.slice(offset,offset+50),allowed=new Set(batch);
+   const rows=await request("/rest/v1/community_groups?select=id,name&id=in.("+batch.join(",")+")",{strictJson:true});
+   if(!Array.isArray(rows)||rows.some(g=>!allowed.has(g?.id)||typeof g.name!=="string"||seen.has(g.id)||(seen.add(g.id),false)))throw Error("Invalid group notification settings");
+   groups.push(...rows);
+  }
+  if(!active())return;
+  for(const g of groups){
+   const label=document.createElement("label"),cb=document.createElement("input");
+   label.style.display="block";cb.type="checkbox";cb.style.width="auto";
+   cb.checked=groupNotificationIds(user).includes(g.id);
+   cb.onchange=()=>{
+    if(!active()||!root.contains(cb))return;
+    try{
+     const next=new Set(groupNotificationIds(user));
+     if(cb.checked)next.add(g.id);else next.delete(g.id);
+     localStorage.setItem("zazimo.groupNotifications."+user,JSON.stringify([...next]));
+     refreshNotifications();
+    }catch{cb.checked=!cb.checked;}
+   };
+   label.append(cb,document.createTextNode(g.name));root.append(label);
+  }
+ }catch{if(active())root.textContent="Gruppen konnten nicht geladen werden.";}
+}
+async function recentGroupNotifications(user,request=api){
+ const selected=new Set(groupNotificationIds(user));
+ if(!selected.size)return [];
+ const allowed=(await groupNotificationMemberships(user,request)).filter(id=>selected.has(id));
+ const posts=[],seen=new Set(),since=new Date(Date.now()-86400000).toISOString();
+ for(let offset=0;offset<allowed.length;offset+=50){
+  const batch=allowed.slice(offset,offset+50),groups=new Set(batch);
+  const rows=await request("/rest/v1/community_posts?select=id,group_id,author_id,created_at&group_id=in.("+batch.join(",")+")&author_id=neq."+encodeURIComponent(user)+"&created_at=gte."+encodeURIComponent(since)+"&order=created_at.desc,id.desc&limit=50",{strictJson:true});
+  if(!Array.isArray(rows)||rows.length>50)throw Error("Invalid group notifications");
+  for(const row of rows){
+   if(!validGroupNotificationId(row?.id)||!groups.has(row.group_id)||!validGroupNotificationId(row.author_id)||row.author_id===user||seen.has(row.id)||!eventChangeTimestampKey(row.created_at)||Date.parse(row.created_at)<Date.parse(since))throw Error("Invalid group notification");
+   seen.add(row.id);posts.push(row);
+  }
+ }
+ return posts.sort((a,b)=>compareEventChangeKeys(b,a)).slice(0,50);
+}
 let notificationRefreshGeneration=0,notificationRefreshRunning=null,notificationRefreshQueued=false;
 const notificationRefreshTimeoutMs=20000;
 function retireNotificationRefresh(){

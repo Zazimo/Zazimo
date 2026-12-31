@@ -203,6 +203,13 @@ async function checkNoticePages(browser, width) {
     document.getElementById('notificationsPanel').classList.remove('hidden');
     await refreshNotifications();
   });
+  // A malformed device-local preference must not suppress the other notification categories.
+  await page.evaluate(async () => {
+    localStorage.setItem('zazimo.groupNotifications.fixture','null');
+    await refreshNotifications();
+    if(groupNotificationIds('fixture').length!==0)throw Error('Invalid group preference was not recovered');
+    localStorage.removeItem('zazimo.groupNotifications.fixture');
+  });
   const notices = page.locator('#notificationsList');
   assert.match(await page.textContent('#notificationsOpen'),/101/);
   const more = notices.getByRole('button',{name:'Načítať staršie upozornenia'});

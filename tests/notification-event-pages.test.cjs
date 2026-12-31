@@ -364,7 +364,7 @@ function settingsFixture({hold=null,patchReply=null,readReply=null,clock=null}={
   localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
   notificationText:i=>String(i),refreshNotifications:()=>{},
   document:{createElement:()=>new Element(),createTextNode:value=>{const el=new Element();el.textContent=value;return el;},getElementById:()=>logout},
-  api:async(path,options={},active)=>{if(active&&!active())throw Error("retired");calls.push({path,method:options.method||"GET",body:options.body});if(hold)await hold(path,options);if(path.includes("/notification_preferences")){if(options.method==="PATCH"){Object.assign(row,JSON.parse(options.body));return patchReply?patchReply({...row}):[{...row}];}return readReply?readReply({...row}):[{...row}];}if(path.includes("/community_members"))return [{group_id:"g"}];if(path.includes("/community_groups"))return [{id:"g",name:"Group"}];return [];}
+  api:async(path,options={},active)=>{if(active&&!active())throw Error("retired");calls.push({path,method:options.method||"GET",body:options.body});if(hold)await hold(path,options);if(path.includes("/notification_preferences")){if(options.method==="PATCH"){Object.assign(row,JSON.parse(options.body));return patchReply?patchReply({...row}):[{...row}];}return readReply?readReply({...row}):[{...row}];}if(path.includes("/community_members"))return [{group_id:"00000000-0000-4000-8000-000000000001"}];if(path.includes("/community_groups"))return [{id:"00000000-0000-4000-8000-000000000001",name:"Group"}];return [];}
  };
  vm.runInNewContext(block("async function notificationRead","async function notificationEventLookup")+
   block("const notificationKeys=","function notificationQuietHours")+
@@ -593,4 +593,35 @@ test("announcement acknowledgement checks the exact pair and reconciles ambiguou
  await assert.rejects(helper(user,"bad",()=>true,async()=>{calls++;},within),/Invalid/);
  await assert.rejects(helper(user,id,()=>false,async()=>{calls++;},within),/Invalid/);
  assert.equal(calls,0);
+});
+
+
+test("group notification choices recover malformed storage and batch only current memberships",async()=>{
+ const source=block("function groupNotificationIds(user)","let notificationRefreshGeneration");
+ const timestamp=block("function eventChangeTimestampKey(","async function acknowledgeEventChange(");
+ const storage=new Map(),ctx={localStorage:{getItem:key=>storage.get(key)},encodeURIComponent};
+ const h=vm.runInNewContext(source+timestamp+"\n({groupNotificationIds,recentGroupNotifications})",ctx);
+ const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),user=id(999),key="zazimo.groupNotifications."+user;
+ for(const malformed of ["null","{}","123",'"garbage"',"["]){
+  storage.set(key,malformed);
+  assert.deepEqual(Array.from(h.groupNotificationIds(user)),[]);
+  assert.equal((await h.recentGroupNotifications(user,async()=>{throw Error("unexpected request")})).length,0);
+ }
+ const groups=Array.from({length:51},(_,i)=>id(i+1));
+ storage.set(key,JSON.stringify([...groups,groups[0],"bad",null,id(777)]));
+ assert.equal(h.groupNotificationIds(user).length,52);
+ const requests=[],stamp=new Date().toISOString();
+ const request=async(path,options)=>{
+  requests.push(path);assert.equal(options.strictJson,true);
+  if(path.includes("community_members"))return groups.map(group_id=>({group_id}));
+  const query=new URL("https://example.test"+path);
+  const selected=query.searchParams.get("group_id").slice(4,-1).split(",");
+  assert.ok(selected.length<=50);assert.ok(!selected.includes(id(777)));
+  return selected.map((group_id)=>({id:group_id,group_id,author_id:id(998),created_at:stamp}));
+ };
+ const result=await h.recentGroupNotifications(user,request);
+ assert.equal(requests.length,3);assert.equal(result.length,50);
+ assert.equal(result[0].id,id(51));assert.equal(result[49].id,id(2));
+ await assert.rejects(h.recentGroupNotifications(user,async(path)=>path.includes("community_members")?[{group_id:groups[0]}]:[{id:id(101),group_id:id(777),author_id:id(998),created_at:stamp}]),/Invalid group notification/);
+ await assert.rejects(h.recentGroupNotifications(user,async()=>[null]),/Invalid group notification memberships/);
 });
