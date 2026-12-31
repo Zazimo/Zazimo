@@ -37,7 +37,7 @@ async function inviteFlow(browser, variant) {
         if(options.method==='DELETE'){
           log.commentDeletes.push(Object.fromEntries(searchParams));return Response.json([]);
         }
-        return Response.json(log.commentDeletes.length?[]:[{id:'comment-fixture',user_id:'member',body:'Synthetic comment',created_at:'2026-01-01T00:00:00Z'}]);
+        return Response.json(log.commentDeletes.length?[]:[{id:'comment-fixture',event_id:'fixture-3',user_id:'member',body:'Synthetic comment',created_at:'2026-01-01T00:00:00Z'}]);
       }
       if(mode==='recovery'&&pathname==='/rest/v1/event_comments'&&options.method==='POST'){
         log.commentPosts.push(JSON.parse(options.body));return Response.json([]);

@@ -876,6 +876,7 @@ document.getElementById("form").scrollIntoView({behavior:"smooth"});
 }
 let currentEventId=null;
 let commentLoadGeneration=0,commentRevision=0,commentContext=0;
+let commentReadScope=null,commentWriteScope=null,commentReady=false,commentDeleteButtons=[];
 const eventLocationButton=document.getElementById("eventLocation");let eventLocationGeneration=0;
 function currentCommentView(){
  const viewer=session?.user?.id,eventId=currentEventId,epoch=avatarAccountEpoch,context=commentContext;
@@ -883,17 +884,54 @@ function currentCommentView(){
  const active=()=>Boolean(viewer&&eventId&&dialog.open&&dialog.isConnected&&session?.user?.id===viewer&&currentEventId===eventId&&avatarAccountEpoch===epoch&&commentContext===context&&!logoutInProgress);
  return {viewer,eventId,active};
 }
+function syncCommentControls(){
+ const disabled=!commentReady||!!commentWriteScope;
+ document.getElementById("commentForm").querySelector('button[type="submit"]').disabled=disabled;
+ for(const button of commentDeleteButtons)button.disabled=disabled;
+}
+function commentUnconfirmed(){
+ return uiText("Änderung nicht bestätigt. Prüfe die aktuellen Kommentare, bevor du es erneut versuchst.");
+}
+function commentOffline(){
+ return uiText("Für diese Aktion ist Internet erforderlich.");
+}
+async function mutateEventComment(active,task,onConfirmed){
+ if(!active()||!commentReady||commentWriteScope)return;
+ const status=document.getElementById("commentStatus");
+ if(!navigator.onLine){status.textContent=commentOffline();return;}
+ const scope=commentWriteScope=new AbortController();
+ const current=()=>active()&&commentWriteScope===scope&&!scope.signal.aborted;
+ commentReady=false;syncCommentControls();
+ status.textContent=uiText("Änderung wird geprüft…");
+ let confirmed=false;
+ try{
+  await readEventAttachmentMetadata(task,scope,current,15000);
+  confirmed=true;
+ }catch{/* A lost receipt may follow a committed write. Never replay it. */}
+ try{
+  if(!current())return;
+  if(confirmed&&onConfirmed)onConfirmed();
+  status.textContent=confirmed?"":commentUnconfirmed();
+  const read=await loadComments();
+  if(current()&&confirmed&&read&&onConfirmed)status.textContent=uiText("Kommentar veröffentlicht.");
+ }finally{
+  if(commentWriteScope===scope){commentWriteScope=null;if(active())syncCommentControls();}
+ }
+}
 async function loadComments(){
  const generation=++commentLoadGeneration,{viewer,eventId,active}=currentCommentView();
  const list=document.getElementById("commentList");
  const current=()=>active()&&generation===commentLoadGeneration&&list.isConnected;
- list.replaceChildren();if(!viewer)return;
- if(!eventId){list.textContent=uiText("Kommentare sind nur für Online-Aktivitäten verfügbar.");return;}
- if(!current())return;
+ commentReadScope?.abort();commentReadScope=null;
+ commentReady=false;commentDeleteButtons=[];syncCommentControls();
+ list.replaceChildren();if(!viewer)return false;
+ if(!eventId){list.textContent=uiText("Kommentare sind nur für Online-Aktivitäten verfügbar.");return false;}
+ if(!current())return false;
+ const scope=commentReadScope=new AbortController();
  try{
-  const rows=await api("/rest/v1/event_comments?event_id=eq."+encodeURIComponent(eventId)+"&select=id,user_id,body,created_at&order=created_at.asc&limit=100",{cache:"no-store"},current);
-  if(!current())return;
-  if(!Array.isArray(rows)||rows.some(c=>!c||typeof c.id!=="string"||typeof c.user_id!=="string"||typeof c.body!=="string"))throw Error("Invalid comments");
+  const rows=await readEventAttachmentMetadata((signal,valid)=>api("/rest/v1/event_comments?event_id=eq."+encodeURIComponent(eventId)+"&select=id,event_id,user_id,body,created_at&order=created_at.asc,id.asc&limit=100",{cache:"no-store",signal},valid),scope,current,15000);
+  if(!current())return false;
+  if(!Array.isArray(rows)||rows.length>100||rows.some(c=>!c||typeof c.id!=="string"||!c.id||c.event_id!==eventId||typeof c.user_id!=="string"||!c.user_id||typeof c.body!=="string"||typeof c.created_at!=="string"||!Number.isFinite(Date.parse(c.created_at)))||new Set(rows.map(c=>c.id)).size!==rows.length)throw Error("Invalid comments");
   if(!rows.length)list.textContent=uiText("Noch keine Kommentare.");
   for(const comment of rows){
    const item=document.createElement("div");item.className="card";
@@ -907,19 +945,23 @@ async function loadComments(){
     const del=document.createElement("button");del.type="button";del.className="favorite";del.textContent="Löschen";
     const allowed=()=>current()&&del.isConnected;
     del.onclick=async()=>{
-     if(!allowed()||del.disabled||!confirm("Kommentar wirklich löschen?")||!allowed())return;
-     del.disabled=true;
-     try{
-      await api("/rest/v1/event_comments?id=eq."+encodeURIComponent(comment.id)+"&event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(viewer),{method:"DELETE"},allowed);
-      if(allowed())await loadComments();
-     }catch(e){if(allowed())alert(e.message);}
-     finally{if(allowed())del.disabled=false;}
+     if(!allowed()||del.disabled||!commentReady||commentWriteScope||!confirm("Kommentar wirklich löschen?")||!allowed())return;
+     await mutateEventComment(active,(signal,valid)=>api("/rest/v1/event_comments?id=eq."+encodeURIComponent(comment.id)+"&event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(viewer),{method:"DELETE",signal,cache:"no-store"},valid));
     };
-    item.append(del);
+    commentDeleteButtons.push(del);item.append(del);
    }
    list.append(item);
   }
- }catch(e){if(current())list.textContent=uiText("Kommentare konnten nicht geladen werden.");}
+  commentReady=true;syncCommentControls();return true;
+ }catch{
+  if(current()){
+   list.replaceChildren();commentDeleteButtons=[];commentReady=false;syncCommentControls();
+   list.textContent=uiText("Kommentare konnten nicht geladen werden.");
+   const retry=document.createElement("button");retry.type="button";retry.className="favorite";retry.textContent=uiText("Erneut versuchen");
+   retry.onclick=()=>{if(current()&&retry.isConnected&&!commentWriteScope)return loadComments();};list.append(retry);
+  }
+  return false;
+ }finally{if(commentReadScope===scope)commentReadScope=null;}
 }
 function invalidateEventLocation(){
  ++eventLocationGeneration;
@@ -928,12 +970,15 @@ function invalidateEventLocation(){
 function resetEventComment(){
  ++commentContext;
  ++commentLoadGeneration;
+ commentReadScope?.abort();commentReadScope=null;
+ commentWriteScope?.abort();commentWriteScope=null;
+ commentReady=false;commentDeleteButtons=[];
  invalidateEventLocation();
  ++commentRevision;
  document.getElementById("commentBody").value="";
  document.getElementById("commentStatus").textContent="";
  document.getElementById("commentList").replaceChildren();
- document.getElementById("commentForm").querySelector('button[type="submit"]').disabled=false;
+ syncCommentControls();
 }
 document.getElementById("eventDialog").addEventListener("close",()=>{if(!document.getElementById("eventDialog").open)resetEventComment();});
 eventLocationButton.onclick=()=>{
@@ -964,18 +1009,13 @@ document.getElementById("commentForm").addEventListener("submit",async e=>{
  const form=e.currentTarget,button=form.querySelector('button[type="submit"]'),status=document.getElementById("commentStatus");
  const {viewer,eventId,active}=currentCommentView();
  if(!viewer){status.textContent="Bitte zuerst anmelden.";return;}
- if(!active()||button.disabled)return;
+ if(!active()||button.disabled||!commentReady||commentWriteScope)return;
  const field=document.getElementById("commentBody"),revision=commentRevision,body=field.value.trim();
- if(!body)return;
- invalidateEventLocation();button.disabled=true;
- try{
-  await api("/rest/v1/event_comments",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:viewer,body})},active);
-  if(active()){
-   if(revision===commentRevision&&field.value.trim()===body)field.value="";
-   status.textContent="Kommentar veröffentlicht.";await loadComments();
-  }
- }catch(err){if(active())status.textContent=err.message;}
- finally{if(active())button.disabled=false;}
+ if(!body||body.length>1000)return;
+ invalidateEventLocation();
+ await mutateEventComment(active,(signal,valid)=>api("/rest/v1/event_comments",{method:"POST",signal,cache:"no-store",headers:{"Prefer":"return=minimal"},body:JSON.stringify({event_id:eventId,user_id:viewer,body})},valid),()=>{
+  if(revision===commentRevision&&field.value.trim()===body)field.value="";
+ });
 });
 async function eventPhotoZip(entries,ensure=()=>{},yieldControl=()=>new Promise(resolve=>setTimeout(resolve,0))){
  ensure();

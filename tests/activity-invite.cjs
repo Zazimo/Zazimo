@@ -406,9 +406,11 @@ function commentHarness(sourceText=source){
  const fields={},calls=[],alerts=[],positions=[];
  const node=tag=>({tag,children:[],handlers:{},isConnected:true,open:false,disabled:false,value:"",textContent:"",append(...children){this.children.push(...children);},replaceChildren(){for(const child of this.children)child.isConnected=false;this.children=[];this.textContent="";},addEventListener(name,fn){this.handlers[name]=fn;},dispatchEvent(e){this.handlers[e.type]?.(e);},querySelector(){return this.submit??=node("submit");}});
  const el=id=>fields[id]??=node(id);
- const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,publicProfiles:[],uiText:x=>x,activityLocale:()=>"en",Event:class{constructor(type){this.type=type;}},document:{getElementById:el,createElement:node},navigator:{geolocation:{getCurrentPosition:(success,fail)=>positions.push({success,fail})}},confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
- context.respond=async()=>[{id:"own",user_id:"viewer",body:"Comment",created_at:"2026-01-01"}];
- vm.runInNewContext(sourceText.slice(start,end),context);
+ const context={session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,publicProfiles:[],uiText:x=>x,activityLocale:()=>"en",Event:class{constructor(type){this.type=type;}},document:{getElementById:el,createElement:node},navigator:{onLine:true,geolocation:{getCurrentPosition:(success,fail)=>positions.push({success,fail})}},AbortController,setTimeout,clearTimeout,performance,confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
+ context.respond=async()=>[{id:"own",event_id:"event",user_id:"viewer",body:"Comment",created_at:"2026-01-01"}];
+ const helperStart=sourceText.indexOf("async function readEventAttachmentMetadata("),helperEnd=sourceText.indexOf("\nfunction validEventAttachmentName",helperStart);
+ assert.ok(helperStart>=0&&helperEnd>helperStart);
+ vm.runInNewContext(sourceText.slice(helperStart,helperEnd)+"\n"+sourceText.slice(start,end),context);
  function open(id="event"){context.resetEventComment();vm.runInNewContext("currentEventId="+JSON.stringify(id),context);el("eventDialog").open=true;return context.loadComments();}
  const submit=()=>el("commentForm").handlers.submit({preventDefault(){},currentTarget:el("commentForm")});
  const remove=()=>el("commentList").children[0]?.children.find(n=>n.tag==="button");
@@ -428,11 +430,41 @@ test("closed activity comment view discards a late read and coordinate callback"
  h.el("eventLocation").onclick();assert.equal(h.positions.length,1);
  h.el("eventDialog").open=false;h.el("eventDialog").handlers.close();
  h.positions[0].success({coords:{latitude:48.12345,longitude:11.12345}});
- finish([{id:"old",user_id:"viewer",body:"Old",created_at:"2026-01-01"}]);await read;
+ finish([{id:"old",event_id:"event",user_id:"viewer",body:"Old",created_at:"2026-01-01"}]);await read;
+ assert.equal(h.calls[0].options.signal.aborted,true);
  assert.equal(h.calls[0].guard(),false);assert.equal(h.el("commentBody").value,"");assert.equal(h.el("commentList").children.length,0);
  h.context.respond=async()=>[];await h.open();
  h.el("eventLocation").onclick();h.positions[1].success({coords:{latitude:48.12345,longitude:11.12345}});
  assert.equal(h.el("commentBody").value,"📍 Standort: 48.12345, 11.12345");
+});
+test("uncertain event comment write preserves draft, requires fresh read, and never replays automatically",async()=>{
+ const h=commentHarness();await h.open();
+ let writes=0,reads=0;
+ h.context.respond=async(_,options)=>{
+  if(options.method==="POST"){writes++;throw Error("lost receipt");}
+  reads++;throw Error("offline read");
+ };
+ h.el("commentBody").value="Keep me";await h.submit();
+ assert.equal(writes,1);assert.equal(reads,1);
+ assert.equal(h.el("commentBody").value,"Keep me");
+ assert.match(h.el("commentStatus").textContent,/nicht bestätigt/);
+ assert.equal(h.el("commentForm").querySelector().disabled,true);
+ await h.submit();assert.equal(writes,1);
+ h.context.respond=async()=>[];
+ const retry=h.el("commentList").children.find(n=>n.tag==="button");assert.ok(retry);
+ await retry.onclick();assert.equal(h.el("commentForm").querySelector().disabled,false);
+ assert.equal(writes,1);assert.equal(h.el("commentBody").value,"Keep me");
+});
+test("event comment read rejects foreign and duplicate rows, then recovers through read-only retry",async()=>{
+ const row={id:"own",event_id:"event",user_id:"viewer",body:"Comment",created_at:"2026-01-01"};
+ for(const rows of [[{...row,event_id:"foreign"}],[row,row],[{...row,created_at:"bad"}]]){
+  const h=commentHarness();h.context.respond=async()=>rows;await h.open();
+  assert.equal(h.el("commentForm").querySelector().disabled,true);
+  assert.match(h.el("commentList").textContent,/nicht geladen/);
+  h.context.respond=async()=>[row];await h.el("commentList").children[0].onclick();
+  assert.ok(h.remove());assert.equal(h.el("commentForm").querySelector().disabled,false);
+  assert.equal(h.calls.length,2);assert.ok(h.calls.every(c=>!c.options.method));
+ }
 });
 test("old comment send cannot clear a new draft or unlock a new pending send",async()=>{
  const h=commentHarness();await h.open();const releases=[];
