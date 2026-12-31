@@ -898,7 +898,7 @@ document.getElementById("form").scrollIntoView({behavior:"smooth"});
 let currentEventId=null;
 let commentLoadGeneration=0,commentRevision=0,commentContext=0;
 let commentReadScope=null,commentWriteScope=null,commentReady=false,commentDeleteButtons=[];
-const eventLocationButton=document.getElementById("eventLocation");let eventLocationGeneration=0;
+const eventLocationButton=document.getElementById("eventLocation");let eventLocationGeneration=0,eventLocationTimer=null;
 function currentCommentView(){
  const viewer=session?.user?.id,eventId=currentEventId,epoch=avatarAccountEpoch,context=commentContext;
  const dialog=document.getElementById("eventDialog");
@@ -920,6 +920,7 @@ async function mutateEventComment(active,task,onConfirmed){
  if(!active()||!commentReady||commentWriteScope)return;
  const status=document.getElementById("commentStatus");
  if(!navigator.onLine){status.textContent=commentOffline();return;}
+ invalidateEventLocation();
  const scope=commentWriteScope=new AbortController();
  const current=()=>active()&&commentWriteScope===scope&&!scope.signal.aborted;
  commentReady=false;syncCommentControls();
@@ -986,6 +987,7 @@ async function loadComments(){
 }
 function invalidateEventLocation(){
  ++eventLocationGeneration;
+ clearTimeout(eventLocationTimer);eventLocationTimer=null;
  eventLocationButton.disabled=false;
 }
 function resetEventComment(){
@@ -1004,25 +1006,37 @@ function resetEventComment(){
 document.getElementById("eventDialog").addEventListener("close",()=>{if(!document.getElementById("eventDialog").open)resetEventComment();});
 eventLocationButton.onclick=()=>{
  const {active}=currentCommentView(),field=document.getElementById("commentBody"),status=document.getElementById("commentStatus");
- if(!active()||eventLocationButton.disabled)return;
+ const draft=field.value,before=eventLocationGeneration;
+ const eligible=()=>active()&&!document.hidden&&!commentWriteScope;
+ const consentCurrent=()=>eligible()&&eventLocationGeneration===before&&field.value===draft&&!eventLocationButton.disabled;
+ if(!consentCurrent())return;
  if(!navigator.geolocation){status.textContent="Standort nicht verfügbar.";return;}
- if(!confirm("Standort zum Kommentar hinzufügen? Alle Personen mit Zugriff auf die Kommentare können deine Koordinaten sehen."))return;
- if(field.value.trim()&&!confirm("Vorhandenen Entwurf ersetzen?"))return;
- if(!active())return;
- const draft=field.value,seq=++eventLocationGeneration;
- const current=()=>active()&&seq===eventLocationGeneration&&field.value===draft;
- const failed=()=>{if(current()){eventLocationButton.disabled=false;status.textContent="Standort konnte nicht ermittelt werden.";}};
+ if(!confirm("Standort zum Kommentar hinzufügen? Alle Personen mit Zugriff auf die Kommentare können deine Koordinaten sehen.")||!consentCurrent())return;
+ if(draft.trim()&&(!confirm("Vorhandenen Entwurf ersetzen?")||!consentCurrent()))return;
+ invalidateEventLocation();
+ const seq=eventLocationGeneration,mono=performance.now()+15000,wall=Date.now()+15000;
  eventLocationButton.disabled=true;
- try{navigator.geolocation.getCurrentPosition(pos=>{
-  if(!current())return;
-  const lat=pos?.coords?.latitude,lon=pos?.coords?.longitude;
-  if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){failed();return;}
-  eventLocationButton.disabled=false;
+ const settle=(position,failed=false)=>{
+  if(seq!==eventLocationGeneration)return;
+  const current=eligible()&&field.value===draft;
+  const expired=performance.now()>=mono||Date.now()>=wall;
+  invalidateEventLocation();
+  if(!current)return;
+  const lat=position?.coords?.latitude,lon=position?.coords?.longitude;
+  if(failed||expired||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){
+   status.textContent="Standort konnte nicht ermittelt werden.";return;
+  }
   field.value="📍 Standort: "+lat.toFixed(5)+", "+lon.toFixed(5);
   field.dispatchEvent(new Event("input",{bubbles:true}));
   status.textContent="Standort hinzugefügt. Erst beim Senden wird er geteilt.";
- },failed,{enableHighAccuracy:false,timeout:15000,maximumAge:0});}catch{failed();}
+ };
+ // Independent deadline covers providers that omit their timeout or prompt indefinitely.
+ eventLocationTimer=setTimeout(()=>settle(null,true),15000);
+ try{navigator.geolocation.getCurrentPosition(position=>settle(position),()=>settle(null,true),{enableHighAccuracy:false,timeout:15000,maximumAge:0});}
+ catch{settle(null,true);}
 };
+document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidateEventLocation();});
+window.addEventListener("pagehide",invalidateEventLocation);
 document.getElementById("logout").addEventListener("click",resetEventComment);
 document.getElementById("commentBody").addEventListener("input",()=>{commentRevision++;invalidateEventLocation();});
 document.getElementById("commentForm").addEventListener("submit",async e=>{

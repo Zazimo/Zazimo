@@ -260,6 +260,44 @@ async function inviteFlow(browser, variant) {
     await page.waitForFunction(()=>activityTest.commentDeletes.length===1);
     assert.deepEqual(await page.evaluate(()=>activityTest.commentDeletes),[{id:'eq.comment-fixture',event_id:'eq.fixture-3',user_id:'eq.member'}]);
     await page.waitForFunction(()=>!document.querySelector('#commentForm button[type="submit"]').disabled);
+    // Provider callbacks cannot outlive the one-shot comment-location request.
+    const locationRecovery=await page.evaluate(()=>{
+      const button=document.getElementById("eventLocation"),field=document.getElementById("commentBody"),status=document.getElementById("commentStatus");
+      const originalGeo=navigator.geolocation,originalConfirm=window.confirm,originalTimeout=window.setTimeout,originalClear=window.clearTimeout;
+      const hiddenDescriptor=Object.getOwnPropertyDescriptor(document,"hidden");
+      let success,expire,calls=0,throwProvider=false;
+      window.confirm=()=>true;
+      Object.defineProperty(navigator,"geolocation",{configurable:true,value:{getCurrentPosition(ok){calls++;success=ok;if(throwProvider)throw Error("Provider failed");}}});
+      window.setTimeout=(fn,ms,...args)=>{if(ms===15000){expire=()=>fn(...args);return 123456788;}return originalTimeout(fn,ms,...args);};
+      window.clearTimeout=id=>{if(id!==123456788)originalClear(id);};
+      const fix={coords:{latitude:0,longitude:0}};
+      const edit=text=>{field.value=text;field.dispatchEvent(new Event("input",{bubbles:true}));};
+      const restoreHidden=()=>{if(hiddenDescriptor)Object.defineProperty(document,"hidden",hiddenDescriptor);else delete document.hidden;};
+      try{
+        edit("Timeout");button.onclick();const pending=button.disabled,late=success;expire();late(fix);
+        const timeout=pending&&!button.disabled&&field.value==="Timeout"&&!!status.textContent;
+        button.onclick();const duplicate=success;success(fix);duplicate({coords:{latitude:1,longitude:1}});
+        const once=field.value==="📍 Standort: 0.00000, 0.00000"&&!button.disabled;
+        edit("Hidden");button.onclick();const hiddenReply=success;
+        Object.defineProperty(document,"hidden",{configurable:true,value:true});
+        document.dispatchEvent(new Event("visibilitychange"));hiddenReply(fix);
+        const hidden=field.value==="Hidden"&&!button.disabled;restoreHidden();
+        edit("Exception");throwProvider=true;button.onclick();throwProvider=false;
+        const thrown=!button.disabled&&field.value==="Exception";
+        edit("Invalid");button.onclick();success({coords:{latitude:91,longitude:0}});
+        const invalid=!button.disabled&&field.value==="Invalid";
+        edit("Changed");button.onclick();const old=success;edit("New draft");old(fix);
+        const edited=field.value==="New draft"&&!button.disabled;
+        const before=calls;window.confirm=()=>{Object.defineProperty(document,"hidden",{configurable:true,value:true});return true;};
+        button.onclick();const consentRetired=calls===before;restoreHidden();window.confirm=()=>true;
+        commentWriteScope=new AbortController();button.onclick();const writing=calls===before;commentWriteScope=null;
+        return {timeout,once,hidden,thrown,invalid,edited,consentRetired,writing};
+      }finally{
+        invalidateEventLocation();commentWriteScope=null;restoreHidden();window.confirm=originalConfirm;window.setTimeout=originalTimeout;window.clearTimeout=originalClear;
+        Object.defineProperty(navigator,"geolocation",{configurable:true,value:originalGeo});edit("");
+      }
+    });
+    assert.deepEqual(locationRecovery,{timeout:true,once:true,hidden:true,thrown:true,invalid:true,edited:true,consentRetired:true,writing:true});
     // A lost write receipt followed by a failed read must preserve the draft,
     // disable sending and recover with a read only, not a duplicate POST.
     await page.evaluate(()=>{activityTest.commentPostLost=true;activityTest.commentReadFailure=true;});
