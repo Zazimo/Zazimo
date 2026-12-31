@@ -6,6 +6,7 @@ on:
       - 'tests/pagination-regression.test.cjs'
       - 'tests/notification-event-pages.test.cjs'
       - 'tests/notification-account-switch.test.cjs'
+      - 'tests/admin-reports.test.cjs'
       - '.github/workflows/pagination-regression.yml'
   pull_request:
     paths:
@@ -13,6 +14,7 @@ on:
       - 'tests/pagination-regression.test.cjs'
       - 'tests/notification-event-pages.test.cjs'
       - 'tests/notification-account-switch.test.cjs'
+      - 'tests/admin-reports.test.cjs'
       - '.github/workflows/pagination-regression.yml'
   workflow_dispatch:
 permissions:
@@ -27,4 +29,4 @@ jobs:
         with:
           node-version: '22'
       - name: Run pagination regression tests
-        run: node --test tests/pagination-regression.test.cjs tests/notification-event-pages.test.cjs tests/notification-account-switch.test.cjs
+        run: node --test tests/pagination-regression.test.cjs tests/notification-event-pages.test.cjs tests/notification-account-switch.test.cjs tests/admin-reports.test.cjs

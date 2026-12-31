@@ -572,6 +572,49 @@ async function checkDirectory(browser, viewport) {
   } finally {
     await page.evaluate(()=>{for(const dialog of document.querySelectorAll('dialog[data-sanctions-dialog]'))dialog.close();api=demo.sanctionsFixture.original;window.prompt=demo.sanctionsFixture.originalPrompt;});
   }
+  // Admin report reads belong to one dialog; a lost review response only triggers a read.
+  await page.evaluate(()=>{
+    const original=api,id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+    const state=demo.adminReportsFixture={original,reads:0,writes:0,review:'pending',badContent:true,staleId:id(301),freshId:id(302)};
+    const row=(n,status)=>({id:id(n+100),message_id:id(n),reason:'spam',review_status:status,created_at:'2026-01-02T03:04:05.123456Z'});
+    api=async(path,options={},guard,...rest)=>{
+      if(path.endsWith('/is_platform_admin'))return true;
+      if(path.endsWith('/admin_report_content'))return [{body:'report content fixture',author_id:state.badContent?'invalid-author':id(501),event_id:id(502)}];
+      if(path.startsWith('/rest/v1/event_chat_reports?')){
+        if(!guard())throw Error('Retired report fixture');
+        if(options.method==='PATCH'){++state.writes;state.review='reviewed';throw Error('lost review receipt fixture');}
+        if(++state.reads===1){state.signal=options.signal;state.guard=guard;return new Promise(resolve=>state.release=()=>resolve([row(301,'pending')]));}
+        return [row(302,state.review)];
+      }
+      return original(path,options,guard,...rest);
+    };
+  });
+  try {
+    await page.evaluate(()=>document.getElementById('adminOpen').onclick());
+    await page.waitForFunction(()=>demo.adminReportsFixture.release);
+    const dialog=page.locator('dialog[data-admin-dialog]');
+    await dialog.getByRole('button',{name:'Schließen',exact:true}).click();
+    await page.waitForFunction(()=>demo.adminReportsFixture.signal.aborted&&!demo.adminReportsFixture.guard());
+    await page.evaluate(()=>document.getElementById('adminOpen').onclick());
+    await page.waitForFunction(()=>document.querySelector('dialog[data-admin-dialog]')?.textContent.includes(demo.adminReportsFixture.freshId));
+    await page.evaluate(async()=>{demo.adminReportsFixture.release();await new Promise(resolve=>setTimeout(resolve,0));});
+    assert.ok(!(await dialog.textContent()).includes(await page.evaluate(()=>demo.adminReportsFixture.staleId)));
+    const view=dialog.getByRole('button',{name:'Gemeldete Nachricht anzeigen'});
+    await view.click();
+    await dialog.getByText('Zugriff fehlgeschlagen.',{exact:true}).waitFor();
+    assert.equal(await view.isDisabled(),false);
+    assert.equal(await dialog.getByRole('button',{name:'Verwarnung erteilen'}).count(),0);
+    await page.evaluate(()=>{demo.adminReportsFixture.badContent=false;});
+    await view.click();
+    await dialog.getByText(/report content fixture/).waitFor();
+    await dialog.getByRole('button',{name:'Geprüft',exact:true}).click();
+    await dialog.getByText(/Speicherstatus unklar/).waitFor();
+    await page.waitForFunction(()=>document.querySelector('dialog[data-admin-dialog] article p')?.textContent.includes('reviewed'));
+    assert.equal(await page.evaluate(()=>demo.adminReportsFixture.writes),1);
+    await dialog.getByRole('button',{name:'Schließen',exact:true}).click();
+  } finally {
+    await page.evaluate(()=>{for(const dialog of document.querySelectorAll('dialog[data-admin-dialog]'))dialog.close();demo.adminReportsFixture.release?.();api=demo.adminReportsFixture.original;});
+  }
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();
