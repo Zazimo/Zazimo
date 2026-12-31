@@ -6534,13 +6534,19 @@ function appendGroupMeetingLink(body,value){
 }
 const groupMeetingConsent="Treffpunkt hinzufügen? Alle Personen mit Zugriff auf den veröffentlichten Beitrag können die Koordinaten sehen.";
 
-function groupReactions(p,g,active){
+// A filtered REST query is not proof of the returned row's parent context.
+function validGroupReactionSnapshot(rows,postId,max){
+ if(!Array.isArray(rows)||rows.length>max)return false;
+ const seen=new Set(),allowed=["like","love","laugh","wow"];
+ return rows.every(row=>row&&row.post_id===postId&&typeof row.user_id==="string"&&row.user_id&&allowed.includes(row.reaction)&&!seen.has(row.user_id)&&(seen.add(row.user_id),true));
+}
+function groupReactions(p,g,active,scope=new AbortController()){
  const root=document.createElement("div");root.style.cssText="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0";
  const types=[["like","👍","Gefällt mir"],["love","❤️","Liebe"],["laugh","😂","Lustig"],["wow","😮","Wow"]];
  const status=document.createElement("span");status.className="small";status.setAttribute("role","status");
  const retry=document.createElement("button");retry.type="button";retry.hidden=true;retry.textContent=({sk:"Skúsiť znova",en:"Try again",cs:"Zkusit znovu"})[currentLanguage]||"Erneut versuchen";
- const viewer=session?.user?.id,account=groupAccountGuard(viewer),current=()=>account()&&active()&&root.isConnected;
- const bounded=task=>readEventAttachmentMetadata(task,new AbortController(),current,15000);
+ const viewer=session?.user?.id,account=groupAccountGuard(viewer),current=()=>account()&&active()&&root.isConnected&&!scope.signal.aborted&&!blockedIds.includes(p.author_id);
+ const bounded=task=>readEventAttachmentMetadata(task,scope,current,15000);
  const message=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
  const base="/rest/v1/community_post_reactions?post_id=eq."+encodeURIComponent(p.id);
  let own=null,ready=false,busy=false;
@@ -6557,7 +6563,7 @@ function groupReactions(p,g,active){
     await bounded(async(signal,valid)=>{
      const fields="select=post_id,user_id,reaction";
      const path=base+"&user_id=eq."+encodeURIComponent(viewer)+"&reaction=eq."+encodeURIComponent(previous||"")+"&"+fields;
-     const options={signal,cache:"no-store",headers:{Prefer:"return=representation"}};
+     const options={signal,cache:"no-store",redirect:"error",strictJson:true,headers:{Prefer:"return=representation"}};
      const rows=previous?await api(path,deleting?{...options,method:"DELETE"}:{...options,method:"PATCH",body:JSON.stringify({reaction:key})},valid):
        await api("/rest/v1/community_post_reactions?"+fields,{...options,method:"POST",body:JSON.stringify({post_id:p.id,user_id:viewer,reaction:key})},valid);
      if(!valid()||!Array.isArray(rows)||rows.length!==1||rows[0]?.post_id!==p.id||rows[0]?.user_id!==viewer||rows[0]?.reaction!==(deleting?previous:key))throw Error("Reaction change not confirmed");
@@ -6571,22 +6577,18 @@ function groupReactions(p,g,active){
  });
  root.append(status,retry);
  function updateControls(){if(!current())return;buttons.forEach(b=>b.disabled=busy||!ready);retry.hidden=ready;retry.disabled=busy;}
- function validRows(rows,max){
-  if(!Array.isArray(rows)||rows.length>max)return false;
-  const seen=new Set();
-  return rows.every(row=>row&&typeof row.user_id==="string"&&row.user_id&&types.some(([key])=>key===row.reaction)&&!seen.has(row.user_id)&&(seen.add(row.user_id),true));
- }
+ const validRows=(rows,max)=>validGroupReactionSnapshot(rows,p.id,max);
  async function readSnapshot(uncertain=false){
   ready=false;updateControls();
   try{
    const {rows,selected}=await bounded(async(signal,valid)=>{
-    const options={signal,cache:"no-store"};
-    const rows=await api(base+"&select=user_id,reaction&order=user_id.asc&limit=1000",options,valid);
+    const options={signal,cache:"no-store",redirect:"error",strictJson:true};
+    const rows=await api(base+"&select=post_id,user_id,reaction&order=user_id.asc&limit=1000",options,valid);
     if(!valid()||!validRows(rows,1000))throw Error("Invalid reactions");
     let selected=rows.find(x=>x.user_id===viewer)||null;
     // A full count page cannot prove that the current viewer has no reaction.
     if(!selected&&rows.length===1000){
-     const result=await api(base+"&user_id=eq."+encodeURIComponent(viewer)+"&select=user_id,reaction&limit=2",options,valid);
+     const result=await api(base+"&user_id=eq."+encodeURIComponent(viewer)+"&select=post_id,user_id,reaction&limit=2",options,valid);
      if(!valid()||!validRows(result,1)||(result.length&&result[0].user_id!==viewer))throw Error("Invalid own reaction");
      selected=result[0]||null;
     }
@@ -6596,12 +6598,15 @@ function groupReactions(p,g,active){
    types.forEach(([key,emoji],i)=>{buttons[i].textContent=emoji+" "+rows.filter(x=>x.reaction===key).length;buttons[i].setAttribute("aria-pressed",String(own?.reaction===key));});
    status.textContent=(uncertain?message("Änderung nicht bestätigt; aktuelle Reaktionen geladen. ","Zmenu sa nepodarilo potvrdiť; aktuálne reakcie boli načítané. ","Change not confirmed; current reactions loaded. "):"")+(rows.length===1000?message("Anzeige auf 1000 Reaktionen begrenzt.","Zobrazenie je obmedzené na 1000 reakcií.","Display limited to 1000 reactions."):"");
    ready=true;
-  }catch{if(current())status.textContent=message("Reaktionen konnten nicht geladen werden. Bitte erneut versuchen.","Reakcie sa nepodarilo načítať. Skús znova.","Could not load reactions. Try again.");}
+  }catch{if(current()){
+   own=null;types.forEach(([,emoji],i)=>{buttons[i].textContent=emoji;buttons[i].removeAttribute("aria-pressed");});
+   status.textContent=message("Reaktionen konnten nicht geladen werden. Bitte erneut versuchen.","Reakcie sa nepodarilo načítať. Skús znova.","Could not load reactions. Try again.");
+  }}
  }
  async function load(){if(busy||!current())return;busy=true;ready=false;updateControls();try{await readSnapshot();}finally{busy=false;updateControls();}}
  retry.onclick=load;Promise.resolve().then(load);return root;
 }
-function groupCommentControls(p,g,active){
+function groupCommentControls(p,g,active,parentScope=new AbortController()){
  const box=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("div"),form=document.createElement("form"),input=document.createElement("textarea"),submit=document.createElement("button"),status=document.createElement("p"),refresh=document.createElement("button");
  const message=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
  summary.textContent=message("Kommentare","Komentáre","Comments");
@@ -6614,7 +6619,7 @@ function groupCommentControls(p,g,active){
  const unconfirmed=()=>message("Änderung nicht bestätigt. Prüfe die aktuellen Kommentare, bevor du erneut sendest. ","Zmenu sa nepodarilo potvrdiť. Pred opätovným odoslaním skontroluj aktuálne komentáre. ","Change not confirmed. Check the current comments before sending again. ");
  let view=null,draftRevision=0,resumeUncertain=false;
  input.addEventListener("input",()=>++draftRevision);
- const eligible=()=>account()&&active()&&box.isConnected&&box.open;
+ const eligible=()=>account()&&active()&&box.isConnected&&box.open&&!parentScope.signal.aborted&&!blockedIds.includes(p.author_id);
  const current=v=>!!v&&view===v&&eligible()&&!v.scope.signal.aborted;
  const bounded=(v,task)=>readEventAttachmentMetadata(task,v.scope,()=>current(v),15000);
  function validRow(c){return !!c&&typeof c.id==="string"&&!!c.id&&c.post_id===p.id&&typeof c.author_id==="string"&&!!c.author_id&&typeof c.body==="string"&&c.body.length<=1000&&typeof c.created_at==="string"&&Number.isFinite(Date.parse(c.created_at));}
@@ -6628,10 +6633,13 @@ function groupCommentControls(p,g,active){
   const previous=view;view=null;previous?.scope.abort();
   submit.disabled=refresh.disabled=true;list.replaceChildren();status.textContent="";
  }
+ // A retired discussion must abort child requests immediately, even when
+ // a token refresh or the underlying response is still pending.
+ parentScope.signal.addEventListener("abort",retire,{once:true});
  async function snapshot(v,prefix=""){
   v.ready=false;controls(v);
   try{
-   const rows=await bounded(v,(signal,valid)=>api(base+"?"+filter+"&select="+fields+"&order=created_at.desc,id.desc&limit=100",{signal,cache:"no-store"},valid));
+   const rows=await bounded(v,(signal,valid)=>api(base+"?"+filter+"&select="+fields+"&order=created_at.desc,id.desc&limit=100",{signal,cache:"no-store",redirect:"error",strictJson:true},valid));
    if(!current(v))return;
    if(!Array.isArray(rows)||rows.length>100||rows.some(c=>!validRow(c))||new Set(rows.map(c=>c.id)).size!==rows.length)throw Error("Invalid comments");
    list.replaceChildren();v.deletes=[];
@@ -6649,7 +6657,7 @@ function groupCommentControls(p,g,active){
       if(!confirm(message("Kommentar löschen?","Odstrániť komentár?","Delete comment?"))||!current(v)||!del.isConnected)return;
       if(!navigator.onLine){status.textContent=message("Zum Löschen des Kommentars ist Internet erforderlich.","Na odstránenie komentára potrebuješ internet.","Connect to the internet to delete the comment.");return;}
       await mutate(v,async(signal,valid)=>{
-       const deleted=await api(base+"?"+filter+"&id=eq."+encodeURIComponent(c.id)+"&author_id=eq."+encodeURIComponent(c.author_id)+"&select="+fields,{method:"DELETE",signal,cache:"no-store",headers:{Prefer:"return=representation"}},valid);
+       const deleted=await api(base+"?"+filter+"&id=eq."+encodeURIComponent(c.id)+"&author_id=eq."+encodeURIComponent(c.author_id)+"&select="+fields,{method:"DELETE",signal,cache:"no-store",redirect:"error",strictJson:true,headers:{Prefer:"return=representation"}},valid);
        return valid()&&Array.isArray(deleted)&&deleted.length===1&&validRow(deleted[0])&&deleted[0].id===c.id&&deleted[0].author_id===c.author_id;
       });
      };
@@ -6658,7 +6666,10 @@ function groupCommentControls(p,g,active){
     list.append(item);
    }
    status.textContent=prefix+(rows.length===100?message("Die neuesten 100 Kommentare werden angezeigt.","Zobrazuje sa posledných 100 komentárov.","Showing the latest 100 comments."):"");v.ready=true;
-  }catch{if(current(v))status.textContent=prefix+message("Kommentare konnten nicht geladen werden. Bitte aktualisieren.","Komentáre sa nepodarilo načítať. Skús ich obnoviť.","Could not load comments. Refresh to try again.");}
+  }catch{if(current(v)){
+   list.replaceChildren();v.deletes=[];
+   status.textContent=prefix+message("Kommentare konnten nicht geladen werden. Bitte aktualisieren.","Komentáre sa nepodarilo načítať. Skús ich obnoviť.","Could not load comments. Refresh to try again.");
+  }}
  }
  async function load(v,prefix=""){
   if(!current(v)||v.busy)return;v.busy=true;controls(v);
@@ -6693,7 +6704,7 @@ function groupCommentControls(p,g,active){
   if(!current(v)||!v.ready||v.busy||!body||body.length>1000)return;
   if(!navigator.onLine){status.textContent=message("Zum Senden ist Internet erforderlich.","Na odoslanie potrebuješ internet.","Connect to the internet to send.");return;}
   await mutate(v,async(signal,valid)=>{
-   const rows=await api(base+"?select="+fields,{method:"POST",signal,cache:"no-store",headers:{Prefer:"return=representation"},body:JSON.stringify({post_id:p.id,author_id:viewer,body})},valid);
+   const rows=await api(base+"?select="+fields,{method:"POST",signal,cache:"no-store",redirect:"error",strictJson:true,headers:{Prefer:"return=representation"},body:JSON.stringify({post_id:p.id,author_id:viewer,body})},valid);
    return valid()&&Array.isArray(rows)&&rows.length===1&&validRow(rows[0])&&rows[0].author_id===viewer&&rows[0].body===body;
   },()=>{if(draftRevision===revision&&input.value.trim()===body)input.value="";});
  };
@@ -6792,7 +6803,7 @@ async function loadGroupPosts(prefix=""){
     };
     card.append(del);
    }
-   card.append(groupReactions(p,g,active),groupCommentControls(p,g,active));root.append(card);
+   card.append(groupReactions(p,g,active,scope),groupCommentControls(p,g,active,scope));root.append(card);
   }
  }catch{
   if(!active())return;

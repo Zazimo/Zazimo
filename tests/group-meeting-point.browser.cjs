@@ -241,7 +241,7 @@ async function scenario(browser,width){
     }
     reads++;
     if(failRead)throw Error("offline");
-    return own?[own]:[];
+    return own?[{post_id:p.id,...own}]:[];
    };
    let active=true;const root=groupReactions(p,g,()=>active);document.body.append(root);
    const like=root.querySelector('button[aria-label="Gefällt mir"]'),retry=root.querySelector('button:not([aria-label])');
@@ -265,8 +265,8 @@ async function scenario(browser,width){
    api=async(path,options,canSend,...rest)=>{
     if(!path.startsWith("/rest/v1/community_post_reactions"))return original(path,options,canSend,...rest);
     if(options?.method){writes.push(options.method);return [{post_id:"reaction-cap",user_id:"member",reaction:"love"}];}
-    if(path.includes("&user_id=eq.member")){ownReads++;return [{user_id:"member",reaction:"love"}];}
-    return Array.from({length:1000},(_,i)=>({user_id:"other-"+i,reaction:"like"}));
+    if(path.includes("&user_id=eq.member")){ownReads++;return [{post_id:"reaction-cap",user_id:"member",reaction:"love"}];}
+    return Array.from({length:1000},(_,i)=>({post_id:"reaction-cap",user_id:"other-"+i,reaction:"like"}));
    };
    const root=groupReactions({id:"reaction-cap"},groupTest.group,()=>true);document.body.append(root);
    const love=root.querySelector('button[aria-label="Liebe"]');
@@ -286,7 +286,7 @@ async function scenario(browser,width){
    api=async(path,options,canSend,...rest)=>{
     if(!path.startsWith("/rest/v1/community_post_reactions"))return original(path,options,canSend,...rest);
     if(!canSend())throw Error("retired");
-    if(!options?.method){reads++;return own?[own]:[];}
+    if(!options?.method){reads++;return own?[{post_id:p.id,...own}]:[];}
     calls.push({path,method:options.method});
     if(mode==="stall"){
      entered();await new Promise(resolve=>release=resolve);
@@ -318,6 +318,31 @@ async function scenario(browser,width){
    }finally{window.setTimeout=originalTimer;root.remove();api=original;}
   });
   assert.deepEqual(reactionRace,{conflictPreserved:true,recovered:true,retiredWrite:true,final:"wow",writes:3,reads:4});
+  // A reaction snapshot for another post is not a valid count or write basis.
+  const reactionContext=await page.evaluate(async()=>{
+   const original=api,p={id:"reaction-context"},scope=new AbortController();
+   let mode="foreign",writes=0,entered,release,aborted=false,strict=true;
+   api=async(path,options,canSend,...rest)=>{
+    if(!path.startsWith("/rest/v1/community_post_reactions"))return original(path,options,canSend,...rest);
+    strict=strict&&options.strictJson===true&&options.redirect==="error";
+    if(options.method){writes++;return [];}
+    if(mode==="stall"){options.signal.addEventListener("abort",()=>aborted=true,{once:true});entered();await new Promise(r=>release=r);}
+    return [{post_id:mode==="foreign"?"another-post":p.id,user_id:"member",reaction:"like"}];
+   };
+   const root=groupReactions(p,groupTest.group,()=>true,scope);document.body.append(root);
+   const like=root.querySelector('button[aria-label="Gefällt mir"]'),retry=root.querySelector('button:not([aria-label])');
+   try{
+    await new Promise(r=>setTimeout(r,30));await like.onclick();
+    const rejected=like.disabled&&!retry.hidden&&!like.hasAttribute("aria-pressed")&&writes===0;
+    mode="good";await retry.onclick();const recovered=!like.disabled&&like.getAttribute("aria-pressed")==="true";
+    mode="stall";const waiting=new Promise(r=>entered=r);
+    // Mutation response is unconfirmed; its subsequent read is in flight.
+    const pending=like.onclick();await waiting;scope.abort();await pending;
+    release();await new Promise(r=>setTimeout(r,0));
+    return {rejected,recovered,aborted,strict,writes};
+   }finally{scope.abort();root.remove();api=original;}
+  });
+  assert.deepEqual(reactionContext,{rejected:true,recovered:true,aborted:true,strict:true,writes:1});
   // Group comment reads and writes are scoped to one open details view.
   // Recovery after an ambiguous mutation is a read, not an automatic replay.
   const commentRecovery=await page.evaluate(async()=>{
