@@ -574,12 +574,15 @@ async function checkDirectory(browser, viewport) {
   }
   // Admin report reads belong to one dialog; a lost review response only triggers a read.
   await page.evaluate(()=>{
-    const original=api,id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
-    const state=demo.adminReportsFixture={original,reads:0,writes:0,review:'pending',badContent:true,staleId:id(301),freshId:id(302)};
+    const original=api,originalPrompt=window.prompt,originalConfirm=window.confirm,id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+    const state=demo.adminReportsFixture={original,originalPrompt,originalConfirm,reads:0,writes:0,warningWrites:0,restrictionWrites:0,review:'pending',badContent:true,staleId:id(301),freshId:id(302)};
+    window.prompt=()=> 'warning browser fixture';window.confirm=()=>true;
     const row=(n,status)=>({id:id(n+100),message_id:id(n),reason:'spam',review_status:status,created_at:'2026-01-02T03:04:05.123456Z'});
     api=async(path,options={},guard,...rest)=>{
       if(path.endsWith('/is_platform_admin'))return true;
       if(path.endsWith('/admin_report_content'))return [{body:'report content fixture',author_id:state.badContent?'invalid-author':id(501),event_id:id(502)}];
+      if(path.startsWith('/rest/v1/member_warnings?')&&options.method==='POST'){if(!guard())throw Error('Retired warning');++state.warningWrites;throw Error('lost warning receipt fixture');}
+      if(path.endsWith('/issue_suspension')){if(!guard())throw Error('Retired restriction');++state.restrictionWrites;return null;}
       if(path.startsWith('/rest/v1/event_chat_reports?')){
         if(!guard())throw Error('Retired report fixture');
         if(options.method==='PATCH'){++state.writes;state.review='reviewed';throw Error('lost review receipt fixture');}
@@ -607,13 +610,26 @@ async function checkDirectory(browser, viewport) {
     await page.evaluate(()=>{demo.adminReportsFixture.badContent=false;});
     await view.click();
     await dialog.getByText(/report content fixture/).waitFor();
+    await dialog.getByRole('button',{name:'Verwarnung erteilen'}).click();
+    const warning=dialog.getByRole('button',{name:/Speicherstatus der Verwarnung unklar/});
+    await warning.waitFor();
+    assert.equal(await warning.isDisabled(),true);
+    assert.equal(await page.evaluate(()=>demo.adminReportsFixture.warningWrites),1);
+    await dialog.getByRole('button',{name:'Kommunikation beschränken',exact:true}).click();
+    const nested=page.locator('dialog[data-admin-dialog]').last();
+    await nested.locator('textarea').fill('restriction browser fixture');
+    await nested.getByRole('button',{name:'Beschränkung bestätigen'}).click();
+    await nested.getByText(/Speicherstatus unklar/).waitFor();
+    assert.equal(await nested.getByRole('button',{name:'Beschränkung bestätigen'}).isDisabled(),true);
+    assert.equal(await page.evaluate(()=>demo.adminReportsFixture.restrictionWrites),1);
+    await nested.getByRole('button',{name:'Schließen',exact:true}).click();
     await dialog.getByRole('button',{name:'Geprüft',exact:true}).click();
     await dialog.getByText(/Speicherstatus unklar/).waitFor();
     await page.waitForFunction(()=>document.querySelector('dialog[data-admin-dialog] article p')?.textContent.includes('reviewed'));
     assert.equal(await page.evaluate(()=>demo.adminReportsFixture.writes),1);
     await dialog.getByRole('button',{name:'Schließen',exact:true}).click();
   } finally {
-    await page.evaluate(()=>{for(const dialog of document.querySelectorAll('dialog[data-admin-dialog]'))dialog.close();demo.adminReportsFixture.release?.();api=demo.adminReportsFixture.original;});
+    await page.evaluate(()=>{for(const dialog of document.querySelectorAll('dialog[data-admin-dialog]'))dialog.close();demo.adminReportsFixture.release?.();api=demo.adminReportsFixture.original;window.prompt=demo.adminReportsFixture.originalPrompt;window.confirm=demo.adminReportsFixture.originalConfirm;});
   }
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);

@@ -20,7 +20,7 @@ test('report filters ignore late results and retry the same query', async () => 
       this.style = {}
       elements.push(this)
     }
-    append(...items) { this.children.push(...items) }
+    append(...items) { this.children.push(...items);if(this.tag==='select'&&this.value===undefined&&items[0]?.tag==='option')this.value=items[0].value }
     replaceChildren() { this.children = [] }
     setAttribute() {}
     after() {}
@@ -39,7 +39,7 @@ test('report filters ignore late results and retry the same query', async () => 
   async function api(url, options) {
     if (url.endsWith('is_platform_admin')) return true
     if (url.endsWith('admin_report_content')) return [{body:'test', author_id:author,event_id:id(1001)}]
-    if (url.endsWith("issue_suspension")) return new Promise(resolve => requests.push({url, resolve}))
+    if (url.endsWith("issue_suspension")||url.startsWith('/rest/v1/member_warnings?')) return new Promise((resolve,reject) => requests.push({url,options,resolve,reject}))
     assert.ok(url.startsWith('/rest/v1/event_chat_reports?'))
     return new Promise((resolve, reject) => requests.push({url, options, resolve, reject}))
   }
@@ -48,7 +48,7 @@ test('report filters ignore late results and retry the same query', async () => 
   const helperEnd=html.indexOf('// Storage list rows',helperStart)
   assert.ok(helperStart>=0&&helperEnd>helperStart)
   vm.runInNewContext(html.slice(helperStart,helperEnd)+'\n'+html.slice(start,end), {
-    document, api, navigator, confirm: () => true, setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(), clearTimeout,
+    document, api, navigator, prompt:()=> 'Testwarnung', confirm: () => true, setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(), clearTimeout,
     AbortController, performance, URLSearchParams, avatarAccountEpoch:0, logoutInProgress:false, session: {user: {id: 'test'}}
   })
   const settle = () => new Promise(resolve => setImmediate(resolve))
@@ -129,7 +129,7 @@ test('report filters ignore late results and retry the same query', async () => 
   restrict.onclick()
   assert.equal(elements.filter(el => el.tag === 'dialog').at(-1), form)
   assert.equal(requests.length, 11)
-  requests[10].resolve()
+  requests[10].resolve(id(2000))
   await pending
   assert.equal(restrict.textContent, 'Beschränkung gespeichert')
   restrict.onclick()
@@ -150,7 +150,7 @@ test('report filters ignore late results and retry the same query', async () => 
   busy = false
   const retrySubmit = submit.onclick()
   assert.equal(requests.length, 12)
-  requests[11].resolve()
+  requests[11].resolve(id(2001))
   await retrySubmit
   assert.equal(second.open, false)
   // Reject the whole page on duplicate IDs, then retry without a mutation.
@@ -165,10 +165,43 @@ test('report filters ignore late results and retry the same query', async () => 
   await respond(13)
   assert.equal(retry.hidden,true)
   assert.equal(list.children.length,1)
+  // A warning requires the exact admin/target/reason receipt. A lost
+  // receipt must not make the same control send again.
+  await list.children[0].children.find(el=>el.textContent==='Gemeldete Nachricht anzeigen').onclick()
+  const warning=elements.filter(el=>el.textContent==='Verwarnung erteilen').at(-1)
+  const warningIndex=requests.length
+  const issuing=warning.onclick()
+  await warning.onclick()
+  assert.equal(requests.length,warningIndex+1)
+  assert.deepEqual(JSON.parse(requests[warningIndex].options.body),{user_id:author,reason:'Testwarnung'})
+  requests[warningIndex].reject(Error('lost receipt'))
+  await issuing
+  assert.match(warning.textContent,/Speicherstatus.*unklar/)
+  assert.equal(warning.disabled,true)
+  await warning.onclick()
+  assert.equal(requests.length,warningIndex+1)
+  // Malformed restriction receipt is also uncertain, not a successful save
+  // or an automatic retry. Keep the form closed to further submissions.
+  const restriction=elements.filter(el=>el.textContent==='Kommunikation beschränken').at(-1)
+  restriction.onclick()
+  const uncertain=elements.filter(el=>el.tag==='dialog').at(-1)
+  uncertain.children.find(el=>el.tag==='textarea').value='Test'
+  const uncertainSubmit=uncertain.children.find(el=>el.textContent==='Beschränkung bestätigen')
+  const restrictionIndex=requests.length
+  const restricting=uncertainSubmit.onclick()
+  requests[restrictionIndex].resolve(null)
+  await restricting
+  assert.equal(uncertain.open,true)
+  assert.equal(uncertainSubmit.disabled,true)
+  assert.match(restriction.textContent,/Speicherstatus.*unklar/)
+  await uncertainSubmit.onclick()
+  assert.equal(requests.length,restrictionIndex+1)
+  uncertain.close()
   // A retired dialog must not publish the outstanding private report page.
+  const retiredIndex=requests.length
   await select('pending')
   const mainDialog=elements.find(e=>e.tag==='dialog'&&e.open)
   mainDialog.close()
-  await respond(14)
+  await respond(retiredIndex)
   assert.equal(list.children.length,0)
 })
