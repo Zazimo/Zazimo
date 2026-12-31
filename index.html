@@ -7132,7 +7132,24 @@ document.getElementById("premiumOpen").onclick=()=>{const p=document.getElementB
 const historyPanel=document.getElementById("historyPrivacy");
 function resetHistoryPrivacy(){historyPreferenceView.reset();}
 const pendingRestrictions=new Set();
-document.getElementById("adminOpen").onclick=async()=>{const user=session?.user?.id;if(!user)return;const d=document.createElement("dialog");d.setAttribute("data-admin-dialog","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="ZAZIMO · Administration";const list=document.createElement("div");const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const filter=document.createElement("select"),prev=document.createElement("button"),next=document.createElement("button"),pageInfo=document.createElement("span");
+function validAdminReportId(value){
+ return typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+}
+function validAdminReportPage(rows,filter,size){
+ if(!Array.isArray(rows)||rows.length>size+1)return false;
+ const seen=new Set();
+ return rows.every(row=>{
+  if(!row||!validAdminReportId(row.id)||seen.has(row.id)||!validAdminReportId(row.message_id)||
+     !["spam","harassment","inappropriate","other"].includes(row.reason)||
+     !["pending","reviewed","dismissed"].includes(row.review_status)||
+     (filter&&row.review_status!==filter)||typeof row.created_at!=="string"||!Number.isFinite(Date.parse(row.created_at)))return false;
+  seen.add(row.id);return true;
+ });
+}
+function validAdminReportContent(rows){
+ return Array.isArray(rows)&&rows.length<=1&&rows.every(row=>row&&typeof row.body==="string"&&validAdminReportId(row.author_id)&&validAdminReportId(row.event_id));
+}
+document.getElementById("adminOpen").onclick=async()=>{const user=session?.user?.id,epoch=avatarAccountEpoch;if(!user||logoutInProgress)return;for(const previous of document.querySelectorAll("dialog[data-admin-dialog]")){previous.close();previous.remove();}const d=document.createElement("dialog");d.setAttribute("data-admin-dialog","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="ZAZIMO · Administration";const list=document.createElement("div");const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const filter=document.createElement("select"),prev=document.createElement("button"),next=document.createElement("button"),pageInfo=document.createElement("span");
 filter.setAttribute("aria-label","Meldungen nach Status filtern");
 for(const [v,label] of [["","Alle Meldungen"],["pending","Offen"],["reviewed","Geprüft"],["dismissed","Abgewiesen"]]){
  const option=document.createElement("option");option.value=v;option.textContent=label;filter.append(option);
@@ -7144,16 +7161,20 @@ prev.onclick=()=>{if(!prev.disabled&&page>0){page--;load();}};
 next.onclick=()=>{if(!next.disabled){page++;load();}};
 filter.onchange=()=>{page=0;load();};
 const retry=document.createElement("button");retry.type="button";retry.textContent="Erneut versuchen";retry.hidden=true;retry.onclick=()=>load();
-d.append(h,retry,filter,prev,pageInfo,next,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();const active=()=>d.open&&session?.user?.id===user;const pendingReviews=new Set(),reviewButtons=new Map();
+d.append(h,retry,filter,prev,pageInfo,next,list,close);document.body.append(d);d.addEventListener("close",()=>d.remove());d.showModal();const dialogScope=new AbortController();let readScope=null;
+const active=()=>d.open&&!dialogScope.signal.aborted&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
+const bounded=(path,options,current,scope)=>readEventAttachmentMetadata((signal,valid)=>api(path,{...options,signal,strictJson:true,cache:"no-store",redirect:"error"},valid),scope,()=>active()&&current()&&navigator.onLine!==false,15000);
+const pendingReviews=new Set(),reviewButtons=new Map();
 let generation=0,restrictionDialog=null,refreshAfterClose=false;
 function clearReports(){
+ readScope?.abort();readScope=null;
  refreshAfterClose=false;
  restrictionDialog?.close();
  restrictionDialog=null;
  reviewButtons.clear();
  list.replaceChildren();
 }
-d.addEventListener("close",clearReports,{once:true});
+d.addEventListener("close",()=>{dialogScope.abort();clearReports();},{once:true});
 function lockReview(id,busy){
  if(busy)pendingReviews.add(id);else pendingReviews.delete(id);
  for(const button of reviewButtons.get(id)||[])button.disabled=busy;
@@ -7162,16 +7183,17 @@ async function load(){if(!active())return;
  clearReports();retry.hidden=true;
  prev.disabled=next.disabled=true;
  pageInfo.textContent="Wird geladen …";
- const request=++generation,latest=()=>active()&&request===generation;
- try{const ok=await api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"});if(!latest())return;if(ok!==true){d.close();return;}const query=new URLSearchParams({select:"id,message_id,reason,created_at,review_status",order:"created_at.desc,id.desc",limit:String(size+1),offset:String(page*size)});
- if(filter.value)query.set("review_status","eq."+filter.value);
- const results=await api("/rest/v1/event_chat_reports?"+query);
+ const request=++generation,scope=readScope=new AbortController(),selected=filter.value||"",latest=()=>active()&&request===generation&&readScope===scope&&!scope.signal.aborted;
+ try{const ok=await bounded("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"},latest,scope);if(!latest())return;if(ok!==true){d.close();return;}const query=new URLSearchParams({select:"id,message_id,reason,created_at,review_status",order:"created_at.desc,id.desc",limit:String(size+1),offset:String(page*size)});
+ if(selected)query.set("review_status","eq."+selected);
+ const results=await bounded("/rest/v1/event_chat_reports?"+query,{},latest,scope);
  if(!latest())return;
+ if(!validAdminReportPage(results,selected,size))throw Error("Invalid report page");
  if(!results.length&&page>0){page--;return load();}
  const rows=results.slice(0,size);
  pageInfo.textContent=" Seite "+(page+1)+" ";
  prev.disabled=page===0;next.disabled=results.length<=size;
- for(const r of rows){const card=document.createElement("article");card.className="card";const p=document.createElement("p");p.textContent=r.reason+" · "+new Date(r.created_at).toLocaleString()+" · "+r.review_status+" · "+r.message_id;card.append(p);const content=document.createElement("p");content.style.whiteSpace="pre-wrap";const view=document.createElement("button");view.type="button";view.textContent="Gemeldete Nachricht anzeigen";view.onclick=async()=>{if(!latest()||view.disabled)return;view.disabled=true;try{const data=await api("/rest/v1/rpc/admin_report_content",{method:"POST",body:JSON.stringify({report:r.id})});if(!latest())return;content.textContent=data[0]?data[0].body+" · Autor: "+data[0].author_id:"Nachricht nicht verfügbar.";if(data[0]){const warn=document.createElement("button");warn.type="button";warn.textContent="Verwarnung erteilen";warn.onclick=async()=>{if(!latest())return;const reason=prompt("Begründung der Verwarnung (max. 2000 Zeichen)");if(!reason?.trim()||reason.length>2000||!confirm("Offizielle Verwarnung senden?"))return;warn.disabled=true;try{await api("/rest/v1/member_warnings",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({user_id:data[0].author_id,reason:reason.trim()})});if(active())warn.textContent="Verwarnung gespeichert";}catch{warn.textContent="Speichern fehlgeschlagen";warn.disabled=false;}};content.after(warn);const sanction=document.createElement("button");sanction.type="button";sanction.textContent="Kommunikation beschränken";const restrictionKey=JSON.stringify([user,data[0].author_id]);
+ for(const r of rows){const card=document.createElement("article");card.className="card";const p=document.createElement("p");p.textContent=r.reason+" · "+new Date(r.created_at).toLocaleString()+" · "+r.review_status+" · "+r.message_id;card.append(p);const content=document.createElement("p");content.style.whiteSpace="pre-wrap";const view=document.createElement("button");view.type="button";view.textContent="Gemeldete Nachricht anzeigen";view.onclick=async()=>{if(!latest()||view.disabled)return;view.disabled=true;try{const data=await bounded("/rest/v1/rpc/admin_report_content",{method:"POST",body:JSON.stringify({report:r.id})},latest,scope);if(!latest())return;if(!validAdminReportContent(data))throw Error("Invalid report content");content.textContent=data[0]?data[0].body+" · Autor: "+data[0].author_id:"Nachricht nicht verfügbar.";if(data[0]){const warn=document.createElement("button");warn.type="button";warn.textContent="Verwarnung erteilen";warn.onclick=async()=>{if(!latest())return;const reason=prompt("Begründung der Verwarnung (max. 2000 Zeichen)");if(!reason?.trim()||reason.length>2000||!confirm("Offizielle Verwarnung senden?"))return;warn.disabled=true;try{await api("/rest/v1/member_warnings",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({user_id:data[0].author_id,reason:reason.trim()})});if(active())warn.textContent="Verwarnung gespeichert";}catch{warn.textContent="Speichern fehlgeschlagen";warn.disabled=false;}};content.after(warn);const sanction=document.createElement("button");sanction.type="button";sanction.textContent="Kommunikation beschränken";const restrictionKey=JSON.stringify([user,data[0].author_id]);
 sanction.onclick=()=>{
  if(!latest())return;
  if(pendingRestrictions.has(restrictionKey)){
@@ -7203,12 +7225,12 @@ sanction.onclick=()=>{
  sd.close();if(active())sanction.textContent="Beschränkung gespeichert";}catch{note.textContent="Beschränkung fehlgeschlagen.";if(latest())sanction.textContent="Beschränkung fehlgeschlagen – erneut versuchen";cancel.textContent="Abbrechen";save.disabled=days.disabled=reason.disabled=false;}finally{pendingRestrictions.delete(restrictionKey);}};sd.append(title,days,reason,save,cancel,note);document.body.append(sd);sd.addEventListener("close",()=>{sd.remove();
  if(restrictionDialog!==sd)return;
  restrictionDialog=null;
- if(refreshAfterClose&&active())load();});sd.showModal();};warn.after(sanction);}}catch{if(active()){view.disabled=false;content.textContent="Zugriff fehlgeschlagen.";}}};card.append(view,content);const controls=[];reviewButtons.set(r.id,controls);for(const [v,label] of [["reviewed","Geprüft"],["dismissed","Abweisen"],["pending","Erneut öffnen"]]){const b=document.createElement("button");b.textContent=label;controls.push(b);b.disabled=pendingReviews.has(r.id);b.onclick=async()=>{if(!latest()||pendingReviews.has(r.id)||reviewButtons.get(r.id)!==controls)return;lockReview(r.id,true);
+ if(refreshAfterClose&&active())load();});sd.showModal();};warn.after(sanction);}}catch{if(latest()){view.disabled=false;content.textContent="Zugriff fehlgeschlagen.";}}};card.append(view,content);const controls=[];reviewButtons.set(r.id,controls);for(const [v,label] of [["reviewed","Geprüft"],["dismissed","Abweisen"],["pending","Erneut öffnen"]]){const b=document.createElement("button");b.textContent=label;controls.push(b);b.disabled=pendingReviews.has(r.id);b.onclick=async()=>{if(!latest()||pendingReviews.has(r.id)||reviewButtons.get(r.id)!==controls)return;lockReview(r.id,true);
 try{
- const updated=await api("/rest/v1/event_chat_reports?id=eq."+encodeURIComponent(r.id)+"&review_status=eq."+encodeURIComponent(r.review_status)+"&select=id",{
+ const updated=await bounded("/rest/v1/event_chat_reports?id=eq."+encodeURIComponent(r.id)+"&review_status=eq."+encodeURIComponent(r.review_status)+"&select=id",{
   method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({review_status:v})
- },()=>active()&&pendingReviews.has(r.id));
- if(!Array.isArray(updated))throw Error("Missing review result");
+ },()=>active()&&pendingReviews.has(r.id),dialogScope);
+ if(!Array.isArray(updated)||updated.length>1||updated.length===1&&updated[0]?.id!==r.id)throw Error("Missing review result");
  if(!updated.length&&active()){
   const conflict=document.createElement("p");
   conflict.setAttribute("role","alert");
@@ -7221,8 +7243,9 @@ try{
  if(active()){
   const error=document.createElement("p");
   error.setAttribute("role","alert");
-  error.textContent="Speichern fehlgeschlagen: "+r.message_id;
+  error.textContent="Speicherstatus unklar: "+r.message_id+". Bitte den aktuellen Status prüfen.";
   d.append(error);
+  if(restrictionDialog?.open)refreshAfterClose=true;else await load();
  }
 }finally{lockReview(r.id,false);}};card.append(b);}list.append(card);}if(!rows.length)list.textContent="Keine Meldungen.";}catch{if(latest()){pageInfo.textContent="";prev.disabled=page===0;list.textContent="Administration nicht verfügbar.";retry.hidden=false;;}}}load();};document.getElementById("memberWarnings").addEventListener("toggle",loadMemberWarnings);
 function retireMemberWarnings(){
