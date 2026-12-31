@@ -4552,7 +4552,7 @@ function refreshOpenedLocations(){
  }
 }
 document.getElementById("logout").addEventListener("click",()=>{lastRenderedConversation="";lastRenderedMessagesSignature="";++messageLoadGeneration;const thread=document.getElementById("messageThread");for(const button of thread.querySelectorAll("button[data-live-share]"))button._closeLocation?.();thread.replaceChildren();});document.addEventListener("visibilitychange",refreshOpenedLocations);
-let chatPhoto=null,photoVersion=0,preparingChatPhoto=false,chatPhotoFailed=false;
+let chatPhoto=null,photoVersion=0,preparingChatPhoto=false,chatPhotoFailed=false,chatPhotoPreparation=null;
 function photoFailureNotice(){
  return currentLanguage==="sk"?"Fotku sa nepodarilo spracovať. Vyber inú (JPEG, PNG alebo WebP do 8 MB) alebo odstráň prílohu.":currentLanguage==="de"?"Foto konnte nicht verarbeitet werden. Anderes Foto wählen (JPEG, PNG oder WebP bis 8 MB) oder Anhang entfernen.":"Could not process photo. Choose another JPEG, PNG or WebP up to 8 MB or remove the attachment.";
 }
@@ -4570,44 +4570,67 @@ function clearChatPhoto(){
   photoRemove.textContent=originalPhotoRemoveLabel;
  }
  chatPhotoFailed=false;
- ++photoVersion;preparingChatPhoto=false;photoRemove.disabled=photoInput.disabled=false;chatPhoto=null;photoInput.value="";
+ ++photoVersion;const previous=chatPhotoPreparation;chatPhotoPreparation=null;previous?.abort();
+ preparingChatPhoto=false;photoRemove.disabled=photoInput.disabled=false;chatPhoto=null;photoInput.value="";
  photoPreview.removeAttribute("src");photoPreview.hidden=photoRemove.hidden=true;
  document.getElementById("messageBody").required=true;
 }
 photoRemove.onclick=clearChatPhoto;
 document.getElementById("messageRecipient").addEventListener("change",clearChatPhoto);
+// A native decoder may ignore cancellation. Close late bitmaps and never
+// publish their bytes after a selection has expired or been removed.
+async function preparePrivateChatPhoto(file,current,signal){
+ let bitmap=null,canvas=null;
+ const cleanup=()=>{
+  const image=bitmap,surface=canvas;bitmap=canvas=null;
+  try{image?.close();}catch{}
+  if(surface)surface.width=surface.height=0;
+ };
+ const check=()=>{if(signal.aborted||!current())throw Error("Photo changed");};
+ signal.addEventListener("abort",cleanup,{once:true});
+ try{
+  check();
+  if(!file.size||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>8388608)throw Error();
+  bitmap=await createImageBitmap(file);check();
+  if(!bitmap.width||!bitmap.height)throw Error();
+  canvas=document.createElement("canvas");
+  const ctx=canvas.getContext("2d");if(!ctx)throw Error();
+  const encode=(max,quality)=>{
+   check();
+   const ratio=Math.min(1,max/Math.max(bitmap.width,bitmap.height));
+   canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+   ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+   const encoded=canvas.toDataURL("image/jpeg",quality);check();
+   if(!encoded.startsWith("data:image/jpeg;base64,"))throw Error();
+   return encoded.slice(23);
+  };
+  let jpeg=encode(1200,.8);
+  if(jpeg.length>682664)jpeg=encode(1200,.55);
+  if(jpeg.length>682664)jpeg=encode(800,.65);
+  if(!jpeg.startsWith("/9j/")||jpeg.length>682664)throw Error();
+  return jpeg;
+ }finally{signal.removeEventListener("abort",cleanup);cleanup();}
+}
 photoInput.onchange=async()=>{
  const file=photoInput.files[0];if(!file)return;clearChatPhoto();
  const version=photoVersion,user=session?.user?.id,target=document.getElementById("messageRecipient").value,status=document.getElementById("messageStatus");
  if(!user||!target)return;
- preparingChatPhoto=true;
- let bitmap;
+ const scope=chatPhotoPreparation=new AbortController(),epoch=avatarAccountEpoch;
+ const own=()=>chatPhotoPreparation===scope&&version===photoVersion&&session?.user?.id===user&&avatarAccountEpoch===epoch&&document.getElementById("messageRecipient").value===target&&!logoutInProgress;
+ const current=()=>own()&&!scope.signal.aborted&&!blockedIds.includes(target)&&!document.getElementById("messagesPanel").classList.contains("hidden");
+ preparingChatPhoto=true;photoRemove.hidden=false;
  try{
-  if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>8388608)throw Error();
-  bitmap=await createImageBitmap(file);
-  if(version!==photoVersion||session?.user?.id!==user||document.getElementById("messageRecipient").value!==target)return;
-  const canvas=document.createElement("canvas"),ratio=Math.min(1,1200/Math.max(bitmap.width,bitmap.height));
-  canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
-  const ctx=canvas.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-  let jpeg=canvas.toDataURL("image/jpeg",.8).split(",")[1];
-  if(jpeg.length>682664)jpeg=canvas.toDataURL("image/jpeg",.55).split(",")[1];
-  if(jpeg.length>682664){
-   const ratio=Math.min(1,800/Math.max(bitmap.width,bitmap.height));
-   canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
-   ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-   jpeg=canvas.toDataURL("image/jpeg",.65).split(",")[1];
-  }
-  canvas.width=canvas.height=0;
-  if(!jpeg.startsWith("/9j/")||jpeg.length>682664)throw Error();
+  const jpeg=await readEventAttachmentMetadata((signal,guard)=>preparePrivateChatPhoto(file,guard,signal),scope,current,20000);
+  if(!current())return;
   chatPhoto={user,target,jpeg,version};photoPreview.src="data:image/jpeg;base64,"+jpeg;
   photoPreview.hidden=photoRemove.hidden=false;document.getElementById("messageBody").required=false;status.textContent="";
- }catch{if(version===photoVersion){
+ }catch{if(own()){
   chatPhotoFailed=true;
   photoRemove.hidden=false;
   photoRemove.textContent=currentLanguage==="sk"?"Odstrániť prílohu":currentLanguage==="de"?"Anhang entfernen":"Remove attachment";
   status.textContent=photoFailureNotice();
  }}
- finally{if(version===photoVersion)preparingChatPhoto=false;bitmap?.close();}
+ finally{scope.abort();if(chatPhotoPreparation===scope){chatPhotoPreparation=null;preparingChatPhoto=false;}}
 };
 function addPrivatePhoto(card,m,viewer,other){
  const btn=document.createElement("button"),img=document.createElement("img");

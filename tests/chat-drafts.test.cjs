@@ -310,3 +310,49 @@ for(const change of ['contact','caption','account']){
     assert.equal(!!gate.removed,false);
   });
 }
+
+
+function photoPreparationHarness(){
+ const timers=new Map(),nodes={},canvases=[],pending=[];
+ const getElementById=id=>nodes[id]??={value:'',files:[],textContent:'',hidden:true,required:true,disabled:false,
+   removeAttribute(name){delete this[name];},addEventListener(){},classList:{contains:()=>false}};
+ getElementById('messageRecipient').value='peer';
+ const session={user:{id:'me'}};
+ const vmContext=vm.createContext({
+  document:{getElementById,createElement(name){assert.equal(name,'canvas');const c={width:0,height:0,getContext:()=>({fillRect(){},drawImage(){}}),
+   toDataURL:()=> 'data:image/jpeg;base64,/9j/AAAA'};canvases.push(c);return c;}},
+  session,avatarAccountEpoch:1,logoutInProgress:false,blockedIds:[],currentLanguage:'sk',AbortController,performance,photoPlanText:()=> 'full',
+  setTimeout(fn,ms){timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+  createImageBitmap(){const gate=Promise.withResolvers();pending.push(gate);return gate.promise;}
+ });
+ vm.runInContext(section('async function readEventAttachmentMetadata(', '// Storage list rows are untrusted metadata.')+
+  section('let chatPhoto=null,','function addPrivatePhoto('),vmContext);
+ const input=getElementById('chatPhotoInput');
+ function select(file={size:100,type:'image/jpeg'}){input.files=[file];return input.onchange();}
+ function resolve(i){const image={width:3,height:2,closed:0,close(){this.closed++;}};pending[i].resolve(image);return image;}
+ return {timers,nodes,select,resolve,pending,canvases,read:expr=>vm.runInContext(expr,vmContext)};
+}
+test('private photo decode deadline unlocks without silently sending text; late bitmap is closed',async()=>{
+ const h=photoPreparationHarness(),first=h.select();
+ assert.equal(h.read('preparingChatPhoto'),true);assert.equal(h.nodes.chatPhotoRemove.hidden,false);
+ const [[expire,ms]]=h.timers;assert.equal(ms,20000);expire();await first;
+ assert.equal(h.read('preparingChatPhoto'),false);assert.equal(h.read('chatPhotoFailed'),true);
+ assert.equal(h.read('chatPhoto'),null);assert.equal(h.nodes.messageBody.required,true);
+ const next=h.select(),fresh=h.resolve(1);await next;
+ assert.equal(h.read('chatPhoto.jpeg'),'/9j/AAAA');assert.equal(fresh.closed,1);
+ assert.equal(h.canvases[0].width,0);assert.equal(h.nodes.messageBody.required,false);
+ const late=h.resolve(0);await new Promise(r=>setImmediate(r));
+ assert.equal(late.closed,1);assert.equal(h.read('chatPhoto.jpeg'),'/9j/AAAA');assert.equal(h.timers.size,0);
+});
+test('private photo removal aborts preparation and late decoding cannot restore an attachment',async()=>{
+ const h=photoPreparationHarness(),first=h.select();h.read('clearChatPhoto()');await first;
+ const late=h.resolve(0);await new Promise(r=>setImmediate(r));
+ assert.equal(late.closed,1);assert.equal(h.read('chatPhoto'),null);
+ assert.equal(h.read('preparingChatPhoto'),false);assert.equal(h.read('chatPhotoFailed'),false);
+ assert.equal(h.nodes.chatPhotoPreview.hidden,true);assert.equal(h.timers.size,0);
+});
+test('private photo invalid input never starts native decode',async()=>{
+ const h=photoPreparationHarness();await h.select({size:0,type:'image/jpeg'});
+ assert.equal(h.pending.length,0);assert.equal(h.read('chatPhotoFailed'),true);
+ assert.equal(h.read('preparingChatPhoto'),false);assert.equal(h.timers.size,0);
+});

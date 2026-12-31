@@ -204,6 +204,31 @@ try{
  assert.equal(posts.length,3);
  assert.deepEqual(errors,[]);
  console.log('Delayed profile response preserved manual selection and both private drafts');
+ for(const page of [desktop,mobile]){
+  const input=page.locator('#chatPhotoInput'),preview=page.locator('#chatPhotoPreview'),draft=page.locator('#messageBody');
+  const preserved=await draft.inputValue();
+  await page.evaluate(()=>{
+   const decode=window.createImageBitmap,timer=window.setTimeout;
+   window.dmPhotoStall={decode,timer,closed:0,release:null};
+   window.setTimeout=(fn,ms,...args)=>timer(fn,ms===20000?250:ms,...args);
+   window.createImageBitmap=()=>new Promise(resolve=>window.dmPhotoStall.release=()=>resolve({width:3,height:2,close(){window.dmPhotoStall.closed++;}}));
+  });
+  const image=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ADf/Z','base64');
+  await input.setInputFiles({name:'Slow.jpg',mimeType:'image/jpeg',buffer:image});
+  await page.waitForFunction(()=>window.dmPhotoStall.release&&!preparingChatPhoto&&chatPhotoFailed);
+  assert.equal(await draft.inputValue(),preserved);assert.equal(await preview.isVisible(),false);
+  await page.evaluate(()=>{const f=window.dmPhotoStall;window.createImageBitmap=f.decode;window.setTimeout=f.timer;});
+  await input.setInputFiles({name:'Retry.jpg',mimeType:'image/jpeg',buffer:image});
+  await preview.waitFor();
+  const src=await preview.getAttribute('src');
+  await page.evaluate(()=>window.dmPhotoStall.release());
+  await page.waitForFunction(()=>window.dmPhotoStall.closed===1);
+  assert.equal(await preview.getAttribute('src'),src);
+  await page.locator('#chatPhotoRemove').click();
+  assert.equal(await preview.isVisible(),false);assert.equal(await draft.inputValue(),preserved);
+ }
+ assert.equal(posts.length,3);assert.deepEqual(errors,[]);
+ console.log('Private photo decode timeout and late callback recovery passed on desktop and mobile');
 }catch(error){
  console.error('Observed counts', {posts:posts.length,rows:rows.size,lookups:lookups.length,receipts:receipts.length,errors});
  throw error;
