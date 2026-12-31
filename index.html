@@ -204,7 +204,7 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 (()=>{const button=document.getElementById("backToTop");if(!button)return;let scheduled=false;const update=()=>{scheduled=false;const visible=window.scrollY>550;button.classList.toggle("is-visible",visible);button.tabIndex=visible?0:-1;button.setAttribute("aria-hidden",String(!visible));};window.addEventListener("scroll",()=>{if(!scheduled){scheduled=true;requestAnimationFrame(update);}},{passive:true});button.addEventListener("click",()=>window.scrollTo({top:0,behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}));update();})();
 const API="https://yurqbwylqbzuvpgdcyvv.supabase.co";
 const KEY="sb_publishable_tRnF5DJnXC-L0T4dRxle-w_d1sIrvyW";
-let memberWarningsRequest=0;let receivedLikesRequest=0,refreshLikeProfiles=null;let avatarAccountEpoch=0;let session=null;let remoteActivities=[];let participants=[];let publicProfiles=[];let blockedIds=[];let messageCache=[];let messagePanelGeneration=0,messageRefreshTimer=null;let unreadRefreshTimer=null;const sessionKey="zazimo.auth.session.v1";
+let memberWarningsRequest=0,memberWarningsScope=null;let receivedLikesRequest=0,refreshLikeProfiles=null;let avatarAccountEpoch=0;let session=null;let remoteActivities=[];let participants=[];let publicProfiles=[];let blockedIds=[];let messageCache=[];let messagePanelGeneration=0,messageRefreshTimer=null;let unreadRefreshTimer=null;const sessionKey="zazimo.auth.session.v1";
 const headers=(token)=>({"apikey":KEY,"Content-Type":"application/json",...(token?{"Authorization":"Bearer "+token}:{})});
 let logoutInProgress=false,logoutCleanupSession=null;
 let sessionRefreshPromise=null;
@@ -578,7 +578,7 @@ async function setAvatarSource(img,path){
  }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetSocialFeed();if(typeof resetGroupDirectory==="function")resetGroupDirectory();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;if(typeof attendanceUnconfirmed!=="undefined")attendanceUnconfirmed.clear();resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;if(typeof retireAccountExport==="function")retireAccountExport();if(typeof retireAccountDeletion==="function")retireAccountDeletion();if(typeof retireTransfers==="function")retireTransfers();document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult","accountTransferRoot","organizerStats"])document.getElementById(id)?.replaceChildren();for(const id of ["accountExportButton","accountDeletionButton"]){const button=document.getElementById(id);if(button)button.disabled=false;}const transfers=document.getElementById("accountTransferPanel");if(transfers)transfers.open=false;document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id){retireUnreadBadge();syncMessageCount(0);}if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){if(typeof retireActivityEditor==="function")retireActivityEditor();activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});void refreshBadgePreference();if(previousUserId!==s?.user?.id)document.getElementById("visitorsList").replaceChildren();void refreshVisitPreference();syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();resetLiveSession();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetSocialFeed();if(typeof resetGroupDirectory==="function")resetGroupDirectory();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;if(typeof attendanceUnconfirmed!=="undefined")attendanceUnconfirmed.clear();resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;if(typeof retireAccountExport==="function")retireAccountExport();if(typeof retireAccountDeletion==="function")retireAccountDeletion();if(typeof retireTransfers==="function")retireTransfers();document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult","accountTransferRoot","organizerStats"])document.getElementById(id)?.replaceChildren();for(const id of ["accountExportButton","accountDeletionButton"]){const button=document.getElementById(id);if(button)button.disabled=false;}const transfers=document.getElementById("accountTransferPanel");if(transfers)transfers.open=false;document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id){retireUnreadBadge();syncMessageCount(0);}if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){if(typeof retireActivityEditor==="function")retireActivityEditor();activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();if(typeof retireMemberWarnings==="function")retireMemberWarnings();else ++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});void refreshBadgePreference();if(previousUserId!==s?.user?.id)document.getElementById("visitorsList").replaceChildren();void refreshVisitPreference();syncNotifications();persistSessionCredentials(s);const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -7225,32 +7225,65 @@ try{
   d.append(error);
  }
 }finally{lockReview(r.id,false);}};card.append(b);}list.append(card);}if(!rows.length)list.textContent="Keine Meldungen.";}catch{if(latest()){pageInfo.textContent="";prev.disabled=page===0;list.textContent="Administration nicht verfügbar.";retry.hidden=false;;}}}load();};document.getElementById("memberWarnings").addEventListener("toggle",loadMemberWarnings);
+function retireMemberWarnings(){
+ ++memberWarningsRequest;
+ const previous=memberWarningsScope;memberWarningsScope=null;previous?.abort();
+}
+function warningTimestamp(value){
+ if(typeof value!=="string")return null;
+ const match=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,6}))?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+ const millis=Date.parse(value);
+ return match&&Number.isFinite(millis)?[millis,Number((match[1]||"").padEnd(6,"0").slice(3))]:null;
+}
+function validMemberWarningsPage(rows,user,cursor,seen){
+ if(!Array.isArray(rows)||rows.length>101)return false;
+ const ids=new Set();let previous=cursor;
+ for(const row of rows){
+  if(!row||row.user_id!==user||typeof row.id!=="string"||
+     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(row.id)||
+     seen.has(row.id)||ids.has(row.id)||typeof row.reason!=="string")return false;
+  const stamp=warningTimestamp(row.created_at);
+  const reasonLength=Array.from(row.reason.replace(/^ +| +$/g,"")).length;
+  if(!stamp||reasonLength<1||reasonLength>2000)return false;
+  if(previous){
+   const before=warningTimestamp(previous.created_at);
+   if(!before||stamp[0]>before[0]||stamp[0]===before[0]&&(stamp[1]>before[1]||stamp[1]===before[1]&&row.id>=previous.id))return false;
+  }
+  ids.add(row.id);previous=row;
+ }
+ return true;
+}
 async function loadMemberWarnings(){
- const request=++memberWarningsRequest;
+ retireMemberWarnings();
+ const request=memberWarningsRequest,epoch=avatarAccountEpoch;
  const panel=document.getElementById("memberWarnings"),root=document.getElementById("memberWarningsList"),user=session?.user?.id;
  root.replaceChildren();
- if(!panel.open||!user)return;
- const active=()=>request===memberWarningsRequest&&session?.user?.id===user&&panel.open;
+ if(!panel.open||!user||logoutInProgress)return;
+ const scope=memberWarningsScope=new AbortController();
+ const active=()=>request===memberWarningsRequest&&memberWarningsScope===scope&&!scope.signal.aborted&&
+  session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress&&panel.open;
  const status=document.createElement("p");
  status.setAttribute("role","status");
  status.textContent="Hinweise werden geladen …";
  const list=document.createElement("div"),more=document.createElement("button");
  more.type="button";
  root.append(list,status,more);
- let cursor=null,busy=false,done=false;
+ let cursor=null,busy=false,done=false;const seen=new Set();
  async function nextPage(){
  if(busy||done||!active())return;
  busy=true;more.disabled=true;more.hidden=!cursor;
  status.textContent="Hinweise werden geladen …";
  try{
   const after=cursor?"&or="+encodeURIComponent("(created_at.lt."+cursor.created_at+",and(created_at.eq."+cursor.created_at+",id.lt."+cursor.id+"))"):"";
-  const rows=await api("/rest/v1/member_warnings?user_id=eq."+encodeURIComponent(user)+"&select=id,reason,created_at&order=created_at.desc,id.desc&limit=101"+after,{},active);
+  const path="/rest/v1/member_warnings?user_id=eq."+encodeURIComponent(user)+"&select=id,user_id,reason,created_at&order=created_at.desc,id.desc&limit=101"+after;
+  const rows=await readEventAttachmentMetadata((signal,current)=>api(path,{signal,strictJson:true,cache:"no-store",redirect:"error"},current),scope,()=>active()&&navigator.onLine!==false,15000);
   if(!active())return;
+  if(!validMemberWarningsPage(rows,user,cursor,seen))throw Error("Invalid member warnings page");
   done=rows.length<=100;
   for(const w of rows.slice(0,100)){
    const p=document.createElement("p");
    p.textContent=new Date(w.created_at).toLocaleString()+" · "+w.reason;
-   list.append(p);cursor=w;
+   list.append(p);seen.add(w.id);cursor=w;
   }
   status.textContent=!cursor?"Keine offiziellen Hinweise.":done?"Alle Hinweise geladen.":"";
   more.textContent="Ältere Hinweise laden";

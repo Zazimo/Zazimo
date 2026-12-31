@@ -518,6 +518,33 @@ async function checkDirectory(browser, viewport) {
     await page.context().setOffline(false);
     await page.evaluate(()=>{retireNotificationRefresh();demo.notificationPoll.release?.([]);api=demo.notificationPoll.original;});
   }
+  // Private warning history must not republish a closed panel's delayed response.
+  await page.evaluate(()=>{
+    const panel=document.getElementById('memberWarnings'),original=api;
+    panel.open=false;retireMemberWarnings();
+    const state=demo.warningRead={original,reads:0};
+    api=async(path,options,guard,...rest)=>{
+      if(path.startsWith('/rest/v1/member_warnings?')){
+        ++state.reads;
+        const row=n=>({id:'00000000-0000-4000-8000-'+String(n).padStart(12,'0'),user_id:session.user.id,created_at:'2026-01-02T03:04:05.123456+00:00',reason:n===1?'obsolete warning fixture':'fresh warning fixture'});
+        if(state.reads===1){state.signal=options.signal;state.guard=guard;return new Promise(resolve=>state.release=()=>resolve([row(1)]));}
+        return [row(2)];
+      }
+      return original(path,options,guard,...rest);
+    };
+  });
+  try {
+    await page.evaluate(()=>{document.getElementById('memberWarnings').open=true;});
+    await page.waitForFunction(()=>demo.warningRead.release);
+    await page.evaluate(()=>{document.getElementById('memberWarnings').open=false;});
+    await page.waitForFunction(()=>demo.warningRead.signal.aborted&&!demo.warningRead.guard()&&!document.getElementById('memberWarningsList').childElementCount);
+    await page.evaluate(()=>{document.getElementById('memberWarnings').open=true;});
+    await page.waitForFunction(()=>document.getElementById('memberWarningsList').textContent.includes('fresh warning fixture'));
+    await page.evaluate(async()=>{demo.warningRead.release();await new Promise(resolve=>setTimeout(resolve,0));});
+    assert.doesNotMatch(await page.locator('#memberWarningsList').textContent(),/obsolete warning fixture/);
+  } finally {
+    await page.evaluate(()=>{retireMemberWarnings();demo.warningRead.release?.();api=demo.warningRead.original;document.getElementById('memberWarnings').open=false;});
+  }
   assert.deepEqual(errors, []);
   console.log('Member checks passed at ' + viewport.width + ' × ' + viewport.height);
   await page.close();

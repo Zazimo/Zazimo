@@ -961,3 +961,52 @@ test('interest catalog validates actual taxonomy while keeping repeated stored l
  bad(a=>a[0].subcategories[0].de='x'.repeat(201));
  assert.equal(ctx.validate(null),false);
 });
+
+const warningStart=html.indexOf("function retireMemberWarnings("),warningEnd=html.indexOf('document.getElementById("sanctionsOpen").onclick=',warningStart);
+const warningLeaseStart=html.indexOf("async function readEventAttachmentMetadata("),warningLeaseEnd=html.indexOf("// Storage list rows are untrusted metadata.",warningLeaseStart);
+assert.ok(warningStart>=0&&warningEnd>warningStart&&warningLeaseStart>=0&&warningLeaseEnd>warningLeaseStart);
+function warningHarness(api){
+ const node=()=>({children:[],textContent:"",hidden:false,disabled:false,open:true,replaceChildren(...v){this.children=v;},append(...v){this.children.push(...v);},setAttribute(){}});
+ const panel=node(),root=node(),nodes={memberWarnings:panel,memberWarningsList:root};
+ const ctx={api,session:{user:{id:"owner"}},avatarAccountEpoch:1,logoutInProgress:false,navigator:{onLine:true},memberWarningsRequest:0,memberWarningsScope:null,AbortController,setTimeout,clearTimeout,performance:require("node:perf_hooks").performance,document:{getElementById:id=>nodes[id],createElement:node}};
+ vm.runInNewContext(html.slice(warningLeaseStart,warningLeaseEnd)+html.slice(warningStart,warningEnd)+"\nthis.load=loadMemberWarnings;this.retire=retireMemberWarnings;",ctx);
+ return {ctx,panel,root,parts:()=>root.children};
+}
+const warningRow=(n,stamp="2026-01-02T03:04:05.123456+00:00",owner="owner")=>({id:"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),user_id:owner,created_at:stamp,reason:"warning "+n});
+test("own warnings use a validated keyset lookahead and retry the unchanged cursor on malformed pages",async()=>{
+ const rows=Array.from({length:101},(_,i)=>warningRow(101-i)),paths=[];let calls=0;
+ const h=warningHarness(async(path,options,guard)=>{
+  paths.push(new URL(path,"https://fixture.invalid").searchParams);assert.equal(guard(),true);assert.equal(options.strictJson,true);assert.equal(options.cache,"no-store");
+  switch(++calls){case 1:return rows;case 2:return [rows[99],rows[100]];case 3:return [warningRow(1,rows[100].created_at,"foreign")];default:return [rows[100]];}
+ });
+ await h.ctx.load();const [list,status,more]=h.parts();assert.equal(list.children.length,100);assert.equal(more.hidden,false);
+ await more.onclick();assert.equal(list.children.length,100);assert.match(status.textContent,/nicht verfügbar/);
+ await more.onclick();assert.equal(list.children.length,100);assert.equal(more.disabled,false);
+ await more.onclick();assert.equal(list.children.length,101);assert.equal(more.hidden,true);
+ assert.equal(paths[0].get("user_id"),"eq.owner");assert.equal(paths[0].get("select"),"id,user_id,reason,created_at");
+ assert.equal(paths[1].get("or"),"(created_at.lt."+rows[99].created_at+",and(created_at.eq."+rows[99].created_at+",id.lt."+rows[99].id+"))");
+ assert.equal(paths[1].get("or"),paths[2].get("or"));assert.equal(paths[2].get("or"),paths[3].get("or"));
+});
+test("warning pages reject invalid owners, duplicate IDs, unsafe timestamps and out-of-order microseconds before rendering",async()=>{
+ const h=warningHarness(async()=>[]);
+ const valid=h.ctx.validMemberWarningsPage;
+ const row=warningRow(2);
+ for(const malformed of [null,[{...row,user_id:"foreign"}],[row,row],[{...row,created_at:"2026-01-02,inject"}],[{...row,id:"unsafe,filter"}],[warningRow(1),warningRow(2)],[warningRow(2,"2026-01-02T03:04:05.123455Z"),warningRow(1,"2026-01-02T03:04:05.123456Z")],Array.from({length:102},(_,i)=>warningRow(102-i))])assert.equal(valid(malformed,"owner",null,new Set()),false);
+ assert.equal(valid([warningRow(2,"2026-01-02T03:04:05.123456Z"),warningRow(3,"2026-01-02T03:04:05.123455Z")],"owner",null,new Set()),true);
+});
+test("warning timeout and retired panel reject noncooperative old replies; explicit retry is fresh",async()=>{
+ let expire,release,guard,signal,calls=0;
+ const h=warningHarness(async(path,options,current)=>{
+  ++calls;if(calls===1){guard=current;signal=options.signal;return new Promise(done=>release=done);}
+  return [warningRow(calls)];
+ });
+ h.ctx.setTimeout=fn=>{expire=fn;return 1;};h.ctx.clearTimeout=()=>{};
+ const pending=h.ctx.load();expire();await pending;assert.equal(signal.aborted,true);assert.equal(guard(),false);
+ const [list,status,more]=h.parts();assert.match(status.textContent,/nicht verfügbar/);
+ await more.onclick();assert.equal(list.children.length,1);release([warningRow(99)]);await Promise.resolve();assert.equal(list.children.length,1);
+ let late,lateSignal;
+ h.ctx.api=async(path,options)=>{lateSignal=options.signal;return new Promise(done=>late=done);};
+ const retired=h.ctx.load();h.panel.open=false;h.ctx.retire();await retired;assert.equal(lateSignal.aborted,true);
+ h.panel.open=true;h.ctx.avatarAccountEpoch+=2;h.ctx.api=async()=>[warningRow(7)];await h.ctx.load();
+ late([warningRow(88)]);await Promise.resolve();assert.match(h.parts()[0].children[0].textContent,/warning 7/);
+});
