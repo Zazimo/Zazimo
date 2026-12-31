@@ -27,7 +27,7 @@ class Element{
 const fixtureEvent="00000000-0000-4000-8000-000000000101",fixturePin="00000000-0000-4000-8000-000000000102",fixtureAuthor="00000000-0000-4000-8000-000000000103";
 const fixturePinRow={event_id:fixtureEvent,message_id:fixturePin,event_chat_messages:{event_id:fixtureEvent,author_id:fixtureAuthor}};
 const row=i=>({id:String(i).padStart(4,"0"),title:"Activity "+i,created_at:"2026-01-02T03:04:05.001+00:00",time_changed:true});
-function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],muteRows=[],readRows=[],eventLookup=null,pageTransform=null,patchReply=null}={}){
+function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,other=0,failMessages=()=>false,prefs={},failCategory=()=>false,reminders=false,clock=null,chatRows=[],pinRows=[],muteRows=[],readRows=[],eventLookup=null,pageTransform=null,patchReply=null,messageRows=null,requestRows=[],transferRows=[]}={}){
  const bell=new Element(),list=new Element();
  const nodes={notificationsList:list,notificationsOpen:bell,notificationsPanel:new Element()};
  const calls=[],actions=[],session={user:{id:"A"}};
@@ -44,9 +44,10 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   notificationPrefs:()=>({messages:!!other,...prefs}),isNotificationQuiet:()=>quiet,
   localStorage:{getItem:key=>key==="zazimo.eventChanges.A"&&disabled?"false":key==="zazimo.reminders.A"&&reminders?"true":null},
   fetch:async(path,options)=>{
-   if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>Array(other).fill({})};
+   if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>messageRows??Array.from({length:other},(_,i)=>({id:"00000000-0000-4000-8000-"+String(i).padStart(12,"0"),recipient_id:"A",read_at:null}))};
+   if(path.startsWith("/rest/v1/friendships?"))return {ok:true,json:async()=>requestRows};
    const category=Object.entries({eventChat:"/rest/v1/rpc/event_chat_unread",mutes:"/rest/v1/event_chat_mutes",transfers:"/rest/v1/ownership_transfer_requests",pins:"/rest/v1/event_chat_pins",reads:"/rest/v1/event_announcement_reads"}).find(([,prefix])=>path.startsWith(prefix))?.[0];
-   if(category){if(category==="reads"&&options.method==="POST"){actions.push("ack");return {ok:true,json:async()=>null};}return {ok:!failCategory(category),status:503,json:async()=>category==="eventChat"?chatRows:category==="pins"?pinRows:category==="mutes"?muteRows:category==="reads"?readRows:[]};}
+   if(category){if(category==="reads"&&options.method==="POST"){actions.push("ack");return {ok:true,json:async()=>null};}return {ok:!failCategory(category),status:503,json:async()=>category==="eventChat"?chatRows:category==="pins"?pinRows:category==="mutes"?muteRows:category==="reads"?readRows:category==="transfers"?transferRows:[]};}
    if(path.startsWith("/rest/v1/events?")){actions.push("lookup");const rows=eventLookup?await eventLookup():null;return {ok:true,json:async()=>rows??[{id:fixtureEvent,title:"Activity",organizer_id:"owner"}]};}
    const url=new URL(path,"https://mock.invalid"),params=url.searchParams;
    calls.push({params,options,url});
@@ -724,4 +725,41 @@ test("chat notification snapshots validate counts, exact pin context and complet
  await malformed.load();assert.equal(malformed.bell.textContent,"🔔 1+");assert.doesNotMatch(malformed.list.textContent,/NaN|oops/);
  const foreign=inbox({total:1,prefs:{chats:true},chatRows:[good],pinRows:[fixturePinRow],muteRows:[{...mute,user_id:"B"}]});
  await foreign.load();assert.equal(foreign.bell.textContent,"🔔 1+");
+});
+
+test("notification recipient snapshots reject foreign, duplicate, non-pending and already-read rows; capped snapshots are lower bounds",async()=>{
+ const good={id:fixtureEvent,recipient_id:"A",read_at:null};
+ const pending={id:fixturePin,recipient_id:"A",status:"pending"};
+ const h=inbox({total:1,prefs:{messages:true,friends:true,transfers:true},messageRows:[good],requestRows:[pending],transferRows:[pending]});
+ await h.load();assert.equal(h.bell.textContent,"🔔 4");
+ const snap=h.context.notificationRecipientSnapshot;
+ for(const rows of [null,{},[good,good],[{...good,recipient_id:"B"}],[{...good,read_at:"2026-01-01"}],[{...good,id:"bad"}],[{...good,read_at:undefined}]]){
+  const result=snap("A",rows,"messages");assert.equal(result.partial,true);assert.equal(result.rows.length,0);
+ }
+ for(const rows of [[{...pending,status:"accepted"}],[{...pending,recipient_id:"B"}],[pending,pending]]){
+  const result=snap("A",rows,"pending");assert.equal(result.partial,true);assert.equal(result.rows.length,0);
+ }
+ const full=Array.from({length:1000},(_,i)=>({...pending,id:"00000000-0000-4000-8000-"+String(i).padStart(12,"0")}));
+ assert.equal(snap("A",full,"pending").partial,true);assert.equal(snap("A",full,"pending").rows.length,1000);
+ assert.equal(snap("A",[...full,pending],"pending").rows.length,0);
+ const partial=inbox({total:1,prefs:{messages:true,friends:true,transfers:true},messageRows:[{...good,recipient_id:"B"}],requestRows:[pending],transferRows:[{...pending,status:"accepted"}]});
+ await partial.load();assert.equal(partial.bell.textContent,"🔔 2+");
+ const cap=inbox({total:0,prefs:{transfers:true},transferRows:full});
+ await cap.load();assert.equal(cap.bell.textContent,"🔔 999+");assert.match(cap.bell["aria-label"],/^1000\+ /);
+});
+test("notification cache recovery accepts only known boolean settings and valid quiet-hour clocks",()=>{
+ const storage=new Map(),user="A",key="zazimo.notifications."+user,qkey="zazimo.quietHours."+user;
+ const ctx={localStorage:{getItem:k=>storage.get(k)??null}};
+ const h=vm.runInNewContext(block("function notificationQuietHours(user)","const notificationSettings=")+"\n({notificationPrefs,notificationQuietHours,isNotificationQuiet})",ctx);
+ for(const bad of ["null","[]","false","{","42"]){
+  storage.set(key,bad);storage.set(qkey,bad);
+  assert.equal(h.notificationPrefs(user).messages,true);assert.equal(h.notificationPrefs(user).friendEvents,false);
+  assert.equal(h.notificationQuietHours(user).enabled,false);assert.equal(h.isNotificationQuiet(user),false);
+ }
+ storage.set(key,JSON.stringify({messages:false,friends:"false",chats:0,friendEvents:true,unknown:true}));
+ const prefs=h.notificationPrefs(user);assert.equal(prefs.messages,false);assert.equal(prefs.friends,true);assert.equal(prefs.chats,true);assert.equal(prefs.friendEvents,true);assert.equal(prefs.unknown,undefined);
+ for(const bad of [{enabled:"false",start:"22:00",end:"07:00"},{enabled:true,start:"99:00",end:"07:00"},{enabled:true,start:"22:00",end:null}]){
+  storage.set(qkey,JSON.stringify(bad));assert.equal(h.notificationQuietHours(user).enabled,false);
+ }
+ storage.set(qkey,JSON.stringify({enabled:true,start:"12:30",end:"12:30"}));assert.equal(h.notificationQuietHours(user).enabled,true);assert.equal(h.isNotificationQuiet(user),false);
 });

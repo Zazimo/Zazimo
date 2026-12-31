@@ -324,6 +324,25 @@ async function checkNoticePages(browser, width) {
   await page.evaluate(async()=>{window.reminderForeign=false;await refreshNotifications();});
   assert.match(await notices.textContent(),/Joined reminder/);
   assert.equal(await page.textContent('#notificationsOpen'),'🔔 1');
+  // Recipient-scoped counts and cache recovery in the actual notification bell.
+  await page.evaluate(async()=>{
+    const user='00000000-0000-4000-8000-000000000111',id='00000000-0000-4000-8000-000000000555';
+    localStorage.setItem('zazimo.notifications.'+user,JSON.stringify({messages:true,chats:false,friends:true,transfers:true}));
+    localStorage.setItem('zazimo.quietHours.'+user,'null');
+    localStorage.setItem('zazimo.reminders.'+user,'false');
+    window.recipientSnapshotValid=false;
+    window.fetch=async input=>{
+      const url=new URL(input,location.href);
+      if(url.pathname==='/rest/v1/direct_messages')return Response.json([{id,recipient_id:window.recipientSnapshotValid?user:id,read_at:null}]);
+      if(url.pathname==='/rest/v1/friendships')return Response.json([{id,recipient_id:user,status:'pending'}]);
+      if(url.pathname==='/rest/v1/ownership_transfer_requests')return Response.json([{id,recipient_id:user,status:window.recipientSnapshotValid?'pending':'accepted'}]);
+      return Response.json([]);
+    };
+    await refreshNotifications();
+  });
+  assert.equal(await page.textContent('#notificationsOpen'),'🔔 1+');
+  await page.evaluate(async()=>{window.recipientSnapshotValid=true;await refreshNotifications();});
+  assert.equal(await page.textContent('#notificationsOpen'),'🔔 3');
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Older notices and account reset passed at ' + width + 'px');
