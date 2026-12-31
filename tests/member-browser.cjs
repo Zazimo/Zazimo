@@ -90,6 +90,30 @@ async function checkDirectory(browser, viewport) {
   await page.waitForFunction(() => demo.searches.length === 1 && memberSearchResult !== null);
   const names = page.locator('#peopleResults h3');
   assert.deepEqual(await names.allTextContents(), ['Roma']);
+  // A retired administrator discovery response cannot reveal navigation on reconnect.
+  await page.evaluate(()=>{
+    const original=api,state=demo.adminNavigationFixture={original,calls:0};
+    api=async(path,options,guard,...rest)=>{
+      if(path.endsWith('/is_platform_admin')){
+        if(++state.calls===1){state.signal=options.signal;state.guard=guard;return new Promise(resolve=>state.release=resolve);}
+        return false;
+      }
+      return original(path,options,guard,...rest);
+    };
+    void refreshAdminNavigation();
+  });
+  try {
+    await page.waitForFunction(()=>demo.adminNavigationFixture.release);
+    await page.context().setOffline(true);
+    await page.waitForFunction(()=>demo.adminNavigationFixture.signal.aborted&&!demo.adminNavigationFixture.guard()&&document.getElementById('adminOpen').hidden);
+    await page.context().setOffline(false);
+    await page.waitForFunction(()=>demo.adminNavigationFixture.calls>=2);
+    await page.evaluate(async()=>{demo.adminNavigationFixture.release(true);await new Promise(resolve=>setTimeout(resolve,0));});
+    assert.equal(await page.locator('#adminOpen').evaluate(el=>el.hidden),true);
+  } finally {
+    await page.context().setOffline(false);
+    await page.evaluate(()=>{retireAdminNavigation();demo.adminNavigationFixture.release?.(false);api=demo.adminNavigationFixture.original;});
+  }
   // A malformed base snapshot must preserve the last valid directory on both viewports.
   const profileSnapshotCheck = await page.evaluate(async () => {
     retireProfileRefresh(); await refreshProfiles();

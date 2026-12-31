@@ -2500,3 +2500,36 @@ test('Directory Premium reads reject foreign and duplicate entitlement rows and 
   await tick();
   assert.equal(byId('premiumCity').disabled,true);
 });
+
+
+test('Admin navigation rejects a late role result after A-B-A, timeout and malformed reply',async t=>{
+ let mode='pending',gate=Promise.withResolvers(),signal,requests=0;
+ const {run,byId,tick}=await createApp(t,(url,opts)=>{
+  if(!url.endsWith('/is_platform_admin'))return;
+  requests++;assert.equal(opts.cache,'no-store');assert.equal(opts.redirect,'error');
+  if(mode==='pending'){signal=opts.signal;return gate.promise;}
+  return Response.json(mode==='admin'?true:mode==='malformed'?{admin:true}:false);
+ });
+ await run('setSession(fixtures.session(1))');await tick();
+ assert.equal(byId('adminOpen').hidden,true);
+ const old=gate,oldSignal=signal;mode='denied';
+ await run('setSession(fixtures.session(2))');await run('setSession(fixtures.session(1,2))');await tick();
+ assert.equal(oldSignal.aborted,true);
+ old.resolve(Response.json(true));await tick();
+ assert.equal(byId('adminOpen').hidden,true);
+ mode='malformed';await run('refreshAdminNavigation()');
+ assert.equal(byId('adminOpen').hidden,true);
+ mode='admin';await run('refreshAdminNavigation()');
+ assert.equal(byId('adminOpen').hidden,false);
+ mode='pending';gate=Promise.withResolvers();
+ const timed=run('refreshAdminNavigation()');await tick();await tick(15001);await timed;
+ assert.equal(signal.aborted,true);
+ gate.resolve(Response.json(true));await tick();
+ assert.equal(byId('adminOpen').hidden,true);
+ mode='admin';await run('refreshAdminNavigation()');
+ run("navigator.onLine=false;window.dispatchEvent(new Event('offline'))");
+ assert.equal(byId('adminOpen').hidden,true);
+ mode='denied';run("navigator.onLine=true;window.dispatchEvent(new Event('online'))");await tick();
+ assert.equal(byId('adminOpen').hidden,true);
+ assert.ok(requests>=7);
+});
