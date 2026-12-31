@@ -58,6 +58,10 @@ This checklist is for the first usable release. A checked box requires a real te
 - [ ] Existing conversations remain accessible after reaching the new-contact limit.
 - [ ] Premium entitlements are checked server-side, not only in the browser.
 
+## Moderation and notifications
+- [ ] With existing authorized admin/member accounts on phone and desktop, open the report list, change filters or close/reopen during a pending read, and verify malformed or late private content is not displayed. Verify non-admins cannot retrieve or review reports.
+- [ ] Interrupt a report review, warning issuance or communication restriction reply after dispatch; check the authoritative current status before any deliberate further write. Verify no automatic replay or false success, exactly one request per deliberate action, and a delayed dispatch cannot execute after retiring the original form/account. Check warning/appeal history and existing cross-tab restriction locking. Do not rely on the client to provide durable server-side idempotency.
+
 ## Security and reliability
 - [ ] Authorization is tested on every write and private read.
 - [ ] User content is safely rendered; malicious HTML/scripts cannot execute.
