@@ -84,8 +84,8 @@ jobs:
           JS
       - name: Check members on desktop and mobile in Chromium
         run: node tests/member-browser.cjs
-      - name: Check exact interest selection on a mobile browser
-        run: node --test --test-name-pattern='interest catalog:' tests/profile-browser.cjs
+      - name: Check exact interest selection and photo album recovery on a mobile browser
+        run: node --test --test-name-pattern='interest catalog:|profile album:' tests/profile-browser.cjs
 
       - name: Check GPS logout and account switching with simulated responses in Chrome
         run: node tests/gps-logout.browser.mjs

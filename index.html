@@ -4938,6 +4938,7 @@ function albumText(){
   confirm:tr("Dieses ältere Foto endgültig löschen?","Natrvalo odstrániť túto staršiu fotku?","Permanently delete this older photo?","Trvale odstranit tuto starší fotku?","Trwale usunąć to starsze zdjęcie?","Végleg törlöd ezt a régebbi képet?","Supprimer définitivement cette ancienne photo ?","¿Eliminar esta foto anterior definitivamente?"),
   error:tr("Fotos konnten nicht geladen werden.","Fotky sa nepodarilo načítať.","Could not load photos.","Fotky se nepodařilo načíst.","Nie udało się wczytać zdjęć.","Nem sikerült betölteni a képeket.","Impossible de charger les photos.","No se pudieron cargar las fotos."),
   removeError:tr("Foto konnte nicht gelöscht werden.","Fotku sa nepodarilo odstrániť.","Could not delete the photo.","Fotku se nepodařilo odstranit.","Nie udało się usunąć zdjęcia.","Nem sikerült törölni a képet.","Impossible de supprimer la photo.","No se pudo eliminar la foto."),
+  unconfirmed:tr("Fotoaktion nicht bestätigt. Prüfe die aktuelle Liste vor einem neuen Versuch.","Zmenu fotky sa nepodarilo potvrdiť. Pred ďalším pokusom skontroluj aktuálny zoznam.","Photo action not confirmed. Check the current list before trying again.","Změna fotky nebyla potvrzena. Před dalším pokusem zkontroluj seznam.","Nie potwierdzono operacji. Sprawdź listę przed kolejną próbą.","A képművelet nem igazolható. Új próbálkozás előtt ellenőrizd a listát.","Action non confirmée. Vérifie la liste avant de réessayer.","Acción no confirmada. Comprueba la lista antes de reintentar."),
   changed:tr("Liste aktualisiert. Prüfe das Foto erneut.","Zoznam sa zmenil. Skontroluj fotku znova.","The list changed. Check the photo again.","Seznam se změnil. Zkontroluj fotku znovu.","Lista się zmieniła. Sprawdź zdjęcie ponownie.","A lista megváltozott. Ellenőrizd újra a képet.","La liste a changé. Vérifiez la photo.","La lista ha cambiado. Revisa la foto."),
  };
 }
@@ -5003,13 +5004,20 @@ function renderProfilePhotos(){
  }
 }
 // Re-encode every input to strip metadata and bound the size of stored avatars.
-async function prepareProfilePhoto(file,current){
- const check=()=>{if(!current())throw Error("Photo changed");};
- check();
- const bitmap=await createImageBitmap(file,{imageOrientation:"from-image"});
- const canvas=document.createElement("canvas");
+async function prepareProfilePhoto(file,current,signal){
+ let bitmap=null,canvas=null;
+ const cleanup=()=>{
+  const image=bitmap,surface=canvas;bitmap=canvas=null;
+  try{image?.close();}catch{}
+  if(surface)surface.width=surface.height=0;
+ };
+ const check=()=>{if(signal.aborted||!current())throw Error("Photo changed");};
+ signal.addEventListener("abort",cleanup,{once:true});
  try{
   check();
+  bitmap=await createImageBitmap(file,{imageOrientation:"from-image"});
+  check();
+  canvas=document.createElement("canvas");
   if(!bitmap.width||!bitmap.height)throw Error("Empty photo");
   const ctx=canvas.getContext("2d",{alpha:false});
   if(!ctx)throw Error("Canvas unavailable");
@@ -5029,7 +5037,7 @@ async function prepareProfilePhoto(file,current){
    }
   }
   throw Error("Photo too large");
- }finally{bitmap.close();canvas.width=canvas.height=0;}
+ }finally{signal.removeEventListener("abort",cleanup);cleanup();}
 }
 async function manageProfilePhotos(action="list",path=null){
  const owner=session?.user?.id,epoch=avatarAccountEpoch,copy=albumText(),editor=profileEditor;
@@ -5048,9 +5056,12 @@ async function manageProfilePhotos(action="list",path=null){
  }
  const op=albumOperation={controller:new AbortController()};
  const signal=op.controller.signal;
- const valid=()=>albumOperation===op&&avatarAccountEpoch===epoch&&session?.user?.id===owner&&!logoutInProgress;
- const request=(url,options={})=>api(url,{...options,signal,cache:"no-store",redirect:"error"},()=>valid()&&!signal.aborted);
- const timer=setTimeout(()=>op.controller.abort(),30000);
+ const valid=()=>albumOperation===op&&avatarAccountEpoch===epoch&&session?.user?.id===owner&&!logoutInProgress&&!signal.aborted;
+ // Bound each stage independently. A timed-out write may have committed; never
+ // replay it automatically, and keep the separate reconciliation read available.
+ const request=(url,options={},timeout=15000,current=valid)=>readEventAttachmentMetadata((requestSignal,guard)=>api(url,
+  {...options,signal:requestSignal,cache:"no-store",redirect:"error",strictJson:true},guard),op.controller,()=>valid()&&current(),timeout);
+ const selected=()=>valid()&&activeEditor(editor)&&editor.ready&&(action!=="upload"||input.files[0]===file);
  const read=async()=>{
   const [results,limit]=await Promise.all([
    request("/rest/v1/rpc/my_profile_photos",{method:"POST",body:"{}"}),
@@ -5071,7 +5082,15 @@ async function manageProfilePhotos(action="list",path=null){
  };
  albumButtons();
  if(action!=="list")status.textContent="";
- let phase="read";
+ let phase="read",chooseRevision=null;
+ const confirmChoice=revision=>{
+  if(!valid()||!activeEditor(editor)||!Number.isSafeInteger(revision)||revision!==chooseRevision+1)return false;
+  editor.revision=revision;
+  if(file&&input.files[0]===file)input.value="";
+  const photo=document.getElementById("myAvatar");void setAvatarSource(photo,path);photo.hidden=false;
+  status.textContent=profileText("Profilfoto gespeichert.");void refreshProfiles();
+  return true;
+ };
  try{
   let rows=await read();
   if(!rows)return;
@@ -5080,37 +5099,34 @@ async function manageProfilePhotos(action="list",path=null){
   phase=action;
   if(action==="upload"){
    if(rows.length>=profilePhotoLimit){status.textContent=profileLimitUnknown?albumText().quotaRetry:albumText().full;return;}
-   const current=()=>valid()&&!signal.aborted&&input.files[0]===file&&activeEditor(editor);
-   if(!current())return;
+   if(!selected())return;
    phase="prepare";status.textContent=copy.preparing;
-   const jpeg=await prepareProfilePhoto(file,current);
-   if(!current())return;
-   phase="upload";
-   path=await request("/rest/v1/rpc/reserve_profile_photo",{method:"POST",body:"{}"});
-   if(!current())return;
+   const jpeg=await readEventAttachmentMetadata((prepareSignal,guard)=>prepareProfilePhoto(file,guard,prepareSignal),op.controller,selected,20000);
+   if(!selected())return;
+   phase="reserve";
+   path=await request("/rest/v1/rpc/reserve_profile_photo",{method:"POST",body:"{}"},20000,selected);
+   if(!selected())return;
    if(typeof path!=="string"||!path.startsWith(owner+"/avatar-")||
      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(path.slice(owner.length+8)))throw Error();
+   phase="upload";
    await request("/storage/v1/object/avatars/"+path,{method:"POST",
-    headers:{"Content-Type":"image/jpeg","x-upsert":"false"},body:jpeg});
-   if(!current())return;
+    headers:{"Content-Type":"image/jpeg","x-upsert":"false"},body:jpeg},45000,selected);
+   if(!selected()){if(valid()){const fresh=await read();if(fresh)albumState={rows:fresh};}return;}
   }else if(!rows.some(row=>row.path===path&&!row.is_current)){
    status.textContent=copy.changed;return;
   }
   if(action==="remove"){
-   const erased=await request("/storage/v1/object/avatars",{method:"DELETE",body:JSON.stringify({prefixes:[path]})});
+   const erased=await request("/storage/v1/object/avatars",{method:"DELETE",body:JSON.stringify({prefixes:[path]})},20000,selected);
    if(!valid())return;
    if(!Array.isArray(erased)||erased.length!==1||erased[0]?.name!==path)throw Error();
    avatarCache.delete(path);
   }else{
-   if(!activeEditor(editor)||!editor.ready)return;
+   if(!selected())return;
+   phase="choose";chooseRevision=editor.revision;
    const revision=await request("/rest/v1/rpc/choose_profile_photo",{method:"POST",
-    body:JSON.stringify({p_path:path,p_revision:editor.revision})});
+    body:JSON.stringify({p_path:path,p_revision:chooseRevision})},20000,selected);
    if(!valid()||!activeEditor(editor))return;
-   if(!Number.isSafeInteger(revision)||revision!==editor.revision+1)throw Error("profile_changed");
-   editor.revision=revision;
-   if(file&&input.files[0]===file)input.value="";
-   const photo=document.getElementById("myAvatar");void setAvatarSource(photo,path);photo.hidden=false;
-   status.textContent=profileText("Profilfoto gespeichert.");void refreshProfiles();
+   if(!confirmChoice(revision))throw Error("Unconfirmed photo choice");
   }
   phase="read";rows=await read();
   if(rows)albumState={rows};
@@ -5122,17 +5138,36 @@ async function manageProfilePhotos(action="list",path=null){
   }else if(phase==="read"){albumState={error:true};status.textContent=copy.error;}
   else{
    if(phase==="prepare"){status.textContent=input.files[0]===file?copy.decodeError:"";return;}
-   const limited=error?.message==="profile_photo_limit";
-   status.textContent=limited?albumText().full:action==="remove"?copy.removeError:profileText("Upload fehlgeschlagen.");
-   // Storage can reject a concurrent 51st upload or lose the reply. Refresh
-   // metadata once without repeating the mutation or deleting any files.
+   if(phase==="choose"&&activeEditor(editor)){
+    // Confirm only against the authoritative own profile, never a public
+    // projection or a speculative retry after a lost response.
+    let confirmed=false;
+    try{
+     const row=await request("/rest/v1/rpc/my_profile_details",{},15000,()=>activeEditor(editor));
+     if(validOwnerProfile(row,owner)&&row.avatar_path===path&&row.revision===chooseRevision+1&&
+        (!row.hidden_fields.includes("avatar_path"))===editor.avatarVisible)confirmed=confirmChoice(row.revision);
+    }catch{}
+    if(!valid()||!activeEditor(editor))return;
+    if(!confirmed){
+     editor.ready=false;profileRetry.hidden=false;albumState=null;albumPanel.open=false;
+     status.textContent=uncertainProfileSaveText();return;
+    }
+   }else{
+    const limited=error?.message==="profile_photo_limit";
+    status.textContent=limited?albumText().full:error?.status===403&&action==="remove"?copy.removeError:copy.unconfirmed;
+   }
+   // Storage may have completed a write. Read once without replaying it.
    try{
     const rows=await read();
-    if(rows){albumState={rows};if(action==="upload"&&rows.length>=profilePhotoLimit)status.textContent=profileLimitUnknown?albumText().quotaRetry:albumText().full;}
+    if(rows){
+     albumState={rows};
+     if(phase==="remove"&&!rows.some(row=>row.path===path))status.textContent=copy.changed;
+     else if(action==="upload"&&phase!=="choose"&&rows.length>=profilePhotoLimit)status.textContent=profileLimitUnknown?albumText().quotaRetry:albumText().full;
+    }
    }catch{if(valid())albumState={error:true};}
   }
  }finally{
-  clearTimeout(timer);
+  op.controller.abort();
   if(albumOperation===op){
    if(status.textContent===copy.preparing)status.textContent="";
    albumOperation=null;renderProfilePhotos();albumButtons();

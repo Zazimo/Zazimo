@@ -345,6 +345,82 @@ test("a missing allowance never enables a Premium upload and can be refreshed", 
   assert.deepEqual([state.deletes, state.uploads], [[], []]);
 });
 
+test("profile album: stalled decoder and encoder unlock without reserving or uploading",async t=>{
+ const {owner,state,page,upload,expand,expectCount}=await setup(t,"ok",2,10);
+ await expand();await expectCount(2,10);
+ const input=page.locator("#avatarFile");
+ for(const phase of ["decode","encode"]){
+  await input.setInputFiles({name:"fixture.jpg",mimeType:"image/jpeg",buffer:jpeg});
+  await page.evaluate(phase=>{
+   const decoder=window.createImageBitmap,encoder=HTMLCanvasElement.prototype.toBlob,timer=window.setTimeout;
+   const fixture=window.albumStall={phase,decoder,encoder,timer,closed:0,release:null,canvas:null};
+   window.setTimeout=(fn,ms,...args)=>timer(fn,ms===20000?500:ms,...args);
+   if(phase==="decode")window.createImageBitmap=()=>new Promise(resolve=>fixture.release=()=>resolve({width:3,height:2,close(){fixture.closed++;}}));
+   else HTMLCanvasElement.prototype.toBlob=function(callback){fixture.canvas=this;fixture.release=()=>callback(new Blob(["late"],{type:"image/jpeg"}));};
+  },phase);
+  await upload.tap();
+  await page.waitForFunction(()=>window.albumStall.release&&albumOperation===null);
+  const cleanup=await page.evaluate(async()=>{
+   const f=window.albumStall,unlocked=!document.getElementById("uploadAvatar").disabled;
+   const cleared=f.phase==="decode"||f.canvas.width===0&&f.canvas.height===0;
+   f.release();await Promise.resolve();await Promise.resolve();
+   window.createImageBitmap=f.decoder;HTMLCanvasElement.prototype.toBlob=f.encoder;window.setTimeout=f.timer;
+   return {unlocked,cleared,closed:f.phase==="decode"?f.closed:1};
+  });
+  assert.deepEqual(cleanup,{unlocked:true,cleared:true,closed:1});
+  assert.equal(state.reservations,0);assert.deepEqual(state.uploads,[]);
+ }
+ await input.setInputFiles({name:"retry.jpg",mimeType:"image/jpeg",buffer:jpeg});
+ await upload.tap();await expectCount(3,10);
+ assert.equal(state.reservations,1);assert.equal(state.uploads.length,1);assert.equal(owner.current,state.uploads[0]);
+});
+
+test("profile album: a noncooperative list expires and a late snapshot cannot overwrite recovery",async t=>{
+ const {page,expand,expectCount,retry,state}=await setup(t,"ok",2,10);
+ await page.evaluate(()=>{
+  const original=api,timer=window.setTimeout;
+  window.albumReadStall={original,timer,release:null,signal:null};
+  window.setTimeout=(fn,ms,...args)=>timer(fn,ms===15000?250:ms,...args);
+  api=async(path,options,guard,...rest)=>{
+   if(path==="/rest/v1/rpc/my_profile_photos"){
+    window.albumReadStall.signal=options.signal;
+    return new Promise(resolve=>window.albumReadStall.release=resolve);
+   }
+   return original(path,options,guard,...rest);
+  };
+ });
+ await expand();
+ await page.waitForFunction(()=>window.albumReadStall.release&&albumOperation===null&&albumState?.error===true);
+ assert.equal(await page.evaluate(()=>window.albumReadStall.signal.aborted),true);
+ await page.evaluate(()=>{api=window.albumReadStall.original;window.setTimeout=window.albumReadStall.timer;});
+ await retry.tap();await expectCount(2,10);
+ await page.evaluate(async()=>{window.albumReadStall.release([]);await Promise.resolve();await Promise.resolve();});
+ await expectCount(2,10);assert.deepEqual([state.deletes,state.uploads,state.updates],[[],[],[]]);
+});
+
+test("profile album: lost choice receipt reconciles the exact own profile without replay",async t=>{
+ const {owner,state,page,expand,expectCount}=await setup(t,"ok",2,10);
+ await expand();await expectCount(2,10);
+ const target=owner.paths.find(path=>path!==owner.current);
+ await page.evaluate(()=>{
+  const original=api,timer=window.setTimeout;
+  window.albumChoiceStall={original,timer,release:null};
+  window.setTimeout=(fn,ms,...args)=>timer(fn,ms===20000?500:ms,...args);
+  api=async(path,options,guard,...rest)=>{
+   if(path==="/rest/v1/rpc/choose_profile_photo"){
+    const revision=await original(path,options,guard,...rest);
+    return new Promise(resolve=>window.albumChoiceStall.release=()=>resolve(revision));
+   }
+   return original(path,options,guard,...rest);
+  };
+ });
+ await page.locator("#profilePhotoList button[data-avatar-select]").first().tap();
+ await page.waitForFunction(target=>window.albumChoiceStall.release&&albumOperation===null&&profileEditor.ready&&profileEditor.revision===1&&document.querySelector("#profilePhotoList strong")?.parentElement?.querySelector("img")?.dataset.avatarPath===target,target);
+ assert.equal(owner.current,target);assert.equal(state.updates.length,1);
+ await page.evaluate(async()=>{const f=window.albumChoiceStall;api=f.original;window.setTimeout=f.timer;f.release();await Promise.resolve();});
+ await expectCount(2,10);assert.equal(state.updates.length,1);assert.equal(state.ownerReads,2);
+});
+
 const tick = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(resolve))));
 const field = (page, name) => page.locator('#profileVisibility input[value="' + name + '"]');
