@@ -17,7 +17,7 @@ async function inviteFlow(browser, variant) {
   await page.addInitScript(mode => {
     const row = { id:'fixture-2', title:'Synthetic hike', capacity:8,
       organizer_id:'owner', location:'Trailhead', starts_at:'2099-01-01T10:00:00Z' };
-    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], attendance:false, attendanceReadsFail:false, attendanceWrites:0, commentDeletes:[], commentPosts:[], staffReads:0, eventWrites:[], signedIn:false };
+    const log = window.activityTest = { guestReads:[], lookups:0, feeds:0, rosterReads:0, rosterDeletes:0, admissions:[], attendance:false, attendanceReadsFail:false, attendanceWrites:0, commentDeletes:[], commentPosts:[], commentReads:0, commentReadFailure:false, commentPostLost:false, staffReads:0, eventWrites:[], signedIn:false };
     if(mode==='recovery'){
       window.activityPositions=[];
       Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(success,fail){window.activityPositions.push({success,fail});}}});
@@ -37,10 +37,14 @@ async function inviteFlow(browser, variant) {
         if(options.method==='DELETE'){
           log.commentDeletes.push(Object.fromEntries(searchParams));return Response.json([]);
         }
-        return Response.json(log.commentDeletes.length?[]:[{id:'comment-fixture',event_id:'fixture-3',user_id:'member',body:'Synthetic comment',created_at:'2026-01-01T00:00:00Z'}]);
+        ++log.commentReads;
+        if(log.commentReadFailure)throw Error('Synthetic comment read failure');
+        return Response.json(log.commentPostLost&&log.commentPosts.length===2?[{id:'recovered-comment',event_id:'fixture-3',user_id:'member',body:log.commentPosts[1].body,created_at:'2026-01-02T00:00:00Z'}]:log.commentDeletes.length?[]:[{id:'comment-fixture',event_id:'fixture-3',user_id:'member',body:'Synthetic comment',created_at:'2026-01-01T00:00:00Z'}]);
       }
       if(mode==='recovery'&&pathname==='/rest/v1/event_comments'&&options.method==='POST'){
-        log.commentPosts.push(JSON.parse(options.body));return Response.json([]);
+        log.commentPosts.push(JSON.parse(options.body));
+        if(log.commentPostLost)throw Error('Synthetic lost comment receipt');
+        return Response.json([]);
       }
       if(mode==='recovery'&&pathname==='/rest/v1/event_participants'&&searchParams.get('event_id')==='eq.fixture-3'&&searchParams.get('select')==='event_id,user_id'&&(searchParams.get('order')==='user_id.asc'||searchParams.get('user_id')==='eq.participant')){
         ++log.rosterReads;
@@ -244,6 +248,23 @@ async function inviteFlow(browser, variant) {
     await page.locator('#commentList button').click();
     await page.waitForFunction(()=>activityTest.commentDeletes.length===1);
     assert.deepEqual(await page.evaluate(()=>activityTest.commentDeletes),[{id:'eq.comment-fixture',event_id:'eq.fixture-3',user_id:'eq.member'}]);
+    await page.waitForFunction(()=>!document.querySelector('#commentForm button[type="submit"]').disabled);
+    // A lost write receipt followed by a failed read must preserve the draft,
+    // disable sending and recover with a read only, not a duplicate POST.
+    await page.evaluate(()=>{activityTest.commentPostLost=true;activityTest.commentReadFailure=true;});
+    await page.locator('#commentBody').fill('Possibly saved on the server');
+    await page.locator('#commentForm button[type="submit"]').click();
+    await page.waitForFunction(()=>activityTest.commentPosts.length===2&&!!document.querySelector('#commentList button'));
+    assert.equal(await page.locator('#commentBody').inputValue(),'Possibly saved on the server');
+    assert(await page.locator('#commentForm button[type="submit"]').isDisabled());
+    assert.match(await page.locator('#commentStatus').textContent(),/nicht bestätigt|not confirmed/i);
+    const readsBeforeRetry=await page.evaluate(()=>activityTest.commentReads);
+    await page.evaluate(()=>{activityTest.commentReadFailure=false;});
+    await page.locator('#commentList button').click();
+    await page.waitForFunction(()=>document.querySelector('#commentList').textContent.includes('Possibly saved on the server')&&!document.querySelector('#commentForm button[type="submit"]').disabled);
+    assert.equal(await page.evaluate(()=>activityTest.commentReads),readsBeforeRetry+1);
+    assert.equal(await page.evaluate(()=>activityTest.commentPosts.length),2);
+    assert.equal(await page.locator('#commentBody').inputValue(),'Possibly saved on the server');
     await page.locator('#closeDetail').click();
 
     // Real retained mobile card nodes cannot act in the replacement session.
