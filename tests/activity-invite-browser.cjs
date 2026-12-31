@@ -199,6 +199,17 @@ async function inviteFlow(browser, variant) {
       return {calendarDownloads,rosters:document.querySelectorAll('dialog[data-member-profile-dialog]').length};
     });
     assert.deepEqual(stale,{calendarDownloads:0,rosters:0});
+    const calendar=await page.evaluate(async()=>{
+      const a={...remoteActivities.find(x=>x.id==='fixture-3'),name:'Žilina 🚶 東京 '.repeat(50)};
+      let file;const create=URL.createObjectURL;
+      URL.createObjectURL=function(blob){if(blob.type.includes('text/calendar'))file=blob;return create.call(URL,blob);};
+      try{downloadEventCalendar(a);return file?await file.text():'';}
+      finally{URL.createObjectURL=create;}
+    });
+    assert.ok(calendar.includes('\r\n '));
+    assert.ok(calendar.split('\r\n').every(line=>Buffer.byteLength(line,'utf8')<=75));
+    assert.ok(calendar.replace(/\r\n /g,'').includes('SUMMARY:'+('Žilina 🚶 東京 '.repeat(50))+'\r\n'));
+
     assert.deepEqual(await page.evaluate(()=>activityTest.admissions),[]);
     await page.locator('#eventMembersOpen').click();await remove.waitFor();
     await page.locator('dialog[data-member-profile-dialog] button').filter({hasText:'Schließen'}).click();

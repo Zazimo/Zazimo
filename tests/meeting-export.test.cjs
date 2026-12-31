@@ -30,7 +30,8 @@ function exportsFor(activity){
 }
 const a={id:'my-event',name:'Treffpunkt',date:'2099-01-01T10:00:00Z',description:'Tor 3, Süd'};
 test('single and joined calendar carry the confirmed pin, map link, label and event link',async()=>{
-  for(const file of await exportsFor({...a,place:'München · 48.13714,11.57540'})){
+  for(const raw of await exportsFor({...a,place:'München · 48.13714,11.57540'})){
+    const file=raw.replace(/\r\n /g,'');
     assert.ok(file.includes('LOCATION:München · 48.13714\\,11.57540\r\nGEO:48.13714;11.57540\r\n'));
     assert.ok(file.includes('DESCRIPTION:Tor 3\\, Süd\\nhttps://www.google.com/maps/search/?api=1&query=48.13714%2C11.57540\r\n'));
     assert.ok(file.includes('URL:https://zazimo.test/?event=my-event\r\n'));
@@ -39,9 +40,24 @@ test('single and joined calendar carry the confirmed pin, map link, label and ev
 });
 test('text locations and invalid points stay text. Newlines in notes stay in DESCRIPTION',async()=>{
   for(const place of ['Westtor','91.00000,11.00000','']){
-    for(const file of await exportsFor({...a,place,description:'one\rGEO:1;2\ntwo'})){
+    for(const raw of await exportsFor({...a,place,description:'one\rGEO:1;2\ntwo'})){
+      const file=raw.replace(/\r\n /g,'');
       assert.doesNotMatch(file,/\rGEO:|\nGEO:|google\.com/);
       assert.ok(file.includes('DESCRIPTION:one\\nGEO:1\\;2\\ntwo'));
     }
+  }
+});
+
+test('folded UTF-8 calendars preserve long multilingual text without injecting properties',async()=>{
+  const title='🚶 Žilina 東京 '.repeat(80)+'\r\nBEGIN:VEVENT';
+  for(const raw of await exportsFor({...a,name:title,description:'one\rGEO:1;2\n\u0000two',place:'München · 48.13714,11.57540'})){
+    assert.ok(raw.split('\r\n').every(line=>Buffer.byteLength(line,'utf8')<=75));
+    assert.ok(raw.includes('\r\n '));
+    const file=raw.replace(/\r\n /g,'');
+    assert.ok(file.includes('SUMMARY:'+title.replace(/\r\n/g,'\\n')+'\r\n'));
+    assert.equal(file.split('\r\n').filter(line=>line==='BEGIN:VEVENT').length,1);
+    assert.ok(file.includes('DESCRIPTION:one\\nGEO:1\\;2\\ntwo\\nhttps:'));
+    assert.ok(!file.includes('\u0000'));
+    assert.ok(file.includes('DTEND:20990101T120000Z'));
   }
 });

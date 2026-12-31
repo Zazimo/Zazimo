@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/activity-invite.cjs', 'tests/meeting-export.test.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/activity-invite.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/activity-invite.cjs', 'tests/meeting-export.test.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Test guest access and activity invitations
         run: |
-          node --test tests/activity-invite.cjs
+          node --test tests/activity-invite.cjs tests/meeting-export.test.cjs
           node tests/activity-invite-browser.cjs
       - name: Verify activity filters and legacy sport categories
         run: node tests/activity-categories.cjs
