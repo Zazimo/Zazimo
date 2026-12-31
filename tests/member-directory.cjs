@@ -217,7 +217,7 @@ function nearbyNames(byId) {
 
 test('Nearby and local filters match accents in names, cities and interests without a viewer profile', async t => {
   const { byId, run, names, tick } = await openDirectory(t, url => {
-    if (url.includes('/premium_entitlements')) return Response.json([{ valid_until: '2099-01-01' }]);
+    if (url.includes('/premium_entitlements')) return Response.json([{ user_id:new URL(url).searchParams.get('user_id')?.slice(3),valid_until: '2099-01-01' }]);
   });
   run(`Object.assign(publicProfiles.find(p => p.id === fixtures.uid(6)),
     { display_name: "Žofia", city: "München", interests: ["Pešia turistika"] })`);
@@ -1211,7 +1211,7 @@ test('The sixth like is rejected without changing its state. Reconnect does not 
 
 test('A slow entitlement refresh on reopen preserves the active Premium city filter', async t => {
   const expiry = new Date(Date.now() + 3600000).toISOString();
-  const premium = () => Response.json([{ valid_until: expiry }]);
+  const premium = () => Response.json([{ user_id:uid(1),valid_until: expiry }]);
   let delayed;
   const { byId, fixtures, tick, names } = await openDirectory(t, (url, opts) => {
     if (url.includes('/premium_entitlements?')) return delayed?.promise ?? premium();
@@ -1238,7 +1238,7 @@ test('A slow entitlement refresh on reopen preserves the active Premium city fil
 
 test('Switching from Premium to Free clears rich filters and the restricted radius', async t => {
   const app = await openDirectory(t, url => {
-    if (url.includes('/premium_entitlements?')) return Response.json([{ valid_until:'2099-01-01T00:00:00Z' }]);
+    if (url.includes('/premium_entitlements?')) return Response.json([{ user_id:new URL(url).searchParams.get('user_id')?.slice(3),valid_until:'2099-01-01T00:00:00Z' }]);
   });
   const { run, byId } = app;
   byId('premiumShared').checked = true;
@@ -2465,4 +2465,38 @@ test('Friendship writes still accept a valid empty response inside the lease',as
  });
  assert.equal(await h.env.operate(request=>request('/rest/v1/friendships',{method:'DELETE'}),()=>true),null);
  assert.equal(calls,1);
+});
+
+
+test('Directory Premium reads reject foreign and duplicate entitlement rows and retire late responses', async t => {
+  let mode='foreign',pending,seen=[];
+  const app=await openDirectory(t,(url,opts)=>{
+    const u=new URL(url);
+    if(u.pathname.endsWith('/active_premium_members'))return Response.json(mode==='duplicate'?[{member_id:uid(6)},{member_id:uid(6)}]:[]);
+    if(!u.pathname.endsWith('/premium_entitlements'))return;
+    const owner=u.searchParams.get('user_id')?.slice(3);
+    seen.push({owner,select:u.searchParams.get('select'),cache:opts.cache,redirect:opts.redirect});
+    if(mode==='pending')return pending.promise;
+    if(mode==='free')return Response.json([]);
+    const row={user_id:mode==='foreign'?uid(2):owner,valid_until:'2099-01-01T00:00:00Z'};
+    return Response.json(mode==='duplicate'?[row,row]:[row]);
+  });
+  const {run,byId,tick}=app;
+  assert.equal(byId('premiumCity').disabled,true);
+  assert.equal(seen.at(-1).owner,uid(1));
+  assert.equal(seen.at(-1).select,'user_id,valid_until');
+  assert.equal(seen.at(-1).cache,'no-store');
+  assert.equal(seen.at(-1).redirect,'error');
+  mode='duplicate';await run('loadPeoplePremium()');
+  assert.equal(byId('premiumCity').disabled,true);
+  assert.equal(run('premiumMemberIds.size'),0);
+  mode='premium';await run('loadPeoplePremium()');
+  assert.equal(byId('premiumCity').disabled,false);
+  mode='pending';pending=Promise.withResolvers();
+  const old=run('loadPeoplePremium()');await tick();
+  byId('peopleClose').click();await old;
+  mode='free';byId('peopleOpen').click();await tick();
+  pending.resolve(Response.json([{user_id:uid(1),valid_until:'2099-01-01T00:00:00Z'}]));
+  await tick();
+  assert.equal(byId('premiumCity').disabled,true);
 });

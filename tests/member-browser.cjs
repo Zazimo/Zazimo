@@ -38,7 +38,7 @@ async function checkDirectory(browser, viewport) {
       if (pathname.endsWith('/is_platform_admin')) return response(false);
       if (pathname.endsWith('/premium_entitlements')) {
         if (demo.delayPremium) await new Promise(resolve => { demo.releasePremium = resolve; });
-        return response([{ valid_until: '2099-01-01T00:00:00Z' }]);
+        return response([{ user_id:searchParams.get('user_id')?.slice(3),valid_until: '2099-01-01T00:00:00Z' }]);
       }
       if (pathname.endsWith('/search_members_advanced')) {
         demo.searches.push(JSON.parse(opts.body));
@@ -123,6 +123,15 @@ async function checkDirectory(browser, viewport) {
   await page.waitForFunction(n => demo.releasePremium && demo.searches.length > n, before);
   assert.equal(await page.evaluate(() => demo.searches.at(-1).premium_city), 'Rome');
   await page.evaluate(() => { demo.delayPremium = false; demo.releasePremium(); });
+  await page.evaluate(async()=>{
+    const original=api;
+    api=async(path,...args)=>path.includes('/premium_entitlements?')
+      ? [{user_id:'aaaabbbb-cccc-4ddd-8eee-000000000002',valid_until:'2000-01-01T00:00:00Z'}]
+      : original(path,...args);
+    try{await loadPeoplePremium();}finally{api=original;}
+  });
+  assert.equal(await page.locator('#premiumCity').isEnabled(),true);
+  assert.equal(await page.locator('#premiumCity').inputValue(),'Rome');
 
   assert.equal(await page.evaluate(() => demo.nearbyCalls), 0);
   await page.evaluate(() => { document.getElementById('nearbyPanel').open = true; });

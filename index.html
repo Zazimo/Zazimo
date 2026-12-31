@@ -5485,25 +5485,42 @@ function friendControls(p){
 }
 document.getElementById("friendsOnly").onchange=()=>{if(document.getElementById("friendsOnly").checked)document.getElementById("requestsOnly").checked=false;};document.getElementById("requestsOnly").onchange=()=>{if(document.getElementById("requestsOnly").checked)document.getElementById("friendsOnly").checked=false;};
 let premiumMemberIds=new Set();let peoplePremiumUntil=0;
-let peoplePremiumGeneration=0;
+let peoplePremiumGeneration=0,peoplePremiumScope=null;
+function retirePeoplePremium(){
+ ++peoplePremiumGeneration;peoplePremiumScope?.abort();peoplePremiumScope=null;
+}
+function validPremiumMemberIds(rows){
+ if(!Array.isArray(rows)||rows.length>1000)return false;
+ const seen=new Set();
+ return rows.every(row=>{
+  const id=row?.member_id;
+  if(typeof id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||seen.has(id))return false;
+  seen.add(id);return true;
+ });
+}
 async function loadPeoplePremium(){
- const generation=++peoplePremiumGeneration,user=session?.user?.id;
- const current=()=>generation===peoplePremiumGeneration&&session?.user?.id===user&&navigator.onLine;
- if(!user||!navigator.onLine)return;
+ retirePeoplePremium();
+ const generation=peoplePremiumGeneration,user=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!user||!directoryVisible()||!navigator.onLine||logoutInProgress)return;
+ const scope=peoplePremiumScope=new AbortController();
+ const current=()=>generation===peoplePremiumGeneration&&peoplePremiumScope===scope&&!scope.signal.aborted&&session?.user?.id===user&&avatarAccountEpoch===epoch&&directoryVisible()&&navigator.onLine&&!logoutInProgress;
  refreshPresence();
- // While refreshing, keep only the same account's unexpired entitlement.
- // resetMemberDirectory clears it synchronously on a change of identity.
+ // An unavailable response must not erase the same account's still-valid
+ // entitlement or grant a new one. Account retirement clears both caches.
  let members=premiumMemberIds,until=peoplePremiumUntil;
+ const read=(path,options={})=>readEventAttachmentMetadata((signal,valid)=>api(path,{...options,signal,cache:"no-store",redirect:"error",strictJson:true},valid),scope,current,15000);
  try{
-  const rows=await api("/rest/v1/rpc/active_premium_members",{method:"POST",body:"{}"},current);
+  const [badges,entitlement]=await Promise.allSettled([
+   read("/rest/v1/rpc/active_premium_members",{method:"POST",body:"{}"}),
+   read("/rest/v1/premium_entitlements?select=user_id,valid_until&user_id=eq."+encodeURIComponent(user)+"&limit=2")
+  ]);
   if(!current())return;
-  members=new Set(rows.map(x=>x.member_id));
- }catch{if(!current())return;}
- try{
-  const rows=await api("/rest/v1/premium_entitlements?select=valid_until",{},current);
-  if(!current())return;
-  until=Math.max(0,...rows.map(x=>Date.parse(x.valid_until)||0));
- }catch{if(!current())return;}
+  if(badges.status==="fulfilled"&&validPremiumMemberIds(badges.value))members=new Set(badges.value.map(row=>row.member_id));
+  if(entitlement.status==="fulfilled"){
+   const rows=entitlement.value;
+   if(Array.isArray(rows)&&rows.length<=1&&rows.every(row=>row?.user_id===user&&typeof row.valid_until==="string"&&Number.isFinite(Date.parse(row.valid_until))))until=rows.length?Date.parse(rows[0].valid_until):0;
+  }
+ }finally{if(peoplePremiumScope===scope)peoplePremiumScope=null;}
  const before=JSON.stringify(memberSearchFilters());
  const radius=document.getElementById("nearbyRadius");
  const previousRadius=radius.value;
@@ -5858,7 +5875,7 @@ function resetMemberDirectory(){
  ++friendshipLoadGeneration;
  friendshipSnapshotVerified=false;
  friendshipMutation=null;
- ++peoplePremiumGeneration;
+ retirePeoplePremium();
  ++relationshipRequest;
  ++recRequest;recReadScope?.abort();recReadScope=null;recWriteFlight?.scope.abort();recWriteFlight=null;recRetry.hidden=true;recRetry.onclick=null;
  retryReceivedLikes=null;
@@ -5964,7 +5981,7 @@ window.addEventListener("offline",()=>{
  blocksSnapshotKnown=false;
  friendshipSnapshotVerified=false;
  retireProfileRefresh();
- ++peoplePremiumGeneration;
+ retirePeoplePremium();
  clearMemberSearch();
  if(directoryVisible())renderPeople();
 });
@@ -5997,6 +6014,7 @@ function renderPeople(){
  if(!remote)rows.sort((a,b)=>{const sort=document.getElementById("peopleSort").value;if(sort==="shared")return scores.get(b.id)-scores.get(a.id)||byName(a,b);if(sort==="city")return Number(sameCity(b))-Number(sameCity(a))||scores.get(b.id)-scores.get(a.id)||byName(a,b);return byName(a,b);});status.textContent=rows.length+" Mitglieder gefunden"+(navigator.onLine?"":" · "+memberNotice("offlineSearch"));if(memberSearchRetry&&navigator.onLine)status.textContent+=remote?" · Weitere Mitglieder konnten nicht geladen werden. Bitte erneut versuchen.":" · Serversuche nicht verfügbar; lokale Ergebnisse.";memberMore.textContent=memberSearchRetry?"Erneut versuchen":"Weitere Mitglieder laden";memberMore.classList.toggle("hidden",!navigator.onLine||(!remote?.more&&!memberSearchRetry));for(const p of rows.slice(0,remote?rows.length:60)){const epoch=avatarAccountEpoch;const card=document.createElement("article");card.className="card";card.append(presenceAvatar(p.id,"",p));const name=document.createElement("h3");name.textContent=p.display_name+(premiumMemberIds.has(p.id)?' ★ Premium':'');const city=document.createElement("p");city.className="small";city.textContent=p.city||"";const bio=document.createElement("p");bio.textContent=p.bio||"";const interests=document.createElement("p");interests.className="small";interests.textContent=memberInterests(p.interests).join(" · ");const msg=document.createElement("button");msg.type="button";msg.textContent="Nachricht schreiben";msg.onclick=async()=>{if(epoch!==avatarAccountEpoch||blockedIds.includes(p.id))return;if(!session?.user){showAuth();return;}if(!navigator.onLine){status.textContent=memberNotice("offlineChat");return;}await openMessagePanel(p.id);};const view=document.createElement("button");view.type="button";view.textContent="Profil ansehen";view.onclick=()=>{if(epoch===avatarAccountEpoch)openMemberProfile(p);};const shared=document.createElement("p");shared.className="small";shared.textContent=scores.get(p.id)+" gemeinsame Interessen";card.append(name,city,bio,interests,shared,msg,friendControls(p),view);root.append(card);}if(!remote&&rows.length>60)status.textContent+=" · Erste 60 angezeigt, bitte Suche eingrenzen.";}
 document.getElementById("peopleClose").onclick=()=>{
  ++directoryOpenRequest;
+ retirePeoplePremium();
  clearNearbySearch();
  clearMemberSearch();
  document.getElementById("peoplePanel").classList.add("hidden");
