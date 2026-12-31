@@ -46,7 +46,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  assert.ok(persistenceStart>=0&&persistenceEnd>persistenceStart);
  const galleryStart=source.indexOf("function retireEventAttachmentDialogs()"),galleryEnd=source.indexOf("function openEventAttachments(",galleryStart);
  assert.ok(galleryStart>=0&&galleryEnd>galleryStart);
- vm.runInNewContext(source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function resetSocialFeed(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
+ vm.runInNewContext(source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function retireSocialFeed(")+"\n"+line("function resetSocialFeed(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
  return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }
