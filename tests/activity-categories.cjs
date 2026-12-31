@@ -245,6 +245,37 @@ async function checkNoticePages(browser, width) {
   await notices.getByText('Žiadne nové upozornenia.').waitFor();
   assert.equal(await page.evaluate(()=>window.friendMarkWrites),2);
   assert.doesNotMatch(await notices.textContent(),/Friend fixture/);
+  await page.evaluate(async () => {
+    resetNotificationView();
+    const user='00000000-0000-4000-8000-000000000111',message='00000000-0000-4000-8000-000000000444',
+      event='00000000-0000-4000-8000-000000000555';
+    localStorage.setItem('zazimo.notifications.'+user,JSON.stringify({friendEvents:false,chats:true}));
+    window.announcementWrites=0;window.announcementCommitted=false;
+    window.fetch=async (input,options={})=>{
+      const url=new URL(input,location.href);
+      if(url.pathname==='/rest/v1/event_chat_pins')return Response.json([{event_id:event,message_id:message}]);
+      if(url.pathname==='/rest/v1/event_announcement_reads'){
+        if(options.method==='POST'){
+          window.announcementWrites++;
+          if(window.announcementWrites===2){window.announcementCommitted=true;throw Error('lost acknowledgement reply');}
+          return new Response(null,{status:201});
+        }
+        return Response.json(window.announcementCommitted?[{user_id:user,message_id:message}]:[]);
+      }
+      return Response.json([]);
+    };
+    document.getElementById('notificationsPanel').classList.remove('hidden');
+    await refreshNotifications();
+  });
+  const announcementMark=notices.getByRole('button',{name:'Označiť ako prečítané',exact:true});
+  await announcementMark.click();
+  const announcementRetry=notices.getByRole('button',{name:'Uloženie zlyhalo. Skús znova.'});
+  await announcementRetry.waitFor();
+  assert.equal(await page.evaluate(()=>window.announcementWrites),1);
+  assert.match(await page.textContent('#notificationsOpen'),/1/);
+  await announcementRetry.click();
+  await notices.getByText('Žiadne nové upozornenia.').waitFor();
+  assert.equal(await page.evaluate(()=>window.announcementWrites),2);
   assert.deepEqual(errors,[]);
   await page.close();
   console.log('Older notices and account reset passed at ' + width + 'px');

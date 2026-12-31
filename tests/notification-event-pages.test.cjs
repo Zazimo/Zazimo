@@ -557,3 +557,40 @@ test("friend and group read acknowledgements validate exact owner/pairs and reco
  await app.syncFriendReads(user,async()=>{env.avatarAccountEpoch++;return [receipt];},()=>active);
  assert.equal(writes.length,before);
 });
+
+
+test("announcement acknowledgement checks the exact pair and reconciles ambiguous writes without automatic retry",async()=>{
+ const source=block("async function acknowledgeNotificationAnnouncement(","async function notificationEventLookup(");
+ const helper=vm.runInNewContext(source+"\nacknowledgeNotificationAnnouncement",{encodeURIComponent});
+ const user="00000000-0000-4000-8000-000000000111",id="00000000-0000-4000-8000-000000000222",
+  other="00000000-0000-4000-8000-000000000333",receipt={user_id:user,message_id:id};
+ let active=true;
+ const within=(current,task)=>task(new AbortController().signal,current);
+ for(const mode of ["success","lost","empty","foreign","duplicate","malformed","retired"]){
+  active=true;const calls=[];
+  const request=async(path,options,valid)=>{
+   assert.equal(valid(),true);calls.push({path,options});
+   assert.equal(options.cache,"no-store");assert.equal(options.redirect,"error");
+   if(options.method==="POST"){
+    assert.deepEqual(JSON.parse(options.body),receipt);
+    assert.equal(options.headers.Prefer,"resolution=ignore-duplicates,return=minimal");
+    if(mode==="retired")active=false;
+    if(mode==="lost")throw Error("lost reply");
+    return null;
+   }
+   assert.equal(options.strictJson,true);
+   assert.match(path,new RegExp("user_id=eq."+user+"&message_id=eq."+id));
+   return mode==="empty"?[]:mode==="foreign"?[{...receipt,user_id:other}]:
+    mode==="duplicate"?[receipt,receipt]:mode==="malformed"?null:[receipt];
+  };
+  const operation=helper(user,id,()=>active,request,within);
+  if(mode==="success"||mode==="lost")assert.equal(await operation,true);
+  else await assert.rejects(operation,/unconfirmed|Invalid|retired/);
+  assert.equal(calls.filter(c=>c.options.method==="POST").length,1);
+  assert.equal(calls.length,mode==="retired"?1:2);
+ }
+ let calls=0;
+ await assert.rejects(helper(user,"bad",()=>true,async()=>{calls++;},within),/Invalid/);
+ await assert.rejects(helper(user,id,()=>false,async()=>{calls++;},within),/Invalid/);
+ assert.equal(calls,0);
+});
