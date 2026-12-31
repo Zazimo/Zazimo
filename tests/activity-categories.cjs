@@ -195,7 +195,7 @@ async function checkNoticePages(browser, width) {
       if (options.headers.Prefer !== 'count=exact') throw new Error('Missing count request');
       const older = url.searchParams.has('or');
       const rows = Array.from({length:older ? 1 : 100}, (_,i) => ({
-        id:String(older ? 1 : 101-i),title:'Notice '+(older ? 1 : 101-i),
+        id:'00000000-0000-4000-8000-'+String(older ? 1 : 101-i).padStart(12,'0'),title:'Notice '+(older ? 1 : 101-i),
         kind:'changed',time_changed:true,created_at:'2026-01-02T03:04:05.001+00:00'
       }));
       return Response.json(rows,{headers:{'Content-Range':older ? '0-0/1' : '0-99/101'}});
