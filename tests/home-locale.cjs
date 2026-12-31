@@ -140,6 +140,45 @@ module.exports = async function checkHomeLocale(browser, width) {
   assert.deepEqual(feedRequests, ['Bearer test-viewer']);
   await language.selectOption('sk');
   assert.equal(await page.innerText('#recommendations h3'), event.title);
+  // Complete selected interests must not match substrings of unrelated sports.
+  // Run the real home and discovery renderers with synthetic, unsaved activity data.
+  const ranking = await page.evaluate(() => {
+    const saved={remoteActivities,publicProfiles,participants,sort:document.getElementById('sortOrder').value};
+    try {
+      const fixture=(id,name,subcategory,date)=>({id,name,subcategory,date,category:'Sport',description:'',place:'Test',capacity:10,organizer_id:'fixture-host'});
+      remoteActivities=[
+        fixture('fixture-table','Tischtennis Abend','Tischtennis','2099-01-01T10:00:00Z'),
+        fixture('fixture-tennis','Tennis Abend','Tennis','2099-01-02T10:00:00Z'),
+        fixture('fixture-darts','Darts Abend','Darts','2099-01-03T10:00:00Z')
+      ];
+      publicProfiles=[{id:session.user.id,interests:['Tennis',' tennis '],city:''}];
+      participants=[];
+      renderRecommendations();
+      const home=[...document.querySelectorAll('#recommendations article')].map(card=>[card.querySelector('h3').textContent,card.querySelector('.pill').textContent]);
+      const matched=activityRecommendationInterestCount(remoteActivities[1],recommendationInterestKeys(['Tennis',' tennis ']));
+      const falseMatch=activityRecommendationInterestCount(remoteActivities[0],recommendationInterestKeys(['Tennis']));
+      const groupMatch=recommendationInterestCount(recommendationInterestKeys(['Tennis']),[],['Tischtennis Gruppe','']);
+      const phraseMatch=recommendationInterestCount(recommendationInterestKeys(['Nordic Walking']),[],['Nordic-Walking Treff','']);
+      document.getElementById('sortOrder').value='recommended';
+      render();
+      const discovery=[...document.querySelectorAll('#activities article h3')].map(h=>h.textContent);
+      return {home,matched,falseMatch,groupMatch,phraseMatch,discovery};
+    } finally {
+      ({remoteActivities,publicProfiles,participants}=saved);
+      document.getElementById('sortOrder').value=saved.sort;
+      render();
+      renderRecommendations();
+    }
+  });
+  assert.equal(ranking.home[0][0], 'Tennis Abend');
+  assert.notEqual(ranking.home[0][1], ranking.home[1][1]);
+  assert.equal(ranking.home[1][0], 'Tischtennis Abend');
+  assert.equal(ranking.matched, 1);
+  assert.equal(ranking.falseMatch, 0);
+  assert.equal(ranking.groupMatch, 0);
+  assert.equal(ranking.phraseMatch, 1);
+  assert.ok(ranking.discovery.includes('Tennis Abend') && ranking.discovery.includes('Tischtennis Abend'));
+  assert.ok(ranking.discovery.indexOf('Tennis Abend') < ranking.discovery.indexOf('Tischtennis Abend'));
   assert.deepEqual((await titles()).sort(), [event.title, 'Spoločná túra', 'Večer so šípkami'].sort());
   assert.match(await cards.filter({ hasText: event.title }).innerText(), /Morgen/);
   assert.equal(await cards.getByRole('button', { name: 'Zobraziť podrobnosti', exact: true }).count(), 3);
