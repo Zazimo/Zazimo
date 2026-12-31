@@ -117,6 +117,20 @@ async function scenario(browser,width){
    }
   });
   assert.deepEqual(gpsRecovery,{timeout:true,once:true,hidden:true,thrown:true,invalid:true,publishing:true});
+  // Context can retire while a native consent prompt is open; do not create a null-context chooser.
+  const retiredConsent=await page.evaluate(()=>{
+   const original=window.confirm,button=document.querySelector("#groupLocation + button");
+   const descriptor=Object.getOwnPropertyDescriptor(document,"hidden");
+   try{
+    window.confirm=()=>{Object.defineProperty(document,"hidden",{configurable:true,value:true});return true;};
+    button.onclick();
+    return !manualDialog.open;
+   }finally{
+    window.confirm=original;
+    if(descriptor)Object.defineProperty(document,"hidden",descriptor);else delete document.hidden;
+   }
+  });
+  assert.equal(retiredConsent,true);
   await field.fill("x".repeat(1990));
   await consent(map,true);await point("48.13715","11.57549");
   assert.equal(await dialog.isVisible(),true);assert.equal(await field.inputValue(),"x".repeat(1990));
