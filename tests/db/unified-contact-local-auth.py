@@ -107,7 +107,7 @@ def sql(statement, *, expected_error=None):
     return result.stdout.strip()
 
 
-def install(permissions_only):
+def baseline_parts():
     # Keep real Supabase roles and auth.uid(). Model only the application
     # tables under test. Never load the fake CI identity helper or any users.
     fixture = (HERE / "unified-contact-fixture.sql").read_text()
@@ -154,6 +154,12 @@ def install(permissions_only):
         """,
         chat[chat.index("ALTER TABLE public.direct_messages ADD COLUMN"):],
     ]
+    return parts
+
+
+def install(permissions_only):
+    inner = REHEARSAL["inner_sql"]
+    parts = baseline_parts()
     if permissions_only:
         parts.append((HERE / "unified-contact-permission-fixture.sql").read_text())
     else:
