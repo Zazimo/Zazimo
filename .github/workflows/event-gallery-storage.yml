@@ -1,0 +1,34 @@
+name: Real private attachment gallery acceptance
+on:
+  push:
+    paths:
+      - 'tests/db/event-gallery-storage-fixture.sql'
+      - 'tests/db/event-gallery-storage-local.py'
+      - 'tests/event-gallery-storage-browser.cjs'
+      - '.github/workflows/event-gallery-storage.yml'
+  pull_request:
+    paths:
+      - 'tests/db/event-gallery-storage-fixture.sql'
+      - 'tests/db/event-gallery-storage-local.py'
+      - 'tests/event-gallery-storage-browser.cjs'
+      - '.github/workflows/event-gallery-storage.yml'
+permissions:
+  contents: read
+jobs:
+  gallery-real-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Real Auth and private Storage gallery acceptance
+        run: python3 -u tests/db/event-gallery-storage-local.py
