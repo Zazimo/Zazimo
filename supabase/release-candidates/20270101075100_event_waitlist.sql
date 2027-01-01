@@ -9,6 +9,24 @@ do $$ begin
  if to_regprocedure('public.validate_event_join()') is null or to_regprocedure('private.enforce_event_participant_capacity()') is null or to_regprocedure('private.visit_pair_allowed(uuid,uuid)') is null then raise exception 'Missing waitlist prerequisites'; end if;
 end $$;
 
+-- Existing read-only trigger functions must see the authoritative row/count.
+-- Their invoker context otherwise makes SELECT FOR UPDATE subject to the
+-- organizer-only UPDATE policy for ordinary participants. They are owned
+-- by the trusted migration role, use a fixed empty search path and do not
+-- authorize attendance: existing self, block/RLS and capacity checks remain.
+do $$ begin
+ if exists (
+  select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where (n.nspname,p.proname) in (('private','enforce_event_participant_capacity'),('public','enforce_event_capacity'),('private','prevent_event_capacity_below_attendance'),('public','prevent_capacity_below_attendance'))
+  and (pg_get_userbyid(p.proowner) <> current_user or p.prorettype <> 'trigger'::regtype or not coalesce(p.proconfig @> array['search_path=""'],false))
+ ) then raise exception 'Unexpected legacy trigger owner or configuration'; end if;
+ if to_regprocedure('public.enforce_event_capacity()') is null or to_regprocedure('public.prevent_capacity_below_attendance()') is null or to_regprocedure('private.prevent_event_capacity_below_attendance()') is null then raise exception 'Missing legacy capacity trigger functions'; end if;
+end $$;
+alter function private.enforce_event_participant_capacity() security definer;
+alter function public.enforce_event_capacity() security definer;
+alter function private.prevent_event_capacity_below_attendance() security definer;
+alter function public.prevent_capacity_below_attendance() security definer;
+
 create table private.event_waitlist (
   ticket bigint generated always as identity primary key,
   event_id uuid not null references public.events(id) on delete cascade,
