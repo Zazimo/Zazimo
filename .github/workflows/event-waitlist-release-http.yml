@@ -1,0 +1,31 @@
+name: Waitlist release real Auth acceptance
+on:
+  push:
+    paths:
+      - 'supabase/release-candidates/20270101075100_event_waitlist.sql'
+      - 'tests/db/event-waitlist-release-fixture.sql'
+      - 'tests/db/event-waitlist-http-local.py'
+      - 'tests/db/event-waitlist-release-http-local.py'
+      - '.github/workflows/event-waitlist-release-http.yml'
+  pull_request:
+    paths:
+      - 'supabase/release-candidates/20270101075100_event_waitlist.sql'
+      - 'tests/db/event-waitlist-release-fixture.sql'
+      - 'tests/db/event-waitlist-http-local.py'
+      - 'tests/db/event-waitlist-release-http-local.py'
+      - '.github/workflows/event-waitlist-release-http.yml'
+permissions:
+  contents: read
+jobs:
+  release-signed-in:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Real Auth and PostgREST acceptance of exact migration
+        run: python3 -u tests/db/event-waitlist-release-http-local.py
