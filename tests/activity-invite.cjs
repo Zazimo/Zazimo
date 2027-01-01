@@ -25,14 +25,14 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,logoutInProgress:false,memberWarningsRequest:0,receivedLikesRequest:0,
   historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop,setItem:noop},sessionKey:"dummy",
-  AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
+  AbortController,performance,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
   resetAvatarReads:noop,resetProfilePhotos:noop,loadProfileEditor:noop,resetMemberDirectory:noop,resetNotificationView:noop,resetLiveSession:noop,invalidateMessageLocation:noop,resetEventComment:noop,closeDiscussion:noop,
   resetAccountMap:noop,resetHistoryPrivacy:noop,closeChatLocations:noop,syncNotifications:noop,
   syncUserState:noop,syncMessageCount:noop,retireUnreadBadge:noop,refreshAdminNavigation:noop,
   stopMessageRefresh:noop,refreshUnreadBadge:noop,refreshBadgePreference:noop,refreshVisitPreference:noop,refreshParticipants:attendance,showAuth(){el("authPanel").hidden=false;},
   api:async(p,opts,active)=>{
    if(p.startsWith("/auth/")){calls.push(p);return account;}
-   if(p.startsWith("/rest/v1/events?")){calls.push(p);return respond(p,active);}
+   if(p.startsWith("/rest/v1/events?")){calls.push(p);return respond(p,active,opts);}
    return [];
   },
   showDetails(row){
@@ -46,7 +46,9 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  assert.ok(persistenceStart>=0&&persistenceEnd>persistenceStart);
  const galleryStart=source.indexOf("function retireEventAttachmentDialogs()"),galleryEnd=source.indexOf("function openEventAttachments(",galleryStart);
  assert.ok(galleryStart>=0&&galleryEnd>galleryStart);
- vm.runInNewContext(source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function retireSocialFeed(")+"\n"+line("function resetSocialFeed(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
+ const boundedStart=source.indexOf("async function readEventAttachmentMetadata("),boundedEnd=source.indexOf("\nfunction validEventAttachmentName",boundedStart);
+ assert.ok(boundedStart>=0&&boundedEnd>boundedStart);
+ vm.runInNewContext(source.slice(boundedStart,boundedEnd)+"\n"+source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function retireSocialFeed(")+"\n"+line("function resetSocialFeed(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
  return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }
@@ -73,6 +75,52 @@ test("invisible activity and another event never substitute for the requested on
   assert.equal(h.shown.length,0);
   assert.equal(h.notice.hidden,false);
   assert.equal(h.notice.textContent,"This activity is unavailable.");
+ }
+});
+
+test("malformed exact activity snapshots fail closed and use a strict read-only retry",async()=>{
+ for(const bad of [
+  [{id:"fixture-2",title:"A"},{id:"fixture-3",title:"B"}],
+  [{id:"fixture-2",title:"A"},{id:"fixture-2",title:"A"}],
+  [{id:"fixture-2",title:null}],
+  [{id:"fixture-2",title:"A",capacity:"8"}],
+  [{id:"fixture-2",title:"A",starts_at:"not a date"}],
+  [null],{}
+ ]){
+  let reads=0;
+  const h=harness(async(_,guard,opts)=>{
+   assert.equal(opts.strictJson,true);assert.equal(opts.cache,"no-store");assert.equal(opts.redirect,"error");assert.equal(guard(),true);
+   return ++reads===1?bad:[{id:"fixture-2",title:"Recovered"}];
+  });
+  await h.setSession(h.account);await tick();
+  assert.equal(h.shown.length,0);assert.match(h.notice.textContent,/Could not load/);
+  await h.action.onclick();assert.deepEqual(h.shown.map(row=>row.name),["Recovered"]);assert.equal(reads,2);
+ }
+});
+test("a stalled attendance wait shares the lookup deadline and cannot reopen the activity",async()=>{
+ let release,expire;
+ const waiting=new Promise(resolve=>release=resolve);
+ const h=harness(async()=>[{id:"fixture-2",title:"Verified"}]);
+ h.context.session=h.account;
+ h.context.setTimeout=callback=>{expire=callback;return 1;};h.context.clearTimeout=()=>{};
+ const pending=h.resolveLinkedActivity(waiting);
+ await tick();assert.equal(h.shown.length,0);expire();await pending;
+ assert.match(h.notice.textContent,/Could not load/);
+ release();await tick();assert.equal(h.shown.length,0);
+ await h.action.onclick();assert.equal(h.shown.length,1);
+});
+test("offline or expired lookup replies cannot open even before a delayed timeout callback",async()=>{
+ for(const mode of ["offline","monotonic"]){
+  let h,mono=0,reads=0;
+  h=harness(async()=>{
+   if(++reads===1){if(mode==="offline")h.navigator.onLine=false;else mono=20001;}
+   return [{id:"fixture-2",title:"Fresh"}];
+  });
+  h.context.performance={now:()=>mono};
+  await h.setSession(h.account);await tick();
+  assert.equal(h.shown.length,0);assert.match(h.notice.textContent,/Could not load/);
+  h.navigator.onLine=true;
+  await h.action.onclick();assert.equal(h.shown.length,1);
  }
 });
 

@@ -7,7 +7,7 @@ const html = readFileSync(join(__dirname, '../index.html'), 'utf8');
 
 async function inviteFlow(browser, variant) {
   const ordinary = variant === 'ordinary' || variant === 'recovery';
-  const page = await browser.newPage({ locale: 'en-US', reducedMotion: 'reduce', serviceWorkers: 'block', ...(variant==='recovery'?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}: {}) });
+  const page = await browser.newPage({ locale: 'en-US', reducedMotion: 'reduce', serviceWorkers: 'block', ...(['recovery','malformed'].includes(variant)?{viewport:{width:390,height:844},isMobile:true,hasTouch:true}: {}) });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   // No external resources, authentication, user data or API writes.
@@ -96,6 +96,10 @@ async function inviteFlow(browser, variant) {
       if (pathname === '/rest/v1/events') {
         if (searchParams.has('id') && searchParams.get('id').startsWith('eq.')) {
           ++log.lookups;
+          if(mode==='malformed'&&searchParams.get('id')==='eq.fixture-2'){
+            log.lookupOptions={strictCache:options.cache,redirect:options.redirect};
+            return Response.json(log.lookups===1?[row,{...row,id:'foreign'}]:[row]);
+          }
           return Response.json(mode === 'allowed' && searchParams.get('id') === 'eq.fixture-2' ? [row] : []);
         }
         if (searchParams.has('offset') && searchParams.get('order') === 'starts_at.asc,id.asc') {
@@ -155,7 +159,17 @@ async function inviteFlow(browser, variant) {
     assert.equal(await action.innerText(), 'Try again');
     assert.equal(await page.locator('#eventDialog').isVisible(), false);
   }
-  assert.equal(await page.evaluate(() => activityTest.lookups), ordinary ? 0 : 1);
+  if(variant==='malformed'){
+    await notice.filter({hasText:'Could not load this activity.'}).waitFor();
+    assert.equal(await page.locator('#eventDialog').isVisible(),false);
+    assert.deepEqual(await page.evaluate(()=>activityTest.lookupOptions),{strictCache:'no-store',redirect:'error'});
+    await action.click();
+    await page.locator('#eventDialog').waitFor();
+    assert.equal(await page.locator('#detailTitle').innerText(),'Synthetic hike');
+    await page.locator('#closeDetail').click();
+    await page.waitForFunction(()=>!new URL(location.href).searchParams.has('event'));
+  }
+  assert.equal(await page.evaluate(() => activityTest.lookups), ordinary ? 0 : variant==='malformed'?2:1);
   if(variant==='recovery'){
     await page.locator('#activityCount').filter({hasText:'Could not load activities.'}).waitFor();
     await page.locator('#myEventsOnly').check();
@@ -383,6 +397,6 @@ async function inviteFlow(browser, variant) {
 (async () => {
   const browser = await chromium.launch();
   try {
-    for (const variant of ['allowed','unavailable','ordinary','recovery']) await inviteFlow(browser, variant);
+    for (const variant of ['allowed','unavailable','malformed','ordinary','recovery']) await inviteFlow(browser, variant);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

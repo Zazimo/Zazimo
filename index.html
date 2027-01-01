@@ -399,7 +399,9 @@ function eventFromRow(x){x=normalizeActivityCategory(x);return {id:x.id,name:x.t
 let linkedActivityRequest=null,guestInvite=null,linkedActivityMode=null;
 function linkedActivityId(){return new URLSearchParams(location.search).get("event");}
 function resetLinkedActivity(){
+ const old=linkedActivityRequest;
  linkedActivityRequest=null;
+ old?.scope?.abort();
  guestInvite=null;
  linkedActivityMode=null;
  const notice=document.getElementById("linkedActivityStatus"),action=document.getElementById("linkedActivityAction");
@@ -426,39 +428,47 @@ function linkedActivityNotice(mode){
 function linkedActivityBlocked(){
  return document.getElementById("eventDialog").open||document.getElementById("resetDialog").open;
 }
-async function fetchLinkedActivity(id,current){
- const controller=new AbortController();
- let timer;
- const deadline=new Promise((_,reject)=>{
-  timer=setTimeout(()=>{controller.abort();reject(Error("Activity lookup timed out"));},20000);
- });
- try{
-  return await Promise.race([api("/rest/v1/events?select="+eventListColumns+"&id=eq."+encodeURIComponent(id)+"&limit=1",{signal:controller.signal},()=>current()&&!controller.signal.aborted),deadline]);
- }finally{clearTimeout(timer);}
+async function fetchLinkedActivity(id,current,scope,attendance){
+ // A single lease covers the exact-row lookup, token refresh and any
+ // attendance wait. A delayed response must not open a stale detail dialog.
+ return readEventAttachmentMetadata(async(signal,valid)=>{
+  const rows=await api("/rest/v1/events?select="+eventListColumns+"&id=eq."+encodeURIComponent(id)+"&limit=1",{signal,strictJson:true,cache:"no-store",redirect:"error"},valid);
+  if(!valid())throw Error("Activity lookup interrupted");
+  if(!Array.isArray(rows)||rows.length>1)throw Error("Invalid activity response");
+  if(!rows.length)return null;
+  const row=rows[0];
+  if(!row||typeof row.id!=="string"||!row.id.trim())throw Error("Invalid activity identity");
+  if(row.id.toLowerCase()!==id.toLowerCase())return null;
+  if(typeof row.title!=="string"||!row.title.trim()||
+     (row.capacity!==undefined&&!Number.isSafeInteger(row.capacity))||
+     (row.starts_at!==undefined&&(typeof row.starts_at!=="string"||!Number.isFinite(Date.parse(row.starts_at))))||
+     (row.organizer_id!==undefined&&(typeof row.organizer_id!=="string"||!row.organizer_id.trim()))||
+     ["description","location","category","subcategory","group_id"].some(key=>row[key]!==undefined&&row[key]!==null&&typeof row[key]!=="string"))throw Error("Invalid activity details");
+  if(attendance)await attendance;
+  if(!valid())throw Error("Activity lookup interrupted");
+  return row;
+ },scope,()=>current()&&navigator.onLine!==false,20000);
 }
 async function resolveLinkedActivity(attendance){
- const user=session?.user?.id,id=linkedActivityId();
- if(!user||!id||linkedActivityBlocked())return;
- if(linkedActivityRequest?.user===user&&linkedActivityRequest?.id===id)return;
+ const user=session?.user?.id,id=linkedActivityId(),epoch=avatarAccountEpoch;
+ if(!user||!id||logoutInProgress||linkedActivityBlocked())return;
+ if(linkedActivityRequest?.user===user&&linkedActivityRequest?.id===id&&linkedActivityRequest?.epoch===epoch)return;
  resetLinkedActivity();
  if(navigator.onLine===false){linkedActivityNotice("retry");return;}
- const request={user,id};
+ const request={user,id,epoch,scope:new AbortController()};
  linkedActivityRequest=request;
- const current=()=>linkedActivityRequest===request&&session?.user?.id===user&&linkedActivityId()===id&&!linkedActivityBlocked();
+ const current=()=>linkedActivityRequest===request&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress&&linkedActivityId()===id&&!linkedActivityBlocked();
  try{
-  const rows=/^[a-z0-9_-]{1,80}$/i.test(id)?await fetchLinkedActivity(id,current):[];
+  const row=/^[a-z0-9_-]{1,80}$/i.test(id)?await fetchLinkedActivity(id,current,request.scope,attendance):null;
   if(!current())return;
-  if(!Array.isArray(rows))throw Error("Invalid activity response");
-  const row=rows.find(x=>x?.id!=null&&String(x.id).toLowerCase()===id.toLowerCase());
+  if(navigator.onLine===false)throw Error("Activity lookup interrupted");
   if(!row){linkedActivityNotice("unavailable");request.done=true;return;}
-  // Attendance drives the participant count and chat button in the detail dialog.
-  if(attendance)await attendance;
-  if(!current())return;
   showDetails(eventFromRow(row));
   request.done=true;
  }catch{
   if(current())linkedActivityNotice("retry");
  }finally{
+  request.scope.abort();
   if(!request.done&&linkedActivityRequest===request)linkedActivityRequest=null;
  }
 }
