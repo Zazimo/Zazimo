@@ -1151,12 +1151,12 @@ test('A lost send response is reconciled by ID and body without submitting a dup
 async function likeApp(t, handler) {
   const app = await createApp(t, (url, options) => {
     if (url.endsWith('my_daily_quotas')) return usedUp();
-    if (url.includes('/profile_photo_likes')) return handler(options.method || 'GET');
+    if (url.includes('/profile_photo_likes')) return handler(options.method || 'GET',url,options);
   });
   await app.run('setSession(fixtures.session(1))');
   app.run(`
     const dialog = document.createElement('dialog');
-    dialog.open = true;
+    dialog.open = true;fixtures.likeDialog=dialog;
     attachPhotoLike(dialog, {before(like, note){fixtures.like=like;fixtures.note=note;}}, {id:fixtures.uid(6),avatar_path:'demo.jpg'});
   `);
   await app.tick();
@@ -1170,7 +1170,7 @@ test('No photo write offline. A lost response is checked by reading the pair, wi
     methods.push(method);
     if (method === 'POST') { liked = true; throw Error('Offline'); }
     if (method === 'DELETE') { liked = false; return Response.json([]); }
-    return Response.json(liked ? [{ profile_id: uid(6) }] : []);
+    return Response.json(liked ? [{ user_id:uid(1),profile_id:uid(6) }] : []);
   });
   const { like } = app.fixtures;
   network(app, false);
@@ -1189,6 +1189,34 @@ test('No photo write offline. A lost response is checked by reading the pair, wi
   assert.equal(methods.at(-1), 'DELETE');
   assert.equal(like['aria-pressed'], 'false');
   assert.match(app.byId('quotaSummary').textContent, /Foto-Likes: 0 von 5/);
+});
+
+test('Photo-like reads reject foreign and duplicate rows, time out and ignore late data',async t=>{
+  let mode='foreign',late,signal,writes=0;
+  const app=await likeApp(t,(method,url,options)=>{
+    if(method!=='GET'){++writes;return Response.json([]);}
+    const query=new URL(url).searchParams;
+    assert.equal(query.get('select'),'user_id,profile_id');
+    assert.equal(query.get('limit'),'2');
+    assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
+    const row={user_id:uid(1),profile_id:uid(6)};
+    if(mode==='foreign')return Response.json([{...row,user_id:uid(2)}]);
+    if(mode==='duplicate')return Response.json([row,row]);
+    if(mode==='stall'){signal=options.signal;return new Promise(resolve=>late=()=>resolve(Response.json([row])));}
+    return Response.json([]);
+  });
+  const {like}=app.fixtures;
+  assert.equal(like['aria-pressed'],undefined);
+  mode='duplicate';like.click();await app.tick();
+  assert.equal(like['aria-pressed'],undefined);
+  mode='stall';like.click();await app.tick();
+  assert.equal(like.disabled,true);await app.tick(15001);
+  assert.equal(signal.aborted,true);assert.equal(like.disabled,false);
+  mode='empty';like.click();await app.tick();
+  assert.equal(like['aria-pressed'],'false');late();await app.tick();
+  assert.equal(like['aria-pressed'],'false');assert.equal(writes,0);
+  app.run("fixtures.likeDialog.open=false;fixtures.likeDialog.dispatchEvent(new Event('close'))");
+  like.click();await app.tick();assert.equal(writes,0);
 });
 
 test('The sixth like is rejected without changing its state. Reconnect does not repeat the write', async t => {

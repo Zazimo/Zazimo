@@ -8888,10 +8888,14 @@ async function openActivityHistory(userId){
 document.getElementById("myActivityHistory").onclick=()=>openActivityHistory(session?.user?.id);
 // Reconnect can repeat a read, never a like or unlike. If a response was
 // lost, reconcile the pair before accepting another write.
+function photoLikePairState(rows,viewer,profileId){
+ if(!Array.isArray(rows)||rows.length>1||rows.some(row=>!row||row.user_id!==viewer||row.profile_id!==profileId))throw Error("Invalid photo-like pair");
+ return rows.length===1;
+}
 function attachPhotoLike(dialog,title,p){
  const viewer=session.user.id,epoch=avatarAccountEpoch;
  const like=document.createElement("button"),note=document.createElement("p");
- like.type="button";like.disabled=true;like.textContent="♡";
+ like.type="button";like.disabled=true;like.textContent="♡";like.dataset.photoLikeAction="";
  note.setAttribute("role","status");
  const quota=document.createElement("p");
  quota.className="small";
@@ -8900,10 +8904,29 @@ function attachPhotoLike(dialog,title,p){
  title.before(like,note,quota);
  void refreshVisibleQuotas();
  const pair="user_id=eq."+encodeURIComponent(viewer)+"&profile_id=eq."+encodeURIComponent(p.id);
- const sameAccount=()=>epoch===avatarAccountEpoch&&session?.user?.id===viewer;
- const active=()=>dialog.open&&sameAccount()&&!blockedIds.includes(p.id);
- const canSend=()=>active()&&navigator.onLine;
- let liked=null,busy=false;
+ const sameAccount=()=>epoch===avatarAccountEpoch&&session?.user?.id===viewer&&!logoutInProgress;
+ const active=()=>dialog.open&&dialog.isConnected!==false&&sameAccount()&&!blockedIds.includes(p.id);
+ let liked=null,busy=false,operation=null,reconnectPending=false;
+ // A deadline includes token refresh and response decoding. Mutations may
+ // still commit after an abort, so only reconcile by read, never replay.
+ async function request(path,options,kind){
+  const controller=new AbortController(),lease=eventAttachmentLease(15000),record={controller,kind};operation=record;
+  const current=()=>active()&&navigator.onLine&&operation===record&&!controller.signal.aborted&&lease.remaining()>0;
+  let timer,rejectAbort;
+  const interrupted=new Promise((_,reject)=>{rejectAbort=reject;});
+  const abort=()=>rejectAbort(Error("Photo-like request interrupted"));
+  controller.signal.addEventListener("abort",abort,{once:true});
+  timer=setTimeout(()=>controller.abort(),15000);
+  try{
+   if(!current())throw Error("Photo-like request retired");
+   const result=await Promise.race([api(path,{...options,cache:"no-store",redirect:"error",signal:controller.signal},current),interrupted]);
+   if(!current())throw Error("Photo-like request retired");
+   return result;
+  }finally{
+   clearTimeout(timer);controller.signal.removeEventListener("abort",abort);controller.abort();
+   if(operation===record)operation=null;
+  }
+ }
  const paint=()=>{
   if(!active())return;
   like.disabled=busy||!navigator.onLine;
@@ -8922,13 +8945,12 @@ function attachPhotoLike(dialog,title,p){
   paint();
   try{
    if(!navigator.onLine)throw Error();
-   const rows=await api("/rest/v1/profile_photo_likes?select=profile_id&"+pair,{},canSend);
+   const rows=await request("/rest/v1/profile_photo_likes?select=user_id,profile_id&"+pair+"&limit=2",{strictJson:true},"read");
    if(!active())return;
-   if(!Array.isArray(rows)||rows.some(row=>row?.profile_id!==p.id))throw Error();
-   liked=rows.length>0;
+   liked=photoLikePairState(rows,viewer,p.id);
    note.textContent=previousOnFailure===liked?memberNotice("writeFailed"):"";
   }catch{if(active())note.textContent=memberNotice("unknownLike");}
-  finally{busy=false;paint();}
+  finally{busy=false;paint();if(reconnectPending){reconnectPending=false;if(active()&&navigator.onLine)void check();}}
  }
  like.onclick=async()=>{
   if(!active()||busy)return;
@@ -8939,10 +8961,10 @@ function attachPhotoLike(dialog,title,p){
   let reconcile=false;
   const previous=liked;
   try{
-   if(liked)await api("/rest/v1/profile_photo_likes?"+pair,{method:"DELETE"},canSend);
-   else await api("/rest/v1/profile_photo_likes",{method:"POST",headers:{Prefer:"return=minimal"},
-    body:JSON.stringify({user_id:viewer,profile_id:p.id})},canSend);
-   if(active()){liked=!liked;note.textContent="";}
+   if(liked)await request("/rest/v1/profile_photo_likes?"+pair,{method:"DELETE"},"write");
+   else await request("/rest/v1/profile_photo_likes",{method:"POST",headers:{Prefer:"return=minimal"},
+    body:JSON.stringify({user_id:viewer,profile_id:p.id})},"write");
+   if(active()){liked=!previous;note.textContent="";}
   }catch(error){
    if(active()){
     const limit=quotaRejection(error);
@@ -8952,16 +8974,19 @@ function attachPhotoLike(dialog,title,p){
   }finally{
    busy=false;
    if(sameAccount())void refreshDailyQuotas();
-   if(reconcile)void check(previous);
+   const needsRead=reconcile||reconnectPending;reconnectPending=false;
+   if(needsRead&&active()&&navigator.onLine)void check(reconcile?previous:null);
    else paint();
   }
  };
- const reconnect=()=>void check();
+ const reconnect=()=>{if(!active())return;if(busy){reconnectPending=true;return;}void check();};
+ const offline=()=>{if(!active())return;liked=null;if(operation?.kind==="read")operation.controller.abort();paint();};
  window.addEventListener("online",reconnect);
- window.addEventListener("offline",paint);
+ window.addEventListener("offline",offline);
  dialog.addEventListener("close",()=>{
+  operation?.controller.abort();reconnectPending=false;
   window.removeEventListener("online",reconnect);
-  window.removeEventListener("offline",paint);
+  window.removeEventListener("offline",offline);
  },{once:true});
  void check();
 }

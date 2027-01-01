@@ -78,7 +78,11 @@ async function checkDirectory(browser, viewport) {
         ++demo.likes;
         throw new TypeError('Lost response');
       }
-      if (pathname.endsWith('/profile_photo_likes')) return response(demo.likes ? [{ profile_id: uid(3) }] : []);
+      if (pathname.endsWith('/profile_photo_likes')) {
+        const owner=searchParams.get('user_id')?.slice(3);
+        if(demo.invalidLikePair&&owner)return response([{user_id:uid(2),profile_id:uid(3)}]);
+        return response(demo.likes ? [{user_id:owner||uid(1),profile_id:uid(3)}] : []);
+      }
       if (pathname.endsWith('/my_daily_quotas')) return response({ premium: false, contacts_used: 5, likes_used: 4 + demo.likes });
       return response([]);
     };
@@ -257,11 +261,17 @@ async function checkDirectory(browser, viewport) {
   await contacts.filter({hasText:/0 von 5.*Bestehende Chats/}).waitFor();
   assert.equal(await page.evaluate(()=>demo.sends),0);
   // The cached card has stale details. Render the current directory projection.
-  await page.evaluate(() => openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'),
-    display_name: 'Old name', city: 'Old city', avatar_path: null }));
+  await page.evaluate(() => {demo.invalidLikePair=true;return openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'),
+    display_name: 'Old name', city: 'Old city', avatar_path: null });});
   assert.equal(await page.locator('dialog[data-member-profile-dialog] h2').innerText(), 'Roma');
   assert.doesNotMatch(await page.locator('dialog[data-member-profile-dialog]').innerText(), /Old name|Old city/);
-  const like = page.locator('dialog[data-member-profile-dialog] button[aria-pressed]');
+  const photoAction=page.locator('dialog[data-member-profile-dialog] [data-photo-like-action]');
+  await page.waitForFunction(()=>{const b=document.querySelector('[data-photo-like-action]');return b&&!b.disabled&&!b.hasAttribute('aria-pressed');});
+  assert.equal(await page.evaluate(()=>demo.likes),0);
+  await page.evaluate(()=>{demo.invalidLikePair=false;});
+  await photoAction.click();
+  const like = photoAction;
+  await page.waitForFunction(()=>document.querySelector('[data-photo-like-action]')?.getAttribute('aria-pressed')==='false');
   const likes = page.locator('dialog[open] [data-photo-like-quota]');
   await likes.filter({ hasText: /Foto-Likes.*1 von 5/ }).waitFor();
   await like.click();
