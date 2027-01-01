@@ -1,0 +1,28 @@
+name: Real isolated community photo acceptance
+on:
+  push:
+    paths:
+      - 'tests/db/community-photo-storage-*'
+      - '.github/workflows/community-photo-storage.yml'
+      - 'supabase/drafts/community_photo_owner_path.sql'
+  pull_request:
+    paths:
+      - 'tests/db/community-photo-storage-*'
+      - '.github/workflows/community-photo-storage.yml'
+      - 'supabase/drafts/community_photo_owner_path.sql'
+permissions:
+  contents: read
+jobs:
+  community-photo-real:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - run: python3 -m py_compile tests/db/community-photo-storage-local.py
+      - name: Run existing policy correction with actual local Auth and Storage
+        run: python3 -u tests/db/community-photo-storage-local.py
