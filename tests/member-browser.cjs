@@ -200,7 +200,7 @@ async function checkDirectory(browser, viewport) {
   assert.deepEqual(await names.allTextContents(),['Academic match']);
   await page.evaluate(()=>{document.getElementById('nearbyPanel').open=true;});
   await click('nearbySearch');
-  assert.match(await page.locator('#nearbyStatus').textContent(),/nicht kombiniert/);
+  assert.equal(await page.locator('#nearbyStatus').textContent(),'Education filtering and nearby search cannot yet be combined.');
   assert.equal(await page.evaluate(()=>demo.nearbyCalls),0);
   await page.evaluate(()=>{document.getElementById('nearbyPanel').open=false;});
   await page.evaluate(()=>{demo.failEducation=true;});
