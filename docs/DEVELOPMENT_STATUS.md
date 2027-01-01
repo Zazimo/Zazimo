@@ -1,5 +1,7 @@
 # ZAZIMO development status
 
+- 2027-01-01: independent #84 reconciliation acceptance (test only), based on b0e46925. Exact live browser assertions ported into standalone offline-safe fixture with explicit German locale. Retain stronger integrated notification runtime unchanged; verify related friend activity, joined reminder, muted/pinned chat, partial read failures, lost acknowledgement receipt, retired callback and reconnect at 390/1280. CI required. #94 blocked on simulated GPS regression; no hosted or production change.
+
 - 2027-01-01 #93: corrected locale-sensitive legacy browser fixture: explicit English selection, assert translated search-unavailable AND unknown completeness. Prior PR browser run 53161262944 exposed old hardcoded German expectation; no runtime change or relaxed assertions. Exact CI required before integration.
 
 ## Live release reconciliation: member directory · 1 January 2027

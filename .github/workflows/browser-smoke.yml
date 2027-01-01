@@ -86,6 +86,8 @@ jobs:
           JS
       - name: Check members on desktop and mobile in Chromium
         run: node tests/member-browser.cjs
+      - name: Check related notifications, muted chats and announcement receipts on mobile and desktop
+        run: node tests/notification-root-browser.cjs
       - name: Check exact interests, private avatar and photo album recovery on mobile
         run: node --test --test-name-pattern='interest catalog:|profile album:|mobile avatar decode deadline|ownership view clears|ownership transfer view|ownership transfer recipient' tests/profile-browser.cjs
 
