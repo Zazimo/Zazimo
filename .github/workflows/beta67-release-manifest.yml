@@ -1,0 +1,29 @@
+name: Beta DB release manifest integrity
+on:
+  push:
+    paths:
+      - 'supabase/release-candidates/**'
+      - 'supabase/migrations/**'
+      - 'supabase/drafts/photo_like_quota_after_insert.sql'
+      - 'tests/db/beta67-release-inputs/**'
+      - 'tests/db/beta67-release-manifest.py'
+      - '.github/workflows/beta67-release-manifest.yml'
+  pull_request:
+    paths:
+      - 'supabase/release-candidates/**'
+      - 'supabase/migrations/**'
+      - 'supabase/drafts/photo_like_quota_after_insert.sql'
+      - 'tests/db/beta67-release-inputs/**'
+      - 'tests/db/beta67-release-manifest.py'
+      - '.github/workflows/beta67-release-manifest.yml'
+permissions:
+  contents: read
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tests/db/beta67-release-manifest.py
