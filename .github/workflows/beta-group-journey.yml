@@ -1,0 +1,42 @@
+name: Real beta group journey
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/db/beta-group-journey-*'
+      - 'tests/beta-group-journey-browser.cjs'
+      - 'tests/db/beta-web-journey-*'
+      - 'tests/db/event-waitlist-fixture.sql'
+      - 'tests/db/unified-contact-local-auth.py'
+      - 'supabase/drafts/event_waitlist.sql'
+      - '.github/workflows/beta-group-journey.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tests/db/beta-group-journey-*'
+      - 'tests/beta-group-journey-browser.cjs'
+      - 'tests/db/beta-web-journey-*'
+      - 'tests/db/event-waitlist-fixture.sql'
+      - 'tests/db/unified-contact-local-auth.py'
+      - 'supabase/drafts/event_waitlist.sql'
+      - '.github/workflows/beta-group-journey.yml'
+permissions:
+  contents: read
+jobs:
+  group-journey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Run actual group UI against disposable local Auth and API
+        run: python3 -u tests/db/beta-group-journey-local.py
