@@ -410,10 +410,56 @@ async function checkReopenedPhoto(browser, width) {
   console.log('Reopened photo retry, last slot and session isolation passed at '+width+'px');
 }
 
+async function checkReportReceipt(browser,width){
+ const page=await browser.newPage({viewport:{width,height:844},locale:'de-DE',serviceWorkers:'block'});
+ page.setDefaultTimeout(7500);
+ const event='076d7d1d-c2a8-47f4-a4a6-dd44bcd93ca5',user='44af9ae4-e03c-4903-b4df-0d7cb61e19a8',author='99fc2138-3d5d-4c0c-ba98-3c31307bb330';
+ const id='a4d6ff57-f7f2-4cbd-961f-9f69760853dc';
+ const row={id,author_id:author,body:'Message to report',created_at:'2026-01-01T10:00:00Z'};
+ const errors=[];let posts=0,reads=0,stored=false;
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),method=req.method();
+  const headers={'access-control-allow-origin':'https://zazimo.test','access-control-allow-methods':'GET,POST,PATCH,OPTIONS','access-control-allow-headers':'apikey,authorization,content-type,prefer'};
+  const reply=(json,status=200)=>route.fulfill({json,status,headers});
+  if(url.href==='https://zazimo.test/')return route.fulfill({path:path.join(__dirname,'..','index.html')});
+  if(method==='OPTIONS')return route.fulfill({status:204,headers});
+  if(url.pathname==='/rest/v1/event_chat_messages')return reply([row]);
+  if(url.pathname==='/rest/v1/event_chat_reports'){
+   if(method!=='POST'){reads++;return reply([],403);}
+   posts++;assert.deepEqual(req.postDataJSON(),{reporter_id:user,message_id:id,reason:'spam'});
+   assert.equal(req.headers().authorization,'Bearer synthetic');
+   if(!stored){stored=true;await route.abort();return;}
+   return reply({code:'23505',message:'duplicate key value violates unique constraint "event_chat_reports_reporter_id_message_id_key"'},409);
+  }
+  if(url.pathname.startsWith('/rest/v1/'))return reply([]);
+  return route.abort();
+ });
+ await page.goto('https://zazimo.test/');const sk=width<500;await page.locator('#languageSelect').selectOption(sk?'sk':'de');
+ const open=()=>page.evaluate(({user,event,author})=>{session={user:{id:user},access_token:'synthetic'};openEventChat({id:event,name:'Trip',organizer_id:author});},{user,event,author});
+ await open();
+ const chat=page.locator('dialog[data-event-chat]'),report=page.locator('dialog[data-chat-report]');
+ const show=()=>chat.getByRole('button',{name:sk?'Nahlásiť':'Melden',exact:true}).click();const reportSend=()=>report.getByRole('button',{name:sk?'Odoslať hlásenie':'Meldung senden'});
+ await show();assert.equal(await report.getAttribute('aria-label'),sk?'Nahlásiť správu':'Nachricht melden');assert.ok(await report.getByRole('combobox',{name:sk?'Dôvod':'Grund'}).isVisible());assert.ok(await report.evaluate(node=>node.getBoundingClientRect().width<=innerWidth&&node.scrollWidth<=node.clientWidth+1));await reportSend().click();
+ const unknown=sk?'Prijatie sa nepotvrdilo. Rovnaké hlásenie môžeš skúsiť odoslať znova.':'Empfang nicht bestätigt. Du kannst dieselbe Meldung erneut senden.';
+ await report.getByText(unknown,{exact:true}).waitFor();assert.equal(posts,1);
+ await report.getByRole('button',{name:sk?'Zavrieť':'Schließen',exact:true}).click();
+ await chat.getByRole('button',{name:sk?'Zavrieť':'Schließen',exact:true}).click();
+ await open();await show();
+ await report.getByText(unknown,{exact:true}).waitFor();assert.equal(posts,1);
+ await reportSend().click();
+ await report.waitFor({state:'detached'});
+ await chat.getByText(sk?'Túto správu si už nahlásil.':'Diese Nachricht wurde bereits gemeldet.',{exact:true}).waitFor();
+ assert.equal(posts,2);assert.equal(reads,0);assert.deepEqual(errors,[]);
+ await page.close();
+ console.log('Report lost receipt and deliberate retry passed at '+width+'px');
+}
+
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    for (const width of [390, 1280]) await check(browser, width);
+    for (const width of [390, 1280]) { await check(browser, width); await checkReportReceipt(browser,width); }
     await checkPhotos(browser);
     await checkPhotos(browser, true);
     for (const width of [390, 1280]) await checkReopenedPhoto(browser, width);

@@ -279,3 +279,51 @@ test('closing the activity chat cancels a stalled metadata read without posting 
   assert.equal(c.writes.length, 0);
   assert.equal(c.timers.size, 0);
 });
+const reportHelperStart=html.indexOf('async function submitEventChatReport(');
+const reportHelperEnd=html.indexOf('function openEventChat(',reportHelperStart);
+const folderStart=html.indexOf('function validEventAttachmentFolder(');
+const folderEnd=html.indexOf('\n}',folderStart)+2;
+assert.ok(reportHelperStart>=0&&reportHelperEnd>reportHelperStart&&folderStart>=0);
+const reportSource=html.slice(folderStart,folderEnd)+'\n'+deadlines+'\n'+html.slice(reportHelperStart,reportHelperEnd);
+const reportHelper=runInNewContext(reportSource+'\nsubmitEventChatReport',{performance,AbortController,setTimeout,clearTimeout});
+const reporter='44af9ae4-e03c-4903-b4df-0d7cb61e19a8', reportMessage='a4d6ff57-f7f2-4cbd-961f-9f69760853dc';
+const uniqueReport='duplicate key value violates unique constraint "event_chat_reports_reporter_id_message_id_key"';
+test('report delivery accepts only a successful write or exact reporter-message duplicate',async()=>{
+ const calls=[];let error=null;
+ const request=async(path,options,guard)=>{
+  assert.ok(guard());assert.equal(path,'/rest/v1/event_chat_reports');assert.equal(options.method,'POST');
+  assert.equal(options.headers.Prefer,'return=minimal');assert.equal(options.redirect,'error');
+  assert.deepEqual(JSON.parse(options.body),{reporter_id:reporter,message_id:reportMessage,reason:'spam'});
+  calls.push(path);if(error)throw error;
+ };
+ const submit=()=>reportHelper(reporter,reportMessage,'spam',new AbortController(),()=>true,request);
+ assert.equal(await submit(),'saved');
+ error=Object.assign(Error(uniqueReport),{status:409,postgresCode:'23505'});
+ assert.equal(await submit(),'existing');
+ for(const wrong of [
+  Object.assign(Error(uniqueReport),{status:409}),
+  Object.assign(Error(uniqueReport),{status:403,postgresCode:'23505'}),
+  Object.assign(Error('different constraint'),{status:409,postgresCode:'23505'}),
+  Object.assign(Error('foreign key'),{status:409,postgresCode:'23503'}),
+  Error('network lost')
+ ]){error=wrong;await assert.rejects(submit(),e=>e===wrong);}
+ assert.equal(calls.length,7); // no hidden retries
+});
+test('report guard denies dispatch after retirement and rejects invalid identities and reasons',async()=>{
+ let calls=0;const request=async()=>{calls++;};
+ await assert.rejects(reportHelper(reporter,reportMessage,'other',new AbortController(),()=>false,request));
+ await assert.rejects(reportHelper('wrong',reportMessage,'other',new AbortController(),()=>true,request));
+ await assert.rejects(reportHelper(reporter,reportMessage,'wrong',new AbortController(),()=>true,request));
+ assert.equal(calls,0);
+});
+test('report lost receipt does not replay; deliberate retry recognizes existing pair',async()=>{
+ let posts=0,committed=false;
+ const request=async()=>{
+  ++posts;
+  if(!committed){committed=true;throw Error('connection lost');}
+  throw Object.assign(Error(uniqueReport),{status:409,postgresCode:'23505'});
+ };
+ const submit=()=>reportHelper(reporter,reportMessage,'spam',new AbortController(),()=>true,request);
+ await assert.rejects(submit(),/connection lost/);assert.equal(posts,1);
+ assert.equal(await submit(),'existing');assert.equal(posts,2);
+});
