@@ -6594,6 +6594,7 @@ function resetGroupComposer(){
  document.getElementById("groupPostStatus").textContent="";
 }
 document.getElementById("groupPostBody").addEventListener("input",()=>{++groupDraftRevision;cancelGroupGps();});
+document.getElementById("groupPostPhoto").addEventListener("change",()=>{++groupDraftRevision;cancelGroupGps();});
 // A single optional, canonical final line preserves ordinary member-authored text.
 // Existing location-only posts retain their representation and map link.
 function groupMeetingPoint(value){
@@ -6942,6 +6943,16 @@ document.getElementById("groupLocation").onclick=()=>{
 function validGroupPostReceipt(rows,groupId,user,body,path){
  return validGroupPostSnapshot(rows,groupId)&&rows.length===1&&rows[0].author_id===user&&rows[0].body===body&&rows[0].photo_path===path;
 }
+// Header inspection is a client-side preflight, not a server content validator.
+// A non-cooperative local file read must not hold or revive a retired publish.
+async function validateCommunityPhotoHeader(file,ext,request,current){
+ if(!current())return false;
+ return request(async(_signal,valid)=>{
+  if(!valid()||!current())return false;
+  const matches=await matchesEventPhotoHeader(file,ext);
+  return matches&&valid()&&current();
+ },15000);
+}
 document.getElementById("groupPostForm").onsubmit=async e=>{
  e.preventDefault();
  const g=discussionGroup,user=session?.user?.id,revision=discussionRevision,edit=groupDraftRevision,account=groupAccountGuard(user);
@@ -6996,6 +7007,11 @@ document.getElementById("groupPostForm").onsubmit=async e=>{
   if(file){
    const ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}[file.type];
    if(!ext||file.size<1||file.size>5242880)throw Error("Nur JPG, PNG oder WebP bis 5 MB.");
+   let headerMatches;
+   try{headerMatches=await validateCommunityPhotoHeader(file,ext,bounded,selectionCurrent);}
+   catch{throw Error(message("Foto konnte nicht geprüft werden. Bitte erneut versuchen.","Fotku sa nepodarilo overiť. Skús znova.","Photo could not be checked. Try again."));}
+   if(!selectionCurrent())throw Error(message("Entwurf wurde geändert. Bitte erneut prüfen.","Koncept bol zmenený. Skontroluj ho znova.","Draft changed. Please review it again."));
+   if(!headerMatches)throw Error(message("Dateiinhalt passt nicht zum Fotoformat.","Obsah fotky nezodpovedá vybranému formátu.","File content does not match the photo format."));
    path=g.id+"/"+user+"/"+crypto.randomUUID()+"."+ext;
    const result=await bounded((signal,valid)=>api("/storage/v1/object/community-photos/"+path,{method:"POST",signal,redirect:"error",strictJson:true,headers:{"Content-Type":file.type,"x-upsert":"false"},body:file},()=>valid()&&selectionCurrent()),30000);
    if(result?.Key!=="community-photos/"+path)throw Error(message("Foto-Upload nicht bestätigt.","Nahratie fotky sa nepodarilo potvrdiť.","Photo upload not confirmed."));
