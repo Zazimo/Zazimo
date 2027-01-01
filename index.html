@@ -141,12 +141,30 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 .hero-art-center strong{max-width:94%;font-size:clamp(19px,2.4vw,30px);line-height:1.15;text-wrap:balance;overflow-wrap:anywhere}
 [dir=rtl] .hero h1,[dir=rtl] .hero .eyebrow,[dir=rtl] .hero-art-center{letter-spacing:normal}
 @media(max-width:760px){.hero-inner{grid-template-columns:minmax(0,1fr)}}
+
+/* Activity report: a concise, labelled form with visible feedback and touch targets. */
+dialog[data-chat-report]{width:min(460px,calc(100% - 24px))}
+dialog[data-chat-report] h3{margin:0 0 8px;font-size:1.35rem}
+dialog[data-chat-report] .report-intro{margin:0 0 20px;font-size:.95rem;line-height:1.55}
+dialog[data-chat-report] .report-reason{font-weight:600;display:grid;gap:6px}
+dialog[data-chat-report] select{width:100%;margin:0;min-height:44px}
+dialog[data-chat-report] .report-note{margin:14px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:.95rem}
+dialog[data-chat-report] .report-note:empty{display:none}
+dialog[data-chat-report] .report-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:18px}
+dialog[data-chat-report] .report-actions button{min-height:44px;min-width:0;margin:0}
+dialog[data-chat-report] .report-cancel{background:transparent;color:inherit;border:1px solid var(--line)}
+@media(max-width:420px){dialog[data-chat-report] .report-actions{grid-template-columns:1fr}}
+
+.event-waitlist-panel{margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}.event-waitlist-panel p{margin:6px 0 12px}.event-waitlist-actions{display:flex;flex-wrap:wrap;gap:8px}.event-waitlist-actions button{min-height:44px;margin:0}.event-waitlist-actions button[hidden]{display:none}@media(max-width:420px){.event-waitlist-actions{display:grid;grid-template-columns:1fr}}
+
+/* Optional onboarding: use the app's theme and don't force profile disclosures. */
+.new-member-guide{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:16px;padding:20px;margin:12px 0 22px;background:var(--surface);color:var(--ink)}.new-member-guide[hidden]{display:none}.new-member-guide-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}.new-member-guide-top h2{margin:0;font-size:1.35rem}.new-member-guide-intro{margin:8px 0 12px}.new-member-guide progress{width:100%;height:10px;accent-color:var(--accent)}.new-member-guide-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;list-style:none;padding:0;margin:16px 0}.new-member-guide-steps li{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:10px}.new-member-guide-steps span{overflow-wrap:anywhere;min-width:0}.new-member-guide-steps button,.new-member-guide-actions button{margin:0;min-height:44px}.new-member-guide-actions{display:flex;gap:8px;flex-wrap:wrap}@media(max-width:650px){.new-member-guide{padding:14px}.new-member-guide-steps{grid-template-columns:1fr}.new-member-guide-actions{display:grid;grid-template-columns:1fr}.new-member-guide-actions button{width:100%}}
 </style></head>
 <body>
 <a class="skip-link" href="#main-content">Zum Hauptinhalt springen</a>
 <header><div class="logo">ZAZIMO</div><nav style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button id="notificationsOpen" type="button" class="hidden" aria-label="Benachrichtigungen">🔔</button><button id="installApp" type="button" class="favorite hidden">📲 App installieren</button><span id="connectionStatus" class="small hidden" role="status" aria-live="polite"></span><button id="appUpdate" type="button" class="favorite hidden">↻ Aktualisieren</button><button id="premiumOpen" type="button" class="favorite">★ Premium</button><button id="groupsOpen" type="button">Gruppen</button><button id="peopleOpen" type="button">Mitglieder</button><select id="languageSelect" aria-label="Language" style="max-width:145px"><option value="de">Deutsch</option><option value="sk">Slovenčina</option><option value="cs">Čeština</option><option value="en">English</option><option value="pl">Polski</option><option value="hu">Magyar</option><option value="fr">Français</option><option value="es">Español</option><option value="pt">Português</option><option value="it">Italiano</option><option value="tr">Türkçe</option><option value="uk">Українська</option><option value="ru">Русский</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="zh">简体中文</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="id">Bahasa Indonesia</option></select><button id="themeToggle" type="button" class="favorite" aria-label="Farbschema wechseln">☀ Hell</button><button id="authOpen" type="button">Anmelden / Registrieren</button><button id="messagesOpen" type="button" class="hidden">Nachrichten</button><button id="logout" type="button" class="hidden">Abmelden</button><span id="userState" class="small" role="status">Gastmodus</span></nav></header>
 <section class="hero" aria-labelledby="hero-title"><div class="hero-inner"><div class="hero-copy"><div class="eyebrow">✨ ZAZIMO · Gemeinsam statt allein</div><h1 id="hero-title">Mehr erleben.<br><span>Zusammen.</span></h1><p>Neue Leute kennenlernen, Lieblingsaktivitäten entdecken und echte Momente teilen. Dein nächstes Erlebnis wartet schon.</p><div class="hero-actions"><a class="hero-primary" href="#activitySearch">Aktivitäten entdecken <span aria-hidden="true">↗</span></a><button class="hero-secondary" type="button" onclick="showForm()">+ Treffen organisieren</button></div><p class="hero-note">🌿 Draußen unterwegs &nbsp;·&nbsp; 🎲 Gemeinsam spielen &nbsp;·&nbsp; ☕ Neue Kontakte</p><div class="hero-shortcuts" aria-label="Schnell entdecken"><span>Was hast du vor?</span><a href="#activitySearch" data-hero-search="Wandern">🥾 Wandern</a><a href="#activitySearch" data-hero-search="Spiele">🎲 Spiele</a><a href="#activitySearch" data-hero-search="Kaffee">☕ Kaffee</a><a href="#activitySearch" data-hero-search="Sport">🏃 Sport</a></div></div><div class="hero-art" aria-hidden="true"><div class="hero-orbit hero-orbit-one">🥾</div><div class="hero-orbit hero-orbit-two">☕</div><div class="hero-orbit hero-orbit-three">🎯</div><div class="hero-art-center"><strong>Zusammen ist mehr drin.</strong><span>✦</span></div></div></div></section>
-<main id="main-content" tabindex="-1"><section id="upcomingSpotlight" class="upcoming-spotlight" aria-labelledby="upcomingSpotlightTitle"><div class="section-heading"><div><div class="spotlight-eyebrow">✨ ZUSAMMEN ERLEBEN</div><h2 id="upcomingSpotlightTitle">Demnächst in deiner Community</h2><p class="small">Echte, bevorstehende öffentliche Aktivitäten entdecken.</p></div><a class="spotlight-link" href="#activitySearch">Alle Aktivitäten ansehen ↗</a></div><div id="upcomingSpotlightCards" class="spotlight-grid" aria-live="polite"></div></section><section id="memberRecommendations" class="card"><div class="section-heading"><h2>Empfohlene Mitglieder</h2><label><input id="recommendationsEnabled" type="checkbox" checked> Anzeigen</label></div><p class="small">Gemeinsame Interessen und ungefähre Entfernung. Deine genaue Position wird nicht angezeigt.</p><div id="recommendationsResults" class="recommendation-grid" aria-live="polite"></div><p id="recommendationsStatus" class="small" role="status"></p></section><section id="premiumPanel" class="card hidden"><div class="section-heading"><h2>ZAZIMO Premium</h2><button id="premiumClose" type="button" class="favorite">Schließen</button></div><p>Mehr Möglichkeiten für deine Erlebnisse.</p><div class="people-grid"><article class="card"><h3>Free</h3><h2>0 €</h2><p id="photoPlanFree"></p><p>Aktivitäten entdecken und erstellen</p><p>Bis zu 2 eigene Gruppen; anderen Gruppen beitreten</p><p>Bis zu 5 neue Nachrichtenkontakte und 5 Profilfoto-Likes je 24 Stunden</p><p>Bestehende Nachrichtenkontakte ohne tägliches Tariflimit</p><p>Community-Feed</p></article><article class="card"><h3>Premium · Vorschau</h3><h2>5,99 € / Monat</h2><p id="photoPlanPremium"></p><p>oder 49,99 € / Jahr · rund 30 % günstiger</p><fieldset><legend>Gewünschtes Abo (Vorschau)</legend><label><input type="radio" name="premiumPlan" value="monthly" style="width:auto" checked> Monatlich · 5,99 €</label><br><label><input type="radio" name="premiumPlan" value="yearly" style="width:auto"> Jährlich · 49,99 €</label></fieldset><p id="premiumPlanSummary" class="small">5,99 € monatlich · 71,88 € in 12 Monaten · Vorschau</p><button type="button" disabled>Premium buchen · demnächst</button><p id="premiumAccountStatus" role="status" class="small"></p><p id="premiumExpiryHint" class="small" aria-live="polite"></p><button id="premiumStatusRetry" type="button" class="favorite" hidden>Erneut versuchen</button><button type="button" disabled>Abonnement verwalten · demnächst</button><p class="small">Online-Zahlungen und automatische Verlängerung sind noch nicht verfügbar.</p><p>Mehr als 2 eigene Gruppen erstellen</p><p>Keine täglichen Tariflimits für neue Nachrichtenkontakte und Profilfoto-Likes</p><p>Erweiterte Suchfilter</p><p>Geplant: Zusätzliche Organisationswerkzeuge</p><p>Geplant: Premium-Profilgestaltung</p><p class="small">Unverbindlicher Preisentwurf. Noch nicht verfügbar. Keine Zahlung möglich.</p></article></div></section><section id="notificationsPanel" class="card hidden"><div class="section-heading"><h2>Benachrichtigungen</h2><button id="notificationsClose" type="button" class="favorite">Schließen</button></div><div id="notificationsList" aria-live="polite"></div></section><section id="groupsPanel" class="card hidden"><div class="section-heading"><h2>Community-Gruppen</h2><button id="groupsClose" class="favorite" type="button">Schließen</button></div><input id="groupSearch" type="search" placeholder="Gruppen suchen"><label><input id="groupLocalOnly" type="checkbox" style="width:auto"> Nur Gruppen in meiner Stadt</label><label for="groupRadius">Umkreis ab meiner Stadt</label><select id="groupRadius"><option value="0">Alle Entfernungen</option><option value="10">10 km</option><option value="25">25 km</option><option value="50">50 km</option><option value="100">100 km</option></select><p id="groupRadiusStatus" class="small" role="status"></p><label for="groupSort">Sortieren</label><select id="groupSort"><option value="recommended">Für dich empfohlen</option><option value="interests">Nach gemeinsamen Interessen</option><option value="distance">Entfernung: nächste zuerst</option><option value="newest">Neueste Gruppen</option><option value="name">Name A–Z</option></select><label><input id="myGroups" type="checkbox" style="width:auto"> Meine Gruppen</label><button id="resetGroupFilters" type="button" class="favorite">Gruppenfilter zurücksetzen</button><button id="showAllGroups" type="button" class="favorite hidden">Alle Gruppen anzeigen</button><details><summary>Gruppe erstellen</summary><p class="small">Free: maximal 2 eigene Gruppen. Premium: weitere Gruppen erstellen.</p><form id="groupForm"><input id="groupName" aria-label="Gruppenname" autocomplete="off" required maxlength="100" placeholder="Gruppenname"><input id="groupCity" aria-label="Ort der Gruppe" autocomplete="address-level2" maxlength="100" placeholder="Ort"><textarea id="groupDescription" aria-label="Gruppenbeschreibung" maxlength="1000" placeholder="Beschreibung"></textarea><button id="groupCreateSubmit" type="submit">Gruppe erstellen</button></form></details><p id="groupStatus" role="status" class="small"></p><div id="groupResults" class="people-grid"></div><section id="groupDiscussion" class="card hidden"><h3 id="groupDiscussionTitle"></h3><button id="discussionClose" class="favorite" type="button">Schließen</button><div id="groupPosts" aria-live="polite"></div><form id="groupPostForm"><textarea id="groupPostBody" aria-label="Gruppenbeitrag" required maxlength="2000" placeholder="Was möchtest du teilen?"></textarea><label for="groupPostPhoto">Foto (optional, max. 5 MB)</label><input id="groupPostPhoto" type="file" accept="image/jpeg,image/png,image/webp"><button type="submit">Beitrag veröffentlichen</button><button id="groupLocation" type="button" class="favorite">📍 Aktuellen Standort hinzufügen</button></form><p id="groupPostStatus" role="status"></p></section></section><section id="peoplePanel" class="card hidden"><div class="section-heading"><h2>Menschen entdecken</h2><button id="peopleClose" type="button" class="favorite">Schließen</button></div><p class="small">Finde Mitglieder nach Namen, Wohnort oder Interessen.</p><input id="peopleSearch" type="search" placeholder="Name, Ort oder Interesse" aria-label="Mitglieder suchen"><label class="small"><input id="relationshipOnly" type="checkbox" style="width:auto"> Beziehung finden</label><p id="relationshipSearchStatus" role="status" class="small"></p><label for="peopleSort">Sortieren</label><select id="peopleSort"><option value="shared">Gemeinsame Interessen</option><option value="city">Gleicher Wohnort zuerst</option><option value="name">Name A–Z</option></select> <label class="small"><input id="friendsOnly" type="checkbox" style="width:auto"> Nur Freunde</label> <label class="small"><input id="requestsOnly" type="checkbox" style="width:auto"> Anfragen</label><details id="nearbyPanel"><summary>Mitglieder in deiner Nähe · bis 10 km Premium</summary><p class="small">Wenn du deinen ungefähren Standort teilst, können andere Mitglieder dich in der Umgebungssuche finden. Dein Standort wird vor dem Speichern auf etwa 0,01 Grad gerundet (ungefähr 1 km Breite). Andere Mitglieder sehen nur Entfernungsbereiche, keine GPS-Koordinaten. Die Reihenfolge nach Entfernung ist daher eine Näherung, keine exakte Kilometerangabe. Free: über 10 km; Premium: auch bis 10 km. Du kannst die Standortfreigabe jederzeit beenden.</p><button id="nearbyEnable" type="button">Standort teilen und suchen</button><button id="nearbyDisable" type="button" class="favorite">Standortfreigabe beenden</button><select id="nearbyRadius" aria-label="Suchradius"><option value="10" disabled>Bis 10 km · Premium</option><option value="25" selected>25 km</option><option value="50">50 km</option><option value="100">100 km</option><option value="250">250 km</option></select><button id="nearbySearch" type="button">Suchen</button><p id="nearbyStatus" role="status"></p><div id="nearbyResults"></div></details><details id="premiumPeopleFilters"><summary>★ Premium-Suche</summary><p id="premiumSearchStatus" class="small"></p><input id="premiumCity" placeholder="Wohnort" disabled><input id="premiumInterest" placeholder="Interesse" disabled><label><input id="premiumShared" type="checkbox" style="width:auto" disabled> Gemeinsame Interessen</label></details><p id="friendStatus" class="small" role="status"></p><p id="peopleStatus" role="status" class="small"></p><div id="peopleResults" class="people-grid"></div></section><section id="authPanel" class="card hidden"><h2>Dein ZAZIMO Konto</h2><form id="authForm"><input id="email" aria-label="E-Mail-Adresse" type="email" placeholder="E-Mail" required autocomplete="email"><input id="password" aria-label="Passwort" type="password" placeholder="Passwort (mindestens 6 Zeichen)" required minlength="6" autocomplete="current-password"><button type="submit" data-mode="login" id="loginBtn">Anmelden</button><button type="button" id="registerBtn">Registrieren</button></form><button type="button" class="favorite" id="forgotPassword">Passwort vergessen?</button>
+<main id="main-content" tabindex="-1"><section id="newMemberGuide" class="card new-member-guide" aria-labelledby="newMemberGuideTitle" hidden></section><section id="upcomingSpotlight" class="upcoming-spotlight" aria-labelledby="upcomingSpotlightTitle"><div class="section-heading"><div><div class="spotlight-eyebrow">✨ ZUSAMMEN ERLEBEN</div><h2 id="upcomingSpotlightTitle">Demnächst in deiner Community</h2><p class="small">Echte, bevorstehende öffentliche Aktivitäten entdecken.</p></div><a class="spotlight-link" href="#activitySearch">Alle Aktivitäten ansehen ↗</a></div><div id="upcomingSpotlightCards" class="spotlight-grid" aria-live="polite"></div></section><section id="memberRecommendations" class="card"><div class="section-heading"><h2>Empfohlene Mitglieder</h2><label><input id="recommendationsEnabled" type="checkbox" checked> Anzeigen</label></div><p class="small">Gemeinsame Interessen und ungefähre Entfernung. Deine genaue Position wird nicht angezeigt.</p><div id="recommendationsResults" class="recommendation-grid" aria-live="polite"></div><p id="recommendationsStatus" class="small" role="status"></p></section><section id="premiumPanel" class="card hidden"><div class="section-heading"><h2>ZAZIMO Premium</h2><button id="premiumClose" type="button" class="favorite">Schließen</button></div><p>Mehr Möglichkeiten für deine Erlebnisse.</p><div class="people-grid"><article class="card"><h3>Free</h3><h2>0 €</h2><p id="photoPlanFree"></p><p>Aktivitäten entdecken und erstellen</p><p>Bis zu 2 eigene Gruppen; anderen Gruppen beitreten</p><p>Bis zu 5 neue Nachrichtenkontakte und 5 Profilfoto-Likes je 24 Stunden</p><p>Bestehende Nachrichtenkontakte ohne tägliches Tariflimit</p><p>Community-Feed</p></article><article class="card"><h3>Premium · Vorschau</h3><h2>5,99 € / Monat</h2><p id="photoPlanPremium"></p><p>oder 49,99 € / Jahr · rund 30 % günstiger</p><fieldset><legend>Gewünschtes Abo (Vorschau)</legend><label><input type="radio" name="premiumPlan" value="monthly" style="width:auto" checked> Monatlich · 5,99 €</label><br><label><input type="radio" name="premiumPlan" value="yearly" style="width:auto"> Jährlich · 49,99 €</label></fieldset><p id="premiumPlanSummary" class="small">5,99 € monatlich · 71,88 € in 12 Monaten · Vorschau</p><button type="button" disabled>Premium buchen · demnächst</button><p id="premiumAccountStatus" role="status" class="small"></p><p id="premiumExpiryHint" class="small" aria-live="polite"></p><button id="premiumStatusRetry" type="button" class="favorite" hidden>Erneut versuchen</button><button type="button" disabled>Abonnement verwalten · demnächst</button><p class="small">Online-Zahlungen und automatische Verlängerung sind noch nicht verfügbar.</p><p>Mehr als 2 eigene Gruppen erstellen</p><p>Keine täglichen Tariflimits für neue Nachrichtenkontakte und Profilfoto-Likes</p><p>Erweiterte Suchfilter</p><p>Geplant: Zusätzliche Organisationswerkzeuge</p><p>Geplant: Premium-Profilgestaltung</p><p class="small">Unverbindlicher Preisentwurf. Noch nicht verfügbar. Keine Zahlung möglich.</p></article></div></section><section id="notificationsPanel" class="card hidden"><div class="section-heading"><h2>Benachrichtigungen</h2><button id="notificationsClose" type="button" class="favorite">Schließen</button></div><div id="notificationsList" aria-live="polite"></div></section><section id="groupsPanel" class="card hidden"><div class="section-heading"><h2>Community-Gruppen</h2><button id="groupsClose" class="favorite" type="button">Schließen</button></div><input id="groupSearch" type="search" placeholder="Gruppen suchen"><label><input id="groupLocalOnly" type="checkbox" style="width:auto"> Nur Gruppen in meiner Stadt</label><label for="groupRadius">Umkreis ab meiner Stadt</label><select id="groupRadius"><option value="0">Alle Entfernungen</option><option value="10">10 km</option><option value="25">25 km</option><option value="50">50 km</option><option value="100">100 km</option></select><p id="groupRadiusStatus" class="small" role="status"></p><label for="groupSort">Sortieren</label><select id="groupSort"><option value="recommended">Für dich empfohlen</option><option value="interests">Nach gemeinsamen Interessen</option><option value="distance">Entfernung: nächste zuerst</option><option value="newest">Neueste Gruppen</option><option value="name">Name A–Z</option></select><label><input id="myGroups" type="checkbox" style="width:auto"> Meine Gruppen</label><button id="resetGroupFilters" type="button" class="favorite">Gruppenfilter zurücksetzen</button><button id="showAllGroups" type="button" class="favorite hidden">Alle Gruppen anzeigen</button><details><summary>Gruppe erstellen</summary><p class="small">Free: maximal 2 eigene Gruppen. Premium: weitere Gruppen erstellen.</p><form id="groupForm"><input id="groupName" aria-label="Gruppenname" autocomplete="off" required maxlength="100" placeholder="Gruppenname"><input id="groupCity" aria-label="Ort der Gruppe" autocomplete="address-level2" maxlength="100" placeholder="Ort"><textarea id="groupDescription" aria-label="Gruppenbeschreibung" maxlength="1000" placeholder="Beschreibung"></textarea><button id="groupCreateSubmit" type="submit">Gruppe erstellen</button></form></details><p id="groupStatus" role="status" class="small"></p><div id="groupResults" class="people-grid"></div><section id="groupDiscussion" class="card hidden"><h3 id="groupDiscussionTitle"></h3><button id="discussionClose" class="favorite" type="button">Schließen</button><div id="groupPosts" aria-live="polite"></div><form id="groupPostForm"><textarea id="groupPostBody" aria-label="Gruppenbeitrag" required maxlength="2000" placeholder="Was möchtest du teilen?"></textarea><label for="groupPostPhoto">Foto (optional, max. 5 MB)</label><input id="groupPostPhoto" type="file" accept="image/jpeg,image/png,image/webp"><button type="submit">Beitrag veröffentlichen</button><button id="groupLocation" type="button" class="favorite">📍 Aktuellen Standort hinzufügen</button></form><p id="groupPostStatus" role="status"></p></section></section><section id="peoplePanel" class="card hidden"><div class="section-heading"><h2>Menschen entdecken</h2><button id="peopleClose" type="button" class="favorite">Schließen</button></div><p class="small">Finde Mitglieder nach Namen, Wohnort oder Interessen.</p><input id="peopleSearch" type="search" placeholder="Name, Ort oder Interesse" aria-label="Mitglieder suchen"><label class="small"><input id="relationshipOnly" type="checkbox" style="width:auto"> Beziehung finden</label><p id="relationshipSearchStatus" role="status" class="small"></p><label for="peopleSort">Sortieren</label><select id="peopleSort"><option value="shared">Gemeinsame Interessen</option><option value="city">Gleicher Wohnort zuerst</option><option value="name">Name A–Z</option></select> <label class="small"><input id="friendsOnly" type="checkbox" style="width:auto"> Nur Freunde</label> <label class="small"><input id="requestsOnly" type="checkbox" style="width:auto"> Anfragen</label><details id="nearbyPanel"><summary>Mitglieder in deiner Nähe · bis 10 km Premium</summary><p class="small">Wenn du deinen ungefähren Standort teilst, können andere Mitglieder dich in der Umgebungssuche finden. Dein Standort wird vor dem Speichern auf etwa 0,01 Grad gerundet (ungefähr 1 km Breite). Andere Mitglieder sehen nur Entfernungsbereiche, keine GPS-Koordinaten. Die Reihenfolge nach Entfernung ist daher eine Näherung, keine exakte Kilometerangabe. Free: über 10 km; Premium: auch bis 10 km. Du kannst die Standortfreigabe jederzeit beenden.</p><button id="nearbyEnable" type="button">Standort teilen und suchen</button><button id="nearbyDisable" type="button" class="favorite">Standortfreigabe beenden</button><select id="nearbyRadius" aria-label="Suchradius"><option value="10" disabled>Bis 10 km · Premium</option><option value="25" selected>25 km</option><option value="50">50 km</option><option value="100">100 km</option><option value="250">250 km</option></select><button id="nearbySearch" type="button">Suchen</button><p id="nearbyStatus" role="status"></p><div id="nearbyResults"></div></details><details id="premiumPeopleFilters"><summary>★ Premium-Suche</summary><p id="premiumSearchStatus" class="small"></p><input id="premiumCity" placeholder="Wohnort" disabled><input id="premiumInterest" placeholder="Interesse" disabled><label><input id="premiumShared" type="checkbox" style="width:auto" disabled> Gemeinsame Interessen</label></details><p id="friendStatus" class="small" role="status"></p><p id="peopleStatus" role="status" class="small"></p><div id="peopleResults" class="people-grid"></div></section><section id="authPanel" class="card hidden"><h2>Dein ZAZIMO Konto</h2><form id="authForm"><input id="email" aria-label="E-Mail-Adresse" type="email" placeholder="E-Mail" required autocomplete="email"><input id="password" aria-label="Passwort" type="password" placeholder="Passwort (mindestens 6 Zeichen)" required minlength="6" autocomplete="current-password"><button type="submit" data-mode="login" id="loginBtn">Anmelden</button><button type="button" id="registerBtn">Registrieren</button></form><button type="button" class="favorite" id="forgotPassword">Passwort vergessen?</button>
 <p id="authStatus" role="status" class="small"></p></section>
 <p id="linkedActivityStatus" class="small" role="status" hidden></p>
 <button id="linkedActivityAction" type="button" class="favorite" hidden></button>
@@ -274,6 +292,7 @@ async function api(path,options={},canSend=null,onHeaders=null){
   const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
   error.status=response.status;
   if(typeof body?.code==="string"&&/^PGRST[0-9]{3}$/.test(body.code))error.postgrestCode=body.code;
+  if(body?.code==="23505")error.postgresCode=body.code;
   throw error;
  }
  if(onHeaders)onHeaders(response.headers);return body;}
@@ -2207,6 +2226,23 @@ async function sendEventChatText(eventId,user,body,scope,current,request=api,wit
   throw Error("Unconfirmed activity chat message");
  return rows[0].id;
 }
+// Keep report evidence private. Only an explicit retry can recover a lost
+// receipt; the server's own reporter/message unique constraint is authoritative.
+async function submitEventChatReport(user,message,reason,scope,current,request=api,within=readEventAttachmentMetadata){
+ if(!validEventAttachmentFolder(user)||!validEventAttachmentFolder(message)||
+    !["spam","harassment","inappropriate","other"].includes(reason))throw Error("Invalid report");
+ return within(async(signal,valid)=>{
+  try{
+   await request("/rest/v1/event_chat_reports",{method:"POST",headers:{Prefer:"return=minimal"},
+    body:JSON.stringify({reporter_id:user,message_id:message,reason}),signal,cache:"no-store",redirect:"error"},valid);
+   return "saved";
+  }catch(error){
+   if(valid()&&error?.status===409&&error.postgresCode==="23505"&&
+      error.message==='duplicate key value violates unique constraint "event_chat_reports_reporter_id_message_id_key"')return "existing";
+   throw error;
+  }
+ },scope,current,15000);
+}
 function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;if(!user||!eventId||logoutInProgress)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";const fileLabels=eventFileLabels();attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const chatActive=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const t=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
  const mute=document.createElement("button"),muteNote=document.createElement("span");
@@ -2275,7 +2311,7 @@ function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,
  d.addEventListener("close",()=>pinMutation?.scope.abort(),{once:true});
  const reportStatus=document.createElement("div");reportStatus.setAttribute("role","status");
  for(const pending of [...recentChatReports,...pendingChatReports.values()]){
-  if(pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
+  if(pending.epoch===epoch&&pending.user===user&&pending.eventId===a.id)reportStatus.append(pending.result);
  }
  let textSend=null,uncertainText=null;
  d.addEventListener("close",()=>{textSend?.abort();uncertainText=null;},{once:true});
@@ -2344,30 +2380,63 @@ async function load(){
   const {rows,pinId,pinRows,coordinatorIds}=await photos.snapshot();
   if(!chatActive())return;
   if(!pinRows.length||announcementControl?.id!==pinId)retireAnnouncement();pinned.replaceChildren();pinned.hidden=!pinRows.length;if(pinRows.length){const pinHeading=document.createElement("strong");pinHeading.textContent=currentLanguage==="sk"?"📌 Dôležité organizačné oznámenie":"📌 Wichtige organisatorische Mitteilung";const pinBody=document.createElement("p");pinBody.textContent=pinRows[0].body;pinBody.style.whiteSpace="pre-wrap";pinned.setAttribute("role","region");pinned.setAttribute("aria-label",pinHeading.textContent);const pinMeta=document.createElement("div");pinMeta.className="chat-identity";const pinAuthor=pinRows[0].author_id;const pinLabel=document.createElement("span");pinLabel.className="small";pinLabel.textContent=(publicProfiles.find(p=>p.id===pinAuthor)?.display_name||"ZAZIMO Mitglied")+" · "+new Date(pinRows[0].created_at).toLocaleString();pinMeta.append(presenceAvatar(pinAuthor,pinAuthor===a.organizer_id?"organizer":coordinatorIds.has(pinAuthor)?"coordinator":""),pinLabel);pinned.append(pinHeading,pinMeta,pinBody);photos.attach(pinned,pinRows[0],"pin");announcementAcknowledgement(pinId);if(a.organizer_id===user||coordinatorIds.has(user)){const unpin=document.createElement("button");unpin.type="button";unpin.textContent=t("Lösen","Odopnúť oznámenie","Unpin");unpin.dataset.eventChatPin="remove";unpin.onclick=()=>changePin(unpin,pinId,null);pinned.append(unpin);}}const followLatest=!list.childNodes.length||chatListAtBottom(),previousScroll=list.scrollTop;list.replaceChildren();for(const m of rows.reverse()){const item=document.createElement("article");item.className="card";const author=document.createElement("strong");author.textContent=publicProfiles.find(p=>p.id===m.author_id)?.display_name||"ZAZIMO Mitglied";const time=document.createElement("p");time.className="small";time.textContent=new Date(m.created_at).toLocaleString();const body=document.createElement("p");body.textContent=m.body;const identity=document.createElement("div");identity.className="chat-identity";identity.append(presenceAvatar(m.author_id,m.author_id===a.organizer_id?"organizer":coordinatorIds.has(m.author_id)?"coordinator":""),author);item.append(identity,time,body);photos.attach(item,m,"thread");if(a.organizer_id===user||coordinatorIds.has(user)){const pin=document.createElement("button");pin.type="button";pin.dataset.eventChatPin=m.id===pinId?"selected":"replace";pin.textContent=m.id===pinId?t("✓ Angeheftet","✓ Pripnuté","✓ Pinned"):t("📌 Anheften","📌 Pripnúť oznámenie","📌 Pin announcement");pin.onclick=()=>changePin(pin,pinId??null,m.id);item.append(pin);}if(m.author_id===user||a.organizer_id===user){const del=document.createElement("button");del.type="button";del.textContent=currentLanguage==="de"?"Löschen":currentLanguage==="sk"?"Odstrániť":"Delete";
-del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm(currentLanguage==="de"?"Nachricht und zugehöriges Foto löschen?":currentLanguage==="sk"?"Odstrániť správu aj s prípadnou fotkou?":"Delete the message and any attached photo?"))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}},()=>d.open&&session?.user?.id===user&&item.isConnected);await load();}catch{status.textContent="Löschen fehlgeschlagen.";}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent="Melden";report.onclick=()=>{const key=JSON.stringify([user,m.id]);
- if(!d.open||session?.user?.id!==user)return;
+del.onclick=async()=>{if(session?.user?.id!==user||!d.open||!confirm(currentLanguage==="de"?"Nachricht und zugehöriges Foto löschen?":currentLanguage==="sk"?"Odstrániť správu aj s prípadnou fotkou?":"Delete the message and any attached photo?"))return;del.disabled=true;try{await api("/rest/v1/event_chat_messages?id=eq."+encodeURIComponent(m.id)+"&event_id=eq."+encodeURIComponent(a.id),{method:"DELETE",headers:{Prefer:"return=minimal"}},()=>d.open&&session?.user?.id===user&&item.isConnected);await load();}catch{status.textContent="Löschen fehlgeschlagen.";}finally{del.disabled=false;}};item.append(del);}if(m.author_id!==user){const report=document.createElement("button");report.type="button";report.textContent=t("Melden","Nahlásiť","Report");report.onclick=()=>{const key=JSON.stringify([epoch,user,a.id,m.id]);
+ if(!chatActive())return;
  if(pendingChatReports.has(key)){
   const pending=pendingChatReports.get(key).result;
-  pending.textContent="Diese Meldung wird bereits gesendet …";
+  pending.textContent=t("Diese Meldung wird bereits gesendet …","Toto hlásenie sa už odosiela…","This report is already being sent…");
   reportStatus.append(pending);
   pending.scrollIntoView({block:"nearest"});
   return;
  }
- const rd=document.createElement("dialog");rd.setAttribute("data-chat-report","");
- const active=()=>rd.open&&d.open&&session?.user?.id===user;
- const closeReport=()=>rd.close();
- d.addEventListener("close",closeReport,{once:true});rd.className="detail-dialog";const heading=document.createElement("h3");heading.textContent="Nachricht melden";const reason=document.createElement("select");for(const [v,label] of [["spam","Spam"],["harassment","Belästigung"],["inappropriate","Unangemessener Inhalt"],["other","Sonstiges"]]){const o=document.createElement("option");o.value=v;o.textContent=label;reason.append(o);}const submit=document.createElement("button");submit.textContent="Meldung senden";const cancel=document.createElement("button");cancel.textContent="Abbrechen";cancel.onclick=()=>rd.close();const note=document.createElement("p");note.setAttribute("role","status");submit.onclick=async()=>{if(!active()||pendingChatReports.has(key))return;
- const result=document.createElement("p");
- result.textContent="Meldung wird gesendet …";reportStatus.append(result);
- pendingChatReports.set(key,{user,eventId:a.id,result});submit.disabled=reason.disabled=true;
- note.textContent="Meldung wird gesendet …";cancel.textContent="Schließen";try{await api("/rest/v1/event_chat_reports",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({reporter_id:user,message_id:m.id,reason:reason.value})});if(rd.open)rd.close();result.textContent="Meldung gespeichert.";}catch{result.textContent="Meldung fehlgeschlagen oder bereits vorhanden.";if(!active())return;note.textContent=result.textContent;result.remove();submit.disabled=reason.disabled=false;}finally{
- const entry=pendingChatReports.get(key);
- pendingChatReports.delete(key);
- if(result.parentNode){
-  recentChatReports.add(entry);
-  setTimeout(()=>{recentChatReports.delete(entry);result.remove();},10000);
+ const previous=[...recentChatReports].find(entry=>entry.key===key);
+ if(previous&&previous.outcome!=="unknown"){
+  reportStatus.append(previous.result);previous.result.scrollIntoView({block:"nearest"});return;
  }
-}};rd.append(heading,reason,submit,cancel,note);document.body.append(rd);rd.addEventListener("close",()=>{d.removeEventListener("close",closeReport);rd.remove();});rd.showModal();};item.append(report);}list.append(item);}photos.prune();if(!rows.length)list.textContent="Noch keine sichtbaren Nachrichten.";list.scrollTop=followLatest?list.scrollHeight:previousScroll;displayedReadTime=rows.length?rows[rows.length-1].created_at:null;
+ const rd=document.createElement("dialog");rd.setAttribute("data-chat-report","");
+ const active=()=>rd.open&&chatActive();
+ const current=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress&&!!session?.access_token&&navigator.onLine;
+ const closeReport=()=>rd.close();
+ d.addEventListener("close",closeReport,{once:true});rd.className="detail-dialog";
+ const heading=document.createElement("h3");heading.textContent=t("Nachricht melden","Nahlásiť správu","Report message");rd.setAttribute("aria-label",heading.textContent);
+ const introduction=document.createElement("p");introduction.className="report-intro";introduction.textContent=t("Wähle einen Grund für die Prüfung durch die Moderation. Eine Nachricht kann nur einmal pro Konto gemeldet werden.","Vyber dôvod, aby správu mohla preveriť moderácia. Každý účet môže jednu správu nahlásiť iba raz.","Choose a reason for moderation review. Each account can report a message only once.");
+ const reasonLabel=document.createElement("label");reasonLabel.className="report-reason";reasonLabel.textContent=t("Grund","Dôvod","Reason");
+ const reason=document.createElement("select");
+ for(const [v,label] of [["spam",t("Spam","Spam","Spam")],["harassment",t("Belästigung","Obťažovanie","Harassment")],["inappropriate",t("Unangemessener Inhalt","Nevhodný obsah","Inappropriate content")],["other",t("Sonstiges","Iné","Other")]]){const o=document.createElement("option");o.value=v;o.textContent=label;reason.append(o);}
+ reasonLabel.append(reason);
+ const actions=document.createElement("div");actions.className="report-actions";
+ const submit=document.createElement("button");submit.type="button";submit.textContent=t("Meldung senden","Odoslať hlásenie","Send report");
+ const cancel=document.createElement("button");cancel.type="button";cancel.className="report-cancel";cancel.textContent=t("Abbrechen","Zrušiť","Cancel");cancel.onclick=()=>rd.close();
+ actions.append(submit,cancel);const note=document.createElement("p");note.className="report-note";note.setAttribute("role","status");if(previous?.outcome==="unknown")note.textContent=previous.result.textContent;submit.onclick=async()=>{if(!active()||pendingChatReports.has(key))return;
+ if(!current()){note.textContent=t("Keine Verbindung. Bitte erneut versuchen.","Bez spojenia. Skús to znova.","No connection. Retry when online.");return;}
+ for(const entry of [...recentChatReports])if(entry.key===key){recentChatReports.delete(entry);entry.result.remove();}
+ const result=document.createElement("p"),scope=new AbortController();
+ const entry={key,user,epoch,eventId:a.id,result,scope,outcome:"unknown"};
+ result.textContent=t("Meldung wird gesendet …","Hlásenie sa odosiela…","Sending report…");reportStatus.append(result);
+ pendingChatReports.set(key,entry);submit.disabled=reason.disabled=true;
+ note.textContent=result.textContent;cancel.textContent=t("Schließen","Zavrieť","Close");
+ const unknown=t("Empfang nicht bestätigt. Du kannst dieselbe Meldung erneut senden.","Prijatie sa nepotvrdilo. Rovnaké hlásenie môžeš skúsiť odoslať znova.","Receipt unconfirmed. You can resend this report.");
+ const sameAccount=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
+ try{
+  entry.outcome=await submitEventChatReport(user,m.id,reason.value,scope,()=>current()&&pendingChatReports.get(key)===entry);
+  if(!sameAccount())return;
+  result.textContent=entry.outcome==="saved"?t("Meldung gespeichert.","Hlásenie je uložené.","Report saved."):t("Diese Nachricht wurde bereits gemeldet.","Túto správu si už nahlásil.","You have already reported this message.");
+  if(rd.open)rd.close();
+ }catch{
+  if(!sameAccount())return;
+  result.textContent=unknown;
+  if(active()){note.textContent=unknown;submit.disabled=reason.disabled=false;}
+ }finally{
+  scope.abort();
+  if(pendingChatReports.get(key)===entry)pendingChatReports.delete(key);
+  if(!sameAccount()){result.remove();return;}
+  if(result.parentNode){
+   recentChatReports.add(entry);
+   // Limit transient receipt metadata to this tab, account epoch and five minutes.
+   while(recentChatReports.size>100){const oldest=recentChatReports.values().next().value;recentChatReports.delete(oldest);oldest.result.remove();}
+   setTimeout(()=>{recentChatReports.delete(entry);result.remove();},300000);
+  }
+ }};rd.append(heading,introduction,reasonLabel,note,actions);document.body.append(rd);rd.addEventListener("close",()=>{d.removeEventListener("close",closeReport);rd.remove();});rd.showModal();};item.append(report);}list.append(item);}photos.prune();if(!rows.length)list.textContent="Noch keine sichtbaren Nachrichten.";list.scrollTop=followLatest?list.scrollHeight:previousScroll;displayedReadTime=rows.length?rows[rows.length-1].created_at:null;
 pinSnapshotReady=pinRevision===pinGeneration&&!pinMutation;syncPinButtons();
 if(status.textContent===loadErrorMessage)status.textContent="";
 void markVisibleChatRead();
@@ -2775,6 +2844,75 @@ function bindActivityAttendance(join,a,joined){
   }
  });
 }
+// Candidate waitlist UI uses only the authenticated caller's exact state.
+function validEventWaitlistReceipt(row,eventId,user){
+ const states=["unavailable","available","full","waiting","joined"];
+ return !!row&&row.event_id===eventId&&row.user_id===user&&states.includes(row.state)&&
+  (row.state==="waiting"?Number.isSafeInteger(row.position)&&row.position>0:row.position===null)&&
+  (row.promoted_at===null||(row.state==="joined"&&typeof row.promoted_at==="string"&&Number.isFinite(Date.parse(row.promoted_at))));
+}
+function validEventWaitlistId(id){return typeof id==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);}
+async function requestEventWaitlist(eventId,user,action,scope,current,request=api,within=readEventAttachmentMetadata){
+ if(!validEventWaitlistId(eventId)||!validEventWaitlistId(user)||!["status","join","leave"].includes(action))throw Error("Invalid waitlist request");
+ const row=await within((signal,guard)=>request("/rest/v1/rpc/event_waitlist_action",{
+  method:"POST",body:JSON.stringify({p_event:eventId,p_action:action}),signal,strictJson:true,cache:"no-store",redirect:"error"
+ },guard),scope,current,15000);
+ if(!current()||scope.signal.aborted||!validEventWaitlistReceipt(row,eventId,user))throw Error("Invalid waitlist receipt");
+ return row;
+}
+function mountEventWaitlist(anchor,a,user,active){
+ const previous=document.getElementById("eventWaitlistPanel");previous?.remove();if(!a.id||!user||!validEventWaitlistId(a.id)||!validEventWaitlistId(user))return;
+ const eventId=a.id,epoch=avatarAccountEpoch,dialog=document.getElementById("eventDialog"),panel=document.createElement("section");
+ panel.id="eventWaitlistPanel";panel.className="event-waitlist-panel";
+ const t=(sk,de,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;panel.setAttribute("aria-label",t("Poradovník","Warteliste","Waitlist"));
+ const heading=document.createElement("strong"),status=document.createElement("p"),action=document.createElement("button"),refresh=document.createElement("button");
+ heading.textContent=t("Účasť a poradovník","Teilnahme und Warteliste","Attendance and waitlist");
+ status.setAttribute("role","status");status.textContent=t("Over dostupnosť miesta.","Platzverfügbarkeit prüfen.","Check seat availability.");
+ action.type=refresh.type="button";action.hidden=true;refresh.textContent=t("Overiť miesto","Platz prüfen","Check availability");
+ const controls=document.createElement("div");controls.className="event-waitlist-actions";controls.append(action,refresh);panel.append(heading,status,controls);anchor.after(panel);
+ const scope=new AbortController(),current=()=>active()&&panel.isConnected&&avatarAccountEpoch===epoch&&session?.user?.id===user&&!!session?.access_token&&!logoutInProgress&&!scope.signal.aborted;
+ dialog.addEventListener("close",()=>scope.abort(),{once:true});
+ let busy=false,next=null;
+ const update=row=>{
+  if(!current())return;
+  action.hidden=true;next=null;
+  if(row.state==="waiting"){
+   status.textContent=t("V poradovníku: miesto č. ","In der Warteliste: Platz Nr. ","On the waitlist: position ")+row.position;
+   next="leave";action.textContent=t("Odísť z poradovníka","Warteliste verlassen","Leave waitlist");action.hidden=false;
+  }else if(row.state==="joined"){
+   status.textContent=row.promoted_at?t("Uvoľnilo sa miesto. Si prihlásený!","Ein Platz wurde frei. Du bist angemeldet!","A seat opened. You are attending!"):t("Si prihlásený.","Du nimmst teil.","You are attending.");
+  }else if(row.state==="available"||row.state==="full"){
+   status.textContent=row.state==="full"?t("Aktivita je plná. Zaraď sa do poradovníka.","Die Aktivität ist voll. Du kannst dich auf die Warteliste setzen.","The activity is full. Join the waitlist."):t("Miesto je voľné.","Ein Platz ist frei.","A seat is available.");
+   next="join";action.textContent=row.state==="full"?t("Pridať sa do poradovníka","Auf die Warteliste","Join waitlist"):t("Prihlásiť sa","Teilnehmen","Join activity");action.hidden=false;
+  }else status.textContent=t("Aktivita nie je dostupná.","Aktivität nicht verfügbar.","Activity unavailable.");
+  if(row.state!=="unavailable"){
+   const joined=row.state==="joined",known=participants.some(p=>p.event_id===eventId&&p.user_id===user);
+   if(joined!==known){
+    ++participantRefreshGeneration;++activitySnapshotRevision;participants=participants.filter(p=>p.event_id!==eventId||p.user_id!==user);
+    if(joined)participants.push({event_id:eventId,user_id:user});render();void refreshParticipants();
+   }
+   if(joined){const chat=document.getElementById("eventChatOpen");if(chat&&current())chat.hidden=false;}
+  }
+ };
+ const go=async desired=>{
+  if(busy||!current())return;
+  if(!navigator.onLine){status.textContent=t("Bez spojenia. Skús to znova.","Offline. Bitte erneut versuchen.","Offline. Retry when connected.");return;}
+  busy=true;action.disabled=refresh.disabled=true;status.textContent=t("Overujem stav…","Status wird geprüft…","Checking status…");
+  try{
+   let row;
+   try{row=await requestEventWaitlist(eventId,user,desired,scope,current);}
+   catch(error){
+    if(desired==="status"||!current()||!navigator.onLine)throw error;
+    // A transmitted mutation may have succeeded. Only reconcile via status.
+    row=await requestEventWaitlist(eventId,user,"status",scope,current);
+   }
+   update(row);
+  }catch{if(current()){next=null;action.hidden=true;status.textContent=t("Stav sa nepotvrdil. Over miesto pred ďalším pokusom.","Status nicht bestätigt. Bitte Platz erneut prüfen.","Status unconfirmed. Check availability before retrying.");}}
+  finally{busy=false;if(current()){action.disabled=refresh.disabled=false;refresh.textContent=t("Obnoviť stav","Status aktualisieren","Refresh status");}}
+ };
+ refresh.onclick=()=>go("status");action.onclick=()=>next&&go(next);
+ // A recent or promoted member can always use explicit refresh; no hidden writes.
+};
 function showDetails(a){
 const display = activityDisplay(a);
 const members = document.getElementById("eventMembersOpen"),dialog=document.getElementById("eventDialog");
@@ -2791,7 +2929,7 @@ resetEventComment();
 currentEventId=eventId;document.getElementById("commentForm").classList.toggle("hidden",!a.id||!session?.user);document.getElementById("commentStatus").textContent=!session?.user?uiText("Zum Kommentieren bitte anmelden."):"";document.getElementById("detailTitle").textContent=display.name;document.getElementById("detailCategory").textContent=activityCategoryLabel(a.category,a.subcategory);const meta=document.getElementById("detailMeta");meta.replaceChildren();for(const value of ["📍 "+(display.place||uiText("Ort folgt")),"📅 "+(activityDateText(a.date))]){const span=document.createElement("span");span.textContent=value;meta.append(span);}document.getElementById("detailDescription").textContent=display.description||uiText("Keine Beschreibung vorhanden.");const organizer=publicProfiles.find(p=>p.id===a.organizer_id);document.getElementById("detailHost").textContent=uiText("👑 Organisiert von")+": "+(organizer?.display_name||uiText("ZAZIMO Mitglied"))+(organizer?.bio?" · "+organizer.bio:"")+(organizer?.interests?.length?" · "+uiText("Interessen")+": "+organizer.interests.join(", "):"");document.getElementById("detailAttendance").textContent=a.id?participants.filter(p=>p.event_id===a.id).length+" / "+a.capacity+" "+(currentLanguage==="sk"?"účastníkov":"Teilnehmende"):uiText("Demo-Aktivität");document.getElementById("detailCountdown").textContent=eventCountdownText(a.date);const directionsButton=document.getElementById("detailDirections");const destination=activityMapPoint(a.place||a.location)?.pair || String(a.place||a.location||"").trim();directionsButton.hidden=!destination;directionsButton.onclick=()=>{if(!active()||!destination)return;const url="https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(destination);window.open(url,"_blank","noopener,noreferrer");};document.getElementById("detailCopy").onclick=async()=>{if(!active())return;const link=eventShareLink(a);const date=activityDateText(a.date);const details=[display.name||a.title||"Aktivität",date,display.place||uiText("Ort folgt"),meetingPointLink(a.place||a.location),display.description||"",link].filter(Boolean).join("\n");try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(details);if(active())alert(uiText("Details kopiert."));}else if(active())prompt(uiText("Details kopieren")+":",details);}catch{if(active())prompt(uiText("Details kopieren")+":",details);}};const calendarButton=document.getElementById("detailCalendar");calendarButton.disabled=!a.date||!Number.isFinite(new Date(a.date).getTime());calendarButton.onclick=()=>{if(active()&&!calendarButton.disabled)downloadEventCalendar(a);};
 const whatsappButton = document.getElementById("detailWhatsApp");
 whatsappButton.hidden = a.id == null || !String(a.id).trim();
-whatsappButton.onclick=()=>{if(!active()||whatsappButton.hidden||a.id==null||!String(a.id).trim())return;const title=String(display.name||a.title||"Aktivität na ZAZIMO");const link=eventShareLink(a);const shareUrl="https://wa.me/?text="+encodeURIComponent(title+"\n"+link);const anchor=document.createElement("a");anchor.href=shareUrl;anchor.target="_blank";anchor.rel="noopener noreferrer";anchor.setAttribute("aria-label",uiText("Aktivität über WhatsApp teilen"));document.body.append(anchor);try{anchor.click();}finally{anchor.remove();}};document.getElementById("detailShare").onclick=async()=>{if(!active())return;const link=eventShareLink(a);if(navigator.share){try{await navigator.share({title:display.name,url:link});return;}catch(error){if(error?.name==="AbortError")return;}}if(!active())return;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(link);if(active())alert(uiText("Link kopiert."));return;}}catch(error){console.warn("Link konnte nicht kopiert werden:",error);}if(active())prompt(uiText("Link kopieren")+":",link);};dialog.showModal();void loadComments();if(chat.hidden&&eventId&&user&&active())api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id",{cache:"no-store"},active).then(rows=>{if(active()&&Array.isArray(rows)&&rows.some(r=>r?.user_id===user))chat.hidden=false;}).catch(()=>{});if(a.id){const url=new URL(location.href);url.searchParams.set("event",String(a.id));history.replaceState(history.state,"",url.pathname+url.search+url.hash);}}
+whatsappButton.onclick=()=>{if(!active()||whatsappButton.hidden||a.id==null||!String(a.id).trim())return;const title=String(display.name||a.title||"Aktivität na ZAZIMO");const link=eventShareLink(a);const shareUrl="https://wa.me/?text="+encodeURIComponent(title+"\n"+link);const anchor=document.createElement("a");anchor.href=shareUrl;anchor.target="_blank";anchor.rel="noopener noreferrer";anchor.setAttribute("aria-label",uiText("Aktivität über WhatsApp teilen"));document.body.append(anchor);try{anchor.click();}finally{anchor.remove();}};document.getElementById("detailShare").onclick=async()=>{if(!active())return;const link=eventShareLink(a);if(navigator.share){try{await navigator.share({title:display.name,url:link});return;}catch(error){if(error?.name==="AbortError")return;}}if(!active())return;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(link);if(active())alert(uiText("Link kopiert."));return;}}catch(error){console.warn("Link konnte nicht kopiert werden:",error);}if(active())prompt(uiText("Link kopieren")+":",link);};dialog.showModal();mountEventWaitlist(document.getElementById("detailAttendance"),a,user,active);void loadComments();if(chat.hidden&&eventId&&user&&active())api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id",{cache:"no-store"},active).then(rows=>{if(active()&&Array.isArray(rows)&&rows.some(r=>r?.user_id===user))chat.hidden=false;}).catch(()=>{});if(a.id){const url=new URL(location.href);url.searchParams.set("event",String(a.id));history.replaceState(history.state,"",url.pathname+url.search+url.hash);}}
 document.getElementById("closeDetail").addEventListener("click",()=>document.getElementById("eventDialog").close());
 document.getElementById("eventDialog").addEventListener("close",closeLinkedActivity);
 document.getElementById("resetDialog").addEventListener("close",()=>{
@@ -2947,7 +3085,7 @@ favorite.addEventListener("click",()=>{
   if(favorite.isConnected&&!favorite.disabled)void setFavorite(a,favoriteOwner,favorite.getAttribute("aria-pressed")!=="true");
 });
 const detailsButton=document.createElement("button");detailsButton.type="button";detailsButton.textContent=uiText("Details ansehen");bindActivityDetails(detailsButton,a);card.append(pill,title,place,date,desc,detailsButton,favorite);
-if(a.id){const attendees=participants.filter(p=>p.event_id===a.id);const count=attendees.length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" "+uiText("Teilnehmer");card.append(info);const organizer=publicProfiles.find(p=>p.id===a.organizer_id);if(organizer){const host=document.createElement("p");host.className="small";host.textContent=uiText("👑 Organisiert von")+": "+(organizer.display_name||uiText("ZAZIMO Mitglied"))+(organizer.city?" · "+organizer.city:"");card.append(host);if(organizer.avatar_path){const avatar=document.createElement("img");avatar.className="avatar-small";avatar.alt=uiText("Profilfoto");avatar.loading="lazy";setAvatarSource(avatar,organizer.avatar_path);card.insertBefore(avatar,host);}if(organizer.bio){const bio=document.createElement("p");bio.className="small";bio.textContent=organizer.bio.slice(0,160);card.append(bio);}if(organizer.interests?.length){const interests=document.createElement("p");interests.className="small";interests.textContent=uiText("Interessen")+": "+organizer.interests.join(" · ");card.append(interests);}}if(count){const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent=uiText("Teilnehmende ansehen");details.append(summary);const names=document.createElement("p");names.className="small";names.textContent=attendees.map(p=>publicProfiles.find(profile=>profile.id===p.user_id)?.display_name||uiText("ZAZIMO Mitglied")).join(", ");details.append(names);card.append(details);}const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent=uiText("Ausgebucht");}if(joined||count<a.capacity)join.textContent=joined?uiText("Teilnahme absagen"):uiText("Teilnehmen");join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":uiText("Bitte zuerst anmelden");bindActivityAttendance(join,a,joined);card.append(join);if(session?.user)bindActivityCoordinatorControls(card,a);if(a.organizer_id===session?.user?.id)bindActivityOwnerControls(card,a);}
+if(a.id){const attendees=participants.filter(p=>p.event_id===a.id);const count=attendees.length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" "+uiText("Teilnehmer");card.append(info);const organizer=publicProfiles.find(p=>p.id===a.organizer_id);if(organizer){const host=document.createElement("p");host.className="small";host.textContent=uiText("👑 Organisiert von")+": "+(organizer.display_name||uiText("ZAZIMO Mitglied"))+(organizer.city?" · "+organizer.city:"");card.append(host);if(organizer.avatar_path){const avatar=document.createElement("img");avatar.className="avatar-small";avatar.alt=uiText("Profilfoto");avatar.loading="lazy";setAvatarSource(avatar,organizer.avatar_path);card.insertBefore(avatar,host);}if(organizer.bio){const bio=document.createElement("p");bio.className="small";bio.textContent=organizer.bio.slice(0,160);card.append(bio);}if(organizer.interests?.length){const interests=document.createElement("p");interests.className="small";interests.textContent=uiText("Interessen")+": "+organizer.interests.join(" · ");card.append(interests);}}if(count){const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent=uiText("Teilnehmende ansehen");details.append(summary);const names=document.createElement("p");names.className="small";names.textContent=attendees.map(p=>publicProfiles.find(profile=>profile.id===p.user_id)?.display_name||uiText("ZAZIMO Mitglied")).join(", ");details.append(names);card.append(details);}const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent=uiText("Ausgebucht");}if(joined||count<a.capacity)join.textContent=joined?uiText("Teilnahme absagen"):uiText("Teilnehmen");join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":uiText("Bitte zuerst anmelden");bindActivityAttendance(join,a,joined);card.append(join);if(session?.user&&!joined&&count>=a.capacity){const queue=document.createElement("button");queue.type="button";queue.className="favorite";queue.textContent=currentLanguage==="sk"?"Poradovník":currentLanguage==="de"?"Warteliste":"Waitlist";bindActivityDetails(queue,a);card.append(queue);}if(session?.user)bindActivityCoordinatorControls(card,a);if(a.organizer_id===session?.user?.id)bindActivityOwnerControls(card,a);}
 container.append(card);
 });
 }
@@ -5268,6 +5406,76 @@ const profileRetry=document.getElementById("profileReload");
 const profileFieldNames=["display_name","city","bio","interests","avatar_path"];
 const visibilityBoxes=Array.from(visibilityPanel.querySelectorAll("input[type=checkbox]"));
 let profileEditor=null;
+let newMemberGuideSnapshot=null,newMemberGuideDismissed=null;
+// Derived booleans only: no profile values, hidden-field changes, or extra API.
+function newMemberGuideProgress(row,owner){
+ if(!row||row.id!==owner||!Array.isArray(row.interests)||!row.interests.every(value=>typeof value==="string"))return null;
+ const name=typeof row.display_name==="string"&&row.display_name.trim().length>0;
+ const interests=row.interests.some(value=>value.trim().length>0);
+ return {name,interests,city:typeof row.city==="string"&&row.city.trim().length>0,completed:Number(name)+Number(interests)};
+}
+function newMemberGuideCopy(language=currentLanguage){
+ const i=["de","sk","en","cs","pl","hu","fr","es"].indexOf(language),t=(...values)=>values[i]||values[2];
+ return {
+  title:t("Dein Start mit ZAZIMO","Začni so ZAZIMO","Your ZAZIMO start","Začni se ZAZIMO","Twój start w ZAZIMO","Kezdj a ZAZIMO-val","Premiers pas sur ZAZIMO","Tus primeros pasos en ZAZIMO"),
+  intro:t("Mach es dir leicht, passende Erlebnisse zu finden. Du entscheidest, welche Angaben sichtbar sind.","Uľahči si hľadanie zážitkov, ktoré ti sadnú. Ty rozhoduješ, ktoré údaje budú viditeľné.","Make finding the right activities easier. You choose which details are visible.","Usnadni si hledání zážitků, které ti sednou. Ty rozhoduješ, co bude viditelné.","Łatwiej znajdź pasujące aktywności. Ty decydujesz, które dane są widoczne.","Találd meg könnyebben a neked való programokat. Te döntöd el, mely adatok láthatók.","Trouve plus facilement les activités qui te correspondent. Tu choisis les informations visibles.","Encuentra actividades que encajen contigo. Tú eliges qué datos son visibles."),
+  progress:t("{n} von 2 Schritten","{n} z 2 krokov","{n} of 2 steps","{n} ze 2 kroků","{n} z 2 kroków","{n}/2 lépés","{n} sur 2 étapes","{n} de 2 pasos"),
+  name:t("Anzeigename wählen","Vyber zobrazované meno","Choose a display name","Vyber zobrazované jméno","Wybierz nazwę profilu","Válassz megjelenítési nevet","Choisis un nom affiché","Elige un nombre visible"),
+  interests:t("Interessen hinzufügen","Pridaj záujmy","Add interests","Přidej zájmy","Dodaj zainteresowania","Adj hozzá érdeklődési köröket","Ajoute tes centres d’intérêt","Añade tus intereses"),
+  city:t("Stadt hinzufügen (optional)","Pridaj mesto (voliteľné)","Add a city (optional)","Přidej město (volitelné)","Dodaj miasto (opcjonalnie)","Adj meg várost (opcionális)","Ajoute une ville (facultatif)","Añade una ciudad (opcional)"),
+  privacy:t("Profil-Sichtbarkeit prüfen","Skontroluj viditeľnosť profilu","Review profile visibility","Zkontroluj viditelnost profilu","Sprawdź widoczność profilu","Ellenőrizd a profil láthatóságát","Vérifie la visibilité du profil","Revisa la visibilidad del perfil"),
+  discover:t("Erstes Erlebnis entdecken","Objav prvú aktivitu","Discover your first activity","Objev první aktivitu","Odkryj pierwszą aktywność","Fedezd fel az első programot","Découvre ta première activité","Descubre tu primera actividad"),
+  done:t("Erledigt","Hotovo","Done","Hotovo","Gotowe","Kész","Terminé","Hecho"),
+  edit:t("Öffnen","Otvoriť","Open","Otevřít","Otwórz","Megnyitás","Ouvrir","Abrir"),
+  dismiss:t("Später","Neskôr","Later","Později","Później","Később","Plus tard","Más tarde"),
+  ready:t("Bereit zum Entdecken!","Môžeš objavovať!","Ready to explore!","Můžeš objevovat!","Możesz odkrywać!","Készen állsz a felfedezésre!","Prêt à découvrir !","¡Listo para explorar!")
+ };
+}
+function retireNewMemberGuide(){
+ newMemberGuideSnapshot=null;
+ const root=document.getElementById("newMemberGuide");if(root){root.hidden=true;root.replaceChildren();}
+}
+function publishNewMemberGuide(row,owner,epoch){
+ if(!owner||session?.user?.id!==owner||epoch!==avatarAccountEpoch||logoutInProgress)return false;
+ const steps=newMemberGuideProgress(row,owner);if(!steps){retireNewMemberGuide();return false;}
+ newMemberGuideSnapshot={owner,epoch,steps};renderNewMemberGuide();return true;
+}
+function renderNewMemberGuide(){
+ const root=document.getElementById("newMemberGuide"),snapshot=newMemberGuideSnapshot;
+ if(!root)return;
+ const active=()=>snapshot===newMemberGuideSnapshot&&!!snapshot&&session?.user?.id===snapshot.owner&&avatarAccountEpoch===snapshot.epoch&&!logoutInProgress;
+ const key=snapshot?JSON.stringify([snapshot.owner,snapshot.epoch]):null;
+ root.replaceChildren();
+ if(!active()||newMemberGuideDismissed===key){root.hidden=true;return;}
+ const c=newMemberGuideCopy(),steps=snapshot.steps;
+ const heading=document.createElement("h2");heading.id="newMemberGuideTitle";heading.textContent=steps.completed===2?c.ready:c.title;
+ const intro=document.createElement("p");intro.textContent=c.intro;intro.className="new-member-guide-intro";
+ const badge=document.createElement("span");badge.className="pill";badge.textContent=c.progress.replace("{n}",steps.completed);
+ const bar=document.createElement("progress");bar.max=2;bar.value=steps.completed;bar.setAttribute("aria-label",badge.textContent);
+ const top=document.createElement("div");top.className="new-member-guide-top";top.append(heading,badge);root.append(top,intro,bar);
+ const list=document.createElement("ul");list.className="new-member-guide-steps";
+ function navigate(field,profile){
+  if(!active())return;
+  const target=document.getElementById(field);if(!target)return;
+  if(profile){
+   const section=document.getElementById("profilePanel");
+   if(!section||section.classList.contains("hidden"))return;
+   section.scrollIntoView({block:"start"});if(field==="interests")document.getElementById("interestPicker").open=true;
+  }
+  target.scrollIntoView({block:"center"});if(!target.disabled)target.focus({preventScroll:true});
+ }
+ function item(label,done,target){
+  const li=document.createElement("li"),text=document.createElement("span"),button=document.createElement("button");
+  text.textContent=(done?"✓ ":"")+label;button.type="button";button.className="favorite";button.textContent=c.edit;
+  button.setAttribute("aria-label",label+(done?" · "+c.done:"")+" · "+c.edit);button.onclick=()=>navigate(target,true);li.append(text,button);list.append(li);
+ }
+ item(c.name,steps.name,"displayName");item(c.interests,steps.interests,"interests");item(c.city,steps.city,"city");item(c.privacy,false,"profileVisibility");root.append(list);
+ const actions=document.createElement("div");actions.className="new-member-guide-actions";
+ const discover=document.createElement("button");discover.type="button";discover.textContent=c.discover;discover.onclick=()=>navigate("activitySearch",false);
+ const dismiss=document.createElement("button");dismiss.type="button";dismiss.className="favorite";dismiss.textContent=c.dismiss;dismiss.onclick=()=>{if(!active())return;newMemberGuideDismissed=key;renderNewMemberGuide();};
+ actions.append(discover,dismiss);root.append(actions);root.hidden=false;
+}
+
 function visibilityCopy(){
  const column=["de","sk","en","cs","pl","hu","fr","es"].indexOf(currentLanguage);
  const tr=(...texts)=>texts[column]||texts[2];
@@ -5298,6 +5506,7 @@ function translateProfileVisibility(){
  profileRetry.textContent=copy.reload;
 }
 function resetProfileEditor(){
+ if(typeof retireNewMemberGuide==='function')retireNewMemberGuide();
  profileEditor?.controller?.abort();profileEditor=null;
  document.getElementById("interestPicker").open=false;
  document.getElementById("interestCatalog").replaceChildren();
@@ -5357,6 +5566,7 @@ async function loadProfileEditor(owner,epoch){
   editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
   editor.revision=row.revision;editor.ready=true;
   visibilityPanel.disabled=profileSave.disabled=false;
+  if(typeof publishNewMemberGuide==='function')publishNewMemberGuide(row,owner,epoch);
   syncInterestPickerSelection();
   if(albumPanel.open&&!albumOperation)void manageProfilePhotos();
  }catch{
@@ -5406,6 +5616,7 @@ async function saveProfileEditor(interests){
  const confirmed=row=>{
   if(!current()||!confirmedProfileSave(row,editor,payload))return false;
   editor.revision=row.revision;editor.avatarVisible=!row.hidden_fields.includes("avatar_path");
+  if(typeof publishNewMemberGuide==="function")publishNewMemberGuide(row,editor.owner,editor.epoch);
   status.textContent=profileText("Profil gespeichert.");
   avatarCache.clear();retireProfileRefresh();void refreshProfiles();
   return true;
@@ -10135,6 +10346,7 @@ function translateStatic() {
   syncUserState();
   renderProfilePhotos();
   translateProfileVisibility();
+  if(typeof renderNewMemberGuide==='function')renderNewMemberGuide();
   syncLivePrecisionControls();
   syncMessageCount(Number(document.getElementById("messagesOpen").dataset.unread) || 0);
   syncTheme();

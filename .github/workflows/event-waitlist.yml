@@ -1,0 +1,68 @@
+name: Activity waitlist candidate
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'supabase/drafts/event_waitlist.sql'
+      - 'tests/db/event-waitlist-*'
+      - 'tests/event-waitlist*'
+      - '.github/workflows/event-waitlist.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'supabase/drafts/event_waitlist.sql'
+      - 'tests/db/event-waitlist-*'
+      - 'tests/event-waitlist*'
+      - '.github/workflows/event-waitlist.yml'
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16','17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_waitlist_test
+          POSTGRES_PASSWORD: local-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_waitlist_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate isolated PostgreSQL waitlist candidate
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+          PGDATABASE: zazimo_waitlist_test
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/event-waitlist-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/event-waitlist-acceptance.sql
+          python3 -u tests/db/event-waitlist-concurrency.py
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/event-waitlist.test.cjs
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/event-waitlist-browser.cjs
