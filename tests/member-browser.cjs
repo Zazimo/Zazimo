@@ -995,4 +995,83 @@ require("node:test")("Joined calendar root candidate on desktop and mobile",asyn
 });
 
 
+async function checkDirectorySearchRecovery(browser,viewport){
+ const page=await browser.newPage({viewport,serviceWorkers:"block"}),errors=[];
+ page.on("pageerror",error=>errors.push(error.message));
+ try{
+  await page.route("**/*",route=>route.request().url()==="https://app.invalid/"?route.fulfill({contentType:"text/html",body:html}):route.abort());
+  await page.addInitScript(()=>{window.fetch=async()=>Response.json([]);});
+  await page.goto("https://app.invalid/");
+  await page.evaluate(async()=>{
+   const user="aaaabbbb-cccc-4ddd-8eee-000000999001",other="aaaabbbb-cccc-4ddd-8eee-000000999002";
+   const id=n=>"aaaabbbb-cccc-4ddd-8eee-"+String(n).padStart(12,"0");
+   const rows=Array.from({length:30},(_,i)=>({id:id(i+1),display_name:"Peer "+i,city:"München",interests:["Hiking"]}));
+   const f=window.directoryFixture={user,other,rows,premium:false,mode:"initial",calls:[]};
+   const orig=api;
+   api=async(path,options={},guard,...rest)=>{
+    if(path==="/rest/v1/rpc/active_premium_members")return [];
+    if(path.startsWith("/rest/v1/premium_entitlements?select=user_id,valid_until&user_id=eq."))return f.premium&&session?.user?.id===user?[{user_id:user,valid_until:"2099-01-01T00:00:00Z"}]:[];
+    if(path==="/rest/v1/rpc/search_members_advanced"){
+     const body=JSON.parse(options.body),actor=session?.user?.id;
+     f.calls.push({actor,body});
+     if(actor===other)return [];
+     if(f.mode==="stall"){
+      f.entered=true;f.signal=options.signal;await new Promise(r=>f.release=r);return [{id:id(999),display_name:"Retired account"}];
+     }
+     if(f.mode==="fail")throw Error("Server unavailable");
+     if(body.page_offset===0)return rows;
+     if(f.mode==="malformed")return [{...rows[0],id:"bad-id"}];
+     if(f.mode==="repeat")return rows;
+     return [{id:id(31),display_name:"Late unique peer",city:"München",interests:["Hiking"]}];
+    }
+    return orig(path,options,guard,...rest);
+   };
+   await setSession({user:{id:user,email:"a@example.invalid"},access_token:"fixture"});
+  });
+  await page.locator("#languageSelect").selectOption("en");
+  await page.evaluate(()=>document.getElementById("peopleOpen").click());
+  await page.waitForFunction(()=>memberSearchResult?.offset===30);
+  const status=page.locator("#peopleStatus"),more=page.locator("#memberSearchMore"),names=page.locator("#peopleResults h3");
+  assert.match(await status.textContent(),/30 members loaded.*More members/);
+  assert.equal(await names.count(),30);assert.equal(await page.locator("#premiumCity").isDisabled(),true);
+  assert.equal(await page.evaluate(()=>directoryFixture.calls.at(-1).body.premium_city),"");
+  for(const mode of ["malformed","repeat"]){
+   await page.evaluate(mode=>directoryFixture.mode=mode,mode);await more.click();
+   await page.waitForFunction(()=>memberSearchRetry&&memberSearchResult?.offset===30);
+   assert.equal(await names.count(),30);assert.match(await status.textContent(),/Could not load additional members/);
+   assert.equal(await more.textContent(),"Try again");
+  }
+  await page.evaluate(()=>directoryFixture.mode="tail");await more.click();
+  await page.waitForFunction(()=>memberSearchResult?.offset===31);
+  assert.equal(await names.count(),31);assert.equal(await names.filter({hasText:"Late unique peer"}).count(),1);
+  assert.equal(await more.isVisible(),false);
+  await page.evaluate(()=>{directoryFixture.premium=true;return loadPeoplePremium();});
+  assert.equal(await page.locator("#premiumCity").isEnabled(),true);
+  await page.evaluate(()=>{document.getElementById("premiumPeopleFilters").open=true;});
+  await page.locator("#premiumCity").fill("München");
+  await page.waitForFunction(()=>directoryFixture.calls.at(-1)?.body.premium_city==="München"&&memberSearchResult?.offset===30);
+  await page.evaluate(()=>directoryFixture.mode="fail");await page.locator("#peopleSearch").fill("No result");
+  await page.waitForFunction(()=>memberSearchRetry&&memberSearchResult===null);
+  assert.match(await status.textContent(),/Server search unavailable.*complete results unknown/);
+  assert.equal(await more.textContent(),"Try again");
+  await page.evaluate(()=>directoryFixture.mode="stall");await more.click();await page.waitForFunction(()=>directoryFixture.entered);
+  await page.evaluate(async()=>{
+   await setSession({user:{id:directoryFixture.other,email:"b@example.invalid"},access_token:"fixture-b"});
+   directoryFixture.release();directoryFixture.mode="initial";
+  });
+  assert.equal(await page.evaluate(()=>directoryFixture.signal.aborted),true);
+  await page.evaluate(()=>document.getElementById("peopleOpen").click());
+  await page.waitForFunction(()=>memberSearchResult?.user===directoryFixture.other&&memberSearchResult.offset===0);
+  assert.equal(await names.count(),0);assert.equal(await status.textContent(),"No matching members found.");
+  assert.deepEqual(errors,[]);
+  console.log("Validated member search pagination, retry, Free/Premium filter and retired account at "+viewport.width+" × "+viewport.height);
+ }finally{await page.close();}
+}
+require("node:test")("Member search recovery root candidate on desktop and mobile",async()=>{
+ const browser=await chromium.launch();
+ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}])await checkDirectorySearchRecovery(browser,viewport);}
+ finally{await browser.close();}
+});
+
+
 require('./profile-browser.cjs');

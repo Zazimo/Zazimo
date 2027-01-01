@@ -2597,3 +2597,48 @@ test('Admin navigation rejects a late role result after A-B-A, timeout and malfo
  assert.equal(byId('adminOpen').hidden,true);
  assert.ok(requests>=7);
 });
+
+
+test('A repeated page preserves the confirmed offset and renders persistent retry instead of a false count',async t=>{
+ let mode="first";
+ const page=Array.from({length:30},(_,i)=>profile(300+i,"Peer "+i));
+ const app=await openDirectory(t,(url,opts)=>{
+  if(!url.endsWith('search_members_advanced'))return;
+  const offset=JSON.parse(opts.body).page_offset;
+  return Response.json(offset===0||mode==="first"?page:[profile(331,"Tail")]);
+ });
+ const {run,byId,names}=app;
+ assert.equal(names().length,30);
+ await run('runMemberSearch(true)');
+ assert.equal(run('memberSearchResult.offset'),30);
+ assert.equal(run('memberSearchRetry'),true);
+ assert.match(byId('peopleStatus').textContent,/Weitere Mitglieder konnten nicht geladen/);
+ await run('renderPeople()');
+ assert.match(byId('peopleStatus').textContent,/Weitere Mitglieder konnten nicht geladen/);
+ mode="tail";await run('memberMore.onclick()');
+ assert.equal(run('memberSearchResult.offset'),31);
+ assert.equal(names().length,31);
+ assert.equal(run('memberSearchRetry'),false);
+});
+test('A timed-out initial search is unknown, offers retry and does not publish late results',async t=>{
+ let response,signal;
+ const app=await openDirectory(t,(url,opts)=>{
+  if(!url.endsWith('search_members_advanced'))return;
+  if(response){signal=opts.signal;return response.promise;}
+  return Response.json([]);
+ });
+ const {run,tick,byId}=app;
+ assert.match(byId('peopleStatus').textContent,/Keine passenden Mitglieder gefunden/);
+ byId('peopleSearch').value="nonexistent";
+ response=Promise.withResolvers();
+ const old=run('runMemberSearch()');await tick();await tick(15001);await old;
+ assert.equal(signal.aborted,true);
+ assert.match(byId('peopleStatus').textContent,/Serversuche nicht verfügbar.*vollständige Ergebnisse unbekannt/);
+ assert.equal(run('memberSearchRetry'),true);
+ const late=response;response=null;
+ await run('memberMore.onclick()');
+ late.resolve(Response.json([profile(888,"Late")]));await tick();
+ assert.equal(run('memberSearchRetry'),false);
+ assert.match(byId('peopleStatus').textContent,/Keine passenden Mitglieder gefunden/);
+ assert.ok(!app.names().includes("Late"));
+});
