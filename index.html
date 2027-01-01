@@ -2234,7 +2234,7 @@ async function loadBlocks(){
   const next=rows.map(r=>r.blocked_id);
   const added=next.some(id=>!blockedIds.includes(id));
   blockedIds=next;
-  for(const id of blockedIds)observeLiveBlock(id);
+  for(const id of blockedIds){observeLiveBlock(id);retireActivityHistoryForMember(id);}
   if(blockedIds.includes(document.getElementById("messageRecipient").value))closeChatLocations();
   if(added){
    for(const dialog of document.querySelectorAll("dialog[data-event-chat]"))dialog._checkActivityPhotos?.();
@@ -2251,7 +2251,7 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
  const button=document.getElementById("blockContact"),status=document.getElementById("blockStatus");
  if(!id||!viewer||id===viewer||button.disabled||logoutInProgress)return;
  const wasBlocked=blockedIds.includes(id);
- if(!wasBlocked){clearLivePrecisionChoice();observeLiveBlock(id);closeChatLocations();}
+ if(!wasBlocked){clearLivePrecisionChoice();observeLiveBlock(id);retireActivityHistoryForMember(id);closeChatLocations();}
  if(!navigator.onLine){status.textContent=memberNotice("offlineWrite");return;}
  const current=()=>session?.user?.id===viewer&&epoch===liveSessionEpoch&&!logoutInProgress;
  const selected=()=>current()&&document.getElementById("messageRecipient").value===id;
@@ -5571,23 +5571,75 @@ document.getElementById("interestPicker").addEventListener("toggle", async () =>
   }
 });
 function activityHistoryButton(userId){const b=document.createElement("button");b.type="button";b.textContent="Aktivitäten · Verlauf";b.onclick=()=>openActivityHistory(userId);return b;}
-async function openActivityHistory(userId){if(!session?.user)return;const viewer=session.user.id;const d=document.createElement("dialog");d.setAttribute("data-activity-history","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Aktivitäten · Verlauf";const body=document.createElement("div");body.textContent="Wird geladen…";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const retry=document.createElement("button");
-retry.type="button";retry.textContent="Erneut versuchen";retry.hidden=true;
-const notice=document.createElement("p");notice.setAttribute("role","status");
-d.append(h,notice,body,retry,close);d.addEventListener("close",()=>d.remove());document.body.append(d);d.showModal();
-const active=()=>d.open&&session?.user?.id===viewer;
-async function loadHistory(){
- if(!active()||retry.disabled)return;
- retry.disabled=retry.hidden=true;
- body.replaceChildren();notice.textContent="Wird geladen …";
- try{const rows=await api("/rest/v1/rpc/member_activity_history",{method:"POST",body:JSON.stringify({member:userId})});if(!active())return;if(!Array.isArray(rows))throw Error();notice.textContent="";if(rows.length){const stats=document.createElement("p");stats.className="small";stats.textContent="Organisiert: "+rows.filter(x=>x.organized).length+" · Vergangene Anmeldungen: "+rows.filter(x=>x.joined&&Date.parse(x.starts_at)<Date.now()).length+" · Geplant: "+rows.filter(x=>x.joined&&Date.parse(x.starts_at)>=Date.now()).length+" (angezeigte Aktivitäten)";body.append(stats);}for(const [label,predicate] of [["Organisiert",x=>x.organized],["Vergangene Anmeldungen",x=>x.joined&&Date.parse(x.starts_at)<Date.now()],["Geplante Anmeldungen",x=>x.joined&&Date.parse(x.starts_at)>=Date.now()]]){const title=document.createElement("h3");title.textContent=label;body.append(title);const matches=rows.filter(predicate);if(!matches.length){const p=document.createElement("p");p.textContent="Keine sichtbaren Aktivitäten.";body.append(p);}for(const x of matches){const p=document.createElement("p");p.textContent=x.title+" · "+new Date(x.starts_at).toLocaleDateString();body.append(p);}}}catch{
- if(!active())return;
- body.replaceChildren();notice.textContent="Verlauf derzeit nicht verfügbar.";
- retry.disabled=retry.hidden=false;
- }
+function validActivityHistorySnapshot(rows){
+ const ids=new Set();
+ return Array.isArray(rows)&&rows.length<=200&&rows.every(row=>{
+  if(!row||!validEventAttachmentFolder(row.id)||row.id!==row.id.toLowerCase()||ids.has(row.id)||typeof row.title!=="string"||typeof row.starts_at!=="string"||!Number.isFinite(Date.parse(row.starts_at))||typeof row.organized!=="boolean"||typeof row.joined!=="boolean"||(!row.organized&&!row.joined))return false;
+  ids.add(row.id);return true;
+ });
 }
-retry.onclick=loadHistory;
-await loadHistory();
+// A block intent or a newly discovered outgoing block retires already
+// rendered history as well as an outstanding read. Never reopen it implicitly.
+function retireActivityHistoryForMember(member){
+ for(const dialog of document.querySelectorAll("dialog[data-activity-history]"))
+  if(dialog._historyMember===member)dialog._retireHistory?.();
+}
+async function openActivityHistory(userId){
+ const viewer=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!validEventAttachmentFolder(viewer)||!validEventAttachmentFolder(userId)||logoutInProgress||blockedIds.includes(userId)||pendingLocationBlock?.id===userId||document.hidden)return;
+ const d=document.createElement("dialog");d.setAttribute("data-activity-history","");d.className="detail-dialog";d._historyMember=userId;
+ const h=document.createElement("h2");h.textContent="Aktivitäten · Verlauf";
+ const body=document.createElement("div"),close=document.createElement("button"),retry=document.createElement("button");
+ close.type="button";close.textContent="Schließen";
+ retry.type="button";retry.textContent="Erneut versuchen";retry.hidden=true;
+ const notice=document.createElement("p");notice.setAttribute("role","status");
+ const lifecycle=new AbortController();let flight=null;
+ d.append(h,notice,body,retry,close);
+ const retire=()=>{
+  if(lifecycle.signal.aborted)return;
+  lifecycle.abort();flight?.abort();flight=null;body.replaceChildren();
+  if(d.open)d.close();d.remove();
+ };
+ d._retireHistory=retire;close.onclick=retire;
+ d.addEventListener("close",retire,{once:true});
+ document.body.append(d);d.showModal();
+ const active=()=>!lifecycle.signal.aborted&&d.open&&d.isConnected&&session?.user?.id===viewer&&avatarAccountEpoch===epoch&&!logoutInProgress&&!blockedIds.includes(userId)&&pendingLocationBlock?.id!==userId;
+ const showRetry=()=>{body.replaceChildren();notice.textContent="Verlauf derzeit nicht verfügbar.";retry.disabled=retry.hidden=false;};
+ const suspend=()=>{
+  if(!active())return;
+  const previous=flight;flight=null;previous?.abort();showRetry();
+ };
+ window.addEventListener("offline",suspend,{signal:lifecycle.signal});
+ window.addEventListener("pagehide",suspend,{signal:lifecycle.signal});
+ document.addEventListener("visibilitychange",()=>{if(document.hidden)suspend();},{signal:lifecycle.signal});
+ async function loadHistory(){
+  if(!active()||flight)return;
+  if(document.hidden||navigator.onLine===false){showRetry();return;}
+  retry.disabled=retry.hidden=true;body.replaceChildren();notice.textContent="Wird geladen …";
+  const controller=new AbortController();flight=controller;
+  const current=()=>active()&&flight===controller&&!controller.signal.aborted&&!document.hidden&&navigator.onLine!==false;
+  try{
+   const rows=await readEventAttachmentMetadata((signal,valid)=>api("/rest/v1/rpc/member_activity_history",{method:"POST",cache:"no-store",redirect:"error",strictJson:true,signal,body:JSON.stringify({member:userId})},valid),controller,current,15000);
+   if(!current())return;
+   if(!validActivityHistorySnapshot(rows))throw Error("Invalid history");
+   notice.textContent="";
+   const now=Date.now(),groups=[["Organisiert",x=>x.organized],["Vergangene Anmeldungen",x=>x.joined&&Date.parse(x.starts_at)<now],["Geplante Anmeldungen",x=>x.joined&&Date.parse(x.starts_at)>=now]];
+   if(rows.length){
+    const stats=document.createElement("p");stats.className="small";
+    stats.textContent=groups.map(([label,predicate])=>label+": "+rows.filter(predicate).length).join(" · ")+" (angezeigte Aktivitäten)";body.append(stats);
+   }
+   for(const [label,predicate] of groups){
+    const title=document.createElement("h3");title.textContent=label;body.append(title);
+    const matches=rows.filter(predicate);
+    if(!matches.length){const p=document.createElement("p");p.textContent="Keine sichtbaren Aktivitäten.";body.append(p);}
+    for(const x of matches){const p=document.createElement("p");p.textContent=x.title+" · "+new Date(x.starts_at).toLocaleDateString();body.append(p);}
+   }
+  }catch{
+   if(active()&&flight===controller)showRetry();
+  }finally{if(flight===controller)flight=null;controller.abort();}
+ }
+ retry.onclick=loadHistory;
+ await loadHistory();
 }
 document.getElementById("myActivityHistory").onclick=()=>openActivityHistory(session?.user?.id);
 // Reconnect can repeat a read, never a like or unlike. If a response was
