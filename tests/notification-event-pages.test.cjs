@@ -30,6 +30,7 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
  let remaining=total;
  const context={
   API:"",session,avatarAccountEpoch:0,currentLanguage:"sk",blockedIds:[],remoteActivities:[],headers:()=>({}),
+  navigator:{onLine:true},logoutInProgress:false,AbortController,setTimeout,clearTimeout,performance,
   document:{hidden:false,createElement:()=>new Element(),getElementById:id=>nodes[id]},
   syncNotificationPrefs:async()=>{},syncFriendReads:async()=>{},friendNotificationSeen:()=>({}),
   recentGroupNotifications:async()=>[],notificationPrefs:()=>({messages:!!other}),isNotificationQuiet:()=>quiet,
@@ -210,4 +211,53 @@ test("turning off activity changes clears previously expanded pages",async()=>{
  assert.equal(h.calls.length,2);
  assert.doesNotMatch(h.list.textContent,/Activity/);
  assert.equal(h.bell.textContent,"🔔");
+});
+
+const uuid=n=>"aaaaaaaa-bbbb-4ccc-8ddd-"+String(n).padStart(12,"0");
+const helpers=block("async function recentFriendEvents(","function friendNotificationSeen(")+
+ block("async function upcomingNotificationEvents(","function groupNotificationIds(")+
+ block("function validGroupNotificationId(","async function groupNotificationSettings(").split("async function groupNotificationMemberships(")[0]+
+ block("function eventChangeTimestampKey(","function notificationChatSnapshot(")+block("function notificationChatSnapshot(","async function performNotificationRefresh(");
+function readHelpers(blocked=[]){
+ const context={blockedIds:blocked,api:()=>{throw Error("unexpected default path")},Date};
+ vm.runInNewContext(helpers,context);return context;
+}
+test("friend activity lookup validates membership, batches bounded UUIDs and preserves global time order",async()=>{
+ const context=readHelpers([uuid(2)]),user=uuid(1);
+ const people=Array.from({length:105},(_,i)=>uuid(i+2));
+ const calls=[],recent=new Date(Date.now()-10000).toISOString();
+ const result=await context.recentFriendEvents(user,false,async path=>{
+  const url=new URL(path,"https://fixture.invalid");
+  if(url.pathname.endsWith("/friendships"))return people.map(recipient_id=>({requester_id:user,recipient_id,status:"accepted"}));
+  const batch=url.searchParams.get("organizer_id").slice(4,-1).split(",");
+  calls.push(batch);
+  const number=calls.length;
+  return [{id:uuid(900+number),organizer_id:batch[0],title:"Batch "+number,created_at:recent}];
+ });
+ assert.deepEqual(calls.map(x=>x.length),[50,50,4]);
+ assert.ok(calls.every(x=>!x.includes(uuid(2))));
+ assert.deepEqual(Array.from(result,x=>x.title),["Batch 3","Batch 2","Batch 1"]);
+ await assert.rejects(()=>context.recentFriendEvents(user,false,async()=>[{requester_id:uuid(2),recipient_id:uuid(3),status:"accepted"}]),/Invalid friend/);
+ await assert.rejects(()=>context.recentFriendEvents(user,false,async path=>path.includes("/friendships")?[{requester_id:user,recipient_id:uuid(3),status:"accepted"}]:[{id:uuid(911),organizer_id:uuid(8),title:"Wrong owner",created_at:recent}]),/Invalid related/);
+});
+test("joined reminder lookup rejects wrong participants and validates 24-hour bound",async()=>{
+ const context=readHelpers(),user=uuid(1),event=uuid(20);
+ await assert.rejects(()=>context.upcomingNotificationEvents(user,async()=>[{event_id:event,user_id:uuid(9)}]),/Invalid reminder/);
+ await assert.rejects(()=>context.upcomingNotificationEvents(user,async path=>path.includes("/event_participants")?[{event_id:event,user_id:user}]:[{id:event,title:"Too late",starts_at:new Date(Date.now()+90000000).toISOString()}]),/Invalid related/);
+ const result=await context.upcomingNotificationEvents(user,async path=>path.includes("/event_participants")?[{event_id:event,user_id:user}]:[{id:event,title:"Soon",starts_at:new Date(Date.now()+60000).toISOString()}]);
+ assert.equal(result.length,1);assert.equal(result[0].title,"Soon");
+});
+test("activity-chat mute and announcement snapshot never treats unknown mute state as unmuted",()=>{
+ const context=readHelpers(),user=uuid(1),event=uuid(2),other=uuid(3),pin=uuid(4);
+ const rows=[{event_id:event,unread:"2"},{event_id:other,unread:5}],mutes=[{event_id:other,user_id:user,muted:true}];
+ const pins=[{event_id:event,message_id:pin,event_chat_messages:{event_id:event,author_id:uuid(9)}}];
+ let result=context.notificationChatSnapshot(user,rows,mutes,pins,[]);
+ assert.equal(result.partial,false);assert.equal(result.eventUnread.length,1);assert.equal(result.eventUnread[0].unread,2);
+ assert.equal(result.unreadAnnouncements.length,1);
+ result=context.notificationChatSnapshot(user,rows,null,pins,[]);
+ assert.equal(result.partial,true);assert.equal(result.eventUnread.length,0);assert.equal(result.unreadAnnouncements.length,0);
+ result=context.notificationChatSnapshot(user,rows,mutes,pins,[{message_id:pin,user_id:uuid(99)}]);
+ assert.equal(result.partial,true);assert.equal(result.eventUnread.length,1);assert.equal(result.unreadAnnouncements.length,0);
+ result=context.notificationChatSnapshot(user,rows,mutes,[{event_id:event,message_id:pin,event_chat_messages:{event_id:other,author_id:uuid(9)}}],[]);
+ assert.equal(result.partial,true);assert.equal(result.unreadAnnouncements.length,0);
 });
