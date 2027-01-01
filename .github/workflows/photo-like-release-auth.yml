@@ -1,0 +1,29 @@
+name: Real Auth photo-like release acceptance
+on:
+  push:
+    paths:
+      - 'supabase/drafts/photo_like_quota_after_insert.sql'
+      - 'tests/sql/photo-like-quota.sql'
+      - 'tests/db/photo-like-release-auth-local.py'
+      - '.github/workflows/photo-like-release-auth.yml'
+  pull_request:
+    paths:
+      - 'supabase/drafts/photo_like_quota_after_insert.sql'
+      - 'tests/sql/photo-like-quota.sql'
+      - 'tests/db/photo-like-release-auth-local.py'
+      - '.github/workflows/photo-like-release-auth.yml'
+permissions:
+  contents: read
+jobs:
+  real-auth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Real Auth photo-like migration and retry acceptance
+        run: python3 -u tests/db/photo-like-release-auth-local.py
