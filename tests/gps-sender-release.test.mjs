@@ -1793,7 +1793,9 @@ async function runGpsSenderTests(html){
  check(handler.includes("observeLiveBlock(id);")&&handler.includes("closeChatLocations();")&&
   handler.indexOf("observeLiveBlock(id);")<handler.indexOf("await ")&&handler.indexOf("closeChatLocations();")<handler.indexOf("await "),
   "Local block stops GPS and closes recipient map before any await");
- check(html.includes('for(const id of blockedIds)observeLiveBlock(id);'),"Block reload also invalidates active and pending shares");
+ check(/for\s*\(const id of blockedIds\)\s*\{?\s*observeLiveBlock\(id\);/.test(html),"Block reload also invalidates active and pending shares");
+ check(/for\s*\(const id of blockedIds\)\s*\{\s*observeLiveBlock\(id\);\s*retireActivityHistoryForMember\(id\);\s*\}/.test(html),"Discovered blocks retire member history");
+ check(handler.includes("retireActivityHistoryForMember(id);")&&handler.indexOf("retireActivityHistoryForMember(id);")<handler.indexOf("await "),"Block intent retires history before waiting");
  {
   const h=harness();await h.api.start();const fix=h.watch().success;
   h.responses.set("stop_live_location",async()=>{throw Error("page frozen");});
@@ -3021,22 +3023,23 @@ async function runBlockLifecycleTests(html){
  const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
  function harness(){
-  const nodes=new Map(),calls=[],observed=[];let click,closed=0,answer;
+  const nodes=new Map(),calls=[],observed=[],historyRetired=[];let click,closed=0,answer;
   const document={querySelectorAll:()=>[],getElementById(id){if(!nodes.has(id))nodes.set(id,{value:id==="messageRecipient"?bob:"",textContent:"",disabled:false,addEventListener(name,fn){click=fn;}});return nodes.get(id);}};
-  const env={alice,document,api:async(path,options,canSend)=>{calls.push({path,options,canSend});return await answer(path,options);},observeLiveBlock:id=>observed.push(id),closeChatLocations:()=>closed++,navigator:{onLine:true},directoryVisible:()=>false,renderNearbyPage(){},recToggle:{disabled:true,checked:false},refreshMemberRecommendations(){},clearMemberSearch(){},scheduleMemberSearch(){},nearbyPage:null,nearbyFlight:null,renderPeople(){},scheduleNearbySearch(){},memberNotice:i=>"member:"+i,chatText:i=>"chat:"+i};
-  const hooks=new Function("env","const {document,api,observeLiveBlock,closeChatLocations,navigator,directoryVisible,renderNearbyPage,recToggle,refreshMemberRecommendations,clearMemberSearch,scheduleMemberSearch,nearbyPage,nearbyFlight,renderPeople,scheduleNearbySearch,memberNotice,chatText}=env;let session={user:{id:env.alice}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];function clearLivePrecisionChoice(){}\n"+source+"\nreturn {load:loadBlocks,reset(id){session={user:{id}};liveSessionEpoch++;blockedIds=[];blocksSnapshotKnown=false;blockWritePending=null;pendingLocationBlock=null;},blocked:()=>[...blockedIds]};")(env);
+  const env={alice,document,api:async(path,options,canSend)=>{calls.push({path,options,canSend});return await answer(path,options);},observeLiveBlock:id=>observed.push(id),retireActivityHistoryForMember:id=>historyRetired.push(id),closeChatLocations:()=>closed++,navigator:{onLine:true},directoryVisible:()=>false,renderNearbyPage(){},recToggle:{disabled:true,checked:false},refreshMemberRecommendations(){},clearMemberSearch(){},scheduleMemberSearch(){},nearbyPage:null,nearbyFlight:null,renderPeople(){},scheduleNearbySearch(){},memberNotice:i=>"member:"+i,chatText:i=>"chat:"+i};
+  const hooks=new Function("env","const {document,api,observeLiveBlock,retireActivityHistoryForMember,closeChatLocations,navigator,directoryVisible,renderNearbyPage,recToggle,refreshMemberRecommendations,clearMemberSearch,scheduleMemberSearch,nearbyPage,nearbyFlight,renderPeople,scheduleNearbySearch,memberNotice,chatText}=env;let session={user:{id:env.alice}},liveSessionEpoch=0,logoutInProgress=false,blockedIds=[];function clearLivePrecisionChoice(){}\n"+source+"\nreturn {load:loadBlocks,reset(id){session={user:{id}};liveSessionEpoch++;blockedIds=[];blocksSnapshotKnown=false;blockWritePending=null;pendingLocationBlock=null;},blocked:()=>[...blockedIds]};")(env);
   const ready=async()=>{
    answer=()=>[];
    check(await hooks.load()&&calls.length===1,"Initial empty block list must be verified");
    calls.length=0;
   };
-  return {hooks,calls,observed,ready,closed:()=>closed,click:()=>click(),respond:fn=>answer=fn};
+  return {hooks,calls,observed,historyRetired,ready,closed:()=>closed,click:()=>click(),respond:fn=>answer=fn};
  }
  {
   const h=harness(),d=deferred();await h.ready();
   h.respond((path,options)=>options?.method==="POST"?null:path.includes("blocked_id=gt.")?[]:d.promise);
   const pending=h.click();await flush();
   check(h.hooks.blocked().includes(bob)&&h.observed.includes(bob)&&h.closed()===1,"Successful block invalidates GPS and closes map before network reload returns");
+  check(h.historyRetired.length===1&&h.historyRetired[0]===bob,"Block intent retires matching member history before the network reload returns");
   d.resolve([{blocked_id:bob}]);await pending;
  }
  {
@@ -3045,6 +3048,7 @@ async function runBlockLifecycleTests(html){
   check(!h.calls[0].canSend(),"Old block read cannot transmit after A-B-A account replacement");
   d.resolve([{blocked_id:bob}]);await pending;
   check(!h.observed.length&&!h.hooks.blocked().length,"Stale read cannot block or stop a new account's GPS");
+  check(!h.historyRetired.length,"Stale block read must not retire another account's history");
  }
  {
   const h=harness(),d=deferred();await h.ready();
@@ -3070,6 +3074,7 @@ async function runBlockLifecycleTests(html){
   last.resolve([]);await pending;
   check(!h.calls.some(c=>c.options.method)&&h.closed()===2&&h.observed.every(id=>id===bob)&&h.hooks.blocked().includes(bob),
    "Local intent and discovered block both retire the preview without sending a stale toggle");
+  check(h.historyRetired.length===2&&h.historyRetired.every(id=>id===bob),"Both the intent and discovered block retire only the selected peer's history");
  }
  return checks;
 }
