@@ -780,10 +780,82 @@ async function checkReportReceipt(browser,width){
  console.log('Report lost receipt and deliberate retry passed at '+width+'px');
 }
 
+// Native dialog accessibility and focus through actual activity-detail controls.
+// No account service or external map is contacted by this fixture.
+async function checkDialogAccessibility(browser,width){
+ const page=await browser.newPage({viewport:{width,height:844},locale:'de-DE',serviceWorkers:'block',reducedMotion:'reduce'});
+ page.setDefaultTimeout(7500);
+ const errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ await page.route('**/*',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(url.href==='https://zazimo.test/')return route.fulfill({path:path.join(__dirname,'..','index.html')});
+  if(url.pathname.startsWith('/rest/v1/'))return route.fulfill({json:[]});
+  return route.abort();
+ });
+ await page.goto('https://zazimo.test/');
+ const sk=width<500;
+ await page.locator('#languageSelect').selectOption(sk?'sk':'de');
+ if(sk)await page.locator('#mobileNav button[data-destination="discover"]').click();
+ const search=page.locator('#activitySearch');
+ await search.focus();
+ assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+ await page.evaluate(()=>{
+  session={user:{id:'44af9ae4-e03c-4903-b4df-0d7cb61e19a8'},access_token:'synthetic'};
+  showDetails({id:'076d7d1d-c2a8-47f4-a4a6-dd44bcd93ca5',organizer_id:session.user.id,name:'Accessibility fixture',category:'Treffen',place:'Fixture',date:'2099-01-01T10:00:00Z',description:'Fixture',capacity:10});
+ });
+ const detail=page.getByRole('dialog',{name:'Accessibility fixture',exact:true});
+ await detail.waitFor();
+ assert.equal(await detail.getByRole('textbox',{name:sk?'Napíš komentár…':'Deinen Kommentar schreiben...'}).count(),1);
+ const chatOpen=page.locator('#eventChatOpen');
+ await chatOpen.click();
+ const chat=page.getByRole('dialog',{name:'Chat · Accessibility fixture',exact:true});
+ await chat.waitFor();
+ const composer=chat.getByRole('textbox',{name:sk?'Napíš správu':'Nachricht schreiben',exact:true});
+ await composer.fill('Draft stays in dialog');
+ const checkShortcut=()=>page.evaluate(()=>{
+  const event=new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true});
+  document.activeElement.dispatchEvent(event);
+  return {prevented:event.defaultPrevented,inModal:!!document.activeElement.closest('dialog[open]')};
+ });
+ assert.deepEqual(await checkShortcut(),{prevented:false,inModal:true});
+ assert.equal(await composer.inputValue(),'Draft stays in dialog');
+ // Native dialog semantics keep the background out of the tab order.
+ for(let i=0;i<5;i++){
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement===document.body||!!document.activeElement.closest('dialog[data-event-chat]')),true);
+ }
+ assert.equal(await chat.evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.scrollWidth<=el.clientWidth+1),true);
+ await page.keyboard.press('Escape');
+ await chat.waitFor({state:'detached'});
+ assert.equal(await chatOpen.evaluate(el=>document.activeElement===el),true);
+ const membersOpen=page.locator('#eventMembersOpen');
+ await membersOpen.click();
+ const members=page.getByRole('dialog',{name:(sk?'Účastníci · ':'Teilnehmende · ')+'Accessibility fixture',exact:true});
+ await members.waitFor();
+ assert.equal(await members.evaluate(el=>el.getBoundingClientRect().width<=innerWidth),true);
+ await page.keyboard.press('Escape');
+ await members.waitFor({state:'detached'});
+ assert.equal(await membersOpen.evaluate(el=>document.activeElement===el),true);
+ await page.keyboard.press('Escape');
+ await detail.waitFor({state:'hidden'});
+ assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+ // The global shortcut still works once the dialog has been dismissed.
+ const shortcut=await page.evaluate(()=>{
+  const event=new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true});
+  document.activeElement.dispatchEvent(event);
+  return event.defaultPrevented&&document.activeElement===document.getElementById('activitySearch');
+ });
+ assert.equal(shortcut,true);
+ assert.deepEqual(errors,[]);
+ await page.close();
+ console.log('Accessible nested dialogs, named controls, keyboard focus/shortcuts and Escape restoration passed at '+width+'px');
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    for (const width of [390, 1280]) { await check(browser, width); await checkChatControls(browser, width); await checkPinRace(browser, width); await checkTextDelivery(browser, width); await checkReportReceipt(browser,width); }
+    for (const width of [390, 1280]) { await checkDialogAccessibility(browser,width); await check(browser, width); await checkChatControls(browser, width); await checkPinRace(browser, width); await checkTextDelivery(browser, width); await checkReportReceipt(browser,width); }
     await checkPhotos(browser);
     await checkPhotos(browser, true);
     for (const width of [390, 1280]) await checkReopenedPhoto(browser, width);

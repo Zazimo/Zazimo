@@ -211,7 +211,7 @@ dialog[data-chat-report] .report-cancel{background:transparent;color:inherit;bor
 <button type="button" id="detailWhatsApp" aria-label="Aktivität über WhatsApp teilen" title="Aktivität über WhatsApp teilen" hidden>WhatsApp</button>
 <button type="button" id="detailCalendar">Zum Kalender hinzufügen</button><button type="button" id="detailCopy">Details kopieren</button><button type="button" id="detailDirections">📍 Route planen</button><section><h3>Kommentare</h3><div id="commentList" aria-live="polite"></div>
 <button type="button" id="eventChatOpen" hidden>Aktivitätschat</button>
-<form id="commentForm"><textarea id="commentBody" placeholder="Deinen Kommentar schreiben..." maxlength="1000" required></textarea><button type="submit">Kommentar senden</button><button id="eventLocation" type="button" class="favorite">📍 Aktuellen Standort hinzufügen</button></form><p id="commentStatus" class="small" role="status"></p></section></dialog><dialog id="manualLocationDialog" class="detail-dialog" aria-label="Standort manuell eingeben" aria-modal="true"><h2>Treffpunkt auswählen</h2><p>Tippe auf die Karte, um einen Treffpunkt zu markieren. Alternativ kannst du Koordinaten eingeben.</p><label for="locationQuery">Ort oder Adresse suchen</label><input id="locationQuery" type="search" maxlength="160" placeholder="Ort, Straße, Bahnhof"><button id="locationLookup" type="button">Suchen</button><div id="locationResults" aria-live="polite"></div>
+<form id="commentForm"><textarea id="commentBody" aria-label="Deinen Kommentar schreiben..." placeholder="Deinen Kommentar schreiben..." maxlength="1000" required></textarea><button type="submit">Kommentar senden</button><button id="eventLocation" type="button" class="favorite">📍 Aktuellen Standort hinzufügen</button></form><p id="commentStatus" class="small" role="status"></p></section></dialog><dialog id="manualLocationDialog" class="detail-dialog" aria-label="Standort manuell eingeben" aria-modal="true"><h2>Treffpunkt auswählen</h2><p>Tippe auf die Karte, um einen Treffpunkt zu markieren. Alternativ kannst du Koordinaten eingeben.</p><label for="locationQuery">Ort oder Adresse suchen</label><input id="locationQuery" type="search" maxlength="160" placeholder="Ort, Straße, Bahnhof"><button id="locationLookup" type="button">Suchen</button><div id="locationResults" aria-live="polite"></div>
 <p id="mapPrivacy" hidden class="small">Beim Laden der Karte werden deine IP-Adresse und Kartenausschnitte an externe Kartendienste übermittelt. Koordinaten kannst du auch ohne Karte eingeben.</p>
 <button id="loadLocationMap" type="button" class="favorite" hidden>Karte laden</button>
 <div id="locationMap" hidden style="height:300px;max-height:40vh;border-radius:12px;background:#dce5e9" aria-label="Karte zur Treffpunktauswahl"></div><p id="locationMapStatus" role="status" class="small"></p><a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">OpenStreetMap öffnen</a><form id="manualLocationForm"><label for="manualLat">Breitengrad</label><input id="manualLat" type="number" min="-90" max="90" step="any" required><label for="manualLon">Längengrad</label><input id="manualLon" type="number" min="-180" max="180" step="any" required><button type="submit">Ort hinzufügen</button><button type="button" id="manualLocationCancel" class="favorite">Abbrechen</button></form></dialog></main>
@@ -2243,7 +2243,7 @@ async function submitEventChatReport(user,message,reason,scope,current,request=a
   }
  },scope,current,15000);
 }
-function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;if(!user||!eventId||logoutInProgress)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";const fileLabels=eventFileLabels();attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const chatActive=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
+function openEventChat(a){const user=session?.user?.id,epoch=avatarAccountEpoch,eventId=a.id;if(!user||!eventId||logoutInProgress)return;const d=document.createElement("dialog");d.setAttribute("data-event-chat","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="Chat · "+a.name;d.setAttribute("aria-label",h.textContent);const pinned=document.createElement("div");pinned.className="card";pinned.hidden=true;const list=document.createElement("div");list.style.cssText="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere";list.setAttribute("role","log");const form=document.createElement("form");const input=document.createElement("textarea");input.maxLength=4000;input.required=true;input.placeholder="Nachricht schreiben";const send=document.createElement("button");send.textContent="Senden";send.type="submit";const refresh=document.createElement("button");refresh.textContent="Aktualisieren";refresh.type="button";const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send);const attachments=document.createElement("button");attachments.type="button";const fileLabels=eventFileLabels();attachments.textContent="📎 "+fileLabels.attachments;attachments.onclick=()=>openEventAttachments(a);const gallery=document.createElement("button");gallery.type="button";gallery.textContent=fileLabels.gallery;gallery.onclick=()=>openEventAttachments(a,true);const chatActive=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const t=(de,sk,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;
  const mute=document.createElement("button"),muteNote=document.createElement("span");
  mute.type="button";mute.disabled=true;mute.dataset.eventChatMute="";muteNote.setAttribute("role","status");
@@ -2322,6 +2322,7 @@ if(currentLanguage!=="de"){
  send.textContent=sk?"Odoslať":"Send";refresh.textContent=sk?"Obnoviť":"Refresh";
  close.textContent=sk?"Zavrieť":"Close";
 }
+input.setAttribute("aria-label",input.placeholder);
 d.append(h,pinned,list,form,status,reportStatus,attachments,gallery,mute,muteNote,refresh,close);document.body.append(d);d.addEventListener("close",()=>d.remove());let displayedReadTime=null,savedReadMicros=null,writingRead=false;
 function chatListAtBottom(){
  return list.clientHeight>0&&list.scrollHeight-list.scrollTop-list.clientHeight<=2;
@@ -2478,6 +2479,7 @@ function showEventMembers(a){
  const active=()=>d.open&&d.isConnected&&session?.user?.id===user&&avatarAccountEpoch===epoch&&!logoutInProgress;
  const copy=(sk,de)=>currentLanguage==="sk"?sk:de;
  const h=document.createElement("h2");h.textContent=copy("Účastníci · ","Teilnehmende · ")+a.name;
+ d.setAttribute("aria-label",h.textContent);
  const list=document.createElement("div"),status=document.createElement("p"),retry=document.createElement("button"),close=document.createElement("button");
  status.setAttribute?.("role","status");retry.type=close.type="button";retry.textContent=copy("Obnoviť účastníkov","Teilnehmende aktualisieren");close.textContent=copy("Zavrieť","Schließen");close.onclick=()=>d.close();
  let scope=null,revision=0,busy=false;
@@ -8118,7 +8120,7 @@ function validAdminReportPage(rows,filter,size){
 function validAdminReportContent(rows){
  return Array.isArray(rows)&&rows.length<=1&&rows.every(row=>row&&typeof row.body==="string"&&validAdminReportId(row.author_id)&&validAdminReportId(row.event_id));
 }
-document.getElementById("adminOpen").onclick=async()=>{const user=session?.user?.id,epoch=avatarAccountEpoch;if(!user||logoutInProgress)return;for(const previous of document.querySelectorAll("dialog[data-admin-dialog]")){previous.close();previous.remove();}const d=document.createElement("dialog");d.setAttribute("data-admin-dialog","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="ZAZIMO · Administration";const list=document.createElement("div");const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const filter=document.createElement("select"),prev=document.createElement("button"),next=document.createElement("button"),pageInfo=document.createElement("span");
+document.getElementById("adminOpen").onclick=async()=>{const user=session?.user?.id,epoch=avatarAccountEpoch;if(!user||logoutInProgress)return;for(const previous of document.querySelectorAll("dialog[data-admin-dialog]")){previous.close();previous.remove();}const d=document.createElement("dialog");d.setAttribute("data-admin-dialog","");d.className="detail-dialog";const h=document.createElement("h2");h.textContent="ZAZIMO · Administration";d.setAttribute("aria-label",h.textContent);const list=document.createElement("div");const close=document.createElement("button");close.textContent="Schließen";close.onclick=()=>d.close();const filter=document.createElement("select"),prev=document.createElement("button"),next=document.createElement("button"),pageInfo=document.createElement("span");
 filter.setAttribute("aria-label","Meldungen nach Status filtern");
 for(const [v,label] of [["","Alle Meldungen"],["pending","Offen"],["reviewed","Geprüft"],["dismissed","Abgewiesen"]]){
  const option=document.createElement("option");option.value=v;option.textContent=label;filter.append(option);
@@ -8191,7 +8193,7 @@ sanction.onclick=()=>{
   return;
  }
  sanction.textContent="Kommunikation beschränken";
- const sd=document.createElement("dialog");restrictionDialog=sd;sd.setAttribute("data-admin-dialog","");sd.className="detail-dialog";const title=document.createElement("h3");title.textContent="Kommunikation beschränken";const days=document.createElement("select");for(const n of [1,7,30,90]){const o=document.createElement("option");o.value=String(n);o.textContent=n+" Tage";days.append(o);}const reason=document.createElement("textarea");reason.placeholder="Begründung";reason.maxLength=2000;const save=document.createElement("button");save.textContent="Beschränkung bestätigen";const cancel=document.createElement("button");cancel.textContent="Abbrechen";cancel.onclick=()=>sd.close();const note=document.createElement("p");save.onclick=async()=>{
+ const sd=document.createElement("dialog");restrictionDialog=sd;sd.setAttribute("data-admin-dialog","");sd.className="detail-dialog";const title=document.createElement("h3");title.textContent="Kommunikation beschränken";sd.setAttribute("aria-label",title.textContent);const days=document.createElement("select");days.setAttribute("aria-label","Dauer in Tagen");for(const n of [1,7,30,90]){const o=document.createElement("option");o.value=String(n);o.textContent=n+" Tage";days.append(o);}const reason=document.createElement("textarea");reason.placeholder="Begründung";reason.setAttribute("aria-label",reason.placeholder);reason.maxLength=2000;const save=document.createElement("button");save.textContent="Beschränkung bestätigen";const cancel=document.createElement("button");cancel.textContent="Abbrechen";cancel.onclick=()=>sd.close();const note=document.createElement("p");save.onclick=async()=>{
  const reasonText=reason.value.trim(),duration=Number(days.value);
  if(!latest()||pendingRestrictions.has(restrictionKey)||save.disabled||!sd.open||!reasonText||Array.from(reasonText).length>2000||![1,7,30,90].includes(duration)||!confirm(uncertainRestrictions.has(restrictionKey)?"Vorheriger Speichervorgang unklar. Prüfe die bestehenden Kommunikationsbeschränkungen. Wirklich eine weitere Beschränkung erteilen?":"Kommunikation wirklich beschränken?")||!latest()||!sd.open||pendingRestrictions.has(restrictionKey))return;
  pendingRestrictions.add(restrictionKey);
@@ -8332,7 +8334,7 @@ document.getElementById("sanctionsOpen").onclick=async()=>{
  const user=session?.user?.id,epoch=avatarAccountEpoch;if(!user||logoutInProgress)return;
  for(const previous of document.querySelectorAll("dialog[data-sanctions-dialog]")){previous.close();previous.remove();}
  const d=document.createElement("dialog");d.setAttribute("data-sanctions-dialog","");d.className="detail-dialog";
- const h=document.createElement("h2");h.textContent="Kommunikationsbeschränkungen";
+ const h=document.createElement("h2");h.textContent="Kommunikationsbeschränkungen";d.setAttribute("aria-label",h.textContent);
  const status=document.createElement("p"),retry=document.createElement("button"),list=document.createElement("div"),close=document.createElement("button");
  status.setAttribute("role","status");retry.type=close.type="button";retry.textContent="Erneut versuchen";retry.hidden=true;close.textContent="Schließen";close.onclick=()=>d.close();
  d.append(h,status,retry,list,close);document.body.append(d);
@@ -9171,7 +9173,7 @@ async function openActivityHistory(userId){
  const viewer=session?.user?.id,epoch=avatarAccountEpoch;
  if(!validEventAttachmentFolder(viewer)||!validEventAttachmentFolder(userId)||logoutInProgress||blockedIds.includes(userId)||pendingLocationBlock?.id===userId||document.hidden)return;
  const d=document.createElement("dialog");d.setAttribute("data-activity-history","");d.className="detail-dialog";d._historyMember=userId;
- const h=document.createElement("h2");h.textContent="Aktivitäten · Verlauf";
+ const h=document.createElement("h2");h.textContent="Aktivitäten · Verlauf";d.setAttribute("aria-label",h.textContent);
  const body=document.createElement("div"),close=document.createElement("button"),retry=document.createElement("button");
  close.type="button";close.textContent="Schließen";
  retry.type="button";retry.textContent="Erneut versuchen";retry.hidden=true;
@@ -9334,7 +9336,7 @@ async function openMemberProfile(candidate,justRead=false){
  if(!profileViewer||typeof id!=="string"||!id||blockedIds.includes(id)||logoutInProgress)return;
  const dialog=document.createElement("dialog");dialog.dataset.memberProfileDialog="true";dialog.className="detail-dialog";
  const title=document.createElement("h2"),close=document.createElement("button"),retry=document.createElement("button");
- title.textContent="ZAZIMO";close.type="button";close.textContent=uiText("Schließen");close.onclick=()=>dialog.close();
+ title.textContent="ZAZIMO";dialog.setAttribute("aria-label",title.textContent);close.type="button";close.textContent=uiText("Schließen");close.onclick=()=>dialog.close();
  retry.type="button";retry.hidden=true;retry.className="favorite";retry.dataset.memberProfileRetry="";
  retry.textContent=({sk:"Skúsiť znova",de:"Erneut versuchen",cs:"Zkusit znovu",pl:"Spróbuj ponownie",hu:"Próbáld újra",fr:"Réessayer",es:"Reintentar"})[currentLanguage]||"Try again";
  const scope=new AbortController();
@@ -9348,11 +9350,11 @@ async function openMemberProfile(candidate,justRead=false){
   if(!active())return;
   title.textContent=({sk:"Profil nie je dostupný.",de:"Profil nicht verfügbar.",cs:"Profil není dostupný.",
    pl:"Profil jest niedostępny.",hu:"A profil nem érhető el.",fr:"Profil indisponible.",es:"Perfil no disponible."})[currentLanguage]||"Profile unavailable.";
-  retry.hidden=false;
+  dialog.setAttribute("aria-label",title.textContent);retry.hidden=false;
  };
  async function load(useFreshProjection=false){
   if(!active()||loading||rendered)return;
-  loading=true;retry.hidden=retry.disabled=true;title.textContent="ZAZIMO";
+  loading=true;retry.hidden=retry.disabled=true;title.textContent="ZAZIMO";dialog.setAttribute("aria-label",title.textContent);
   try{
    if(!canRead())throw Error("Profile unavailable");
    // Only the just-completed, bounded recommendation lookup may supply a
@@ -9368,7 +9370,7 @@ async function openMemberProfile(candidate,justRead=false){
    }
    rendered=true;
    const avatar=presenceAvatar(p.id,"",p);
-   title.textContent=p.display_name;dialog.insertBefore(avatar,title);
+   title.textContent=p.display_name;dialog.setAttribute("aria-label",title.textContent);dialog.insertBefore(avatar,title);
    for(const value of [p.city,p.bio,memberInterests(p.interests).join(" · ")]){
     if(typeof value!=="string"||!value.trim())continue;
     const line=document.createElement("p");line.textContent=value;dialog.insertBefore(line,close);
@@ -10564,7 +10566,7 @@ const appUpdateButton=document.getElementById("appUpdate");if("serviceWorker" in
 let pendingInstallPrompt=null;const installAppButton=document.getElementById("installApp");window.addEventListener("pageshow",()=>{if(window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true){pendingInstallPrompt=null;installAppButton.classList.add("hidden");}});window.addEventListener("beforeinstallprompt",event=>{event.preventDefault();pendingInstallPrompt=event;installAppButton.classList.remove("hidden");});installAppButton.addEventListener("click",async()=>{if(!pendingInstallPrompt)return;const promptEvent=pendingInstallPrompt;pendingInstallPrompt=null;installAppButton.classList.add("hidden");try{await promptEvent.prompt();await promptEvent.userChoice;}catch(error){console.warn("App installation prompt failed",error);}});window.addEventListener("appinstalled",()=>{pendingInstallPrompt=null;installAppButton.classList.add("hidden");});
 restoreSession().catch(()=>{}).then(async()=>{await Promise.allSettled([refreshRemote(),refreshMemberRecommendations(),refreshSocialFeed()]);});
 // Keyboard shortcut for searching activities without leaving the current page.
-document.addEventListener("keydown",event=>{if(event.defaultPrevented||event.altKey||event.shiftKey)return;const target=event.target;const typing=target instanceof HTMLElement&&(target.isContentEditable||["INPUT","TEXTAREA","SELECT"].includes(target.tagName));if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();const search=document.getElementById("activitySearch");search?.scrollIntoView({block:"center",behavior:"auto"});search?.focus();search?.select();}else if(event.key==="/"&&!typing&&!event.ctrlKey&&!event.metaKey){event.preventDefault();document.getElementById("activitySearch")?.focus();}});
+document.addEventListener("keydown",event=>{if(event.defaultPrevented||event.isComposing||event.altKey||event.shiftKey||document.querySelector("dialog[open]"))return;const target=event.target;const typing=target instanceof HTMLElement&&(target.isContentEditable||["INPUT","TEXTAREA","SELECT"].includes(target.tagName));if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();const search=document.getElementById("activitySearch");search?.scrollIntoView({block:"center",behavior:"auto"});search?.focus();search?.select();}else if(event.key==="/"&&!typing&&!event.ctrlKey&&!event.metaKey){event.preventDefault();document.getElementById("activitySearch")?.focus();}});
 // Clear search without resetting the remaining activity filters.
 const clearActivitySearch=document.getElementById("clearActivitySearch");
 const activitySearchField=document.getElementById("activitySearch");

@@ -264,6 +264,7 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(() => {demo.invalidLikePair=true;return openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'),
     display_name: 'Old name', city: 'Old city', avatar_path: null });});
   assert.equal(await page.locator('dialog[data-member-profile-dialog] h2').innerText(), 'Roma');
+  assert.equal(await page.getByRole('dialog',{name:'Roma',exact:true}).isVisible(),true);
   assert.doesNotMatch(await page.locator('dialog[data-member-profile-dialog]').innerText(), /Old name|Old city/);
   const photoAction=page.locator('dialog[data-member-profile-dialog] [data-photo-like-action]');
   await page.waitForFunction(()=>{const b=document.querySelector('[data-photo-like-action]');return b&&!b.disabled&&!b.hasAttribute('aria-pressed');});
@@ -830,6 +831,9 @@ async function checkDirectory(browser, viewport) {
     assert.equal(await page.evaluate(()=>demo.adminReportsFixture.warningWrites),1);
     await dialog.getByRole('button',{name:'Kommunikation beschränken',exact:true}).click();
     const nested=page.locator('dialog[data-admin-dialog]').last();
+    assert.equal(await page.getByRole('dialog',{name:'Kommunikation beschränken',exact:true}).isVisible(),true);
+    assert.equal(await nested.getByRole('combobox',{name:'Dauer in Tagen'}).isVisible(),true);
+    assert.equal(await nested.getByRole('textbox',{name:'Begründung'}).isVisible(),true);
     await nested.locator('textarea').fill('restriction browser fixture');
     await nested.getByRole('button',{name:'Beschränkung bestätigen'}).click();
     await nested.getByText(/Speicherstatus unklar/).waitFor();
