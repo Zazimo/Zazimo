@@ -22,7 +22,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
   currentLanguage:"en",session:null,remoteActivities:[],participants:[],participantRefreshGeneration:0,
   feedCalls:[],rendered:[],refreshProfiles:noop,
   fetchAllRestRows:async path=>{context.feedCalls.push(path);return [];},
-  render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
+  render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));context.activityFeedStatus(context.remoteActivities.length);},
   commentLoadGeneration:0,currentEventId:null,avatarAccountEpoch:0,logoutInProgress:false,memberWarningsRequest:0,receivedLikesRequest:0,
   historyPanel:{},unreadRefreshTimer:null,localStorage:{removeItem:noop,setItem:noop},sessionKey:"dummy",
   AbortController,performance,setTimeout,clearTimeout,setInterval:()=>1,clearInterval:noop,authText:key=>key,refreshSocialFeed:noop,detachDevicePush:noop,
@@ -48,7 +48,9 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  assert.ok(galleryStart>=0&&galleryEnd>galleryStart);
  const boundedStart=source.indexOf("async function readEventAttachmentMetadata("),boundedEnd=source.indexOf("\nfunction validEventAttachmentName",boundedStart);
  assert.ok(boundedStart>=0&&boundedEnd>boundedStart);
- vm.runInNewContext(source.slice(boundedStart,boundedEnd)+"\n"+source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function retireSocialFeed(")+"\n"+line("function resetSocialFeed(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
+ const statusStart=source.indexOf("function activityResultCount("),statusEnd=source.indexOf("/* Private event covers:",statusStart);
+ assert.ok(statusStart>=0&&statusEnd>statusStart);
+ vm.runInNewContext(source.slice(statusStart,statusEnd)+"\n"+source.slice(boundedStart,boundedEnd)+"\n"+source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function retireSocialFeed(")+"\n"+line("function resetSocialFeed(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
  return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }
@@ -312,7 +314,8 @@ test("authenticated feed errors never print raw database or request details",asy
  await h.setSession(h.account);
  h.context.fetchAllRestRows=async()=>{throw Error("permission denied for table events");};
  await h.refreshRemote();
- assert.equal(h.el("activityCount").textContent,"Could not load activities. Please try again.");
+ assert.equal(h.el("activityCount").textContent,"Activities could not be loaded completely. · 0 shown; complete results unknown.");
+ assert.doesNotMatch(h.el("activityCount").textContent,/permission denied|table events/);
 });
 
 
