@@ -85,10 +85,10 @@ jobs:
       - name: Check members on desktop and mobile in Chromium
         run: node tests/member-browser.cjs
 
-      - name: Check GPS logout and account switching with simulated responses in Chrome
-        run: node tests/gps-logout.browser.mjs
       - name: Verify Free and Premium GPS mode controls separately
         run: node tests/gps-modes.browser.mjs
+      - name: Check GPS logout and account switching with simulated responses in Chrome
+        run: node tests/gps-logout.browser.mjs
       - name: Verify latest offline GPS receiver and permission withdrawal
         env:
           ZAZIMO_RUN_HOSTED_GPS: 'false'

@@ -2223,16 +2223,54 @@ const sendMessages={"de":["Kontakt ist blockiert.","Offline. Nachricht wurde nic
 const locationMessages={"de":["Standort nicht verfügbar.","Aktuellen Standort als Nachrichtenentwurf hinzufügen? Der Empfänger sieht nach dem Senden deine Koordinaten.","Vorhandenen Nachrichtenentwurf ersetzen?","Standort hinzugefügt. Erst mit Nachricht senden wird er geteilt.","Standort konnte nicht ermittelt werden."],"en":["Location unavailable.","Add current location to the draft? The recipient will see your coordinates after sending.","Replace existing draft?","Location added. It is shared only when you send the message.","Could not determine location."],"sk":["Poloha nedostupná.","Pridať aktuálnu polohu do konceptu? Príjemca uvidí súradnice po odoslaní.","Nahradiť existujúci koncept?","Poloha pridaná. Zdieľa sa až po odoslaní správy.","Polohu sa nepodarilo zistiť."],"cs":["Poloha není dostupná.","Přidat aktuální polohu do konceptu? Příjemce uvidí souřadnice po odeslání.","Nahradit stávající koncept?","Poloha přidána. Sdílí se až po odeslání zprávy.","Polohu se nepodařilo zjistit."],"pl":["Lokalizacja niedostępna.","Dodać aktualną lokalizację do szkicu? Odbiorca zobaczy współrzędne po wysłaniu.","Zastąpić istniejący szkic?","Dodano lokalizację. Zostanie udostępniona dopiero po wysłaniu wiadomości.","Nie udało się ustalić lokalizacji."],"hu":["A helyadat nem érhető el.","Hozzáadod a jelenlegi helyet a piszkozathoz? A címzett elküldés után látja a koordinátákat.","Lecseréled a meglévő piszkozatot?","Hely hozzáadva. Csak az üzenet elküldésekor lesz megosztva.","A hely nem határozható meg."],"fr":["Localisation indisponible.","Ajouter votre position actuelle au brouillon ? Le destinataire verra vos coordonnées après l’envoi.","Remplacer le brouillon existant ?","Position ajoutée. Elle ne sera partagée qu’à l’envoi du message.","Impossible de déterminer la position."],"es":["Ubicación no disponible.","¿Añadir tu ubicación actual al borrador? El destinatario verá tus coordenadas al enviarlo.","¿Reemplazar el borrador existente?","Ubicación añadida. Solo se comparte al enviar el mensaje.","No se pudo determinar la ubicación."],"pt":["Localização indisponível.","Adicionar a localização atual ao rascunho? O destinatário verá as coordenadas após o envio.","Substituir o rascunho existente?","Localização adicionada. Só será partilhada ao enviar a mensagem.","Não foi possível determinar a localização."],"it":["Posizione non disponibile.","Aggiungere la posizione attuale alla bozza? Il destinatario vedrà le coordinate dopo l’invio.","Sostituire la bozza esistente?","Posizione aggiunta. Verrà condivisa solo inviando il messaggio.","Impossibile determinare la posizione."],"tr":["Konum kullanılamıyor.","Mevcut konum taslağa eklensin mi? Alıcı, mesaj gönderildikten sonra koordinatlarınızı görecek.","Mevcut taslak değiştirilsin mi?","Konum eklendi. Yalnızca mesaj gönderildiğinde paylaşılır.","Konum belirlenemedi."],"uk":["Місцезнаходження недоступне.","Додати поточне місцезнаходження до чернетки? Одержувач побачить координати після надсилання.","Замінити наявну чернетку?","Місцезнаходження додано. Воно буде доступне лише після надсилання повідомлення.","Не вдалося визначити місцезнаходження."],"ru":["Местоположение недоступно.","Добавить текущее местоположение в черновик? Получатель увидит координаты после отправки.","Заменить существующий черновик?","Местоположение добавлено. Оно будет передано только при отправке сообщения.","Не удалось определить местоположение."],"ar":["الموقع غير متاح.","هل تريد إضافة موقعك الحالي إلى المسودة؟ سيرى المستلم إحداثياتك بعد الإرسال.","هل تريد استبدال المسودة الحالية؟","تمت إضافة الموقع. لن تتم مشاركته إلا عند إرسال الرسالة.","تعذر تحديد الموقع."],"hi":["स्थान उपलब्ध नहीं है।","वर्तमान स्थान मसौदे में जोड़ें? भेजने के बाद प्राप्तकर्ता आपके निर्देशांक देख सकेगा।","मौजूदा मसौदा बदलें?","स्थान जोड़ दिया गया है। संदेश भेजने पर ही साझा होगा।","स्थान निर्धारित नहीं हो सका।"],"zh":["无法获取位置。","将当前位置添加到草稿？发送后收件人将看到您的坐标。","替换现有草稿？","已添加位置。仅在发送消息时共享。","无法确定位置。"],"ja":["位置情報を利用できません。","現在地を下書きに追加しますか？送信後、受信者に座標が表示されます。","既存の下書きを置き換えますか？","位置情報を追加しました。メッセージを送信したときのみ共有されます。","現在地を取得できませんでした。"],"ko":["위치 정보를 사용할 수 없습니다.","현재 위치를 초안에 추가할까요? 전송 후 수신자가 좌표를 볼 수 있습니다.","기존 초안을 바꿀까요?","위치가 추가되었습니다. 메시지를 보낼 때만 공유됩니다.","위치를 확인하지 못했습니다."],"id":["Lokasi tidak tersedia.","Tambahkan lokasi saat ini ke draf? Penerima akan melihat koordinat Anda setelah pesan dikirim.","Ganti draf yang ada?","Lokasi ditambahkan. Lokasi hanya dibagikan saat pesan dikirim.","Lokasi tidak dapat ditentukan."]};function locationText(i){return (locationMessages[currentLanguage]||locationMessages.en)[i];}
 const pushMessages={"de":["Web-Push wird auf diesem Gerät nicht unterstützt.","Push-Registrierung ist noch nicht freigeschaltet. Es wird keine Browserberechtigung angefragt.","Keine Berechtigung erteilt.","Gerät registriert. Zustellung erst nach Serverfreigabe.","Aktivierung fehlgeschlagen.","Push-Abonnement beendet, falls vorhanden. Die Browserberechtigung kannst du in den Website-Einstellungen widerrufen.","Deaktivierung fehlgeschlagen."],"en":["Web push is not supported on this device.","Push registration is not enabled yet. Browser permission will not be requested.","Permission not granted.","Device registered. Delivery requires server activation.","Activation failed.","Push subscription ended, if present. You can revoke browser permission in site settings.","Deactivation failed."],"sk":["Zariadenie nepodporuje webové push upozornenia.","Registrácia push ešte nie je povolená. Prehliadač nebude žiadať oprávnenie.","Oprávnenie neudelené.","Zariadenie registrované. Doručovanie až po aktivácii serverom.","Aktivácia zlyhala.","Odber push bol ukončený, ak existoval. Oprávnenie môžeš odvolať v nastaveniach webu.","Deaktivácia zlyhala."],"cs":["Zařízení nepodporuje webová push oznámení.","Registrace push zatím není povolena. Prohlížeč nebude žádat o oprávnění.","Oprávnění neuděleno.","Zařízení registrováno. Doručování až po aktivaci serverem.","Aktivace selhala.","Odběr push byl ukončen, pokud existoval. Oprávnění lze odebrat v nastavení webu.","Deaktivace selhala."],"pl":["Urządzenie nie obsługuje powiadomień web push.","Rejestracja push nie jest jeszcze włączona. Przeglądarka nie poprosi o uprawnienia.","Nie udzielono uprawnień.","Urządzenie zarejestrowane. Dostarczanie wymaga aktywacji serwera.","Aktywacja nie powiodła się.","Subskrypcja push zakończona, jeśli istniała. Uprawnienia można cofnąć w ustawieniach witryny.","Dezaktywacja nie powiodła się."],"hu":["Az eszköz nem támogatja a webes push értesítéseket.","A push-regisztráció még nincs engedélyezve. A böngésző nem kér engedélyt.","Engedély nem adva.","Eszköz regisztrálva. A kézbesítéshez szerveroldali aktiválás szükséges.","Aktiválás sikertelen.","A push-előfizetés megszűnt, ha létezett. Az engedély a webhely beállításaiban visszavonható.","Deaktiválás sikertelen."],"fr":["Les notifications web push ne sont pas prises en charge sur cet appareil.","L’inscription push n’est pas encore activée. Aucune autorisation du navigateur ne sera demandée.","Autorisation non accordée.","Appareil enregistré. La livraison nécessite l’activation du serveur.","Échec de l’activation.","Abonnement push résilié, s’il existait. Vous pouvez retirer l’autorisation dans les paramètres du site.","Échec de la désactivation."],"es":["Este dispositivo no admite notificaciones web push.","El registro push aún no está habilitado. No se solicitará permiso al navegador.","Permiso no concedido.","Dispositivo registrado. La entrega requiere activación del servidor.","Error de activación.","Suscripción push cancelada, si existía. Puedes revocar el permiso en los ajustes del sitio.","Error de desactivación."],"pt":["Este dispositivo não suporta notificações web push.","O registo push ainda não está ativo. Não será pedida autorização ao navegador.","Autorização não concedida.","Dispositivo registado. A entrega requer ativação no servidor.","Falha na ativação.","Subscrição push terminada, caso existisse. Pode revogar a autorização nas definições do site.","Falha na desativação."],"it":["Le notifiche web push non sono supportate su questo dispositivo.","La registrazione push non è ancora abilitata. Non verrà richiesta alcuna autorizzazione al browser.","Autorizzazione non concessa.","Dispositivo registrato. La consegna richiede l’attivazione del server.","Attivazione non riuscita.","Iscrizione push terminata, se presente. Puoi revocare il permesso nelle impostazioni del sito.","Disattivazione non riuscita."],"tr":["Bu cihaz web push bildirimlerini desteklemiyor.","Push kaydı henüz etkin değil. Tarayıcı izni istenmeyecek.","İzin verilmedi.","Cihaz kaydedildi. Bildirim teslimi sunucu aktivasyonu gerektirir.","Etkinleştirme başarısız.","Varsa push aboneliği sonlandırıldı. Site ayarlarından izni kaldırabilirsiniz.","Devre dışı bırakma başarısız."],"uk":["Пристрій не підтримує вебсповіщення push.","Реєстрацію push ще не ввімкнено. Дозвіл браузера не запитуватиметься.","Дозвіл не надано.","Пристрій зареєстровано. Доставка потребує активації на сервері.","Не вдалося активувати.","Підписку push припинено, якщо вона існувала. Дозвіл можна відкликати в налаштуваннях сайту.","Не вдалося деактивувати."],"ru":["Устройство не поддерживает веб-уведомления push.","Регистрация push ещё не включена. Разрешение браузера запрашиваться не будет.","Разрешение не предоставлено.","Устройство зарегистрировано. Доставка требует активации на сервере.","Не удалось активировать.","Подписка push прекращена, если она существовала. Разрешение можно отозвать в настройках сайта.","Не удалось отключить."],"ar":["هذا الجهاز لا يدعم إشعارات الويب الفورية.","لم يتم تفعيل التسجيل بعد. لن يُطلب إذن المتصفح.","لم يُمنح الإذن.","تم تسجيل الجهاز. يتطلب التسليم تفعيل الخادم.","فشل التفعيل.","تم إنهاء الاشتراك إن وجد. يمكنك إلغاء إذن المتصفح في إعدادات الموقع.","فشل إلغاء التفعيل."],"hi":["यह डिवाइस वेब पुश सूचनाओं का समर्थन नहीं करता।","पुश पंजीकरण अभी सक्षम नहीं है। ब्राउज़र की अनुमति नहीं माँगी जाएगी।","अनुमति नहीं मिली।","डिवाइस पंजीकृत है। सूचनाएँ भेजने के लिए सर्वर सक्रिय होना चाहिए।","सक्रिय करना विफल रहा।","पुश सदस्यता थी तो समाप्त कर दी गई। साइट सेटिंग में अनुमति वापस ले सकते हैं।","निष्क्रिय करना विफल रहा।"],"zh":["此设备不支持网页推送通知。","推送注册尚未启用。不会请求浏览器权限。","未授予权限。","设备已注册。通知发送需要服务器启用。","启用失败。","已取消现有推送订阅。您可以在网站设置中撤销浏览器权限。","停用失败。"],"ja":["この端末はWebプッシュ通知に対応していません。","プッシュ登録はまだ有効ではありません。ブラウザーの許可は要求しません。","許可されませんでした。","端末を登録しました。配信にはサーバー側の有効化が必要です。","有効化に失敗しました。","既存のプッシュ購読を解除しました。サイト設定でブラウザーの許可を取り消せます。","無効化に失敗しました。"],"ko":["이 기기는 웹 푸시 알림을 지원하지 않습니다.","푸시 등록이 아직 활성화되지 않았습니다. 브라우저 권한을 요청하지 않습니다.","권한이 부여되지 않았습니다.","기기가 등록되었습니다. 알림 전송에는 서버 활성화가 필요합니다.","활성화에 실패했습니다.","기존 푸시 구독을 해지했습니다. 사이트 설정에서 브라우저 권한을 취소할 수 있습니다.","비활성화에 실패했습니다."],"id":["Perangkat ini tidak mendukung web push.","Pendaftaran push belum diaktifkan. Izin browser tidak akan diminta.","Izin tidak diberikan.","Perangkat terdaftar. Pengiriman memerlukan aktivasi server.","Aktivasi gagal.","Langganan push dihentikan jika ada. Izin browser dapat dicabut di pengaturan situs.","Penonaktifan gagal."]};function pushText(i){return (pushMessages[currentLanguage]||pushMessages.en)[i];}
 let blocksLoadGeneration=0;
+let blocksSnapshotKnown=false;
+// While a block/unblock write is unsettled, a concurrent read may describe
+// the state before that write. Do not dispatch contact mutations from it.
+let blockWritePending=null;
 let pendingLocationBlock=null;
+// Read the complete outgoing block list before replacing any known privacy state.
+// PostgREST may cap a page below the requested limit. The composite primary
+// key (blocker_id, blocked_id) makes blocked_id a stable cursor for this owner.
+// A malformed, timed-out or incomplete traversal leaves the prior list intact.
+async function blockSnapshot(viewer,current){
+ const uuid=value=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+ if(!uuid(viewer))throw Error(memberNotice("friendUnknown"));
+ const pageSize=200,maxPages=50;
+ const base="/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&select=blocked_id&order=blocked_id.asc&limit="+pageSize;
+ return friendshipOperation(async(request,allowed)=>{
+  const rows=[];
+  let cursor="";
+  for(let page=0;page<=maxPages;page++){
+   const batch=await request(base+(cursor?"&blocked_id=gt."+encodeURIComponent(cursor):""));
+   if(!allowed()||!Array.isArray(batch)||batch.length>pageSize||page===maxPages&&batch.length)
+    throw Error(memberNotice("friendUnknown"));
+   for(const row of batch){
+    if(!row||!uuid(row.blocked_id)||row.blocked_id===viewer||row.blocked_id<=cursor)
+     throw Error(memberNotice("friendUnknown"));
+    cursor=row.blocked_id;rows.push(row);
+   }
+   if(batch.length===0)return rows;
+  }
+  throw Error(memberNotice("friendUnknown"));
+ },()=>current()&&navigator.onLine);
+}
 async function loadBlocks(){
  const generation=++blocksLoadGeneration,viewer=session?.user?.id,epoch=liveSessionEpoch;
- if(!viewer){blockedIds=[];updateBlockButton();return;}
+ if(!viewer){blockedIds=[];blocksSnapshotKnown=false;updateBlockButton();return false;}
  const current=()=>session?.user?.id===viewer&&generation===blocksLoadGeneration&&epoch===liveSessionEpoch&&!logoutInProgress;
  try{
-  const rows=await api("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&select=blocked_id",{},current);
-  if(!current())return;
+  const rows=await blockSnapshot(viewer,current);
+  if(!current())return false;
   const next=rows.map(r=>r.blocked_id);
   const added=next.some(id=>!blockedIds.includes(id));
+  // The initial list is discovery, not evidence that an existing block changed.
+  // Invalidate deferred actions if it reveals a block, but allow the parallel
+  // initial relationship read to populate its display snapshot.
+  if(added||blockedIds.some(id=>!next.includes(id))){
+   if(blocksSnapshotKnown)invalidateFriendshipsForBlockChange();
+   else ++friendshipBlockGeneration;
+  }
+  blocksSnapshotKnown=true;
   blockedIds=next;
   for(const id of blockedIds){observeLiveBlock(id);retireActivityHistoryForMember(id);}
   if(blockedIds.includes(document.getElementById("messageRecipient").value))closeChatLocations();
@@ -2242,30 +2280,92 @@ async function loadBlocks(){
    renderNearbyPage();
    if(!recToggle.disabled&&recToggle.checked)void refreshMemberRecommendations();
   }
- }catch{if(!current())return;}
+ }catch{
+  if(current()){
+   // Retain the last complete list for display, not mutation authority.
+   // A failed refresh can conceal a newer remote block or unblock.
+   if(blocksSnapshotKnown)invalidateFriendshipsForBlockChange();
+   blocksSnapshotKnown=false;
+   updateBlockButton();
+  }
+  return false;
+ }
  updateBlockButton();
+ return true;
 }
 function updateBlockButton(){const id=document.getElementById("messageRecipient").value;document.getElementById("blockContact").textContent=blockedIds.includes(id)?"Kontakt freigeben":"Kontakt blockieren";}
 document.getElementById("blockContact").addEventListener("click",async()=>{
  const id=document.getElementById("messageRecipient").value,viewer=session?.user?.id,epoch=liveSessionEpoch;
  const button=document.getElementById("blockContact"),status=document.getElementById("blockStatus");
  if(!id||!viewer||id===viewer||button.disabled||logoutInProgress)return;
- const wasBlocked=blockedIds.includes(id);
- if(!wasBlocked){clearLivePrecisionChoice();observeLiveBlock(id);retireActivityHistoryForMember(id);closeChatLocations();}
+ // A block is also a withdrawal of local location consent. Stop sampling
+ // and retire links before any list read, token refresh or server response.
+ // Failure or cancellation of the block must never restart sharing.
+ const blocked=blockedIds.includes(id);
+ if(!blocked){
+  clearLivePrecisionChoice();
+  observeLiveBlock(id);
+  retireActivityHistoryForMember(id);
+  closeChatLocations();
+ }
  if(!navigator.onLine){status.textContent=memberNotice("offlineWrite");return;}
  const current=()=>session?.user?.id===viewer&&epoch===liveSessionEpoch&&!logoutInProgress;
  const selected=()=>current()&&document.getElementById("messageRecipient").value===id;
- const blocked=blockedIds.includes(id),intent={id};
+ const intent={id};
  if(!blocked)pendingLocationBlock=intent;
+ // A delayed block/unblock awaiting token refresh must not cross a
+ // connection gap or an observed block-list change. In particular, never
+ // send a stale unblock after the user has restored a block elsewhere.
+ const connectionGeneration=friendshipConnectionGeneration;
+ let blockGeneration=friendshipBlockGeneration;
+ const canSend=()=>selected()&&navigator.onLine&&blocksSnapshotKnown&&
+  connectionGeneration===friendshipConnectionGeneration&&blockGeneration===friendshipBlockGeneration&&
+  blockedIds.includes(id)===blocked;
  button.disabled=true;
  try{
-  if(blocked)await api("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&blocked_id=eq."+encodeURIComponent(id),{method:"DELETE"},selected);
-  else await api("/rest/v1/user_blocks",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({blocker_id:viewer,blocked_id:id})},selected);
+  // An unknown initial list is not proof that the selected peer is unblocked.
+  // Require a complete read before the first mutation. If discovery changes
+  // the displayed intent, require another explicit click, never reverse it.
+  if(!blocksSnapshotKnown){
+   const verified=await loadBlocks();
+   if(!selected()||!navigator.onLine||connectionGeneration!==friendshipConnectionGeneration||
+       !verified||blockedIds.includes(id)!==blocked){
+    if(selected())status.textContent=memberNotice("friendUnknown");
+    return;
+   }
+   blockGeneration=friendshipBlockGeneration;
+  }
+  // Invalidate contact intents already waiting for token refresh. A read may
+  // still update display or reveal a newer remote block, but cannot authorize
+  // text, photo or friendship writes while this request is unresolved.
+  const mutation={};
+  ++blocksLoadGeneration;
+  invalidateFriendshipsForBlockChange();
+  blockGeneration=friendshipBlockGeneration;
+  blockWritePending=mutation;
+  try{
+   if(blocked)await friendshipRequest("/rest/v1/user_blocks?blocker_id=eq."+encodeURIComponent(viewer)+"&blocked_id=eq."+encodeURIComponent(id),{method:"DELETE"},canSend);
+   else await friendshipRequest("/rest/v1/user_blocks",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({blocker_id:viewer,blocked_id:id})},canSend);
+  }finally{if(blockWritePending===mutation)blockWritePending=null;}
   if(!current())return;
+  // A delayed successful DELETE is not evidence that the peer is still
+  // unblocked after a connection gap or a later observed block change.
+  // Keep the conservative local state until a fresh read confirms it.
+  // Never replay the mutation during reconciliation.
+  if(blocked&&(connectionGeneration!==friendshipConnectionGeneration||
+      blockGeneration!==friendshipBlockGeneration)){
+   ++blocksLoadGeneration;
+   invalidateFriendshipsForBlockChange();
+   blocksSnapshotKnown=false;
+   if(selected())status.textContent=memberNotice("friendUnknown");
+   if(navigator.onLine)await loadBlocks();
+   return;
+  }
   // A confirmed change must survive a failed reload or an older response.
   ++blocksLoadGeneration;
+  invalidateFriendshipsForBlockChange();
   blockedIds=blocked?blockedIds.filter(other=>other!==id):[...new Set([...blockedIds,id])];
-  if(!blocked){observeLiveBlock(id);if(selected())closeChatLocations();}
+  blocksSnapshotKnown=false;
   if(!blocked)for(const dialog of document.querySelectorAll("dialog[data-event-chat]"))dialog._checkActivityPhotos?.();
   updateBlockButton();
   if(selected())status.textContent=blocked?chatText(1):chatText(2);
@@ -2277,7 +2377,21 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
   if(navigator.onLine)await loadBlocks();
  }catch{
   if(selected())status.textContent=chatText(3);
- }finally{if(pendingLocationBlock===intent)pendingLocationBlock=null;if(current())button.disabled=false;}
+  // A failed or timed-out request may have committed. Refresh, but never
+  // retry the write automatically or label an ambiguous result as success.
+  if(current()){
+   ++blocksLoadGeneration;
+   invalidateFriendshipsForBlockChange();
+   // An ambiguous write invalidates block authority immediately, not only
+   // after the reconciliation read settles. Other contact actions must
+   // obtain a fresh snapshot rather than dispatch against the old list.
+   blocksSnapshotKnown=false;
+   if(navigator.onLine)await loadBlocks();
+  }
+ }finally{
+  if(pendingLocationBlock===intent)pendingLocationBlock=null;
+  if(current())button.disabled=false;
+ }
 });
 let chatReadObserver=null;
 const pendingChatReads=new Set();
@@ -4345,30 +4459,202 @@ function syncTheme(){const dark=document.documentElement.dataset.theme==="dark";
 themeButton.addEventListener("click",()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("zazimo.theme",next)}catch{}syncTheme();});
 document.getElementById("mobileNav").addEventListener("click",e=>{const target=e.target.closest("button[data-destination]");if(!target)return;switch(target.dataset.destination){case "home":window.scrollTo({top:0,behavior:"smooth"});break;case "discover":document.getElementById("activitySearch").scrollIntoView({behavior:"smooth",block:"center"});break;case "create":showForm();break;case "messages":if(!session?.user){showAuth();break;}if(document.getElementById("messagesPanel").classList.contains("hidden"))document.getElementById("messagesOpen").click();else document.getElementById("messagesPanel").scrollIntoView({behavior:"smooth"});break;case "profile":if(!session?.user){showAuth();break;}document.getElementById("profilePanel").scrollIntoView({behavior:"smooth"});break;}});
 let friendships=[];
-let friendshipLoadGeneration=0;async function loadFriendships(){const generation=++friendshipLoadGeneration,user=session?.user?.id;friendships=[];if(!user)return;const current=()=>generation===friendshipLoadGeneration&&session?.user?.id===user;try{const rows=await api("/rest/v1/friendships?select=id,requester_id,recipient_id,status",{},current);if(!current())return;friendships=rows;document.getElementById("friendStatus").textContent="";}catch(e){if(current())document.getElementById("friendStatus").textContent=e.message;}}
+let friendshipLoadGeneration=0;
+// A boolean online check cannot detect an intervening offline/online cycle.
+let friendshipConnectionGeneration=0;
+// A retained display snapshot is not authority for a new mutation after a failed read.
+let friendshipSnapshotVerified=false;
+// An observed block/unblock cycle also invalidates a deferred user intent.
+let friendshipBlockGeneration=0;
+function invalidateFriendshipsForBlockChange(){
+ ++friendshipBlockGeneration;
+ ++friendshipLoadGeneration;
+ friendshipSnapshotVerified=false;
+}
+// One mutation per account: controls can exist in several rendered cards.
+let friendshipMutation=null;
+// Bound both the shared token-refresh wait and the request/body read. Aborting
+// does not prove that the server rolled back a write; reconciliation is read-only.
+async function friendshipOperation(operation,canSend){
+ const controller=new AbortController(),lease=eventAttachmentLease(15000);
+ const connectionGeneration=friendshipConnectionGeneration;
+ let live=true,timer;
+ const unknown=()=>Error(memberNotice("friendUnknown"));
+ const allowed=()=>live&&!controller.signal.aborted&&lease.remaining()>0&&
+  connectionGeneration===friendshipConnectionGeneration&&canSend();
+ const request=async(path,options={})=>{
+  if(!allowed())throw unknown();
+  const read=!options.method||options.method==="GET";
+  const result=await api(path,{...options,cache:"no-store",redirect:"error",...(read?{strictJson:true}:{}),signal:controller.signal},allowed);
+  // A delayed timer or noncooperative transport cannot authorize another page
+  // or make a stale mutation acknowledgement authoritative.
+  if(!allowed())throw unknown();
+  return result;
+ };
+ const deadline=new Promise((_,reject)=>{
+  timer=setTimeout(()=>{live=false;reject(unknown());controller.abort();},lease.remaining());
+ });
+ try{
+  const result=await Promise.race([operation(request,allowed),deadline]);
+  if(!allowed())throw unknown();
+  return result;
+ }finally{live=false;clearTimeout(timer);controller.abort();}
+}
+function friendshipRequest(path,options,canSend){
+ return friendshipOperation(request=>request(path,options),canSend);
+}
+// PostgREST caps unpaginated results. Read ordered pages into a private
+// snapshot; never publish partial, foreign-account, repeated or malformed rows.
+// One deadline covers token refresh and every page, not 15 seconds per page.
+async function friendshipSnapshot(user,current){
+ const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+ const uuid=value=>typeof value==="string"&&uuidPattern.test(value);
+ if(!uuid(user))throw Error(memberNotice("friendUnknown"));
+ const pageSize=200, maxPages=50;
+ const base="/rest/v1/friendships?select=id,requester_id,recipient_id,status&or=(requester_id.eq."+encodeURIComponent(user)+",recipient_id.eq."+encodeURIComponent(user)+")&order=id.asc&limit="+pageSize;
+ return friendshipOperation(async(request,allowed)=>{
+  const rows=[],peers=new Set();
+  let cursor="";
+  for(let page=0;page<=maxPages;page++){
+   const batch=await request(base+(cursor?"&id=gt."+encodeURIComponent(cursor):""));
+   if(!allowed()||!Array.isArray(batch)||batch.length>pageSize||page===maxPages&&batch.length)
+    throw Error(memberNotice("friendUnknown"));
+   for(const row of batch){
+    if(!row||!uuid(row.id)||row.id<=cursor||
+       !uuid(row.requester_id)||!uuid(row.recipient_id)||
+       row.requester_id===row.recipient_id||
+       (row.requester_id!==user&&row.recipient_id!==user)||
+       !["pending","accepted"].includes(row.status))throw Error(memberNotice("friendUnknown"));
+    const peer=row.requester_id===user?row.recipient_id:row.requester_id;
+    if(peers.has(peer))throw Error(memberNotice("friendUnknown"));
+    peers.add(peer);cursor=row.id;rows.push(row);
+   }
+   // A PostgREST server cap can return fewer than our requested limit.
+   // Only an empty keyset page proves we have reached the end.
+   if(batch.length===0)return rows;
+  }
+  throw Error(memberNotice("friendUnknown"));
+ },()=>current()&&navigator.onLine);
+}
+async function loadFriendships(){
+ const generation=++friendshipLoadGeneration,user=session?.user?.id;
+ friendshipSnapshotVerified=false;
+ // Account changes clear this cache in resetMemberDirectory. A failed
+ // refresh for the same account must not turn existing contacts into strangers.
+ if(!user){friendships=[];return false;}
+ const current=()=>generation===friendshipLoadGeneration&&session?.user?.id===user;
+ try{
+  const rows=await friendshipSnapshot(user,current);
+  if(!current())return false;
+  if(!Array.isArray(rows))throw Error(memberNotice("friendUnknown"));
+  friendships=rows;
+  friendshipSnapshotVerified=true;
+  document.getElementById("friendStatus").textContent="";
+  return true;
+ }catch(e){if(current())document.getElementById("friendStatus").textContent=e.message;return false;}
+}
 function relation(p){return friendships.find(f=>f.requester_id===p.id||f.recipient_id===p.id);}
+const friendshipLimits={
+ send:{message:"Friend request daily limit reached",label:"Du hast in den letzten 24 Stunden 30 Freundschaftsanfragen gesendet. Bitte versuche es später erneut."},
+ accept:{message:"Free: daily new contact limit reached",label:"Die anfragende Person hat das Kontaktlimit von 5 neuen Kontakten in 24 Stunden erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen."}
+};
 function friendControls(p){
  const box=document.createElement("div"),f=relation(p),viewer=session?.user?.id,epoch=avatarAccountEpoch;
  const incoming=f?.recipient_id===viewer;
- const current=()=>!!viewer&&epoch===avatarAccountEpoch&&session?.user?.id===viewer&&!blockedIds.includes(p.id);
+ const sameAccount=()=>!!viewer&&epoch===avatarAccountEpoch&&session?.user?.id===viewer;
+ const current=()=>sameAccount()&&!blockedIds.includes(p.id);
  const add=(label,action)=>{
   const b=document.createElement("button");
-  b.type="button";b.className="favorite";b.textContent=label;
+  b.type="button";b.className="favorite";b.dataset.friendLabel=label;b.textContent=uiText(label);
   b.onclick=async()=>{
-   if(!current()||b.disabled)return;
+   if(!current()||b.disabled||friendshipMutation)return;
    const status=document.getElementById("friendStatus");
+   if(blockWritePending){status.textContent=memberNotice("friendUnknown");return;}
    if(!navigator.onLine){status.textContent=memberNotice("offlineWrite");return;}
-   const canSend=()=>current()&&navigator.onLine;
+   const connectionGeneration=friendshipConnectionGeneration;
+   let blockGeneration=friendshipBlockGeneration;
+   const sameContext=()=>connectionGeneration===friendshipConnectionGeneration&&blockGeneration===friendshipBlockGeneration;
+   const canSend=()=>current()&&navigator.onLine&&!blockWritePending&&blocksSnapshotKnown&&sameContext();
+   const mutation={};friendshipMutation=mutation;
    b.disabled=true;
+   let writeError=null,writeAttempted=false;
    try{
-    if(action==="send")await api("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
-    else if(action==="accept")await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id),{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
-    else await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id),{method:"DELETE"},canSend);
+    // Never treat failure of the initial block-list read as an empty list.
+    // An observed block change invalidates this intent; the user can retry.
+    if(!blocksSnapshotKnown){
+     const verified=await loadBlocks();
+     if(!verified||!current()||!navigator.onLine||connectionGeneration!==friendshipConnectionGeneration){
+      if(sameAccount())status.textContent=memberNotice("friendUnknown");
+      return;
+     }
+     // This exact successful initial read may reveal unrelated blocks.
+     // It cannot override a newer read or mutation (loadBlocks guards its
+     // generation). Keep the original account, connection and peer guard.
+     blockGeneration=friendshipBlockGeneration;
+    }
+    // If the last snapshot failed or belongs to an earlier mutation, read
+    // before allowing another explicit action. Do not replay a write.
+    if(!friendshipSnapshotVerified){
+     const refreshed=await loadFriendships();
+     if(!current()||!refreshed||!friendshipSnapshotVerified)return;
+     scheduleMemberSearch();renderPeople();renderNearbyPage();
+    }
+    const latest=relation(p);
+    // A retained card must not mutate a relationship whose state has changed.
+    if(latest?.id!==f?.id||latest?.status!==f?.status||
+       latest?.requester_id!==f?.requester_id||latest?.recipient_id!==f?.recipient_id){
+     status.textContent=memberNotice("friendUnknown");return;
+    }
+    if(!canSend())throw Error(memberNotice(navigator.onLine?"friendUnknown":"offlineWrite"));
+    // Reject a snapshot begun before this write; a lost reply may still commit.
+    ++friendshipLoadGeneration;friendshipSnapshotVerified=false;
+    try{
+    // Once we enter the request path, a lost response cannot establish
+    // whether the server committed. Even a token-refresh failure is treated
+    // conservatively; the next explicit action must read before writing.
+    writeAttempted=true;
+    if(action==="send")await friendshipRequest("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
+    else{
+     // Bind the mutation to the exact observed directed pair, row and status.
+     // A stale control cannot act on a different/re-created invitation even
+     // if an older server or privileged repair has reused its row ID.
+     const path="/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+
+       "&requester_id=eq."+encodeURIComponent(f.requester_id)+
+       "&recipient_id=eq."+encodeURIComponent(f.recipient_id)+
+       "&status=eq."+encodeURIComponent(f.status);
+     if(action==="accept")await friendshipRequest(path,{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
+     else await friendshipRequest(path,{method:"DELETE"},canSend);
+    }
+    }catch(error){writeError=error;}
+    if(!sameAccount())return;
+    // Even if this peer was blocked during the write, invalidate reads that
+    // started while it was in flight. A later unblock must not trust them.
+    ++friendshipLoadGeneration;friendshipSnapshotVerified=false;
     if(!current())return;
-    await loadFriendships();
-    if(current()){scheduleMemberSearch();renderPeople();renderNearbyPage();}
-   }catch(e){if(current())status.textContent=navigator.onLine?e.message:memberNotice("offlineWrite");}
-   finally{b.disabled=false;}
+    // Both limits apply to the requester. Leave the invitation state alone
+    // after a definite refusal. Only a new explicit action may retry it.
+    const limit=friendshipLimits[action];
+    if(limit&&writeError?.message===limit.message){
+     status.textContent=uiText(limit.label);
+     return;
+    }
+    if(writeError&&!navigator.onLine)throw writeError;
+    const refreshed=await loadFriendships();
+    if(current()&&refreshed){
+     scheduleMemberSearch();renderPeople();renderNearbyPage();
+     // HTTP success can affect zero rows. Confirm the intent from fresh state,
+     // not just the status code; never replay an uncertain write automatically.
+     const confirmed=action==="accept"
+      ?friendships.some(row=>row.id===f.id&&row.requester_id===p.id&&row.recipient_id===viewer&&row.status==="accepted")
+      :action==="send"
+       ?friendships.some(row=>row.requester_id===viewer&&row.recipient_id===p.id&&["pending","accepted"].includes(row.status))
+       :!relation(p);
+     if(!confirmed)status.textContent=(sameContext()?writeError?.message:null)||memberNotice("friendUnknown");
+    }
+   }catch(e){if(current()){
+    status.textContent=!navigator.onLine?memberNotice(writeAttempted?"friendUnknown":"offlineWrite"):e.message;
+   }}
+   finally{if(friendshipMutation===mutation)friendshipMutation=null;b.disabled=false;}
   };
   box.append(b);
  };
@@ -4629,7 +4915,12 @@ function resetMemberDirectory(){
  // Run on every identity change, including sign-out and A -> B -> A.
  ++directoryOpenRequest;
  ++blocksLoadGeneration;
+ blocksSnapshotKnown=false;
+ blockWritePending=null;
+ pendingLocationBlock=null;
  ++friendshipLoadGeneration;
+ friendshipSnapshotVerified=false;
+ friendshipMutation=null;
  ++peoplePremiumGeneration;
  ++relationshipRequest;
  ++recRequest;
@@ -4722,6 +5013,11 @@ document.getElementById("peopleOpen").addEventListener("click",()=>{
 });
 window.addEventListener("offline",()=>{
  ++directoryOpenRequest;
+ ++friendshipLoadGeneration;
+ ++friendshipConnectionGeneration;
+ ++blocksLoadGeneration;
+ blocksSnapshotKnown=false;
+ friendshipSnapshotVerified=false;
  profileRefreshFlight=null;
  ++peoplePremiumGeneration;
  clearMemberSearch();
@@ -5010,7 +5306,10 @@ let feedGeneration=0;
 const feedMessages={"de":["Beiträge werden geladen…","Neueste Beiträge aus deinen Gruppen","Noch keine Beiträge. Entdecke Gruppen und werde Teil der Community.","ZAZIMO Mitglied"],"en":["Loading posts…","Latest posts from your groups","No posts yet. Discover groups and join the community.","ZAZIMO member"],"sk":["Načítavam príspevky…","Najnovšie príspevky z tvojich skupín","Zatiaľ žiadne príspevky. Objav skupiny a pridaj sa ku komunite.","Člen ZAZIMO"],"cs":["Načítám příspěvky…","Nejnovější příspěvky z tvých skupin","Zatím žádné příspěvky. Objev skupiny a přidej se ke komunitě.","Člen ZAZIMO"],"pl":["Wczytywanie postów…","Najnowsze posty z Twoich grup","Brak postów. Odkrywaj grupy i dołącz do społeczności.","Członek ZAZIMO"],"hu":["Bejegyzések betöltése…","Csoportjaid legújabb bejegyzései","Még nincsenek bejegyzések. Fedezz fel csoportokat és csatlakozz a közösséghez.","ZAZIMO-tag"],"fr":["Chargement des publications…","Dernières publications de vos groupes","Aucune publication. Découvrez des groupes et rejoignez la communauté.","Membre ZAZIMO"],"es":["Cargando publicaciones…","Últimas publicaciones de tus grupos","Aún no hay publicaciones. Descubre grupos y únete a la comunidad.","Miembro de ZAZIMO"],"pt":["A carregar publicações…","Últimas publicações dos teus grupos","Ainda sem publicações. Descobre grupos e junta-te à comunidade.","Membro ZAZIMO"],"it":["Caricamento dei post…","Ultimi post dei tuoi gruppi","Nessun post. Scopri i gruppi e unisciti alla comunità.","Membro ZAZIMO"],"tr":["Gönderiler yükleniyor…","Gruplarındaki son gönderiler","Henüz gönderi yok. Grupları keşfet ve topluluğa katıl.","ZAZIMO üyesi"],"uk":["Завантаження дописів…","Останні дописи ваших груп","Дописів ще немає. Знайдіть групи та долучіться до спільноти.","Учасник ZAZIMO"],"ru":["Загрузка публикаций…","Последние публикации ваших групп","Публикаций пока нет. Найдите группы и присоединяйтесь к сообществу.","Участник ZAZIMO"],"ar":["جارٍ تحميل المنشورات…","أحدث منشورات مجموعاتك","لا توجد منشورات بعد. اكتشف المجموعات وانضم إلى المجتمع.","عضو ZAZIMO"],"hi":["पोस्ट लोड हो रही हैं…","आपके समूहों की नवीनतम पोस्ट","अभी कोई पोस्ट नहीं है। समूह खोजें और समुदाय से जुड़ें।","ZAZIMO सदस्य"],"zh":["正在加载帖子…","你的群组最新帖子","暂无帖子。发现群组并加入社区。","ZAZIMO 成员"],"ja":["投稿を読み込み中…","参加グループの最新投稿","まだ投稿がありません。グループを見つけてコミュニティに参加しましょう。","ZAZIMO メンバー"],"ko":["게시물 불러오는 중…","내 그룹의 최신 게시물","아직 게시물이 없습니다. 그룹을 찾아 커뮤니티에 참여하세요.","ZAZIMO 회원"],"id":["Memuat postingan…","Postingan terbaru dari grup Anda","Belum ada postingan. Temukan grup dan bergabunglah dengan komunitas.","Anggota ZAZIMO"]};function feedText(i){return (feedMessages[currentLanguage]||feedMessages.en)[i];}
 async function refreshSocialFeed(){const generation=++feedGeneration;const user=session?.user?.id;const panel=document.getElementById("socialFeed");const root=document.getElementById("feedPosts");const status=document.getElementById("feedStatus");panel.classList.toggle("hidden",!user);root.replaceChildren();if(!user)return;status.textContent=feedText(0);try{const [posts,availableGroups]=await Promise.all([api("/rest/v1/community_posts?select=id,group_id,author_id,body,created_at,photo_path&order=created_at.desc&limit=30"),api("/rest/v1/community_groups?select=id,name,owner_id&limit=1000"),refreshProfiles()]);if(generation!==feedGeneration||session?.user?.id!==user)return;status.textContent=posts.length?feedText(1):feedText(2);for(const p of posts){const g=availableGroups.find(x=>x.id===p.group_id);if(!g)continue;const card=document.createElement("article");card.className="card";const heading=document.createElement("strong");heading.textContent=publicProfiles.find(x=>x.id===p.author_id)?.display_name||feedText(3);const meta=document.createElement("p");meta.className="small";meta.textContent=g.name+" · "+new Date(p.created_at).toLocaleString(currentLanguage);const body=document.createElement("p");body.className="detail-description";body.textContent=p.body;const loc=/^📍 Standort: (-?\d{1,2}\.\d{5}), (-?\d{1,3}\.\d{5})$/.exec(p.body);if(loc&&Math.abs(Number(loc[1]))<=90&&Math.abs(Number(loc[2]))<=180){const link=document.createElement("a");link.href="https://www.openstreetmap.org/?mlat="+encodeURIComponent(loc[1])+"&mlon="+encodeURIComponent(loc[2])+"#map=16/"+loc[1]+"/"+loc[2];link.target="_blank";link.rel="noopener noreferrer";link.textContent=" · Auf Karte öffnen";body.append(link);}card.append(heading,meta,body);if(p.photo_path){const img=document.createElement("img");img.alt="Beitragsfoto";img.loading="lazy";img.decoding="async";img.hidden=true;img.style.cssText="width:100%;max-height:420px;object-fit:contain;border-radius:12px";card.append(img);api("/storage/v1/object/sign/community-photos/"+p.photo_path.split("/").map(encodeURIComponent).join("/"),{method:"POST",body:JSON.stringify({expiresIn:300})}).then(x=>{if(generation===feedGeneration&&x?.signedURL){img.src=API+"/storage/v1"+x.signedURL;img.hidden=false;}}).catch(()=>{});}const open=document.createElement("button");open.type="button";open.textContent="Diskussion öffnen";open.onclick=async()=>{if(session?.user?.id!==user)return;document.getElementById("groupsPanel").classList.remove("hidden");await loadGroups();await openDiscussion(g);};card.append(open);root.append(card);}}catch(e){if(generation===feedGeneration)status.textContent="Feed konnte nicht geladen werden: "+e.message;}}
 document.getElementById("feedRefresh").onclick=refreshSocialFeed;document.getElementById("feedLocation").onclick=async()=>{if(!session?.user)return;const user=session.user.id;document.getElementById("groupsPanel").classList.remove("hidden");document.getElementById("myGroups").checked=true;await loadGroups();if(session?.user?.id!==user)return;document.getElementById("groupStatus").textContent="Wähle deine Gruppe, öffne die Diskussion und füge deinen Standort hinzu.";document.getElementById("groupsPanel").scrollIntoView({behavior:"smooth"});};
-const translations={"Gemeinsam mehr erleben":["Zažime spolu viac","Zažijme spolu více","Experience more together","Przeżyjmy razem więcej","Éljünk át együtt többet","Vivons plus de moments ensemble","Vivamos más experiencias juntos","Vivamos mais experiências juntos","Viviamo più esperienze insieme","Birlikte daha çok deneyim yaşayalım","Більше вражень разом","Больше впечатлений вместе","لنخض المزيد من التجارب معًا","साथ मिलकर और अनुभव करें","一起体验更多","一緒にもっと体験しよう","함께 더 많은 경험을","Rasakan lebih banyak bersama"],"Entdecke Aktivitäten, lerne neue Menschen kennen und erlebe unvergessliche Momente.":["Objavuj aktivity, spoznávaj nových ľudí a zaži nezabudnuteľné chvíle.","Objevuj aktivity, poznávej nové lidi a zažij nezapomenutelné chvíle.","Discover activities, meet new people and make unforgettable memories.","Odkrywaj aktywności, poznawaj nowych ludzi i przeżywaj niezapomniane chwile.","Fedezz fel programokat, ismerj meg új embereket és szerezz felejthetetlen élményeket.","Découvre des activités, rencontre de nouvelles personnes et vis des moments inoubliables.","Descubre actividades, conoce gente nueva y vive momentos inolvidables.","Descobre atividades, conhece novas pessoas e vive momentos inesquecíveis.","Scopri attività, conosci nuove persone e vivi momenti indimenticabili.","Etkinlikleri keşfet, yeni insanlarla tanış ve unutulmaz anlar yaşa.","Відкривай події, знайомся з людьми та переживай незабутні моменти.","Открывай события, знакомься с людьми и переживай незабываемые моменты.","اكتشف الأنشطة وتعرف على أشخاص جدد وعش لحظات لا تُنسى.","गतिविधियाँ खोजें, नए लोगों से मिलें और यादगार पल जिएँ।","发现活动，结识新朋友，创造难忘的回忆。","アクティビティを見つけ、新しい人と出会い、忘れられない思い出を作ろう。","활동을 찾고 새로운 사람들을 만나 잊지 못할 추억을 만드세요.","Temukan aktivitas, kenali orang baru, dan ciptakan momen tak terlupakan."],"Aktivität erstellen":["Vytvoriť aktivitu","Vytvořit aktivitu","Create activity","Utwórz wydarzenie","Program létrehozása","Créer une activité","Crear actividad","Criar atividade","Crea attività","Etkinlik oluştur","Створити подію","Создать событие","إنشاء نشاط","गतिविधि बनाएँ","创建活动","イベントを作成","활동 만들기","Buat aktivitas"],"Anmelden / Registrieren":["Prihlásiť / Registrovať","Přihlásit / Registrovat","Sign in / Register","Zaloguj się / Zarejestruj się","Bejelentkezés / Regisztráció","Se connecter / S’inscrire","Iniciar sesión / Registrarse","Entrar / Registar","Accedi / Registrati","Giriş yap / Kaydol","Увійти / Зареєструватися","Войти / Зарегистрироваться","تسجيل الدخول / التسجيل","लॉग इन / पंजीकरण","登录 / 注册","ログイン / 登録","로그인 / 가입","Masuk / Daftar"],"Gruppen":["Skupiny","Skupiny","Groups","Grupy","Csoportok","Groupes","Grupos","Grupos","Gruppi","Gruplar","Групи","Группы","المجموعات","समूह","群组","グループ","그룹","Grup"],"Mitglieder":["Členovia","Členové","Members","Członkowie","Tagok","Membres","Miembros","Membros","Membri","Üyeler","Учасники","Участники","الأعضاء","सदस्य","成员","メンバー","회원","Anggota"],"Nachrichten":["Správy","Zprávy","Messages","Wiadomości","Üzenetek","Messages","Mensajes","Mensagens","Messaggi","Mesajlar","Повідомлення","Сообщения","الرسائل","संदेश","消息","メッセージ","메시지","Pesan"],"Abmelden":["Odhlásiť","Odhlásit","Sign out","Wyloguj się","Kijelentkezés","Se déconnecter","Cerrar sesión","Sair","Esci","Çıkış yap","Вийти","Выйти","تسجيل الخروج","लॉग आउट","退出登录","ログアウト","로그아웃","Keluar"],"Start":["Domov","Domů","Home","Strona główna","Kezdőlap","Accueil","Inicio","Início","Home","Ana sayfa","Головна","Главная","الرئيسية","होम","首页","ホーム","홈","Beranda"],"Entdecken":["Objavuj","Objevuj","Discover","Odkrywaj","Felfedezés","Découvrir","Descubrir","Explorar","Esplora","Keşfet","Огляд","Обзор","استكشاف","खोजें","发现","探す","탐색","Jelajahi"],"Erstellen":["Vytvoriť","Vytvořit","Create","Utwórz","Létrehozás","Créer","Crear","Criar","Crea","Oluştur","Створити","Создать","إنشاء","बनाएँ","创建","作成","만들기","Buat"],"Profil":["Profil","Profil","Profile","Profil","Profil","Profil","Perfil","Perfil","Profilo","Profil","Профіль","Профиль","الملف الشخصي","प्रोफ़ाइल","个人资料","プロフィール","프로필","Profil"],"Dein Community-Feed":["Tvoja komunita","Tvoje komunita","Your community feed","Twoja społeczność","Közösségi hírfolyamod","Ton fil communautaire","Tu comunidad","A tua comunidade","La tua comunità","Topluluk akışın","Твоя спільнота","Твоё сообщество","مجتمعك","आपका समुदाय","你的社区动态","コミュニティフィード","내 커뮤니티 피드","Komunitasmu"],"Für dich entdecken":["Pre teba","Pro tebe","Discover for you","Dla Ciebie","Neked ajánljuk","Pour toi","Para ti","Para ti","Per te","Senin için","Для тебе","Для тебя","لك","आपके लिए","为你推荐","あなたへのおすすめ","맞춤 추천","Untukmu"],"Aktivitäten entdecken":["Objavuj aktivity","Objevuj aktivity","Discover activities","Odkrywaj wydarzenia","Programok felfedezése","Découvrir les activités","Descubrir actividades","Explorar atividades","Scopri attività","Etkinlikleri keşfet","Знайти події","Найти события","استكشاف الأنشطة","गतिविधियाँ खोजें","发现活动","イベントを探す","활동 찾기","Jelajahi aktivitas"],"Aktualisieren":["Obnoviť","Obnovit","Refresh","Odśwież","Frissítés","Actualiser","Actualizar","Atualizar","Aggiorna","Yenile","Оновити","Обновить","تحديث","रीफ़्रेश","刷新","更新","새로고침","Muat ulang"],"Community-Gruppen":["Komunitné skupiny","Komunitní skupiny","Community groups","Grupy społecznościowe","Közösségi csoportok","Groupes communautaires","Grupos de la comunidad","Grupos comunitários","Gruppi della comunità","Topluluk grupları","Групи спільноти","Группы сообщества","مجموعات المجتمع","सामुदायिक समूह","社区群组","コミュニティグループ","커뮤니티 그룹","Grup komunitas"],"Menschen entdecken":["Objavuj ľudí","Objevuj lidi","Discover people","Poznawaj ludzi","Ismerj meg embereket","Rencontrer des personnes","Conocer gente","Conhecer pessoas","Conosci persone","İnsanlarla tanış","Знайомства","Знакомства","التعرف على أشخاص","लोगों से मिलें","认识新朋友","人と出会う","사람 만나기","Kenali orang baru"],"Mein Profil":["Môj profil","Můj profil","My profile","Mój profil","Profilom","Mon profil","Mi perfil","O meu perfil","Il mio profilo","Profilim","Мій профіль","Мой профиль","ملفي الشخصي","मेरी प्रोफ़ाइल","我的资料","マイプロフィール","내 프로필","Profil saya"],"Private Nachrichten":["Súkromné správy","Soukromé zprávy","Private messages","Wiadomości prywatne","Privát üzenetek","Messages privés","Mensajes privados","Mensagens privadas","Messaggi privati","Özel mesajlar","Приватні повідомлення","Личные сообщения","الرسائل الخاصة","निजी संदेश","私信","個人メッセージ","개인 메시지","Pesan pribadi"],"Benachrichtigungen":["Upozornenia","Oznámení","Notifications","Powiadomienia","Értesítések","Notifications","Notificaciones","Notificações","Notifiche","Bildirimler","Сповіщення","Уведомления","الإشعارات","सूचनाएँ","通知","通知","알림","Notifikasi"],"Schließen":["Zavrieť","Zavřít","Close","Zamknij","Bezárás","Fermer","Cerrar","Fechar","Chiudi","Kapat","Закрити","Закрыть","إغلاق","बंद करें","关闭","閉じる","닫기","Tutup"],"Neue Aktivität":["Nová aktivita","Nová aktivita","New activity","Nowe wydarzenie","Új program","Nouvelle activité","Nueva actividad","Nova atividade","Nuova attività","Yeni etkinlik","Нова подія","Новое событие","نشاط جديد","नई गतिविधि","新活动","新しいイベント","새 활동","Aktivitas baru"],"Aktivität speichern":["Uložiť aktivitu","Uložit aktivitu","Save activity","Zapisz wydarzenie","Program mentése","Enregistrer l’activité","Guardar actividad","Guardar atividade","Salva attività","Etkinliği kaydet","Зберегти подію","Сохранить событие","حفظ النشاط","गतिविधि सहेजें","保存活动","イベントを保存","활동 저장","Simpan aktivitas"],"Dein ZAZIMO Konto":["Tvoj účet ZAZIMO","Tvůj účet ZAZIMO","Your ZAZIMO account","Twoje konto ZAZIMO","ZAZIMO-fiókod","Ton compte ZAZIMO","Tu cuenta ZAZIMO","A tua conta ZAZIMO","Il tuo account ZAZIMO","ZAZIMO hesabın","Твій акаунт ZAZIMO","Твой аккаунт ZAZIMO","حسابك في ZAZIMO","आपका ZAZIMO खाता","你的 ZAZIMO 账户","ZAZIMO アカウント","내 ZAZIMO 계정","Akun ZAZIMO kamu"],"Anmelden":["Prihlásiť","Přihlásit","Sign in","Zaloguj się","Bejelentkezés","Se connecter","Iniciar sesión","Entrar","Accedi","Giriş yap","Увійти","Войти","تسجيل الدخول","लॉग इन","登录","ログイン","로그인","Masuk"],"Registrieren":["Registrovať","Registrovat","Register","Zarejestruj się","Regisztráció","S’inscrire","Registrarse","Registar","Registrati","Kaydol","Зареєструватися","Зарегистрироваться","التسجيل","पंजीकरण","注册","登録","가입","Daftar"],"Profil speichern":["Uložiť profil","Uložit profil","Save profile","Zapisz profil","Profil mentése","Enregistrer le profil","Guardar perfil","Guardar perfil","Salva profilo","Profili kaydet","Зберегти профіль","Сохранить профиль","حفظ الملف الشخصي","प्रोफ़ाइल सहेजें","保存资料","プロフィールを保存","프로필 저장","Simpan profil"],"Gruppen suchen":["Hľadať skupiny","Hledat skupiny","Search groups","Szukaj grup","Csoportok keresése","Rechercher des groupes","Buscar grupos","Pesquisar grupos","Cerca gruppi","Grup ara","Пошук груп","Поиск групп","البحث عن مجموعات","समूह खोजें","搜索群组","グループを検索","그룹 검색","Cari grup"],"Name, Ort oder Interesse":["Meno, mesto alebo záujem","Jméno, město nebo zájem","Name, city or interest","Imię, miejscowość lub zainteresowanie","Név, település vagy érdeklődési kör","Nom, ville ou centre d’intérêt","Nombre, ciudad o interés","Nome, cidade ou interesse","Nome, città o interesse","Ad, şehir veya ilgi alanı","Ім’я, місто або інтерес","Имя, город или интерес","الاسم أو المدينة أو الاهتمام","नाम, शहर या रुचि","姓名、城市或兴趣","名前、都市、興味","이름, 도시 또는 관심사","Nama, kota atau minat"],"Titel, Ort oder Beschreibung suchen":["Hľadať názov, miesto alebo popis","Hledat název, místo nebo popis","Search title, location or description","Szukaj tytułu, miejsca lub opisu","Keresés cím, hely vagy leírás alapján","Rechercher par titre, lieu ou description","Buscar por título, lugar o descripción","Pesquisar título, local ou descrição","Cerca titolo, luogo o descrizione","Başlık, yer veya açıklama ara","Пошук за назвою, місцем або описом","Поиск по названию, месту или описанию","البحث بالعنوان أو المكان أو الوصف","शीर्षक, स्थान या विवरण खोजें","搜索标题、地点或描述","タイトル、場所、説明を検索","제목, 장소 또는 설명 검색","Cari judul, lokasi atau deskripsi"]};
+const translations={
+  "Du hast in den letzten 24 Stunden 30 Freundschaftsanfragen gesendet. Bitte versuche es später erneut.":["Za posledných 24 hodín si už odoslal 30 žiadostí o priateľstvo. Skús to neskôr.","Za posledních 24 hodin jsi už poslal 30 žádostí o přátelství. Zkus to později.","You’ve sent 30 friend requests in the past 24 hours. Please try again later.","Limit 30 zaproszeń do znajomych w ciągu ostatnich 24 godzin został osiągnięty. Spróbuj ponownie później.","Az elmúlt 24 órában már 30 ismerősnek jelölést küldtél. Próbáld újra később.","Vous avez envoyé 30 demandes d’amitié au cours des dernières 24 heures. Réessayez plus tard.","Has enviado 30 solicitudes de amistad en las últimas 24 horas. Inténtalo más tarde.","Você enviou 30 pedidos de amizade nas últimas 24 horas. Tente novamente mais tarde.","Hai inviato 30 richieste di amicizia nelle ultime 24 ore. Riprova più tardi.","Son 24 saatte 30 arkadaşlık isteği gönderdin. Lütfen daha sonra tekrar dene.","За останні 24 години ви надіслали 30 запитів у друзі. Спробуйте пізніше.","За последние 24 часа вы отправили 30 заявок в друзья. Попробуйте позже.","أرسلت 30 طلب صداقة خلال آخر 24 ساعة. حاول مرة أخرى لاحقًا.","आपने पिछले 24 घंटों में दोस्ती के 30 अनुरोध भेजे हैं। बाद में फिर कोशिश करें।","过去 24 小时内你已发送 30 个好友请求。请稍后再试。","過去24時間に友達申請を30件送信しました。しばらくしてからもう一度お試しください。","지난 24시간 동안 친구 요청을 30건 보냈습니다. 나중에 다시 시도해 주세요.","Kamu telah mengirim 30 permintaan pertemanan dalam 24 jam terakhir. Coba lagi nanti."],
+  "Die anfragende Person hat das Kontaktlimit von 5 neuen Kontakten in 24 Stunden erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.":["Odosielateľ žiadosti dosiahol limit 5 nových kontaktov za 24 hodín. Žiadosť zostáva otvorená. Skús ju prijať neskôr.","Odesílatel žádosti dosáhl limitu 5 nových kontaktů za 24 hodin. Žádost zůstává otevřená. Zkus ji přijmout později.","The requester has reached their limit of 5 new contacts in 24 hours. The request remains pending. Try accepting it later.","Osoba wysyłająca zaproszenie osiągnęła limit 5 nowych kontaktów w ciągu 24 godzin. Zaproszenie nadal czeka na przyjęcie. Spróbuj później.","A kérelmező elérte a 24 órán belüli 5 új kapcsolat korlátját. A kérés függőben marad. Próbáld újra később.","La personne qui a envoyé la demande a atteint sa limite de 5 nouveaux contacts en 24 heures. La demande reste en attente. Réessayez plus tard.","La persona que envió la solicitud ha alcanzado el límite de 5 contactos nuevos en 24 horas. La solicitud sigue pendiente. Inténtalo más tarde.","Quem enviou o pedido atingiu o limite de 5 novos contatos em 24 horas. O pedido continua pendente. Tente novamente mais tarde.","Chi ha inviato la richiesta ha raggiunto il limite di 5 nuovi contatti in 24 ore. La richiesta rimane in sospeso. Riprova più tardi.","İsteği gönderen kişi 24 saatte 5 yeni kişi sınırına ulaştı. İstek beklemede kalacak. Daha sonra tekrar dene.","Відправник запиту досяг ліміту в 5 нових контактів за 24 години. Запит залишається в очікуванні. Спробуйте прийняти його пізніше.","Отправитель заявки достиг лимита в 5 новых контактов за 24 часа. Заявка остаётся на рассмотрении. Попробуйте принять её позже.","بلغ مُرسِل الطلب حدّ 5 جهات اتصال جديدة خلال 24 ساعة. سيبقى الطلب معلّقًا. حاول قبوله لاحقًا.","अनुरोध भेजने वाला व्यक्ति 24 घंटों में 5 नए संपर्कों की सीमा तक पहुँच गया है। अनुरोध लंबित रहेगा। इसे बाद में स्वीकार करने की कोशिश करें।","请求发送者已达到 24 小时内新增 5 位联系人的上限。请求仍待处理，请稍后再试。","申請者が24時間に追加できる新しい連絡先の上限（5人）に達しました。申請は保留中です。後でもう一度承認してください。","요청자가 24시간 동안 추가할 수 있는 새 연락처 한도인 5명에 도달했습니다. 요청은 대기 상태로 유지됩니다. 나중에 다시 수락해 주세요.","Pengirim permintaan telah mencapai batas 5 kontak baru dalam 24 jam. Permintaan masih tertunda. Coba terima lagi nanti."],
+"Gemeinsam mehr erleben":["Zažime spolu viac","Zažijme spolu více","Experience more together","Przeżyjmy razem więcej","Éljünk át együtt többet","Vivons plus de moments ensemble","Vivamos más experiencias juntos","Vivamos mais experiências juntos","Viviamo più esperienze insieme","Birlikte daha çok deneyim yaşayalım","Більше вражень разом","Больше впечатлений вместе","لنخض المزيد من التجارب معًا","साथ मिलकर और अनुभव करें","一起体验更多","一緒にもっと体験しよう","함께 더 많은 경험을","Rasakan lebih banyak bersama"],"Entdecke Aktivitäten, lerne neue Menschen kennen und erlebe unvergessliche Momente.":["Objavuj aktivity, spoznávaj nových ľudí a zaži nezabudnuteľné chvíle.","Objevuj aktivity, poznávej nové lidi a zažij nezapomenutelné chvíle.","Discover activities, meet new people and make unforgettable memories.","Odkrywaj aktywności, poznawaj nowych ludzi i przeżywaj niezapomniane chwile.","Fedezz fel programokat, ismerj meg új embereket és szerezz felejthetetlen élményeket.","Découvre des activités, rencontre de nouvelles personnes et vis des moments inoubliables.","Descubre actividades, conoce gente nueva y vive momentos inolvidables.","Descobre atividades, conhece novas pessoas e vive momentos inesquecíveis.","Scopri attività, conosci nuove persone e vivi momenti indimenticabili.","Etkinlikleri keşfet, yeni insanlarla tanış ve unutulmaz anlar yaşa.","Відкривай події, знайомся з людьми та переживай незабутні моменти.","Открывай события, знакомься с людьми и переживай незабываемые моменты.","اكتشف الأنشطة وتعرف على أشخاص جدد وعش لحظات لا تُنسى.","गतिविधियाँ खोजें, नए लोगों से मिलें और यादगार पल जिएँ।","发现活动，结识新朋友，创造难忘的回忆。","アクティビティを見つけ、新しい人と出会い、忘れられない思い出を作ろう。","활동을 찾고 새로운 사람들을 만나 잊지 못할 추억을 만드세요.","Temukan aktivitas, kenali orang baru, dan ciptakan momen tak terlupakan."],"Aktivität erstellen":["Vytvoriť aktivitu","Vytvořit aktivitu","Create activity","Utwórz wydarzenie","Program létrehozása","Créer une activité","Crear actividad","Criar atividade","Crea attività","Etkinlik oluştur","Створити подію","Создать событие","إنشاء نشاط","गतिविधि बनाएँ","创建活动","イベントを作成","활동 만들기","Buat aktivitas"],"Anmelden / Registrieren":["Prihlásiť / Registrovať","Přihlásit / Registrovat","Sign in / Register","Zaloguj się / Zarejestruj się","Bejelentkezés / Regisztráció","Se connecter / S’inscrire","Iniciar sesión / Registrarse","Entrar / Registar","Accedi / Registrati","Giriş yap / Kaydol","Увійти / Зареєструватися","Войти / Зарегистрироваться","تسجيل الدخول / التسجيل","लॉग इन / पंजीकरण","登录 / 注册","ログイン / 登録","로그인 / 가입","Masuk / Daftar"],"Gruppen":["Skupiny","Skupiny","Groups","Grupy","Csoportok","Groupes","Grupos","Grupos","Gruppi","Gruplar","Групи","Группы","المجموعات","समूह","群组","グループ","그룹","Grup"],"Mitglieder":["Členovia","Členové","Members","Członkowie","Tagok","Membres","Miembros","Membros","Membri","Üyeler","Учасники","Участники","الأعضاء","सदस्य","成员","メンバー","회원","Anggota"],"Nachrichten":["Správy","Zprávy","Messages","Wiadomości","Üzenetek","Messages","Mensajes","Mensagens","Messaggi","Mesajlar","Повідомлення","Сообщения","الرسائل","संदेश","消息","メッセージ","메시지","Pesan"],"Abmelden":["Odhlásiť","Odhlásit","Sign out","Wyloguj się","Kijelentkezés","Se déconnecter","Cerrar sesión","Sair","Esci","Çıkış yap","Вийти","Выйти","تسجيل الخروج","लॉग आउट","退出登录","ログアウト","로그아웃","Keluar"],"Start":["Domov","Domů","Home","Strona główna","Kezdőlap","Accueil","Inicio","Início","Home","Ana sayfa","Головна","Главная","الرئيسية","होम","首页","ホーム","홈","Beranda"],"Entdecken":["Objavuj","Objevuj","Discover","Odkrywaj","Felfedezés","Découvrir","Descubrir","Explorar","Esplora","Keşfet","Огляд","Обзор","استكشاف","खोजें","发现","探す","탐색","Jelajahi"],"Erstellen":["Vytvoriť","Vytvořit","Create","Utwórz","Létrehozás","Créer","Crear","Criar","Crea","Oluştur","Створити","Создать","إنشاء","बनाएँ","创建","作成","만들기","Buat"],"Profil":["Profil","Profil","Profile","Profil","Profil","Profil","Perfil","Perfil","Profilo","Profil","Профіль","Профиль","الملف الشخصي","प्रोफ़ाइल","个人资料","プロフィール","프로필","Profil"],"Dein Community-Feed":["Tvoja komunita","Tvoje komunita","Your community feed","Twoja społeczność","Közösségi hírfolyamod","Ton fil communautaire","Tu comunidad","A tua comunidade","La tua comunità","Topluluk akışın","Твоя спільнота","Твоё сообщество","مجتمعك","आपका समुदाय","你的社区动态","コミュニティフィード","내 커뮤니티 피드","Komunitasmu"],"Für dich entdecken":["Pre teba","Pro tebe","Discover for you","Dla Ciebie","Neked ajánljuk","Pour toi","Para ti","Para ti","Per te","Senin için","Для тебе","Для тебя","لك","आपके लिए","为你推荐","あなたへのおすすめ","맞춤 추천","Untukmu"],"Aktivitäten entdecken":["Objavuj aktivity","Objevuj aktivity","Discover activities","Odkrywaj wydarzenia","Programok felfedezése","Découvrir les activités","Descubrir actividades","Explorar atividades","Scopri attività","Etkinlikleri keşfet","Знайти події","Найти события","استكشاف الأنشطة","गतिविधियाँ खोजें","发现活动","イベントを探す","활동 찾기","Jelajahi aktivitas"],"Aktualisieren":["Obnoviť","Obnovit","Refresh","Odśwież","Frissítés","Actualiser","Actualizar","Atualizar","Aggiorna","Yenile","Оновити","Обновить","تحديث","रीफ़्रेश","刷新","更新","새로고침","Muat ulang"],"Community-Gruppen":["Komunitné skupiny","Komunitní skupiny","Community groups","Grupy społecznościowe","Közösségi csoportok","Groupes communautaires","Grupos de la comunidad","Grupos comunitários","Gruppi della comunità","Topluluk grupları","Групи спільноти","Группы сообщества","مجموعات المجتمع","सामुदायिक समूह","社区群组","コミュニティグループ","커뮤니티 그룹","Grup komunitas"],"Menschen entdecken":["Objavuj ľudí","Objevuj lidi","Discover people","Poznawaj ludzi","Ismerj meg embereket","Rencontrer des personnes","Conocer gente","Conhecer pessoas","Conosci persone","İnsanlarla tanış","Знайомства","Знакомства","التعرف على أشخاص","लोगों से मिलें","认识新朋友","人と出会う","사람 만나기","Kenali orang baru"],"Mein Profil":["Môj profil","Můj profil","My profile","Mój profil","Profilom","Mon profil","Mi perfil","O meu perfil","Il mio profilo","Profilim","Мій профіль","Мой профиль","ملفي الشخصي","मेरी प्रोफ़ाइल","我的资料","マイプロフィール","내 프로필","Profil saya"],"Private Nachrichten":["Súkromné správy","Soukromé zprávy","Private messages","Wiadomości prywatne","Privát üzenetek","Messages privés","Mensajes privados","Mensagens privadas","Messaggi privati","Özel mesajlar","Приватні повідомлення","Личные сообщения","الرسائل الخاصة","निजी संदेश","私信","個人メッセージ","개인 메시지","Pesan pribadi"],"Benachrichtigungen":["Upozornenia","Oznámení","Notifications","Powiadomienia","Értesítések","Notifications","Notificaciones","Notificações","Notifiche","Bildirimler","Сповіщення","Уведомления","الإشعارات","सूचनाएँ","通知","通知","알림","Notifikasi"],"Schließen":["Zavrieť","Zavřít","Close","Zamknij","Bezárás","Fermer","Cerrar","Fechar","Chiudi","Kapat","Закрити","Закрыть","إغلاق","बंद करें","关闭","閉じる","닫기","Tutup"],"Neue Aktivität":["Nová aktivita","Nová aktivita","New activity","Nowe wydarzenie","Új program","Nouvelle activité","Nueva actividad","Nova atividade","Nuova attività","Yeni etkinlik","Нова подія","Новое событие","نشاط جديد","नई गतिविधि","新活动","新しいイベント","새 활동","Aktivitas baru"],"Aktivität speichern":["Uložiť aktivitu","Uložit aktivitu","Save activity","Zapisz wydarzenie","Program mentése","Enregistrer l’activité","Guardar actividad","Guardar atividade","Salva attività","Etkinliği kaydet","Зберегти подію","Сохранить событие","حفظ النشاط","गतिविधि सहेजें","保存活动","イベントを保存","활동 저장","Simpan aktivitas"],"Dein ZAZIMO Konto":["Tvoj účet ZAZIMO","Tvůj účet ZAZIMO","Your ZAZIMO account","Twoje konto ZAZIMO","ZAZIMO-fiókod","Ton compte ZAZIMO","Tu cuenta ZAZIMO","A tua conta ZAZIMO","Il tuo account ZAZIMO","ZAZIMO hesabın","Твій акаунт ZAZIMO","Твой аккаунт ZAZIMO","حسابك في ZAZIMO","आपका ZAZIMO खाता","你的 ZAZIMO 账户","ZAZIMO アカウント","내 ZAZIMO 계정","Akun ZAZIMO kamu"],"Anmelden":["Prihlásiť","Přihlásit","Sign in","Zaloguj się","Bejelentkezés","Se connecter","Iniciar sesión","Entrar","Accedi","Giriş yap","Увійти","Войти","تسجيل الدخول","लॉग इन","登录","ログイン","로그인","Masuk"],"Registrieren":["Registrovať","Registrovat","Register","Zarejestruj się","Regisztráció","S’inscrire","Registrarse","Registar","Registrati","Kaydol","Зареєструватися","Зарегистрироваться","التسجيل","पंजीकरण","注册","登録","가입","Daftar"],"Profil speichern":["Uložiť profil","Uložit profil","Save profile","Zapisz profil","Profil mentése","Enregistrer le profil","Guardar perfil","Guardar perfil","Salva profilo","Profili kaydet","Зберегти профіль","Сохранить профиль","حفظ الملف الشخصي","प्रोफ़ाइल सहेजें","保存资料","プロフィールを保存","프로필 저장","Simpan profil"],"Gruppen suchen":["Hľadať skupiny","Hledat skupiny","Search groups","Szukaj grup","Csoportok keresése","Rechercher des groupes","Buscar grupos","Pesquisar grupos","Cerca gruppi","Grup ara","Пошук груп","Поиск групп","البحث عن مجموعات","समूह खोजें","搜索群组","グループを検索","그룹 검색","Cari grup"],"Name, Ort oder Interesse":["Meno, mesto alebo záujem","Jméno, město nebo zájem","Name, city or interest","Imię, miejscowość lub zainteresowanie","Név, település vagy érdeklődési kör","Nom, ville ou centre d’intérêt","Nombre, ciudad o interés","Nome, cidade ou interesse","Nome, città o interesse","Ad, şehir veya ilgi alanı","Ім’я, місто або інтерес","Имя, город или интерес","الاسم أو المدينة أو الاهتمام","नाम, शहर या रुचि","姓名、城市或兴趣","名前、都市、興味","이름, 도시 또는 관심사","Nama, kota atau minat"],"Titel, Ort oder Beschreibung suchen":["Hľadať názov, miesto alebo popis","Hledat název, místo nebo popis","Search title, location or description","Szukaj tytułu, miejsca lub opisu","Keresés cím, hely vagy leírás alapján","Rechercher par titre, lieu ou description","Buscar por título, lugar o descripción","Pesquisar título, local ou descrição","Cerca titolo, luogo o descrizione","Başlık, yer veya açıklama ara","Пошук за назвою, місцем або описом","Поиск по названию, месту или описанию","البحث بالعنوان أو المكان أو الوصف","शीर्षक, स्थान या विवरण खोजें","搜索标题、地点或描述","タイトル、場所、説明を検索","제목, 장소 또는 설명 검색","Cari judul, lokasi atau deskripsi"]};
 document.getElementById("premiumOpen").onclick=()=>{const p=document.getElementById("premiumPanel");p.classList.remove("hidden");p.scrollIntoView({behavior:"smooth"});};document.getElementById("premiumClose").onclick=()=>document.getElementById("premiumPanel").classList.add("hidden");
 const historyPanel=document.getElementById("historyPrivacy"),
  historyCheck=document.getElementById("historyVisible"),
@@ -5324,6 +5623,7 @@ refreshAppeals=()=>{
 };
 more.onclick=loadAppeals;await loadAppeals();}catch{if(latest())list.textContent="Nicht verfügbar.";}}load();};
 const memberNotices={
+ friendUnknown:["Freundschaftsstatus nicht bestätigt. Bitte aktualisieren und erneut prüfen.","Friendship status not confirmed. Refresh and check again.","Stav priateľstva sa nepotvrdil. Obnov a skontroluj ho znova.","Stav přátelství se nepotvrdil. Obnov a zkontroluj jej znovu."],
  nearbyEmpty:["Keine Treffer. Prüfe den Suchradius und ob du deinen Standort in den letzten 30 Tagen geteilt hast.","No results. Check the radius and whether you shared your location within the last 30 days.","Bez výsledkov. Skontroluj okruh a či si za posledných 30 dní zdieľal polohu.","Bez výsledků. Zkontroluj okruh a zda jsi v posledních 30 dnech sdílel polohu."],
  contactsLeft:["Neue Kontakte: {n} von 5 übrig","New contacts: {n} of 5 left","Nové kontakty – zostáva {n} z 5","Nové kontakty – zbývá {n} z 5"],
  likesLeft:["Foto-Likes: {n} von 5 übrig","Photo likes: {n} of 5 left","Lajky na fotky – zostáva {n} z 5","Lajky na fotky – zbývá {n} z 5"],

@@ -115,7 +115,7 @@ async function createApp(t, fetchOverride) {
     if (override !== undefined) return override;
     const rows = fixtures.rows;
     if (pathname.endsWith('/profiles')) return Response.json(searchParams.has('id') ? [] : rows);
-    if (pathname.endsWith('/user_blocks')) return Response.json([{ blocked_id: uid(5) }]);
+    if (pathname.endsWith('/user_blocks')) return Response.json(searchParams.has('blocked_id') && searchParams.get('blocked_id').startsWith('gt.') ? [] : [{ blocked_id: uid(5) }]);
     if (pathname.endsWith('/recommend_members')) return Response.json([{ user_id: uid(6), display_name: 'Bravo' }]);
     if (pathname.endsWith('/nearby_members')) return Response.json(rows.map(p => ({ member_id: p.id, distance_band: '5–10 km' })));
     if (pathname.endsWith('/search_members_advanced')) return Response.json([...rows, profile(1, 'Self')]);
@@ -266,6 +266,7 @@ test('Accepting a request immediately removes it from nearby pending requests', 
   let status = 'pending';
   const { byId, tick } = await openDirectory(t, (url, opts) => {
     if (!url.includes('/friendships')) return;
+    if (new URL(url).searchParams.get('id')?.startsWith('gt.')) return Response.json([]);
     if (opts.method === 'PATCH') status = 'accepted';
     return Response.json([{ id: uid(88), requester_id: uid(6), recipient_id: uid(1), status }]);
   });
