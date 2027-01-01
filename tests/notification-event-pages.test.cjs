@@ -45,7 +45,7 @@ function inbox({total=101,quiet=false,disabled=false,range,fail=()=>false,pause,
   localStorage:{getItem:key=>key==="zazimo.eventChanges.A"&&disabled?"false":key==="zazimo.reminders.A"&&reminders?"true":null},
   fetch:async(path,options)=>{
    if(path.startsWith("/rest/v1/direct_messages?"))return {ok:!failMessages(),json:async()=>messageRows??Array.from({length:other},(_,i)=>({id:"00000000-0000-4000-8000-"+String(i).padStart(12,"0"),recipient_id:"A",read_at:null}))};
-   if(path.startsWith("/rest/v1/friendships?"))return {ok:true,json:async()=>requestRows};
+   if(path.startsWith("/rest/v1/friendships?"))return {ok:!failCategory("friends"),status:503,json:async()=>requestRows};
    const category=Object.entries({eventChat:"/rest/v1/rpc/event_chat_unread",mutes:"/rest/v1/event_chat_mutes",transfers:"/rest/v1/ownership_transfer_requests",pins:"/rest/v1/event_chat_pins",reads:"/rest/v1/event_announcement_reads"}).find(([,prefix])=>path.startsWith(prefix))?.[0];
    if(category){if(category==="reads"&&options.method==="POST"){actions.push("ack");return {ok:true,json:async()=>null};}return {ok:!failCategory(category),status:503,json:async()=>category==="eventChat"?chatRows:category==="pins"?pinRows:category==="mutes"?muteRows:category==="reads"?readRows:category==="transfers"?transferRows:[]};}
    if(path.startsWith("/rest/v1/events?")){actions.push("lookup");const rows=eventLookup?await eventLookup():null;return {ok:true,json:async()=>rows??[{id:fixtureEvent,title:"Activity",organizer_id:"owner"}]};}
@@ -199,7 +199,7 @@ test("an outage in a second category retains the current account's expanded list
  const loaded=h.entries();
  offline=true;await h.load();
  assert.equal(h.entries()===loaded,true);
- assert.equal(h.bell.textContent,"🔔 ?");
+ assert.equal(h.bell.textContent,"🔔 101+");
  const retry=h.list.children[0];
  assert.match(retry.textContent,/Skús znova/);
  offline=false;retry.onclick();
@@ -259,6 +259,33 @@ test("unavailable optional notification categories mark the bell partial and ret
   assert.doesNotMatch(h.list.textContent,/Skús znova/,category);
  }
 });
+test("recipient category transport failures preserve independent counts and recover on retry",async()=>{
+ const id=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
+ const pending=i=>({id:id(i),recipient_id:"A",status:"pending"});
+ const message={id:id(101),recipient_id:"A",read_at:null};
+ const categories=["messages","friends","transfers"];
+ for(const failed of [["messages"],["friends"],["transfers"],categories]){
+  let unavailable=new Set(failed);
+  const h=inbox({total:0,disabled:true,prefs:{messages:true,friends:true,transfers:true},messageRows:[message],
+   requestRows:[pending(201),pending(202)],transferRows:[pending(301),pending(302),pending(303)],
+   failMessages:()=>unavailable.has("messages"),failCategory:category=>unavailable.has(category)});
+  await h.load();
+  const count=categories.reduce((n,category,i)=>n+(unavailable.has(category)?0:i+1),0);
+  assert.equal(h.bell.textContent,"🔔 "+(count?count+"+":"?"),failed.join(","));
+  assert.equal(h.bell["aria-label"],(count?count+"+":"?")+" Benachrichtigungen");
+  for(const [category,label] of [["messages","Neprečítané správy: 1"],["friends","Nové žiadosti o priateľstvo: 2"],["transfers","Čakajúce žiadosti o prevod: 3"]]){
+   assert.equal(h.list.children.some(row=>row.textContent===label),!unavailable.has(category),category);
+  }
+  const retry=h.list.children.find(row=>row.textContent==="Skús znova");
+  assert.ok(retry);
+  assert.doesNotMatch(h.list.textContent,/Žiadne nové/);
+  unavailable.clear();retry.onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.bell.textContent,"🔔 6");
+  assert.doesNotMatch(h.list.textContent,/Skús znova/);
+ }
+});
+
 test("an unknown optional count is not presented as an empty inbox, including quiet hours",async()=>{
  for(const quiet of [false,true]){
   const h=inbox({total:0,quiet,prefs:{chats:true},failCategory:name=>name==="eventChat"});

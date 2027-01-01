@@ -665,6 +665,47 @@ async function checkDirectory(browser, viewport) {
     await page.context().setOffline(false);
     await page.evaluate(()=>{retireNotificationRefresh();demo.notificationPoll.release?.([]);api=demo.notificationPoll.original;});
   }
+  // A failed private recipient category must not hide independent known counts.
+  await page.evaluate(async()=>{
+    retireNotificationRefresh();
+    const user=session.user.id,keys=["notifications","reminders","eventChanges","quietHours","friendNotificationSeen","groupNotifications"].map(key=>"zazimo."+key+"."+user);
+    const saved=keys.map(key=>[key,localStorage.getItem(key)]);
+    const bell=document.getElementById("notificationsOpen"),list=document.getElementById("notificationsList");
+    const id=i=>"aaaabbbb-cccc-4ddd-8eee-"+String(i).padStart(12,"0");
+    const pending=i=>({id:id(i),recipient_id:user,status:"pending"});
+    const categories=["messages","friends","transfers"];
+    const labels=[noticeText(0)+": 1",noticeText(1)+": 2",noticeText(3)+"3"];
+    let failures=new Set(),disabled=new Set(),reads=[];
+    const request=async(path)=>{
+      if(path.startsWith("/rest/v1/notification_preferences?"))return [{user_id:user,messages:!disabled.has("messages"),friends:!disabled.has("friends"),transfers:!disabled.has("transfers"),chats:false,friend_events:false,friend_posts:false,reminders:false,event_changes:false,quiet_enabled:false,quiet_start:"22:00:00",quiet_end:"07:00:00",timezone:"UTC"}];
+      const category=path.startsWith("/rest/v1/direct_messages?")?"messages":path.startsWith("/rest/v1/friendships?")?"friends":path.startsWith("/rest/v1/ownership_transfer_requests?")?"transfers":null;
+      if(!category)return [];
+      reads.push(category);
+      if(failures.has(category))throw Error("fixture transport failure");
+      if(category==="messages")return [{id:id(901),recipient_id:user,read_at:null}];
+      if(category==="friends")return [pending(902),pending(903)];
+      return [pending(904),pending(905),pending(906)];
+    };
+    try{
+      localStorage.setItem("zazimo.groupNotifications."+user,"[]");
+      for(const failed of [["messages"],["friends"],["transfers"],categories,[]]){
+        failures=new Set(failed);reads=[];
+        await performNotificationRefresh(user,()=>session?.user?.id===user,request);
+        const count=categories.reduce((n,key,i)=>n+(failures.has(key)?0:i+1),0);
+        const expected=failed.length?(count?count+"+":"?"):String(count);
+        if(bell.getAttribute("aria-label")!==expected+" Benachrichtigungen")throw Error("Invalid partial count "+failed.join(",")+": "+bell.getAttribute("aria-label"));
+        const buttons=[...list.querySelectorAll("button")].map(node=>node.textContent);
+        categories.forEach((key,i)=>{if(buttons.includes(labels[i])===failures.has(key))throw Error("Wrong recipient row "+key);});
+        if(buttons.includes(eventNoticeText(8))!==!!failed.length||reads.length!==3)throw Error("Invalid category retry or dispatch");
+      }
+      disabled=new Set(categories);reads=[];failures=new Set(categories);
+      await performNotificationRefresh(user,()=>session?.user?.id===user,request);
+      if(reads.length||bell.getAttribute("aria-label")!=="0 Benachrichtigungen")throw Error("Disabled categories must not be fetched");
+    }finally{
+      for(const [key,value] of saved){if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);}
+      retireNotificationRefresh();void refreshNotifications();
+    }
+  });
   // Real DOM notification acknowledgement: malformed receipt is reconciled, never replayed.
   await page.evaluate(async()=>{
     retireNotificationRefresh();
