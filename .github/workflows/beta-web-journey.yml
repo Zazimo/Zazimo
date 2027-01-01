@@ -1,0 +1,32 @@
+name: Real beta browser journey
+on:
+  push:
+    paths:
+      - 'tests/db/beta-web-journey-*'
+      - 'tests/beta-web-journey-browser.cjs'
+      - '.github/workflows/beta-web-journey.yml'
+  pull_request:
+    paths:
+      - 'tests/db/beta-web-journey-*'
+      - 'tests/beta-web-journey-browser.cjs'
+      - '.github/workflows/beta-web-journey.yml'
+permissions:
+  contents: read
+jobs:
+  browser-journey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - name: Run actual beta application against disposable local Auth and API
+        run: python3 -u tests/db/beta-web-journey-local.py
