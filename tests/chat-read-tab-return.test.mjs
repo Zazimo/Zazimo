@@ -6,9 +6,9 @@ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const source=html.slice(html.indexOf('let chatReadObserver='),html.indexOf('let messageLoadGeneration='))+
  html.match(/document.addEventListener\("visibilitychange",\(\)=>\{\n[^}]*?(?:\}[^}]*?)?loadMessages\(\);\n\}\);/)[0];
 test('returning to a tab requires fresh visibility before receipt',async()=>{
- let notify,change,loads=0,writes=0;
+ let notify,change,loads=0,writes=0,locationsClosed=0;
  const card={dataset:{chatId:'42'}};
- const context={session:{user:{id:'A'},access_token:'token'},loadMessages:()=>loads++,
+ const context={closeChatLocations:()=>locationsClosed++,session:{user:{id:'A'},access_token:'token'},loadMessages:()=>loads++,
  document:{hidden:false,addEventListener:(name,fn)=>change=fn,getElementById:()=>({value:'friend',classList:{contains:()=>false}})},
  IntersectionObserver:class{constructor(cb){notify=cb} observe(){} unobserve(){} disconnect(){}},
  messageCache:[],refreshUnreadBadge:()=>{},api:async()=>writes++};
@@ -17,6 +17,7 @@ test('returning to a tab requires fresh visibility before receipt',async()=>{
  const entries=[{target:card,isIntersecting:true,intersectionRect:{width:100,height:40},boundingClientRect:{height:40}}];
  watch();
  context.document.hidden=true;change();await notify(entries);
+ assert.equal(locationsClosed,1);
  context.document.hidden=false;change();await notify(entries);
  assert.equal(loads,1);assert.equal(writes,0);
  watch();await notify(entries);assert.equal(writes,1);

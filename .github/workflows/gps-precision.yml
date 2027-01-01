@@ -1,0 +1,138 @@
+name: GPS precision draft regression
+on:
+  push:
+    branches: ['feature/gps-approximate-privacy-53']
+    paths:
+      - 'supabase/drafts/revoke_client_non_dml_grants.sql'
+      - 'tests/db/gps-client-acl-dependency.sql'
+      - 'supabase/drafts/enforce_live_location_precision.sql'
+      - 'supabase/drafts/approximate_location_1km.sql'
+      - 'supabase/drafts/test_approximate_location_1km.sql'
+      - 'db/live-location-block-revocation-draft.sql'
+      - 'tests/db/gps-precision.test.sql'
+      - 'tests/db/gps-local-auth.mjs'
+      - 'tests/db/gps-local-auth.sql'
+      - 'tests/db/gps-staging-check.sql'
+      - 'db/build-gps-staging.mjs'
+      - 'db/gps-staging-*.sql'
+      - 'tests/gps-hosted-staging.test.mjs'
+      - 'tests/integration/staging-config.mjs'
+      - 'tests/db/gps-precision-concurrency.test.py'
+      - 'tests/db/live-location-http.test.py'
+      - 'db/live-location-release-check.sql'
+      - 'tests/db/live-location-release-check.test.py'
+      - 'tests/db/live-location-block-revocation.test.sql'
+      - 'db/live-location-restore-rpc-only-access.sql'
+      - '.github/workflows/gps-precision.yml'
+  pull_request:
+    paths:
+      - 'supabase/drafts/revoke_client_non_dml_grants.sql'
+      - 'tests/db/gps-client-acl-dependency.sql'
+      - 'supabase/drafts/*location*precision*.sql'
+      - 'supabase/drafts/*approximate_location*.sql'
+      - 'db/live-location-block-revocation-draft.sql'
+      - 'tests/db/gps-precision.test.sql'
+      - 'tests/db/gps-local-auth.mjs'
+      - 'tests/db/gps-local-auth.sql'
+      - 'tests/db/gps-staging-check.sql'
+      - 'db/build-gps-staging.mjs'
+      - 'db/gps-staging-*.sql'
+      - 'tests/gps-hosted-staging.test.mjs'
+      - 'tests/integration/staging-config.mjs'
+      - 'tests/db/gps-precision-concurrency.test.py'
+      - 'tests/db/live-location-http.test.py'
+      - 'db/live-location-release-check.sql'
+      - 'tests/db/live-location-release-check.test.py'
+      - 'tests/db/live-location-block-revocation.test.sql'
+      - 'db/live-location-restore-rpc-only-access.sql'
+      - '.github/workflows/gps-precision.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_precision_test
+          POSTGRES_PASSWORD: local-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_precision_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run disposable precision fixture
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-only
+          PGDATABASE: zazimo_precision_test
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/gps-precision.test.sql
+          python3 tests/db/gps-precision-concurrency.test.py
+  http:
+    name: PostgreSQL ${{ matrix.pg }} precision HTTP
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_gps_test
+          POSTGRES_PASSWORD: local-gps-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_gps_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise actual precision RPCs over disposable PostgREST
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-gps-fixture-only
+          PGDATABASE: zazimo_gps_test
+          EXPECTED_PG_MAJOR: ${{ matrix.pg }}
+        run: |
+          actual_major=$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")
+          test "$actual_major" = "$EXPECTED_PG_MAJOR"
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/live-location-block-revocation.test.sql
+          python3 tests/db/live-location-http.test.py --precision
+  signed-in-gps:
+    name: GPS with three disposable Supabase logins
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Check both GPS APIs and stored fixes on the runner
+        env:
+          ZAZIMO_RUN_HOSTED_GPS: 'false'
+        run: node --test tests/db/gps-local-auth.mjs
