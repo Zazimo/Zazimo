@@ -138,6 +138,7 @@ async function createApp(t, fetchOverride) {
   t.after(close);
   const env = {
     document, fixtures, fetch, console, URL, URLSearchParams, Event, TextEncoder, AbortController,
+    performance:{now:()=>time},
     crypto, queueMicrotask, NodeFilter: {}, location: new URL('https://app.invalid/'),
     navigator: { onLine: true, language: 'de', languages: ['de'] },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
