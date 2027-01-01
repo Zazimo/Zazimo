@@ -30,7 +30,7 @@ async function checkDirectory(browser, viewport) {
           return response([{ ...profile(3, 'Roma'), avatar_path: uid(3) + '/fixture.jpg' }]);
         return response(searchParams.has('id') ? [] : people);
       }
-      if (pathname.endsWith('/user_blocks')) return response([{ blocked_id: uid(4) }]);
+      if (pathname.endsWith('/user_blocks')) return response(new URL(url).searchParams.get('blocked_id')?.startsWith('gt.') ? [] : [{ blocked_id: uid(4) }]);
       if (pathname.endsWith('/is_platform_admin')) return response(false);
       if (pathname.endsWith('/premium_entitlements')) {
         if (demo.delayPremium) await new Promise(resolve => { demo.releasePremium = resolve; });

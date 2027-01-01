@@ -5,3 +5,51 @@ Allowed durations (minutes): 15, 60, 240, 480, 720, 1440. Free senders: 15 minut
 First scope: direct messages, explicit recipient and sender consent. Never publish live coordinates to the public feed. Server must enforce expiration and revocation on every read and update, verify sender identity and recipient access, and deny blocked pairs. No location history: overwrite latest fix only; purge expired/revoked coordinates. No automatic restart or extension. Display last update timestamp and stale status. Stop geolocation watch on logout, revocation or expiry. Browser background tracking is not guaranteed. Group/event sharing requires separate membership authorization and explicit audience confirmation.
 
 Acceptance tests: all six durations for Premium; Free 15 minutes allowed and all longer durations rejected server-side; Free recipients can view authorized shares; unauthorized third party denied; expired and revoked sessions unreadable; blocked pair denied; sender-only updates; no location access before consent; stale location indicator; no automatic restart. This document is a specification, not a deployed implementation.
+
+## Precision and map refresh candidate · 21 December 2026
+
+Sharing starts only after confirmation, with a roughly 1 km grid by default. A sender must choose precise sharing separately for each grant. Loading the embedded map also requires a separate action from the viewer.
+
+- Revision zero is reserved for approximate sharing. The draft database constraint prevents a precise row at revision zero. The viewer also rejects such a response before creating a link or map. An active grant with no coordinate fix cannot retain a previous fix timestamp; the migration clears legacy fixes before validating that constraint. Stopped rows may retain a timestamp until the existing purge, but are not readable. A positive revision alone does not grant access. The sender-only operation, participant checks, mode, expiry, revocation and blocking still apply.
+- Changing to approximate or stopping a share closes all matching previews in the sender’s chat before the request leaves the client. A pending stop or downgrade prevents reopening that preview. A failed stop remains pending until retried.
+- A recipient’s open chat normally checks every 15 seconds. At the start of each check the client removes the old marker, map and link. A change in the server’s consent revision requires a new map choice. A delayed or failed initial map library load triggers a fresh permission check before displaying a point or fallback link.
+- The receiver can learn about a remote change only when it contacts the server. Polling, background tabs and connectivity can delay detection. These controls cannot retract coordinates already copied or sent to an external map service.
+
+### Verification before release
+
+1. Run `node tests/gps-sender-release.test.mjs`, `node tests/check-html.mjs`, `node --test tests/notification-event-pages.test.cjs` and `node tests/gps-logout.browser.mjs` with the browser dependencies used by CI. The browser test uses simulated GPS, map tiles, accounts and HTTP responses.
+2. Run the precision SQL fixture in its disposable database. The release gate must also reject direct or delegated replication-role SET, block-table mutation privileges outside the reviewed owner-scoped RLS, and Premium entitlement write grants. The existing client non-DML ACL candidate (#39) is a release dependency where those grants are still present; do not silently fix production ACLs as part of a GPS test. Confirm the release check rejects a missing, unvalidated or weakened consent constraint. Run `ZAZIMO_RUN_HOSTED_GPS=false node --test tests/gps-hosted-staging.test.mjs` to check the acceptance runner offline. Only the separate hosted run verifies the target service.
+3. On isolated hosted staging, verify a precise-to-approximate change and a stop during an open receiver map. Check that the old point has been cleared in the database, that an older revision cannot restore it, and that blocked or unrelated accounts have no access. Exercise the six durations and verify cleanup.
+4. Before production, verify migration and recovery steps and repeat the two-device test on Android and desktop. Keep the versioned client and server changes together.
+
+### Coordinated ACL and GPS migration order
+
+The existing #39 non-DML ACL draft is included unchanged as a GPS release prerequisite. On disposable PostgreSQL only, the base and precision fixtures reproduce the catalog drift, run that exact draft twice, verify the client non-DML privileges are absent and ordinary message/comment grants and RLS remain intact, then run the GPS migrations and tests. The test uses synthetic tables, not hosted accounts. A production rollout still requires isolated hosted acceptance, current catalog checks, coordinated migration review and approval. Do not copy fixture DDL into staging or production. Apply the reviewed ACL migration before the block revocation and precision migrations; keep the versioned client and server release coordinated.
+
+### Cron operational gate
+
+The release check requires the configured maintenance role to retain LOGIN, permission to execute the invoker-only purge, and RLS-capable table access. A green run history alone is insufficient if the role has since lost LOGIN. Eight recent, completed, identity-matched executions must not overlap and each must finish before the next nominal five-minute period; slower purges block release for investigation, not automatic rescheduling. pg_cron documents single-instance execution per job and requires LOGIN for job roles. The disposable fixture tests no-login drift, overlapping logs and a five-minute execution without modifying real cron jobs.
+
+### Disposable Supabase sign-in test
+
+The precision PR workflow starts a fresh local Supabase stack and runs the same HTTP scenario as the hosted test. It signs in three temporary accounts through Auth and sends GPS requests with the ordinary client key. Only the local setup and cleanup use the local administrator key. The SQL fixture retains Supabase Auth and models the GPS tables and the Premium field of the quota lookup. It has no chat data or scheduled jobs.
+
+The test checks stored coordinates immediately after a precision downgrade and a block in both directions. It waits 125 seconds for actual server-side freshness checks. For the final expiry case it shifts the disposable grant timestamps back 16 minutes and invokes the purge directly. It removes the temporary users and discards the stack without a backup. Hosted acceptance still requires its own dedicated fixtures, natural expiry, scheduled cleanup and the two-device check. Never install the local fixture on a hosted project.
+
+### Empty chat staging project
+
+The local sign-in job now models the paused chat dependencies before installing the GPS schema. It rehearses the staging transaction, checks that rollback removes the new objects, installs the same body, runs the SQL scenario and checks that all test rows disappear. The full Auth and HTTP scenario then signs in on this local stack.
+
+The output of `node db/build-gps-staging.mjs` is a single transaction body for the empty, dedicated chat staging project. Verify the project identity and migration history first. The installation requires a transaction-local `zazimo.gps_target` equal to `isolated-staging`. Run only with the chat writer paused, no users and no current GPS or contact schema. The installation reuses profiles and the existing photo limit helper. GPS uses public.user_blocks, separate from the isolated chat fixture. Only the Premium flag of my_daily_quotas is modeled. No contact ledger, production policy, scheduled purge or photo writer is installed.
+
+Run `tests/db/gps-staging-check.sql` as one script on that verified empty project with `zazimo.gps_test` set to `isolated-staging` for the connection. It uses three uncommitted synthetic identities with database role and claim changes and rolls back. Check the marker and zero residual rows. The test simulates age and expiry and calls the purge directly. It does not exercise hosted password login, API routing, cron or physical devices. Never upload the local fixture or point the staging installer at production.
+
+### Hosted staging record · 23 December 2026
+
+The dedicated staging project received `20261223082908_staging_gps_precision_and_block_revocation` from [the tested candidate](https://github.com/Zazimo/Zazimo/commit/bf4d52f3f1f0792869bb783e356ecf5f583c59d5). The database scenario returned `gps_staging_checks_passed`. After rollback, users, profiles, entitlements, blocks and shares were empty. The chat photo writer remained paused. The photo helper returned 5 slots for Free, 20 for Premium and 5 after entitlement expiry.
+
+A separate staging migration `20261223083029_staging_gps_purge_every_five_minutes` installed the five-minute job. Its source is in `db/gps-staging-purge.sql`. Both migrations are already installed on this staging project. Do not replay them.
+
+Use `tests/db/gps-staging-status.sql` for aggregate counts and the latest purge timestamps. Run the full read-only `db/live-location-release-check.sql` with transaction-local `zazimo.gps_release_phase` set to `precision` for the actual release criteria, including eight recent successful scheduled runs. A job count alone cannot show correct timing or access.
+
+The [disposable sign-in run](https://github.com/Zazimo/Zazimo/actions/runs/51286136323) and the hosted SQL test cover different paths. The manual hosted HTTP workflow still needs three dedicated QA accounts. The hosted database test rolls back all identities, so it provides no login credentials. Natural expiry and physical device checks remain separate. No production changes were made by either staging migration.
