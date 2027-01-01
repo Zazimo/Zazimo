@@ -700,3 +700,85 @@ test('Paging counts raw results and filters invalid names before deduplication',
   assert.equal(app.fixtures.searches.at(-1).page_offset, 30);
   assert.deepEqual(app.names(), ['First', 'Second']);
 });
+
+
+test('Malformed member RPC pages do not publish partial profiles or advance an existing offset', async t => {
+  let response = null;
+  const app = await openDirectory(t, (url, options) => {
+    if (!url.endsWith('search_members_advanced')) return;
+    if (response !== null) return Response.json(response);
+    return Response.json(Array.from({length:30},(_,i)=>profile(100+i,'Peer '+i)));
+  });
+  const first = app.names();
+  assert.equal(first.length,30);
+  assert.equal(app.run('memberSearchResult.offset'),30);
+  for(const malformed of [
+    {...profile(150,'Bad identifier'),id:'not-a-uuid'},
+    {...profile(150,'Bad interests'),interests:['History',42]},
+    {...profile(150,'Bad city'),city:{name:'Berlin'}},
+    {...profile(150,'Bad avatar'),avatar_path:[]},
+    {...profile(150,'Bad count'),shared_count:-1}
+  ]){
+    response=[profile(149,'Do not publish'),malformed];
+    await app.run('runMemberSearch(true)');
+    assert.deepEqual(app.names(),first);
+    assert.equal(app.run('memberSearchResult.offset'),30);
+    assert.equal(app.run('memberSearchRetry'),true);
+  }
+  response=[profile(149,'Valid recovery')];
+  await app.run('runMemberSearch(true)');
+  assert.equal(app.fixtures.searches.at(-1).page_offset,30);
+  assert.equal(app.run('memberSearchResult.offset'),31);
+  assert.ok(app.names().includes('Valid recovery'));
+  assert.equal(app.run('memberSearchRetry'),false);
+  response=[{...profile(150,'Bad bio'),bio:[]},profile(151,'Do not publish')];
+  await app.run('runMemberSearch()');
+  assert.equal(app.run('memberSearchResult'),null);
+  assert.ok(!app.names().includes('Do not publish'));
+  assert.equal(app.run('memberSearchRetry'),true);
+});
+
+
+test('A repeated page preserves the confirmed offset and renders persistent retry instead of a false count',async t=>{
+ let mode="first";
+ const page=Array.from({length:30},(_,i)=>profile(300+i,"Peer "+i));
+ const app=await openDirectory(t,(url,opts)=>{
+  if(!url.endsWith('search_members_advanced'))return;
+  const offset=JSON.parse(opts.body).page_offset;
+  return Response.json(offset===0||mode==="first"?page:[profile(331,"Tail")]);
+ });
+ const {run,byId,names}=app;
+ assert.equal(names().length,30);
+ await run('runMemberSearch(true)');
+ assert.equal(run('memberSearchResult.offset'),30);
+ assert.equal(run('memberSearchRetry'),true);
+ assert.match(byId('peopleStatus').textContent,/Weitere Mitglieder konnten nicht geladen/);
+ await run('renderPeople()');
+ assert.match(byId('peopleStatus').textContent,/Weitere Mitglieder konnten nicht geladen/);
+ mode="tail";await run('memberMore.onclick()');
+ assert.equal(run('memberSearchResult.offset'),31);
+ assert.equal(names().length,31);
+ assert.equal(run('memberSearchRetry'),false);
+});
+test('A timed-out initial search is unknown, offers retry and does not publish late results',async t=>{
+ let response,signal;
+ const app=await openDirectory(t,(url,opts)=>{
+  if(!url.endsWith('search_members_advanced'))return;
+  if(response){signal=opts.signal;return response.promise;}
+  return Response.json([]);
+ });
+ const {run,tick,byId}=app;
+ assert.match(byId('peopleStatus').textContent,/Keine passenden Mitglieder gefunden/);
+ byId('peopleSearch').value="nonexistent";
+ response=Promise.withResolvers();
+ const old=run('runMemberSearch()');await tick();await tick(15001);await old;
+ assert.equal(signal.aborted,true);
+ assert.match(byId('peopleStatus').textContent,/Serversuche nicht verfügbar.*vollständige Ergebnisse unbekannt/);
+ assert.equal(run('memberSearchRetry'),true);
+ const late=response;response=null;
+ await run('memberMore.onclick()');
+ late.resolve(Response.json([profile(888,"Late")]));await tick();
+ assert.equal(run('memberSearchRetry'),false);
+ assert.match(byId('peopleStatus').textContent,/Keine passenden Mitglieder gefunden/);
+ assert.ok(!app.names().includes("Late"));
+});

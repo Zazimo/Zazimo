@@ -3722,7 +3722,7 @@ nearbyDisable.onclick=async()=>{
 
 document.getElementById("presencePrivacy").addEventListener("toggle",async()=>{if(!document.getElementById("presencePrivacy").open)return;const user=session?.user?.id,c=document.getElementById("presenceVisible"),b=document.getElementById("presenceSave");c.disabled=b.disabled=true;if(!user)return;try{const rows=await api("/rest/v1/member_presence?select=visible&user_id=eq."+encodeURIComponent(user));if(session?.user?.id!==user)return;c.checked=rows[0]?.visible!==false;c.disabled=b.disabled=false;}catch{document.getElementById("presenceStatus").textContent="Einstellung nicht verfügbar.";}});document.getElementById("presenceSave").onclick=async()=>{const user=session?.user?.id;if(!user)return;try{await api("/rest/v1/rpc/set_presence_visibility",{method:"POST",body:JSON.stringify({show_online:document.getElementById("presenceVisible").checked})});if(session?.user?.id===user){document.getElementById("presenceStatus").textContent="Gespeichert.";refreshPresence();}}catch{document.getElementById("presenceStatus").textContent="Speichern fehlgeschlagen.";}};let onlineMembers=new Set();async function refreshPresence(){const user=session?.user?.id,epoch=avatarAccountEpoch,current=()=>epoch===avatarAccountEpoch&&session?.user?.id===user&&navigator.onLine;if(!user||!navigator.onLine||document.hidden){if(!user)onlineMembers.clear();return;}try{await api("/rest/v1/rpc/presence_ping",{method:"POST",body:"{}"},current);const rows=await api("/rest/v1/member_presence?select=user_id&visible=eq.true&last_seen=gt."+encodeURIComponent(new Date(Date.now()-120000).toISOString())+"&limit=1000",{},current);if(!current())return;onlineMembers=new Set(rows.map(x=>x.user_id));for(const el of document.querySelectorAll("[data-presence-user]"))el.classList.toggle("member-online",onlineMembers.has(el.dataset.presenceUser));}catch{}}setInterval(refreshPresence,45000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshPresence();});function presenceAvatar(id,role="",p=publicProfiles.find(x=>x.id===id)){const wrap=document.createElement("span");wrap.className="presence-avatar"+(onlineMembers.has(id)?" member-online":"");wrap.dataset.presenceUser=id;if(p?.avatar_path){const img=document.createElement("img");img.className="avatar";img.alt="Profilfoto";img.loading="lazy";setAvatarSource(img,p.avatar_path);wrap.append(img);}else{const fallback=document.createElement("span");fallback.className="presence-fallback";fallback.textContent=(p?.display_name||"?").trim().slice(0,1).toUpperCase();wrap.append(fallback);}const dot=document.createElement("span");dot.className="presence-dot";dot.setAttribute("aria-label","Online");wrap.append(dot);if(role==="organizer"||role==="coordinator"){const badge=document.createElement("span");badge.className="event-role-icon "+role;badge.textContent=role==="organizer"?"👑":"🧭";badge.title=role==="organizer"?(currentLanguage==="sk"?"Organizátor":"Organisator"):(currentLanguage==="sk"?"Koordinátor":"Koordinator");badge.setAttribute("aria-label",badge.title);wrap.append(badge);}return wrap;}
 let relationshipMatches=new Set(),relationshipRequest=0;const relationshipOnly=document.getElementById("relationshipOnly");async function refreshRelationshipMatches(){const seq=++relationshipRequest,user=session?.user?.id,status=document.getElementById("relationshipSearchStatus");relationshipMatches.clear();status.textContent="";renderPeople();renderNearbyPage();if(!relationshipOnly.checked||!user||!navigator.onLine)return;try{const rows=await api("/rest/v1/rpc/relationship_matches",{method:"POST",body:"{}"},()=>seq===relationshipRequest&&session?.user?.id===user&&navigator.onLine);if(seq!==relationshipRequest||session?.user?.id!==user||!relationshipOnly.checked)return;relationshipMatches=new Set(rows.map(x=>x.member_id));status.textContent=rows.length?"Nur gegenseitig interessierte Mitglieder.":"Keine passenden Mitglieder. Aktiviere bei Bedarf die Beziehungssuche im Profil.";renderPeople();renderNearbyPage();}catch{if(seq===relationshipRequest)status.textContent="Beziehungssuche nicht verfügbar.";}}relationshipOnly.addEventListener("change",refreshRelationshipMatches);
-let memberSearchGeneration=0,memberSearchTimer=null,memberSearchResult=null;const memberMore=document.createElement("button");memberMore.type="button";memberMore.className="favorite hidden";memberMore.textContent="Weitere Mitglieder laden";document.getElementById("peopleResults").after(memberMore);function memberSearchFilters(){const premium=peoplePremiumUntil>Date.now();return {friends_only:document.getElementById("friendsOnly").checked,requests_only:document.getElementById("requestsOnly").checked,relationship_only:document.getElementById("relationshipOnly").checked,premium_city:premium?document.getElementById("premiumCity").value:"",premium_interest:premium?document.getElementById("premiumInterest").value:"",premium_shared:premium&&document.getElementById("premiumShared").checked};}
+let memberSearchGeneration=0,memberSearchTimer=null,memberSearchResult=null,memberSearchScope=null,memberSearchRetry=false;const memberMore=document.createElement("button");memberMore.id="memberSearchMore";memberMore.setAttribute("aria-describedby","peopleStatus");memberMore.type="button";memberMore.className="favorite hidden";memberMore.textContent="Weitere Mitglieder laden";document.getElementById("peopleResults").after(memberMore);function memberSearchFilters(){const premium=peoplePremiumUntil>Date.now();return {friends_only:document.getElementById("friendsOnly").checked,requests_only:document.getElementById("requestsOnly").checked,relationship_only:document.getElementById("relationshipOnly").checked,premium_city:premium?document.getElementById("premiumCity").value:"",premium_interest:premium?document.getElementById("premiumInterest").value:"",premium_shared:premium&&document.getElementById("premiumShared").checked};}
 // Profiles from RLS and search RPCs are scoped to this session. Keep the
 // viewer in publicProfiles for scoring, never in the directory itself.
 function hasDirectoryName(name){
@@ -3741,6 +3741,7 @@ function visibleDirectoryProfiles(rows,viewer){
 }
 function clearMemberSearch(){
  ++memberSearchGeneration;
+ memberSearchScope?.abort();memberSearchScope=null;memberSearchRetry=false;
  clearTimeout(memberSearchTimer);
  memberSearchTimer=null;
  memberSearchResult=null;
@@ -3785,36 +3786,46 @@ function resetMemberDirectory(){
 function directoryVisible(){
  return !!session?.user?.id&&!document.getElementById("peoplePanel").classList.contains("hidden");
 }
+function validMemberSearchPage(rows){
+ const validId=id=>typeof id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
+ return Array.isArray(rows)&&rows.length<=30&&rows.every(p=>p&&typeof p==="object"&&!Array.isArray(p)&&validId(p.id)&&
+  ["display_name","city","bio","avatar_path"].every(key=>p[key]===undefined||p[key]===null||typeof p[key]==="string")&&
+  (p.interests===undefined||p.interests===null||Array.isArray(p.interests)&&p.interests.every(value=>typeof value==="string"))&&
+  (p.shared_count===undefined||Number.isSafeInteger(p.shared_count)&&p.shared_count>=0));
+}
 async function runMemberSearch(append=false){
  const user=session?.user?.id;
- if(!user)return;
+ if(!user||!directoryVisible()||logoutInProgress)return;
  if(!navigator.onLine){clearMemberSearch();renderPeople();return;}
  const query=document.getElementById("peopleSearch").value.trim();
  const sort=document.getElementById("peopleSort").value;
  const filters=memberSearchFilters(),filterKey=JSON.stringify(filters),seq=++memberSearchGeneration;
- const current=()=>seq===memberSearchGeneration&&session?.user?.id===user&&navigator.onLine&&
+ memberSearchScope?.abort();const scope=memberSearchScope=new AbortController(),epoch=avatarAccountEpoch;
+ const current=()=>seq===memberSearchGeneration&&memberSearchScope===scope&&!scope.signal.aborted&&epoch===avatarAccountEpoch&&session?.user?.id===user&&directoryVisible()&&navigator.onLine&&!logoutInProgress&&
   document.getElementById("peopleSearch").value.trim()===query&&document.getElementById("peopleSort").value===sort&&
   JSON.stringify(memberSearchFilters())===filterKey;
  const previous=append&&memberSearchResult?.user===user&&memberSearchResult.query===query&&
   memberSearchResult.sort===sort&&memberSearchResult.filterKey===filterKey?memberSearchResult:null;
- memberMore.disabled=true;
+ memberMore.disabled=true;memberSearchRetry=false;
  try{
-  const rows=await api("/rest/v1/rpc/search_members_advanced",{method:"POST",body:JSON.stringify({
+  const rows=await readEventAttachmentMetadata((signal,valid)=>api("/rest/v1/rpc/search_members_advanced",{method:"POST",signal,cache:"no-store",redirect:"error",strictJson:true,body:JSON.stringify({
    query_text:query,page_size:30,page_offset:previous?.offset||0,sort_mode:sort,...filters
-  })},current);
+  })},valid),scope,current,15000);
   if(!current())return;
-  if(!Array.isArray(rows))throw Error("Invalid search response");
+  if(!validMemberSearchPage(rows))throw Error("Invalid search response");
+  const signature=JSON.stringify(rows.map(p=>p.id));
+  if(rows.length&&previous?.signatures?.includes(signature))throw Error("Repeated search page");
+  memberSearchRetry=false;
   const merged=visibleDirectoryProfiles([...(previous?.rows||[]),...rows],user);
   // Offsets always count raw server rows, including hidden and duplicate profiles.
-  memberSearchResult={user,query,sort,filterKey,rows:merged,offset:(previous?.offset||0)+rows.length,more:rows.length===30};
+  memberSearchResult={user,query,sort,filterKey,rows:merged,offset:(previous?.offset||0)+rows.length,more:rows.length===30,signatures:[...(previous?.signatures||[]),signature]};
   renderPeople();
  }catch{
   if(current()){
-   memberSearchResult=previous;
+   memberSearchResult=previous;memberSearchRetry=true;
    renderPeople();
-   document.getElementById("peopleStatus").textContent+=previous?" · Weitere Mitglieder konnten nicht geladen werden. Bitte erneut versuchen.":" · Serversuche nicht verfügbar; lokale Ergebnisse.";
   }
- }finally{if(seq===memberSearchGeneration)memberMore.disabled=false;}
+ }finally{if(memberSearchScope===scope){memberSearchScope=null;memberMore.disabled=false;}}
 }
 function scheduleMemberSearch(){
  clearMemberSearch();
@@ -3854,7 +3865,7 @@ window.addEventListener("online",()=>{if(directoryVisible())void refreshDirector
 
 
 
-memberMore.onclick=()=>runMemberSearch(true);
+memberMore.onclick=()=>{if(!memberMore.disabled&&directoryVisible())return runMemberSearch(Boolean(memberSearchResult?.more));};
 function directoryFiltersChanged(){
  scheduleMemberSearch();
  renderPeople();
@@ -3863,6 +3874,29 @@ function directoryFiltersChanged(){
 for(const id of ["friendsOnly","requestsOnly","relationshipOnly","premiumCity","premiumInterest","premiumShared","peopleSearch"]){
  const el=document.getElementById(id);
  el.addEventListener(el.type==="checkbox"?"change":"input",directoryFiltersChanged);
+}
+const memberSearchCopy={
+ de:["{n} Mitglieder geladen","Weitere Mitglieder können verfügbar sein.","Keine passenden Mitglieder gefunden.","Suche läuft; lokale Vorschau","Serversuche nicht verfügbar; lokale Vorschau","Offline; lokale Vorschau","{n} lokal angezeigt; vollständige Ergebnisse unbekannt.","Weitere Mitglieder konnten nicht geladen werden.","Weitere Mitglieder laden","Erneut versuchen"],
+ en:["{n} members loaded","More members may be available.","No matching members found.","Searching; local preview","Server search unavailable; local preview","Offline; local preview","{n} shown locally; complete results unknown.","Could not load additional members.","Load more members","Try again"],
+ sk:["Načítaní členovia: {n}","Môžu byť dostupní ďalší členovia.","Nenašli sa zodpovedajúci členovia.","Vyhľadáva sa; miestny náhľad","Vyhľadávanie na serveri je nedostupné; miestny náhľad","Offline; miestny náhľad","Miestne zobrazených: {n}; úplné výsledky nie sú známe.","Ďalších členov sa nepodarilo načítať.","Načítať ďalších členov","Skúsiť znova"],
+ cs:["Načtení členové: {n}","Mohou být dostupní další členové.","Nebyli nalezeni odpovídající členové.","Vyhledávání; místní náhled","Vyhledávání na serveru je nedostupné; místní náhled","Offline; místní náhled","Místně zobrazených: {n}; úplné výsledky nejsou známé.","Další členy se nepodařilo načíst.","Načíst další členy","Zkusit znovu"],
+ pl:["Wczytano członków: {n}","Mogą być dostępni kolejni członkowie.","Nie znaleziono pasujących członków.","Wyszukiwanie; lokalny podgląd","Wyszukiwanie na serwerze niedostępne; lokalny podgląd","Offline; lokalny podgląd","Lokalnie pokazano: {n}; pełne wyniki nieznane.","Nie udało się wczytać kolejnych członków.","Wczytaj więcej członków","Spróbuj ponownie"],
+ hu:["Betöltött tagok: {n}","További tagok is elérhetők lehetnek.","Nem találhatók megfelelő tagok.","Keresés; helyi előnézet","A szerveres keresés nem érhető el; helyi előnézet","Offline; helyi előnézet","Helyben megjelenítve: {n}; a teljes eredmény ismeretlen.","Nem sikerült betölteni a további tagokat.","További tagok betöltése","Próbáld újra"],
+ fr:["{n} membres chargés","D’autres membres peuvent être disponibles.","Aucun membre correspondant trouvé.","Recherche en cours ; aperçu local","Recherche serveur indisponible ; aperçu local","Hors ligne ; aperçu local","{n} affichés localement ; résultats complets inconnus.","Impossible de charger d’autres membres.","Charger plus de membres","Réessayer"],
+ es:["{n} miembros cargados","Puede haber más miembros disponibles.","No se encontraron miembros coincidentes.","Buscando; vista previa local","Búsqueda del servidor no disponible; vista previa local","Sin conexión; vista previa local","{n} mostrados localmente; resultados completos desconocidos.","No se pudo cargar a más miembros.","Cargar más miembros","Intentar de nuevo"]
+};
+function updateDirectorySearchStatus(count,remote){
+ const copy=memberSearchCopy[currentLanguage]||memberSearchCopy.en;
+ const status=document.getElementById("peopleStatus");
+ if(remote){
+  status.textContent=count===0&&!remote.more&&!memberSearchRetry?copy[2]:copy[0].replace("{n}",String(count));
+  if(remote.more)status.textContent+=" · "+copy[1];
+  if(memberSearchRetry)status.textContent+=" · "+copy[7];
+ }else{
+  status.textContent=(!navigator.onLine?copy[5]:memberSearchRetry?copy[4]:copy[3])+" · "+copy[6].replace("{n}",String(Math.min(count,60)));
+ }
+ memberMore.textContent=memberSearchRetry?copy[9]:copy[8];
+ memberMore.classList.toggle("hidden",!navigator.onLine||(!remote?.more&&!memberSearchRetry));
 }
 function renderPeople(){
  const root=document.getElementById("peopleResults");
@@ -3876,7 +3910,7 @@ function renderPeople(){
  const rows=remote?profiles:profiles.filter(localMemberFilter(mine));
  const scores=new Map(rows.map(p=>[p.id,sharedInterestCount(mine,p.interests)]));const byName=(a,b)=>a.display_name.localeCompare(b.display_name,"de")||a.id.localeCompare(b.id);const myCity=normalizeMemberText(me?.city);
  const sameCity=p=>Boolean(myCity)&&normalizeMemberText(p.city)===myCity;
- if(!remote)rows.sort((a,b)=>{const sort=document.getElementById("peopleSort").value;if(sort==="shared")return scores.get(b.id)-scores.get(a.id)||byName(a,b);if(sort==="city")return Number(sameCity(b))-Number(sameCity(a))||scores.get(b.id)-scores.get(a.id)||byName(a,b);return byName(a,b);});status.textContent=rows.length+" Mitglieder gefunden"+(navigator.onLine?"":" · "+memberNotice("offlineSearch"));memberMore.classList.toggle("hidden",!navigator.onLine||!remote?.more);for(const p of rows.slice(0,remote?rows.length:60)){const epoch=avatarAccountEpoch;const card=document.createElement("article");card.className="card";card.append(presenceAvatar(p.id,"",p));const name=document.createElement("h3");name.textContent=p.display_name+(premiumMemberIds.has(p.id)?' ★ Premium':'');const city=document.createElement("p");city.className="small";city.textContent=p.city||"";const bio=document.createElement("p");bio.textContent=p.bio||"";const interests=document.createElement("p");interests.className="small";interests.textContent=memberInterests(p.interests).join(" · ");const msg=document.createElement("button");msg.type="button";msg.textContent="Nachricht schreiben";msg.onclick=async()=>{if(epoch!==avatarAccountEpoch||blockedIds.includes(p.id))return;if(!session?.user){showAuth();return;}if(!navigator.onLine){status.textContent=memberNotice("offlineChat");return;}await openMessagePanel(p.id);};const view=document.createElement("button");view.type="button";view.textContent="Profil ansehen";view.onclick=()=>{if(epoch===avatarAccountEpoch)openMemberProfile(p);};const shared=document.createElement("p");shared.className="small";shared.textContent=scores.get(p.id)+" gemeinsame Interessen";card.append(name,city,bio,interests,shared,msg,friendControls(p),view);root.append(card);}if(!remote&&rows.length>60)status.textContent+=" · Erste 60 angezeigt, bitte Suche eingrenzen.";}
+ if(!remote)rows.sort((a,b)=>{const sort=document.getElementById("peopleSort").value;if(sort==="shared")return scores.get(b.id)-scores.get(a.id)||byName(a,b);if(sort==="city")return Number(sameCity(b))-Number(sameCity(a))||scores.get(b.id)-scores.get(a.id)||byName(a,b);return byName(a,b);});updateDirectorySearchStatus(rows.length,remote);for(const p of rows.slice(0,remote?rows.length:60)){const epoch=avatarAccountEpoch;const card=document.createElement("article");card.className="card";card.append(presenceAvatar(p.id,"",p));const name=document.createElement("h3");name.textContent=p.display_name+(premiumMemberIds.has(p.id)?' ★ Premium':'');const city=document.createElement("p");city.className="small";city.textContent=p.city||"";const bio=document.createElement("p");bio.textContent=p.bio||"";const interests=document.createElement("p");interests.className="small";interests.textContent=memberInterests(p.interests).join(" · ");const msg=document.createElement("button");msg.type="button";msg.textContent="Nachricht schreiben";msg.onclick=async()=>{if(epoch!==avatarAccountEpoch||blockedIds.includes(p.id))return;if(!session?.user){showAuth();return;}if(!navigator.onLine){status.textContent=memberNotice("offlineChat");return;}await openMessagePanel(p.id);};const view=document.createElement("button");view.type="button";view.textContent="Profil ansehen";view.onclick=()=>{if(epoch===avatarAccountEpoch)openMemberProfile(p);};const shared=document.createElement("p");shared.className="small";shared.textContent=scores.get(p.id)+" gemeinsame Interessen";card.append(name,city,bio,interests,shared,msg,friendControls(p),view);root.append(card);} }
 document.getElementById("peopleClose").onclick=()=>{
  ++directoryOpenRequest;
  clearNearbySearch();
@@ -5656,6 +5690,7 @@ function translateStatic() {
   translateProfileVisibility();
   translateAccountPrivacy();
   translateJoinedCalendar();
+  if(directoryVisible())renderPeople();
   if(typeof renderNewMemberGuide==='function')renderNewMemberGuide();
   syncMessageCount(Number(document.getElementById("messagesOpen").dataset.unread) || 0);
   syncTheme();
