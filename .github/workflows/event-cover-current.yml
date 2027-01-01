@@ -1,0 +1,42 @@
+name: Reconciled private activity cover acceptance
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'activity-photo-preview.js'
+      - 'supabase/release-candidates/2027010110000*_event_cover*.sql'
+      - 'supabase/drafts/event-cover-*/**'
+      - 'supabase/drafts/_shared/event-cover-staging.mjs'
+      - 'tests/db/event-cover-current-local.py'
+      - 'tests/event-cover-current-browser.cjs'
+      - '.github/workflows/event-cover-current.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'activity-photo-preview.js'
+      - 'supabase/release-candidates/2027010110000*_event_cover*.sql'
+      - 'supabase/drafts/event-cover-*/**'
+      - 'supabase/drafts/_shared/event-cover-staging.mjs'
+      - 'tests/db/event-cover-current-local.py'
+      - 'tests/event-cover-current-browser.cjs'
+      - '.github/workflows/event-cover-current.yml'
+permissions:
+  contents: read
+jobs:
+  cover-current:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1 jpeg-js@0.4.4
+      - run: npx playwright install --with-deps chromium
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Current web with real Auth, private Storage and the prior gateway handlers
+        run: python3 -u tests/db/event-cover-current-local.py
