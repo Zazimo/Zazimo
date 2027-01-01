@@ -14,7 +14,7 @@ function setup(){
  const calls=[],images=[],live=new Set();
  let serial=0;
  const runtime={
-  Blob,AbortController,document:{querySelectorAll:()=>images},
+  Blob,AbortController,performance,setTimeout,clearTimeout,document:{querySelectorAll:()=>images},
   URL:{
    createObjectURL(blob){const url='blob:test/'+(++serial)+'/'+blob.size;live.add(url);return url;},
    revokeObjectURL(url){live.delete(url);}
@@ -23,11 +23,12 @@ function setup(){
   session:{user:{id:'viewer'},access_token:'first'},avatarAccountEpoch:0,
   fetch:(url,opts)=>{
    const call={url,opts};calls.push(call);
-   return new Promise(resolve=>{call.finish=(n=3,status=200,type='image/jpeg')=>
-    resolve(new Response(new Uint8Array(n),{status,headers:{'Content-Type':type}}));});
+   return new Promise(resolve=>{call.finish=(n=3,status=200,type='image/jpeg',extra={})=>
+    resolve(new Response(new Uint8Array(n),{status,headers:{'Content-Type':type,...extra}}));});
   }
  };
  vm.runInNewContext(slice('const headers=(token)','let profileRefreshFlight=')+
+  slice('async function readEventAttachmentMetadata(','\nfunction validEventAttachmentName')+
   slice('const avatarCache=','function showAuth()'),runtime);
  function image(){
   const item={dataset:{},isConnected:true,removeAttribute(name){delete this[name];},async decode(){}};
@@ -87,6 +88,51 @@ test('bad paths, denied files, malformed responses and old cache entries are nev
  assert.equal(calls.length,4);
  for(let i=0;i<17;i++){const next=read(a,'p/a'+i);calls.at(-1).finish();await next;}
  const again=read(a,'p/a0');assert.equal(calls.length,22);calls.at(-1).finish();await again;
+});
+
+function fakeTimers(context){
+ let seq=0;const pending=new Map();
+ context.setTimeout=(fn,ms)=>{const id=++seq;pending.set(id,{fn,ms});return id;};
+ context.clearTimeout=id=>pending.delete(id);
+ return ms=>{const match=[...pending].find(([,x])=>x.ms===ms);assert.ok(match,'missing deadline '+ms);pending.delete(match[0]);match[1].fn();};
+}
+test('stalled shared avatar read expires, retry succeeds and old bytes cannot publish',async()=>{
+ const {calls,live,image,context,read}=setup(),a=image(),b=image(),expire=fakeTimers(context);
+ const first=read(a,'p/stalled'),second=read(b,'p/stalled');
+ assert.equal(calls.length,1);expire(15000);
+ await Promise.all([first,second]);
+ assert.equal(calls[0].opts.signal.aborted,true);assert.equal(a.src,undefined);assert.equal(b.src,undefined);
+ const retry=read(a,'p/stalled');assert.equal(calls.length,2);
+ calls[1].finish(8);await retry;calls[0].finish(4);await new Promise(setImmediate);
+ assert.match(a.src,/\/8$/);assert.equal(b.src,undefined);assert.equal(live.size,0);
+});
+test('stalled decode is retired and revokes its object URL; late decode cannot clear a new image',async()=>{
+ const {calls,live,image,context,read}=setup(),a=image(),expire=fakeTimers(context);
+ let release,started;const decoding=new Promise(r=>started=r);
+ a.decode=()=>new Promise(r=>{release=r;started();});
+ const first=read(a,'p/a');calls[0].finish(3);await decoding;assert.equal(live.size,1);
+ expire(10000);await first;assert.equal(a.src,undefined);assert.equal(live.size,0);
+ a.decode=async()=>{};await read(a,'p/a');assert.equal(calls.length,1);const fresh=a.src;
+ release();await new Promise(setImmediate);assert.equal(a.src,fresh);assert.equal(live.size,0);
+});
+test('superseding a stalled image immediately retires its own decode but not shared reads',async()=>{
+ const {calls,live,image,read}=setup(),a=image(),b=image();
+ let release,started;const decoding=new Promise(r=>started=r);
+ a.decode=()=>new Promise(r=>{release=r;started();});
+ const first=read(a,'p/a'),other=read(b,'p/a');calls[0].finish(3);await decoding;await other;
+ a.decode=async()=>{};const second=read(a,'p/b');await first;
+ assert.equal(live.size,0);calls[1].finish(5);await second;const fresh=a.src;
+ release();await new Promise(setImmediate);assert.equal(a.src,fresh);assert.match(b.src,/\/3$/);
+});
+test('cache expiration uses monotonic time and partial or oversized responses are rejected',async()=>{
+ const {calls,image,context,read}=setup(),a=image();let mono=0;
+ context.performance={now:()=>mono};
+ let pending=read(a,'p/cache');calls[0].finish(3);await pending;
+ mono=31000;pending=read(a,'p/cache');assert.equal(calls.length,2);calls[1].finish(4);await pending;
+ for(const args of [[3,206],[3,200,'image/jpeg',{'Content-Range':'bytes 0-2/9'}],[3,200,'image/jpeg',{'Content-Length':'2097153'}]]){
+  pending=read(a,'p/bad');calls.at(-1).finish(...args);await pending;assert.equal(a.src,undefined);
+ }
+ assert.equal(calls.length,5);
 });
 
 test('JSON endpoints still use the standard response parser',async()=>{

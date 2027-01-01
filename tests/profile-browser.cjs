@@ -345,6 +345,29 @@ test("a missing allowance never enables a Premium upload and can be refreshed", 
   assert.deepEqual([state.deletes, state.uploads], [[], []]);
 });
 
+test("mobile avatar decode deadline revokes the private URL and permits a fresh image",async t=>{
+ const {owner,page,state}=await setup(t);
+ const result=await page.evaluate(async path=>{
+  const img=document.createElement("img");document.body.append(img);
+  const oldSet=window.setTimeout,oldClear=window.clearTimeout;
+  let expire,release,started;const waiting=new Promise(r=>started=r);
+  img.decode=()=>new Promise(r=>{release=r;started();});
+  window.setTimeout=(fn,ms,...args)=>ms===10000?(expire=()=>fn(...args),987654321):oldSet(fn,ms,...args);
+  window.clearTimeout=id=>{if(id!==987654321)oldClear(id);};
+  try{
+   const first=setAvatarSource(img,path);await waiting;
+   const retired=img.getAttribute("src");const live=avatarObjectUrls.has(retired);
+   expire();await first;
+   const cleared=!img.hasAttribute("src")&&!avatarObjectUrls.has(retired);
+   img.decode=async()=>{};await setAvatarSource(img,path);const fresh=img.getAttribute("src");
+   release();await Promise.resolve();
+   return {live,cleared,fresh:typeof fresh==="string"&&fresh.startsWith("blob:")&&fresh!==retired,stable:img.getAttribute("src")===fresh,revoked:!avatarObjectUrls.has(fresh)};
+  }finally{window.setTimeout=oldSet;window.clearTimeout=oldClear;img.remove();}
+ },owner.paths[0]);
+ assert.deepEqual(result,{live:true,cleared:true,fresh:true,stable:true,revoked:true});
+ assert.equal(state.reservations,0);assert.deepEqual(state.uploads,[]);
+});
+
 test("profile album: stalled decoder and encoder unlock without reserving or uploading",async t=>{
  const {owner,state,page,upload,expand,expectCount}=await setup(t,"ok",2,10);
  await expand();await expectCount(2,10);

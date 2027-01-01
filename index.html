@@ -261,7 +261,15 @@ async function api(path,options={},canSend=null,onHeaders=null){
   }
   if(!allowed())throw Error("Logout in progress");
  }
- if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...fetchOptions,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")
+ if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...fetchOptions,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const avatarBody=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/");
+ if(avatarBody){
+  const length=response.headers.get("content-length");
+  if(response.status!==200||response.headers.has("content-range")||(length!==null&&(!/^\d+$/.test(length)||Number(length)>2097152))){
+   try{void response.body?.cancel().catch(()=>{});}catch{}
+   throw Error("Invalid avatar response");
+  }
+ }
+ const body=avatarBody
   ?await response.blob():await response.json().catch(()=>{if(response.ok&&strictJson)throw Error("Invalid JSON response");return null;});if(!response.ok){
   const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
   error.status=response.status;
@@ -567,17 +575,21 @@ function resetAvatarReads(){
  avatarObjectUrls.clear();
  for(const img of document.querySelectorAll("img[data-avatar-blob]"))img.removeAttribute("src");
 }
-function readAvatar(path,active){
- const cached=avatarCache.get(path);
- if(cached&&cached.until>Date.now())return cached.promise;
+function readAvatar(path,active,scope){
+ if(typeof path!=="string"||!active()||scope.signal.aborted)throw Error("Invalid avatar request");
  const parts=path.split("/");
- if(parts.some(part=>!part||part==="."||part===".."))throw Error("Invalid avatar path");
+ if(parts.some(part=>!part||part==="."||part===".."||/[\\\u0000-\u001f\u007f]/.test(part)))throw Error("Invalid avatar path");
  const encoded=parts.map(encodeURIComponent).join("/");
- const options={cache:"no-store",redirect:"error",signal:avatarController.signal};
- // Share identical reads, retaining at most 16 files (2 MiB each) for reuse.
- const entry={until:Date.now()+30000};
- entry.promise=api("/storage/v1/object/authenticated/avatars/"+encoded,options,active).then(blob=>{
-  if(!blob.size||blob.size>2097152||!/^image\/(jpeg|png|webp)$/i.test(blob.type))throw Error("Invalid avatar");
+ const cached=avatarCache.get(path);
+ if(cached&&cached.lease.remaining()>0)return cached.promise;
+ // Share one authenticated, bounded read across images in the same account.
+ // The 30-second cache lease starts at dispatch and cannot be extended by
+ // clock rollback; the independent 15-second read lease covers token refresh
+ // and response consumption. A late or failed entry cannot overwrite a retry.
+ const entry={lease:eventAttachmentLease(30000),promise:null};
+ entry.promise=readEventAttachmentMetadata((signal,valid)=>api("/storage/v1/object/authenticated/avatars/"+encoded,
+  {cache:"no-store",redirect:"error",signal},valid),scope,active,15000).then(blob=>{
+  if(!blob?.size||blob.size>2097152||!/^image\/(jpeg|png|webp)$/i.test(blob.type))throw Error("Invalid avatar");
   return blob;
  }).catch(error=>{
   if(avatarCache.get(path)===entry)avatarCache.delete(path);
@@ -590,23 +602,35 @@ function readAvatar(path,active){
 }
 async function setAvatarSource(img,path){
  if(!img)return;
- const user=session?.user?.id,epoch=avatarAccountEpoch,request={};
+ const user=session?.user?.id,epoch=avatarAccountEpoch,scope=avatarController;
+ avatarRequests.get(img)?.abort();
+ const request=new AbortController();
  avatarRequests.set(img,request);
  img.removeAttribute("src");
- const active=()=>!!user&&session?.user?.id===user&&!!session.access_token&&avatarAccountEpoch===epoch&&!logoutInProgress;
- const current=()=>active()&&avatarRequests.get(img)===request&&img.isConnected;
- if(!path||!active())return;
+ const active=()=>!!user&&session?.user?.id===user&&!!session.access_token&&avatarAccountEpoch===epoch&&!logoutInProgress&&avatarController===scope&&!scope.signal.aborted;
+ const current=()=>active()&&avatarRequests.get(img)===request&&img.isConnected&&!request.signal.aborted;
+ if(!path||!current())return;
+ // Retire one image without cancelling a shared fetch still needed by others.
+ // Account retirement aborts all child waits and revokes their private URLs.
+ const retire=()=>request.abort();
+ scope.signal.addEventListener("abort",retire,{once:true});
+ let url=null;
  try{
-  const blob=await readAvatar(path,active);
+  const blob=await readEventAttachmentMetadata(()=>readAvatar(path,active,scope),request,current,20000);
   if(!current())return;
-  const url=URL.createObjectURL(blob);
+  url=URL.createObjectURL(blob);
   avatarObjectUrls.add(url);
-  try{
-   img.dataset.avatarBlob="";
-   img.loading="eager";img.src=url;
-   await img.decode();
-  }finally{if(avatarObjectUrls.delete(url))URL.revokeObjectURL(url);}
- }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
+  img.dataset.avatarBlob="";
+  img.loading="eager";img.src=url;
+  // Browser image decoding itself may ignore abort. Bound the wait and
+  // revoke the URL on retirement; only the current request may clear src.
+  await readEventAttachmentMetadata(()=>img.decode(),request,current,10000);
+ }catch{if(current()){img.removeAttribute("src");img.alt="Profilfoto nicht verfügbar";}}
+ finally{
+  if(url&&avatarObjectUrls.delete(url))URL.revokeObjectURL(url);
+  scope.signal.removeEventListener("abort",retire);
+  request.abort();
+ }
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
 let adminNavigationScope=null;
@@ -5318,7 +5342,7 @@ async function loadProfileEditor(owner,epoch){
   document.getElementById("bio").value=row.bio||"";
   document.getElementById("interests").value=row.interests.join(", ");
   const photo=document.getElementById("myAvatar");
-  avatarRequests.delete(photo);photo.removeAttribute("src");photo.hidden=!row.avatar_path;
+  avatarRequests.get(photo)?.abort();avatarRequests.delete(photo);photo.removeAttribute("src");photo.hidden=!row.avatar_path;
   if(row.avatar_path)void setAvatarSource(photo,row.avatar_path);
   if(editor.readOnly){
    visibilityPanel.hidden=albumPanel.hidden=true;
