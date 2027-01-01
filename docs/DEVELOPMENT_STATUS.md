@@ -1,5 +1,9 @@
 # ZAZIMO development status
 
+## Real beta browser journey · 1 January 2027
+
+**IN PROGRESS, tests-only branch `work/beta-real-browser-journey-0101` from integrated and verified `93280103b8b769f147d9ae974d2e0285a66a2b8f`.** New independent acceptance beyond the individual #63/#65/#66 tests. Actual application at loopback, three real isolated Auth sessions, real PostgREST for profile, activity creation, participation, queue promotion and chat; unrelated ancillary services return neutral synthetic responses. Verify organizer-created activity, visibility to second user, capacity-one direct join/queue/departure/promotion, participant chat and owner view, unrelated account denied; assert persisted server records. Local fixture models core RLS/columns, not hosted schema certification. No runtime or production changes. Native CI pending.
+
 ## Coordinated beta integration · 1 January 2027
 
 **Integrated, technically verified on exact PR tree, not deployed:** #60 activity-chat report receipt, #61 FIFO waitlist and #62 first-use guide were accepted together through #63. Guarded non-forced fast-forward `4cd0d813` → `64c4f9750c146e3280566f0cea8d6eb1eb11c226`; all ten exact-head PR workflows passed, including browser 53105723790, waitlist 53105723738, GPS 53105723742 and unified contacts 53105723690. All three original final heads are ancestors. Integration push reruns were still completing at inspection. No production or staging writes. Waitlist SQL remains draft; hosted and migration acceptance pending.
