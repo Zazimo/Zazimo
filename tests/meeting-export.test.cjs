@@ -19,8 +19,9 @@ function exportsFor(activity){
   }
   const run = new Function('document','URL','location','setTimeout','session','participants','remoteActivities',
     source('function activityMapPoint(', 'function formatActivityPoint(')+
-    source('function eventShareLink(', 'function eventCountdownText(')+
-    'downloadEventCalendar(remoteActivities[0]);exportJoinedCalendar();'
+    source('function eventShareLink(', 'const joinedCalendarCopy=')+
+    source('function downloadEventCalendar(a){', 'function eventCountdownText(')+
+    'downloadEventCalendar(remoteActivities[0]);saveActivityCalendar(serializeActivityCalendar([remoteActivities[0]],"-//ZAZIMO//My Events//DE"),"test.ics");'
   );
   run(document,LocalURL,{href:'https://zazimo.test/?event=old#private'},()=>{},
     {user:{id:'guest'}},[{user_id:'guest',event_id:activity.id}],
