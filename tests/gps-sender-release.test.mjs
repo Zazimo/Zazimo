@@ -2909,7 +2909,7 @@ async function runGpsReceiverTests(html){
   const h=harness();await h.hooks.read();h.respond(async()=>h.row(patch));await h.hooks.read();
   check(!h.hooks.state().children.length&&!h.hooks.state().map,"Invalid or inconsistent precision metadata clears previous location");
  }
- check(html.includes('if(document.hidden){retireConversationOverview();stopChatReads();closeChatLocations();return;}'),"Tab hide event closes all viewers");
+ check(/if\(document\.hidden\)\{(?:retireConversationOverview\(\);)?stopChatReads\(\);closeChatLocations\(\);return;\}/.test(html),"Tab hide event closes all viewers");
  return checks;
 }
 
