@@ -44,7 +44,7 @@ create function private.prevent_event_capacity_below_attendance() returns trigge
 begin if new.capacity<(select count(*) from public.event_participants where event_id=new.id) then raise exception 'capacity below attendance';end if;return new;end $$;
 create trigger prevent_event_capacity_below_attendance before update of capacity on public.events for each row execute function private.prevent_event_capacity_below_attendance();
 -- Additional legacy capacity triggers confirmed by the production catalog; retain both.
-create function public.enforce_event_capacity() returns trigger language plpgsql set search_path='' as $
+create function public.enforce_event_capacity() returns trigger language plpgsql set search_path='' as $$
 declare max_slots integer; used_slots integer;
 begin
  select capacity into max_slots from public.events where id=new.event_id for update;
@@ -52,9 +52,9 @@ begin
  select count(*) into used_slots from public.event_participants where event_id=new.event_id;
  if used_slots >= max_slots then raise exception 'Event is full'; end if;
  return new;
-end $;
+end $$;
 create trigger trg_event_capacity before insert on public.event_participants for each row execute function public.enforce_event_capacity();
-create function public.prevent_capacity_below_attendance() returns trigger language plpgsql set search_path='' as $
+create function public.prevent_capacity_below_attendance() returns trigger language plpgsql set search_path='' as $$
 declare used_slots integer;
 begin
  if new.capacity < old.capacity then
@@ -62,11 +62,11 @@ begin
  if new.capacity < used_slots then raise exception 'Capacity below current attendance'; end if;
  end if;
  return new;
-end $;
+end $$;
 create trigger trg_capacity_update before update of capacity on public.events for each row execute function public.prevent_capacity_below_attendance();
 alter table public.events add column group_id uuid, add column created_at timestamptz not null default now();
-create function private.protect_coordinator_event_identity() returns trigger language plpgsql set search_path='' as $
-begin if auth.uid() is not null and auth.uid() is distinct from old.organizer_id and (new.organizer_id is distinct from old.organizer_id or new.id is distinct from old.id or new.group_id is distinct from old.group_id or new.created_at is distinct from old.created_at) then raise exception 'Coordinator cannot change event ownership or identity'; end if; return new; end $;
+create function private.protect_coordinator_event_identity() returns trigger language plpgsql set search_path='' as $$
+begin if auth.uid() is not null and auth.uid() is distinct from old.organizer_id and (new.organizer_id is distinct from old.organizer_id or new.id is distinct from old.id or new.group_id is distinct from old.group_id or new.created_at is distinct from old.created_at) then raise exception 'Coordinator cannot change event ownership or identity'; end if; return new; end $$;
 create trigger protect_coordinator_event_identity before update on public.events for each row execute function private.protect_coordinator_event_identity();
 insert into public.profiles(id) select ('00000000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid from generate_series(1,5)i;
 insert into public.events(id,organizer_id,capacity,starts_at)

@@ -4,10 +4,10 @@ begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '60s';
 -- A fresh preflight must show original dependency objects and no partial installation.
-do $ begin
+do $$ begin
  if to_regclass('private.event_waitlist') is not null or to_regprocedure('public.event_waitlist_action(uuid,text)') is not null then raise exception 'Waitlist already installed or partially applied; inspect migration history'; end if;
  if to_regprocedure('public.validate_event_join()') is null or to_regprocedure('private.enforce_event_participant_capacity()') is null or to_regprocedure('private.visit_pair_allowed(uuid,uuid)') is null then raise exception 'Missing waitlist prerequisites'; end if;
-end $;
+end $$;
 
 create table private.event_waitlist (
   ticket bigint generated always as identity primary key,
