@@ -6052,6 +6052,13 @@ function resetMemberDirectory(){
 function directoryVisible(){
  return !!session?.user?.id&&!document.getElementById("peoplePanel").classList.contains("hidden");
 }
+function validMemberSearchPage(rows){
+ const validId=id=>typeof id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
+ return Array.isArray(rows)&&rows.length<=30&&rows.every(p=>p&&typeof p==="object"&&!Array.isArray(p)&&validId(p.id)&&
+  ["display_name","city","bio","avatar_path"].every(key=>p[key]===undefined||p[key]===null||typeof p[key]==="string")&&
+  (p.interests===undefined||p.interests===null||Array.isArray(p.interests)&&p.interests.every(value=>typeof value==="string"))&&
+  (p.shared_count===undefined||Number.isSafeInteger(p.shared_count)&&p.shared_count>=0));
+}
 async function runMemberSearch(append=false){
  const user=session?.user?.id;
  if(!user||!directoryVisible()||logoutInProgress)return;
@@ -6071,7 +6078,7 @@ async function runMemberSearch(append=false){
    query_text:query,page_size:30,page_offset:previous?.offset||0,sort_mode:sort,...filters
   })},valid),scope,current,15000);
   if(!current())return;
-  if(!Array.isArray(rows)||rows.length>30)throw Error("Invalid search response");
+  if(!validMemberSearchPage(rows))throw Error("Invalid search response");
   memberSearchRetry=false;
   const merged=visibleDirectoryProfiles([...(previous?.rows||[]),...rows],user);
   // Offsets always count raw server rows, including hidden and duplicate profiles.

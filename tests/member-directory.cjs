@@ -1265,6 +1265,42 @@ test('Paging counts raw results and filters invalid names before deduplication',
   assert.deepEqual(app.names(), ['First', 'Second']);
 });
 
+test('Malformed member RPC pages do not publish partial profiles or advance an existing offset', async t => {
+  let response = null;
+  const app = await openDirectory(t, (url, options) => {
+    if (!url.endsWith('search_members_advanced')) return;
+    if (response !== null) return Response.json(response);
+    return Response.json(Array.from({length:30},(_,i)=>profile(100+i,'Peer '+i)));
+  });
+  const first = app.names();
+  assert.equal(first.length,30);
+  assert.equal(app.run('memberSearchResult.offset'),30);
+  for(const malformed of [
+    {...profile(150,'Bad identifier'),id:'not-a-uuid'},
+    {...profile(150,'Bad interests'),interests:['History',42]},
+    {...profile(150,'Bad city'),city:{name:'Berlin'}},
+    {...profile(150,'Bad avatar'),avatar_path:[]},
+    {...profile(150,'Bad count'),shared_count:-1}
+  ]){
+    response=[profile(149,'Do not publish'),malformed];
+    await app.run('runMemberSearch(true)');
+    assert.deepEqual(app.names(),first);
+    assert.equal(app.run('memberSearchResult.offset'),30);
+    assert.equal(app.run('memberSearchRetry'),true);
+  }
+  response=[profile(149,'Valid recovery')];
+  await app.run('runMemberSearch(true)');
+  assert.equal(app.fixtures.searches.at(-1).page_offset,30);
+  assert.equal(app.run('memberSearchResult.offset'),31);
+  assert.ok(app.names().includes('Valid recovery'));
+  assert.equal(app.run('memberSearchRetry'),false);
+  response=[{...profile(150,'Bad bio'),bio:[]},profile(151,'Do not publish')];
+  await app.run('runMemberSearch()');
+  assert.equal(app.run('memberSearchResult'),null);
+  assert.ok(!app.names().includes('Do not publish'));
+  assert.equal(app.run('memberSearchRetry'),true);
+});
+
 test('Friendship snapshot reads beyond the first REST page and scopes every request to the account', async t => {
   const full=Array.from({length:200},(_,i)=>({id:uid(1000+i),requester_id:uid(1),recipient_id:uid(2000+i),status:'pending'}));
   const tail={id:uid(1200),requester_id:uid(6),recipient_id:uid(1),status:'accepted'};

@@ -127,6 +127,21 @@ async function checkDirectory(browser, viewport) {
   });
   assert.match(profileSnapshotCheck.before,/Roma/);
   assert.equal(profileSnapshotCheck.after,profileSnapshotCheck.before);
+  // A short page with a malformed profile is also rejected atomically.
+  await page.evaluate(async()=>{
+    const original=api;
+    api=async(path,...args)=>path.endsWith('/search_members_advanced')
+      ? [{id:'aaaabbbb-cccc-4ddd-8eee-000000000099',display_name:'Unverified result'},
+         {id:'aaaabbbb-cccc-4ddd-8eee-000000000098',display_name:'Bad profile',interests:[42]}]
+      : original(path,...args);
+    try{await runMemberSearch();}finally{api=original;}
+  });
+  assert.equal(await page.evaluate(()=>memberSearchResult),null);
+  assert.match(await page.locator('#peopleStatus').textContent(),/Serversuche nicht verfügbar/);
+  assert.ok(!(await names.allTextContents()).includes('Unverified result'));
+  await page.evaluate(()=>memberMore.onclick());
+  assert.deepEqual(await names.allTextContents(),['Roma']);
+  assert.equal(await page.evaluate(()=>memberSearchRetry),false);
   // A malformed oversized RPC page must not be published; retry uses the current query.
   await page.evaluate(async()=>{
     const original=api;
