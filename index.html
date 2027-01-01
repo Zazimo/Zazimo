@@ -9425,15 +9425,52 @@ function accountReader(){
  }
  return {user,active,request,read};
 }
-const privacyBox=document.createElement("details");const privacyHeading=document.createElement("summary");privacyHeading.textContent="Datenschutz und persönliche Daten";const privacyNote=document.createElement("p");privacyNote.textContent="Der Export ist ein Teilauszug. Die Kontolöschung kann beantragt werden und erfolgt nicht automatisch. Der Download enthält Profil, eigene Aktivitäten und Gruppen, Mitgliedschaften, Teilnahmen sowie Benachrichtigungs-, Besuchs- und Beziehungseinstellungen. Nachrichten und Medien sind nicht enthalten.";const privacyExport=document.createElement("button");privacyExport.type="button";privacyExport.id="accountExportButton";privacyExport.textContent="Kontodaten herunterladen (JSON)";const privacyStatus=document.createElement("p");privacyStatus.setAttribute("role","status");const deletionCheck=document.createElement("button");deletionCheck.type="button";deletionCheck.id="accountDeletionButton";deletionCheck.className="favorite";deletionCheck.textContent="Kontolöschung beantragen oder Status prüfen";const deletionResult=document.createElement("div");deletionResult.setAttribute("role","status");privacyBox.id="accountPrivacy";privacyStatus.id="accountExportStatus";deletionResult.id="accountDeletionResult";privacyBox.append(privacyHeading,privacyNote,privacyExport,privacyStatus,deletionCheck,deletionResult);let accountDeletionScope=null;
+
+const privacyCopy={
+ de:["Datenschutz und persönliche Daten","Der JSON-Export ist nur ein Teilauszug: Profil, eigene Aktivitäten und Gruppen, Mitgliedschaften, Teilnahmen sowie Benachrichtigungs-, Besuchs- und Beziehungseinstellungen. Nachrichten und Medien sind nicht enthalten. Ein Löschantrag dient der manuellen Prüfung; er löscht oder deaktiviert dein Konto nicht automatisch.","Kontodaten herunterladen (JSON)","Kontolöschung beantragen oder Status prüfen","Antragsstatus wird geprüft…","Übertrage oder beende zuerst deine Gruppen und Aktivitäten.","Antrag vom {date} zur manuellen Prüfung gespeichert. Dein Konto ist weiterhin aktiv. Du kannst den Antrag zurückziehen.","Eine spätere Löschung entfernt auch private Nachrichten für beide Seiten. Sichere zuerst deine Daten. Der Antrag wird zur manuellen Prüfung gespeichert; dein Konto bleibt zunächst aktiv.","Antrag zurückziehen","Kontolöschung beantragen","Kontolöschung zur manuellen Prüfung beantragen? Dein Konto bleibt zunächst aktiv.","Für die Änderung ist eine Internetverbindung erforderlich.","Änderung nicht bestätigt. Aktueller Status: ","Prüfung fehlgeschlagen oder Zeitlimit erreicht. Bitte erneut versuchen.","Daten werden zusammengestellt…","Download gestartet. Bewahre die Datei sicher auf.","Export fehlgeschlagen oder Zeitlimit erreicht. Keine Datei erstellt. Bitte erneut versuchen.","Antrag wird gespeichert…","Antrag wird zurückgezogen…"],
+ en:["Privacy and personal data","The JSON export is partial: profile, your own activities and groups, memberships, participation, and notification, visit and relationship settings. Messages and media are not included. A deletion request is for manual review; it does not automatically delete or deactivate your account.","Download account data (JSON)","Request account deletion or check status","Checking request status…","Transfer or close your groups and activities first.","Request from {date} recorded for manual review. Your account is still active. You may withdraw the request.","A later deletion also removes private messages for both parties. Save your data first. The request will be recorded for manual review; your account remains active for now.","Withdraw request","Request account deletion","Request account deletion for manual review? Your account will remain active for now.","An internet connection is required to make this change.","Change not confirmed. Current status: ","Status check failed or timed out. Please try again.","Preparing account data…","Download started. Keep the file secure.","Export failed or timed out. No file was created. Please try again.","Recording request…","Withdrawing request…"],
+ sk:["Súkromie a osobné údaje","Export JSON je iba čiastočný: profil, tvoje aktivity a skupiny, členstvá, účasti a nastavenia upozornení, návštev a vzťahov. Správy ani médiá nie sú zahrnuté. Žiadosť o vymazanie podlieha manuálnemu posúdeniu; účet sa automaticky nevymaže ani nedeaktivuje.","Stiahnuť údaje účtu (JSON)","Požiadať o vymazanie účtu alebo skontrolovať stav","Kontrolujem stav žiadosti…","Najprv odovzdaj alebo ukonči svoje skupiny a aktivity.","Žiadosť z {date} je zaznamenaná na manuálne posúdenie. Účet je stále aktívny. Žiadosť môžeš stiahnuť.","Neskoršie vymazanie odstráni aj súkromné správy oboch strán. Najprv si ulož údaje. Žiadosť sa zaznamená na manuálne posúdenie; účet zatiaľ ostane aktívny.","Stiahnuť žiadosť","Požiadať o vymazanie účtu","Požiadať o vymazanie účtu na manuálne posúdenie? Účet zatiaľ ostane aktívny.","Na zmenu je potrebné internetové pripojenie.","Zmena nepotvrdená. Aktuálny stav: ","Kontrola zlyhala alebo vypršal čas. Skús znova.","Pripravujem údaje účtu…","Sťahovanie začaté. Súbor uchovaj bezpečne.","Export zlyhal alebo vypršal čas. Súbor sa nevytvoril. Skús znova.","Ukladám žiadosť…","Sťahujem žiadosť…"],
+ cs:["Soukromí a osobní údaje","Export JSON je pouze částečný: profil, tvé aktivity a skupiny, členství, účasti a nastavení oznámení, návštěv a vztahů. Zprávy ani média nezahrnuje. Žádost o odstranění podléhá ručnímu posouzení; účet se automaticky nesmaže ani nedeaktivuje.","Stáhnout údaje účtu (JSON)","Požádat o odstranění účtu nebo zkontrolovat stav","Kontroluji stav žádosti…","Nejprve předej nebo ukonči své skupiny a aktivity.","Žádost z {date} je zaznamenána k ručnímu posouzení. Účet je stále aktivní. Žádost můžeš stáhnout.","Pozdější odstranění smaže i soukromé zprávy obou stran. Nejprve si ulož údaje. Žádost bude zaznamenána k ručnímu posouzení; účet zatím zůstane aktivní.","Stáhnout žádost","Požádat o odstranění účtu","Požádat o ruční posouzení odstranění účtu? Účet zatím zůstane aktivní.","Pro změnu je nutné připojení k internetu.","Změna nepotvrzena. Aktuální stav: ","Kontrola selhala nebo vypršel čas. Zkus znovu.","Připravuji údaje účtu…","Stahování zahájeno. Soubor bezpečně ulož.","Export selhal nebo vypršel čas. Soubor nebyl vytvořen. Zkus znovu.","Ukládám žádost…","Stahuji žádost…"],
+ pl:["Prywatność i dane osobowe","Eksport JSON jest częściowy: profil, własne aktywności i grupy, członkostwa, uczestnictwo oraz ustawienia powiadomień, wizyt i relacji. Wiadomości i media nie są uwzględnione. Wniosek o usunięcie podlega ręcznej weryfikacji; nie usuwa ani nie dezaktywuje automatycznie konta.","Pobierz dane konta (JSON)","Złóż wniosek o usunięcie konta lub sprawdź status","Sprawdzanie statusu wniosku…","Najpierw przekaż lub zakończ swoje grupy i aktywności.","Wniosek z {date} zapisany do ręcznej weryfikacji. Konto jest nadal aktywne. Możesz wycofać wniosek.","Ewentualne późniejsze usunięcie skasuje również prywatne wiadomości obu stron. Najpierw zapisz dane. Wniosek zostanie zapisany do ręcznej weryfikacji; konto na razie pozostanie aktywne.","Wycofaj wniosek","Złóż wniosek o usunięcie konta","Złożyć wniosek o ręczną weryfikację usunięcia konta? Konto na razie pozostanie aktywne.","Zmiana wymaga połączenia z internetem.","Nie potwierdzono zmiany. Aktualny status: ","Sprawdzenie nie powiodło się lub upłynął limit czasu. Spróbuj ponownie.","Przygotowywanie danych konta…","Rozpoczęto pobieranie. Przechowuj plik bezpiecznie.","Eksport nie powiódł się lub upłynął limit czasu. Nie utworzono pliku. Spróbuj ponownie.","Zapisywanie wniosku…","Wycofywanie wniosku…"],
+ hu:["Adatvédelem és személyes adatok","A JSON-export részleges: profil, saját események és csoportok, tagságok, részvételek, valamint értesítési, látogatási és kapcsolati beállítások. Üzeneteket és médiát nem tartalmaz. A törlési kérelmet manuálisan bírálják el; nem törli és nem inaktiválja automatikusan a fiókot.","Fiókadatok letöltése (JSON)","Fióktörlés kérése vagy az állapot ellenőrzése","Kérelem állapotának ellenőrzése…","Először add át vagy zárd le a csoportjaidat és eseményeidet.","A {date} dátumú kérelem manuális elbírálásra rögzítve. A fiókod még aktív. Visszavonhatod a kérelmet.","Egy későbbi törlés a privát üzeneteket mindkét félnél eltávolítja. Előbb mentsd az adataidat. A kérelmet manuális elbírálásra rögzítjük; a fiókod egyelőre aktív marad.","Kérelem visszavonása","Fióktörlés kérése","Kéred a fióktörlés manuális elbírálását? A fiókod egyelőre aktív marad.","A módosításhoz internetkapcsolat szükséges.","A módosítás nincs megerősítve. Aktuális állapot: ","Az ellenőrzés sikertelen vagy túllépte az időkorlátot. Próbáld újra.","Fiókadatok előkészítése…","A letöltés elindult. Tárold biztonságosan a fájlt.","Az export sikertelen vagy túllépte az időkorlátot. Nem készült fájl. Próbáld újra.","Kérelem rögzítése…","Kérelem visszavonása…"],
+ fr:["Confidentialité et données personnelles","L’export JSON est partiel : profil, tes activités et groupes, adhésions, participations et paramètres de notifications, visites et relations. Les messages et les médias ne sont pas inclus. Une demande de suppression est examinée manuellement ; elle ne supprime ni ne désactive automatiquement ton compte.","Télécharger les données du compte (JSON)","Demander la suppression du compte ou vérifier son statut","Vérification du statut de la demande…","Transfère ou termine d’abord tes groupes et activités.","Demande du {date} enregistrée pour examen manuel. Ton compte reste actif. Tu peux retirer la demande.","Une suppression ultérieure supprimera aussi les messages privés des deux parties. Enregistre d’abord tes données. La demande sera enregistrée pour examen manuel ; ton compte reste actif pour le moment.","Retirer la demande","Demander la suppression du compte","Demander un examen manuel de la suppression du compte ? Ton compte restera actif pour le moment.","Une connexion Internet est nécessaire pour effectuer cette modification.","Modification non confirmée. Statut actuel : ","La vérification a échoué ou expiré. Réessaie.","Préparation des données du compte…","Téléchargement lancé. Conserve le fichier en sécurité.","L’export a échoué ou expiré. Aucun fichier créé. Réessaie.","Enregistrement de la demande…","Retrait de la demande…"],
+ es:["Privacidad y datos personales","La exportación JSON es parcial: perfil, tus actividades y grupos, membresías, participaciones y ajustes de notificaciones, visitas y relaciones. No incluye mensajes ni archivos multimedia. Una solicitud de eliminación se revisa manualmente; no elimina ni desactiva la cuenta de forma automática.","Descargar los datos de la cuenta (JSON)","Solicitar la eliminación de la cuenta o comprobar el estado","Comprobando el estado de la solicitud…","Transfiere o finaliza primero tus grupos y actividades.","Solicitud del {date} registrada para revisión manual. Tu cuenta sigue activa. Puedes retirar la solicitud.","Una eliminación posterior borrará también los mensajes privados de ambas partes. Guarda primero tus datos. La solicitud se registrará para revisión manual; tu cuenta seguirá activa por ahora.","Retirar solicitud","Solicitar la eliminación de la cuenta","¿Solicitar la revisión manual de la eliminación de la cuenta? Tu cuenta seguirá activa por ahora.","Se necesita una conexión a Internet para este cambio.","Cambio sin confirmar. Estado actual: ","La comprobación falló o agotó el tiempo. Inténtalo de nuevo.","Preparando los datos de la cuenta…","Descarga iniciada. Guarda el archivo de forma segura.","La exportación falló o agotó el tiempo. No se creó ningún archivo. Inténtalo de nuevo.","Registrando la solicitud…","Retirando la solicitud…"]
+};
+const privacyText=(key)=> (privacyCopy[currentLanguage]||privacyCopy.en)[key];
+const privacyBox=document.createElement("details"),privacyHeading=document.createElement("summary"),privacyNote=document.createElement("p"),privacyExport=document.createElement("button"),privacyStatus=document.createElement("p"),deletionCheck=document.createElement("button"),deletionResult=document.createElement("div");
+privacyHeading.id="accountPrivacyHeading";privacyNote.id="accountPrivacyScope";privacyNote.className="small";
+privacyExport.type="button";privacyExport.id="accountExportButton";privacyExport.setAttribute("aria-describedby",privacyNote.id);
+privacyStatus.setAttribute("role","status");privacyStatus.setAttribute("aria-atomic","true");privacyStatus.id="accountExportStatus";
+deletionCheck.type="button";deletionCheck.id="accountDeletionButton";deletionCheck.className="favorite";deletionCheck.setAttribute("aria-describedby",privacyNote.id);
+privacyBox.id="accountPrivacy";deletionResult.id="accountDeletionResult";deletionCheck.setAttribute("aria-controls",deletionResult.id);
+privacyBox.append(privacyHeading,privacyNote,privacyExport,privacyStatus,deletionCheck,deletionResult);
+let accountDeletionScope=null, deletionMessage=null,deletionView=null,deletionAction=null,exportStatusKey=null;
+function translateAccountPrivacy(){
+ privacyHeading.textContent=privacyText(0);privacyNote.textContent=privacyText(1);privacyExport.textContent=privacyText(2);deletionCheck.textContent=privacyText(3);
+ privacyStatus.textContent=exportStatusKey===null?"":privacyText(exportStatusKey);
+ if(deletionView&&deletionMessage&&deletionResult.contains(deletionMessage)){
+  const {key,uncertain,stamp}=deletionView;
+  const date=stamp?new Date(stamp).toLocaleDateString(currentLanguage):"";
+  deletionMessage.textContent=(uncertain?privacyText(12):"")+privacyText(key).replace("{date}",()=>date);
+ }
+ if(deletionAction&&deletionResult.contains(deletionAction.button))deletionAction.button.textContent=privacyText(deletionAction.key);
+}
+function setExportStatus(key){exportStatusKey=key;privacyStatus.textContent=key===null?"":privacyText(key);}
+function setDeletionMessage(key,uncertain=false,stamp=null){
+ if(!deletionMessage||!deletionResult.contains(deletionMessage)){
+  deletionMessage=document.createElement("p");deletionMessage.setAttribute("role","status");deletionMessage.setAttribute("aria-atomic","true");
+  deletionMessage.id="accountDeletionStatus";deletionResult.prepend(deletionMessage);
+ }
+ deletionView={key,uncertain,stamp};translateAccountPrivacy();
+}
 function retireAccountDeletion(){
  accountDeletionScope?.abort();accountDeletionScope=null;
- deletionCheck.disabled=false;deletionResult.replaceChildren();
+ deletionCheck.disabled=false;deletionResult.replaceChildren();deletionMessage=deletionView=deletionAction=null;
 }
 function validDeletionStamp(value){
  return value===null||(typeof value==="string"&&value.length>0&&Number.isFinite(Date.parse(value)));
 }
-async function refreshDeletionStatus(prefix=""){
+async function refreshDeletionStatus(uncertain=false){
  if(deletionCheck.disabled||!privacyBox.open)return;
  const {user,active:sameAccount,read,request}=accountReader();
  if(!sameAccount())return;
@@ -9443,7 +9480,7 @@ async function refreshDeletionStatus(prefix=""){
  const bounded=(task,current=active)=>readEventAttachmentMetadata(task,scope,current,15000);
  const rpc=(action,signal,valid)=>request("/rest/v1/rpc/manage_deletion_request",{method:"POST",signal,strictJson:true,body:JSON.stringify({action,expected_user:user})},valid);
  deletionCheck.disabled=true;
- deletionResult.textContent=prefix+"Antragsstatus wird geprüft…";
+ setDeletionMessage(4,uncertain);
  try{
   const {pending,groups,events}=await bounded(async(signal,valid)=>{
    const pending=await rpc("status",signal,valid);
@@ -9454,19 +9491,21 @@ async function refreshDeletionStatus(prefix=""){
   });
   if(!active())return;
   if(groups.length||events.length){
-   deletionResult.textContent=prefix+"Übertrage oder beende zuerst deine Gruppen und Aktivitäten.";
-   for(const row of [...groups,...events]){const item=document.createElement("p");item.textContent=row.name||row.title;deletionResult.append(item);}
-   return;
+   setDeletionMessage(5,uncertain);
+   const list=document.createElement("ul");
+   for(const row of [...groups,...events]){const item=document.createElement("li");item.textContent=row.name||row.title;list.append(item);}
+   deletionResult.append(list);return;
   }
-  deletionResult.textContent=prefix+(pending!==null?"Antrag vom "+new Date(pending).toLocaleDateString("de-DE")+" gespeichert. Dein Konto ist weiterhin aktiv.":"Eine spätere Löschung entfernt auch private Nachrichten für beide Seiten. Sichere zuerst deine Daten. Der Antrag wird zur manuellen Prüfung gespeichert.");
-  const button=document.createElement("button");button.type="button";button.textContent=pending!==null?"Antrag zurückziehen":"Kontolöschung beantragen";deletionResult.append(button);
+  setDeletionMessage(pending!==null?6:7,uncertain,pending);
+  const button=document.createElement("button");button.type="button";button.setAttribute("aria-describedby",deletionMessage.id);
+  deletionAction={button,key:pending!==null?8:9};deletionResult.append(button);translateAccountPrivacy();
   const current=()=>active()&&button.isConnected&&deletionResult.contains(button);
   button.onclick=async()=>{
    if(!current()||button.disabled||deletionCheck.disabled)return;
-   if(pending===null&&!confirm("Kontolöschung zur manuellen Prüfung beantragen? Dein Konto bleibt zunächst aktiv."))return;
+   if(pending===null&&!confirm(privacyText(10)))return;
    if(!current())return;
-   if(!navigator.onLine){deletionResult.firstChild.textContent="Für die Änderung ist eine Internetverbindung erforderlich. ";return;}
-   button.disabled=deletionCheck.disabled=true;
+   if(!navigator.onLine){setDeletionMessage(11,uncertain);return;}
+   button.disabled=deletionCheck.disabled=true;setDeletionMessage(pending===null?17:18);
    let confirmed=false;
    try{
     const stamp=await bounded((signal,valid)=>rpc(pending!==null?"cancel":"request",signal,valid),current);
@@ -9476,10 +9515,10 @@ async function refreshDeletionStatus(prefix=""){
    // The server may finish a transmitted request despite a lost response.
    // Always read its current state; never repeat the mutation automatically.
    deletionCheck.disabled=false;
-   await refreshDeletionStatus(confirmed?"":"Änderung nicht bestätigt. Aktueller Status: ");
+   await refreshDeletionStatus(!confirmed);
   };
  }catch{
-  if(active())deletionResult.textContent=prefix+"Prüfung fehlgeschlagen oder Zeitlimit erreicht. Bitte erneut versuchen.";
+  if(active())setDeletionMessage(13,uncertain);
  }finally{if(active())deletionCheck.disabled=false;}
 }
 deletionCheck.onclick=()=>refreshDeletionStatus();
@@ -9654,7 +9693,7 @@ document.getElementById("logout").addEventListener("click",()=>retireTransfers()
 let accountExportScope=null;
 function retireAccountExport(){
  accountExportScope?.abort();accountExportScope=null;
- privacyExport.disabled=false;privacyStatus.textContent="";
+ privacyExport.disabled=false;setExportStatus(null);
 }
 privacyBox.addEventListener("toggle",()=>{if(!privacyBox.open)retireAccountExport();});
 privacyExport.onclick=async()=>{
@@ -9663,7 +9702,7 @@ privacyExport.onclick=async()=>{
  const scope=accountExportScope=new AbortController();
  const active=()=>sameAccount()&&privacyBox.open&&accountExportScope===scope&&!scope.signal.aborted;
  privacyExport.disabled=true;
- privacyStatus.textContent="Daten werden zusammengestellt…";
+ setExportStatus(14);
  try{
    const specs={
      events:["events","organizer_id","id,title,description,location,starts_at,capacity,created_at,group_id,category,subcategory","id"],
@@ -9690,9 +9729,9 @@ privacyExport.onclick=async()=>{
    try{
      if(!active())return;
      link.href=url;link.download="zazimo-account.json";link.click();
-     privacyStatus.textContent="Download gestartet. Bewahre die Datei sicher auf.";
+     setExportStatus(15);
    }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
- }catch{if(active())privacyStatus.textContent="Export fehlgeschlagen oder Zeitlimit erreicht. Keine Datei erstellt. Bitte erneut versuchen.";}
+ }catch{if(active())setExportStatus(16);}
  finally{if(active()){accountExportScope=null;privacyExport.disabled=false;}}
 };
 document.getElementById("logout").addEventListener("click",()=>{retireAccountExport();privacyBox.open=false;});
@@ -10382,6 +10421,7 @@ function translateStatic() {
   syncUserState();
   renderProfilePhotos();
   translateProfileVisibility();
+  translateAccountPrivacy();
   if(typeof renderNewMemberGuide==='function')renderNewMemberGuide();
   syncLivePrecisionControls();
   syncMessageCount(Number(document.getElementById("messagesOpen").dataset.unread) || 0);
