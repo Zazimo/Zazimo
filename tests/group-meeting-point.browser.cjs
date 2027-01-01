@@ -779,6 +779,55 @@ async function scenario(browser,width){
    }finally{api=original;await refreshSocialFeed();}
   });
   assert.deepEqual(feedScopeCheck,{foreignMember:true,foreignGroup:true,duplicatePost:true,recovered:true,scopedReads:6,signs:0});
+  // Suspension must retire both rendered private cards and noncooperative
+  // pending reads. The next foreground refresh rechecks access.
+  const feedLifecycle=await page.evaluate(async()=>{
+   const original=api,root=document.getElementById("feedPosts"),status=document.getElementById("feedStatus");
+   const hiddenDescriptor=Object.getOwnPropertyDescriptor(document,"hidden");
+   const onlineDescriptor=Object.getOwnPropertyDescriptor(navigator,"onLine");
+   const setHidden=value=>Object.defineProperty(document,"hidden",{configurable:true,value});
+   const setOnline=value=>Object.defineProperty(navigator,"onLine",{configurable:true,value});
+   let hold=false,calls=0,pending,entered;
+   api=async(path,options,guard,...rest)=>{
+    if(path.startsWith("/rest/v1/community_posts?")&&path.includes("limit=30")){
+     calls++;
+     if(!guard()||!options.signal)throw Error("Feed dispatch outside active scope");
+     if(hold)return new Promise(resolve=>{pending={resolve,signal:options.signal};entered();});
+    }
+    return original(path,options,guard,...rest);
+   };
+   const empty=()=>!root.querySelector("article")&&status.textContent.includes("Bitte aktualisieren");
+   try{
+    await refreshSocialFeed();
+    const before=!!root.querySelector("article");
+    const previous=root.querySelector("article");
+    setHidden(true);document.dispatchEvent(new Event("visibilitychange"));
+    const hidden=empty()&&!previous?.isConnected;
+    const count=calls;await refreshSocialFeed();
+    const hiddenNoDispatch=calls===count&&empty();
+    setHidden(false);await refreshSocialFeed();
+    const restored=!!root.querySelector("article");
+    hold=true;const ready=new Promise(resolve=>entered=resolve);
+    const reading=refreshSocialFeed();await ready;
+    setOnline(false);window.dispatchEvent(new Event("offline"));await reading;
+    const interrupted=pending.signal.aborted&&empty();
+    pending.resolve(groupTest.posts);await Promise.resolve();
+    const offlineLateSafe=empty();
+    const offlineCount=calls;await refreshSocialFeed();
+    const offlineNoDispatch=calls===offlineCount&&empty();
+    setOnline(true);hold=false;await refreshSocialFeed();
+    const recovered=!!root.querySelector("article");
+    window.dispatchEvent(new Event("pagehide"));
+    const pageHidden=empty();
+    await refreshSocialFeed();
+    return {before,hidden,hiddenNoDispatch,restored,interrupted,offlineLateSafe,offlineNoDispatch,recovered,pageHidden,final:!!root.querySelector("article")};
+   }finally{
+    api=original;
+    if(hiddenDescriptor)Object.defineProperty(document,"hidden",hiddenDescriptor);else delete document.hidden;
+    if(onlineDescriptor)Object.defineProperty(navigator,"onLine",onlineDescriptor);else delete navigator.onLine;
+   }
+  });
+  assert.deepEqual(feedLifecycle,{before:true,hidden:true,hiddenNoDispatch:true,restored:true,interrupted:true,offlineLateSafe:true,offlineNoDispatch:true,recovered:true,pageHidden:true,final:true});
   // The actual account transition must synchronously retire feed cards.
   const reset=await page.evaluate(async()=>{
    const oldFeed=document.getElementById("feedPosts");
