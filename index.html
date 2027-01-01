@@ -5981,6 +5981,8 @@ function localMemberFilter(mine){
  const filters=memberSearchFilters();
  const city=normalizeMemberText(filters.premium_city),interest=normalizeMemberText(filters.premium_interest);
  return p=>{
+  // Public cached rows cannot prove an education match.
+  if(educationFilterValue())return false;
   if(filters.friends_only&&relation(p)?.status!=="accepted")return false;
   if(filters.requests_only&&relation(p)?.status!=="pending")return false;
   if(filters.relationship_only&&!relationshipMatches.has(p.id))return false;
@@ -6019,6 +6021,7 @@ function clearNearbySearch(){
  nearbyStatus.textContent="";
 }
 function renderNearbyPage(){
+ if(educationFilterValue()){nearbyRoot.replaceChildren();nearbyStatus.textContent=educationNearbyNotice();return;}
  const page=nearbyPage;
  if(!page||page.epoch!==avatarAccountEpoch||page.user!==session?.user?.id||
     page.radius!==Number(nearbyRadius.value)||!directoryVisible()||!navigator.onLine)return;
@@ -6049,6 +6052,7 @@ function renderNearbyPage(){
 async function searchNearby(){
  if(!directoryVisible()||nearbyLocationDisabling||nearbyFlight)return;
  clearNearbySearch();
+ if(educationFilterValue()){nearbyStatus.textContent=educationNearbyNotice();return;}
  if(!navigator.onLine){
   nearbyRetryOnReconnect=true;
   nearbyStatus.textContent="Offline. Suche wird nach Wiederverbindung aktualisiert.";
@@ -6084,6 +6088,7 @@ async function searchNearby(){
 function scheduleNearbySearch(){
  if(!directoryVisible()||!nearbyPanel.open||nearbyLocationDisabling||nearbyEnable.disabled)return;
  clearNearbySearch();
+ if(educationFilterValue()){nearbyStatus.textContent=educationNearbyNotice();return;}
  if(!navigator.onLine){
   nearbyRetryOnReconnect=true;
   nearbyStatus.textContent="Offline. Suche wird nach Wiederverbindung aktualisiert.";
@@ -9892,6 +9897,7 @@ const educationLabels={
  es:["Estudios y privacidad","Opcional. Los miembros Premium podrán encontrarte por estudios solo con tu consentimiento. Tu nivel no aparece en el perfil público.","Nivel de estudios más alto (opcional)","Permitir que me encuentren mediante el filtro Premium","Guardar","Reintentar","Nivel de estudios","No indicado","Todos los niveles","Secundaria","Formación profesional","Grado","Máster / diploma","Doctorado","Otros","Filtro disponible solo en línea. Inténtalo de nuevo.","Cargando búsqueda …","Ajuste guardado.","Cargando ajuste …","No se pudo confirmar el ajuste. Vuelve a cargar.","Guardando …","Premium requerido."]
 };
 const educationText=i=>(educationLabels[currentLanguage]||educationLabels.en)[i];
+function educationNearbyNotice(){return ({de:"Bildungsfilter und Umkreissuche können noch nicht kombiniert werden.",sk:"Filter vzdelania a vyhľadávanie v okolí zatiaľ nemožno kombinovať.",cs:"Filtr vzdělání a hledání v okolí zatím nelze kombinovat.",pl:"Filtra wykształcenia nie można jeszcze łączyć z wyszukiwaniem w pobliżu.",hu:"A végzettségszűrő és a közeli keresés még nem kombinálható.",fr:"Le filtre d’études et la recherche à proximité ne peuvent pas encore être combinés.",es:"El filtro de estudios y la búsqueda cercana todavía no se pueden combinar."})[currentLanguage]||"Education filtering and nearby search cannot yet be combined.";}
 const educationPanel=document.getElementById("educationPrivacy"),educationLevel=document.getElementById("educationLevel"),educationConsent=document.getElementById("educationDiscoverable"),educationSave=document.getElementById("educationSave"),educationRetry=document.getElementById("educationRetry"),educationStatus=document.getElementById("educationStatus"),educationFilter=document.getElementById("premiumEducation");
 let educationEntitlementTimer=null,educationGeneration=0,educationScope=null,educationReady=null,educationMutation=null,educationStatusCode=null;
 function translationEducationStatus(code){educationStatusCode=code;educationStatus.textContent=code===null?"":educationText(code);}
@@ -9908,7 +9914,7 @@ function refreshEducationEntitlement(){
  const remaining=peoplePremiumUntil-Date.now();
  educationFilter.disabled=remaining<=0;
  if(remaining<=0){
-  if(educationFilter.value){educationFilter.value="";clearMemberSearch();if(directoryVisible()){scheduleMemberSearch();renderPeople();}}
+  if(educationFilter.value){educationFilter.value="";clearMemberSearch();if(directoryVisible()){scheduleMemberSearch();renderPeople();scheduleNearbySearch();}}
   return;
  }
  educationEntitlementTimer=setTimeout(refreshEducationEntitlement,Math.min(remaining+1,2147483647));
@@ -9944,7 +9950,7 @@ async function loadEducationSettings(){
 }
 educationPanel.addEventListener("toggle",()=>void loadEducationSettings());
 educationRetry.onclick=()=>void loadEducationSettings();
-educationLevel.addEventListener("change",()=>{if(!educationLevel.value)educationConsent.checked=false;educationConsent.disabled=educationLevel.disabled||!educationLevel.value;});
+educationLevel.addEventListener("change",()=>{educationConsent.checked=false;educationConsent.disabled=educationLevel.disabled||!educationLevel.value;});
 educationSave.onclick=async()=>{
  const state=educationReady;
  if(!state||educationMutation||educationSave.disabled||!navigator.onLine)return;

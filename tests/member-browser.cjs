@@ -198,6 +198,11 @@ async function checkDirectory(browser, viewport) {
   await page.locator('#premiumEducation').selectOption('bachelor');
   await page.waitForFunction(()=>demo.educationSearches.at(-1)?.p_level==='bachelor'&&document.querySelector('#peopleResults h3')?.textContent==='Academic match');
   assert.deepEqual(await names.allTextContents(),['Academic match']);
+  await page.evaluate(()=>{document.getElementById('nearbyPanel').open=true;});
+  await click('nearbySearch');
+  assert.match(await page.locator('#nearbyStatus').textContent(),/nicht kombiniert/);
+  assert.equal(await page.evaluate(()=>demo.nearbyCalls),0);
+  await page.evaluate(()=>{document.getElementById('nearbyPanel').open=false;});
   await page.evaluate(()=>{demo.failEducation=true;});
   await page.locator('#premiumEducation').selectOption('master');
   await page.waitForFunction(()=>memberSearchRetry&&demo.educationSearches.at(-1)?.p_level==='master');
