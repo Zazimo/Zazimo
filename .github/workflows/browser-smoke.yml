@@ -85,7 +85,7 @@ jobs:
       - name: Check members on desktop and mobile in Chromium
         run: node tests/member-browser.cjs
       - name: Check exact interests, private avatar and photo album recovery on mobile
-        run: node --test --test-name-pattern='interest catalog:|profile album:|mobile avatar decode deadline' tests/profile-browser.cjs
+        run: node --test --test-name-pattern='interest catalog:|profile album:|mobile avatar decode deadline|ownership view clears|ownership transfer view|ownership transfer recipient' tests/profile-browser.cjs
 
       - name: Check GPS logout and account switching with simulated responses in Chrome
         run: node tests/gps-logout.browser.mjs

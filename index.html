@@ -9219,6 +9219,41 @@ function validTransferSnapshot(requests,user){
   seen.add(row.id);return true;
  });
 }
+// Read only the roster of the selected owned resource; the RPC remains
+// authoritative for eligibility, block state and group-capacity rules.
+async function readTransferProfiles(ids,request,valid,signal){
+ const unique=[...new Set(ids)],rows=[];
+ if(unique.some(id=>!validEventAttachmentFolder(id)))throw Error("Invalid transfer profile scope");
+ for(let offset=0;offset<unique.length;offset+=100){
+  if(!valid())throw Error("Transfer context changed");
+  const batch=unique.slice(offset,offset+100),allowed=new Set(batch),seen=new Set();
+  const result=await request("/rest/v1/profiles?id=in.("+batch.join(",")+")&select=id,display_name&order=id.asc&limit=100",{signal,strictJson:true},valid);
+  if(!valid()||!Array.isArray(result)||result.length>batch.length||result.some(row=>{
+   if(!row||!allowed.has(row.id)||seen.has(row.id)||(row.display_name!==null&&typeof row.display_name!=="string"))return true;
+   seen.add(row.id);return false;
+  }))throw Error("Invalid transfer profile snapshot");
+  rows.push(...result);
+ }
+ return rows;
+}
+async function readTransferRecipients(kind,id,user,request,valid,signal){
+ if(!["group","event"].includes(kind)||!validEventAttachmentFolder(id))throw Error("Invalid transfer target");
+ const table=kind==="group"?"community_members":"event_participants",field=kind==="group"?"group_id":"event_id";
+ const ids=[];let cursor="";
+ // Keyset traversal to an empty page also handles an API row cap below 200.
+ // Bound the entire read; never publish a partial or out-of-scope roster.
+ for(let page=0;page<50;page++){
+  if(!valid())throw Error("Transfer context changed");
+  const result=await request("/rest/v1/"+table+"?"+field+"=eq."+id+"&select="+field+",user_id&order=user_id.asc&limit=200"+(cursor?"&user_id=gt."+cursor:""),{signal,strictJson:true},valid);
+  if(!valid()||!Array.isArray(result)||result.length>200)throw Error("Invalid transfer roster");
+  if(!result.length)return readTransferProfiles(ids,request,valid,signal);
+  for(const row of result){
+   if(!row||row[field]!==id||!validEventAttachmentFolder(row.user_id)||row.user_id!==row.user_id.toLowerCase()||row.user_id<=cursor)throw Error("Invalid transfer roster identity");
+   cursor=row.user_id;if(cursor!==user)ids.push(cursor);
+  }
+ }
+ throw Error("Transfer roster exceeds safe read limit");
+}
 async function renderTransfers(prefix=""){
  const {user,active:sameAccount,request,read}=accountReader();
  if(!sameAccount()||!transferPanel.open||!privacyBox.open)return;
@@ -9228,37 +9263,110 @@ async function renderTransfers(prefix=""){
  const bounded=(task,current=active)=>readEventAttachmentMetadata(task,scope,current,15000);
  transferRoot.textContent=prefix+"Wird geladen…";
  try{
-  const [groups,events,requests,profiles]=await bounded((signal,valid)=>Promise.all([
-   read("community_groups","owner_id","id,name","id",valid,{signal,strictJson:true}),
-   read("events","organizer_id","id,title","id",valid,{signal,strictJson:true}),
-   request("/rest/v1/ownership_transfer_requests?select=id,group_id,event_id,requester_id,recipient_id,status,created_at,resolved_at&order=created_at.desc,id.desc&limit=100",{signal,strictJson:true},valid),
-   request("/rest/v1/profiles?select=id,display_name&order=id.asc&limit=1000",{signal,strictJson:true},valid)
-  ]));
+  const {groups,events,requests,profiles}=await bounded(async(signal,valid)=>{
+   const [groups,events,requests]=await Promise.all([
+    read("community_groups","owner_id","id,name","id",valid,{signal,strictJson:true}),
+    read("events","organizer_id","id,title","id",valid,{signal,strictJson:true}),
+    request("/rest/v1/ownership_transfer_requests?select=id,group_id,event_id,requester_id,recipient_id,status,created_at,resolved_at&order=created_at.desc,id.desc&limit=100",{signal,strictJson:true},valid)
+   ]);
+   if(!valid()||!validTransferSnapshot(requests,user)||[...groups,...events].some(x=>!validEventAttachmentFolder(x.id)))throw Error("Invalid transfer snapshot");
+   const peers=requests.map(r=>r.requester_id===user?r.recipient_id:r.requester_id);
+   const profiles=await readTransferProfiles(peers,request,valid,signal);
+   return {groups,events,requests,profiles};
+  });
   if(!active())return;
   const uuid=validEventAttachmentFolder;
-  if(!validTransferSnapshot(requests,user)||!Array.isArray(profiles)||profiles.length>1000||new Set(profiles.map(p=>p?.id)).size!==profiles.length||profiles.some(p=>!p||!uuid(p.id))||[...groups,...events].some(x=>!uuid(x.id)))throw Error("Invalid transfer snapshot");
-  transferRoot.replaceChildren();const status=document.createElement("p");status.setAttribute("role","status");status.textContent=prefix;const form=document.createElement("form"),target=document.createElement("select"),recipient=document.createElement("select"),send=document.createElement("button");target.setAttribute("aria-label","Gruppe oder Aktivität");recipient.setAttribute("aria-label","Neuer Organisator");for(const [kind,rows,key] of [["group",groups,"name"],["event",events,"title"]])for(const x of rows){const o=document.createElement("option");o.value=kind+":"+x.id;o.textContent=(kind==="group"?"Gruppe: ":"Aktivität: ")+x[key];target.append(o);}for(const p of profiles.filter(p=>p.id!==user)){const o=document.createElement("option");o.value=p.id;o.textContent=p.display_name||"Mitglied";recipient.append(o);}send.textContent="Übertragungsanfrage senden";send.disabled=!target.options.length||!recipient.options.length;const note=document.createElement("p");note.textContent="Nur bestehende Gruppenmitglieder bzw. angemeldete Teilnehmer sind berechtigt. Bei Gruppenaktivitäten muss zuerst die Gruppe übertragen werden.";form.append(target,recipient,send);transferRoot.append(note,form,status);const refresh=document.createElement("button");refresh.type="button";refresh.textContent="Anfragen aktualisieren";refresh.onclick=()=>{if(active()&&!busy&&refresh.isConnected)renderTransfers();};transferRoot.append(refresh);let busy=false;async function act(button,rpc,payload){
- const current=()=>active()&&button.isConnected&&transferRoot.contains(button);
- if(busy||!current()||button.disabled)return;
- busy=true;
- for(const control of transferRoot.querySelectorAll("button,select"))control.disabled=true;
- status.textContent="Anfrage wird verarbeitet…";
- let message="Änderung bestätigt. ";
- try{
-  const result=await bounded((signal,valid)=>request("/rest/v1/rpc/"+rpc,{method:"POST",signal,strictJson:true,body:JSON.stringify(payload)},valid),current);
-  if(rpc==="request_ownership_transfer"?!uuid(result):result!==true)throw Error("Unconfirmed transfer receipt");
+  transferRoot.replaceChildren();
+  const status=document.createElement("p");status.setAttribute("role","status");status.textContent=prefix;
+  const form=document.createElement("form"),target=document.createElement("select"),recipient=document.createElement("select"),send=document.createElement("button");
+  target.setAttribute("aria-label","Gruppe oder Aktivität");recipient.setAttribute("aria-label","Neuer Organisator");
+  for(const [kind,rows,key] of [["group",groups,"name"],["event",events,"title"]])for(const x of rows){
+   const o=document.createElement("option");o.value=kind+":"+x.id;o.textContent=(kind==="group"?"Gruppe: ":"Aktivität: ")+x[key];target.append(o);
+  }
+  send.textContent="Übertragungsanfrage senden";send.disabled=recipient.disabled=true;
+  const note=document.createElement("p");note.textContent="Nur bestehende Gruppenmitglieder bzw. angemeldete Teilnehmer sind berechtigt. Bei Gruppenaktivitäten muss zuerst die Gruppe übertragen werden.";
+  const recipientHint=document.createElement("p");recipientHint.className="small";recipientHint.setAttribute("role","status");
+  const recipientRetry=document.createElement("button");recipientRetry.type="button";recipientRetry.textContent="Teilnehmer erneut prüfen";recipientRetry.hidden=true;
+  form.append(target,recipient,send,recipientHint,recipientRetry);transferRoot.append(note,form,status);
+  const refresh=document.createElement("button");refresh.type="button";refresh.textContent="Anfragen aktualisieren";
+  refresh.onclick=()=>{if(active()&&!busy&&refresh.isConnected)renderTransfers();};transferRoot.append(refresh);
+  let busy=false,selection=null,recipientState=null;
+  scope.signal.addEventListener("abort",()=>selection?.abort(),{once:true});
+  async function loadRecipients(){
+   if(!active()||busy||!target.isConnected)return;
+   selection?.abort();const pick=selection=new AbortController(),value=target.value;
+   recipientState=null;recipient.replaceChildren();recipient.disabled=send.disabled=true;recipientRetry.hidden=true;
+   if(!value){recipientHint.textContent="Keine eigene Gruppe oder Aktivität verfügbar.";return;}
+   recipientHint.textContent="Teilnehmer werden geprüft…";
+   const selected=()=>active()&&!busy&&selection===pick&&!pick.signal.aborted&&target.isConnected&&target.value===value;
+   try{
+    const [kind,id]=value.split(":");
+    const rows=await readEventAttachmentMetadata((signal,valid)=>readTransferRecipients(kind,id,user,request,valid,signal),pick,selected,15000);
+    if(!selected())return;
+    const ids=new Set();
+    for(const p of rows){
+     if(p.id===user)continue;
+     ids.add(p.id);const o=document.createElement("option");o.value=p.id;o.textContent=p.display_name||"Mitglied";recipient.append(o);
+    }
+    recipientState={value,ids};
+    recipient.disabled=send.disabled=ids.size===0;
+    recipientHint.textContent=ids.size?"Wähle ein Mitglied aus dieser Gruppe oder Aktivität.":"Keine verfügbaren Mitglieder für die Übertragung.";
+   }catch{
+    if(selected()){recipientHint.textContent="Teilnehmer konnten nicht vollständig geprüft werden. Bitte erneut versuchen.";recipientRetry.hidden=false;}
+   }
+  }
+  target.onchange=()=>{void loadRecipients();};recipientRetry.onclick=()=>{void loadRecipients();};
+  async function act(button,rpc,payload,intent=()=>true){
+   const viewCurrent=()=>active()&&button.isConnected&&transferRoot.contains(button);
+   const current=()=>viewCurrent()&&intent();
+   if(busy||!current()||button.disabled)return;
+   if(!navigator.onLine){status.textContent="Für die Änderung ist eine Internetverbindung erforderlich.";return;}
+   busy=true;if(button!==send)selection?.abort();
+   for(const control of transferRoot.querySelectorAll("button,select"))control.disabled=true;
+   status.textContent="Anfrage wird verarbeitet…";
+   let message="Änderung bestätigt. ";
+   try{
+    const result=await bounded((signal,valid)=>request("/rest/v1/rpc/"+rpc,{method:"POST",signal,strictJson:true,body:JSON.stringify(payload)},valid),current);
+    if(rpc==="request_ownership_transfer"?!uuid(result):result!==true)throw Error("Unconfirmed transfer receipt");
+   }catch{
+    message="Änderung nicht bestätigt. Prüfe den aktuellen Stand vor einem erneuten Versuch. ";
+   }
+   if(viewCurrent())await renderTransfers(message);
+  }
+  form.onsubmit=e=>{
+   e.preventDefault();
+   const value=target.value,peer=recipient.value,state=recipientState;
+   const intent=()=>active()&&send.isConnected&&recipientState===state&&state?.value===value&&target.value===value&&recipient.value===peer&&state.ids.has(peer);
+   if(busy||send.disabled||!intent())return;
+   const [kind,id]=value.split(":");
+   if(!confirm("Übertragungsanfrage senden?")||!intent())return;
+   void act(send,"request_ownership_transfer",{kind,target:id,recipient:peer},intent);
+  };
+  const pendingTitle=document.createElement("h3");pendingTitle.textContent="Offene Anfragen ("+requests.filter(r=>r.status==="pending").length+")";transferRoot.append(pendingTitle);
+  for(const r of requests.filter(r=>r.status==="pending")){
+   const row=document.createElement("div");row.className="card";const incoming=r.recipient_id===user,label=document.createElement("p");
+   const peer=profiles.find(p=>p.id===(incoming?r.requester_id:r.recipient_id));
+   label.textContent=(incoming?"Erhalten von: ":"Gesendet an: ")+(peer?.display_name||"Mitglied")+" · "+(r.group_id?"Gruppe":"Aktivität")+" · "+(r.group_id||r.event_id);row.append(label);
+   for(const [caption,rpc,payload] of incoming?[["Annehmen","accept_ownership_transfer",{request_id:r.id}],["Ablehnen","close_ownership_transfer",{request_id:r.id,decision:"declined"}]]:[["Zurückziehen","close_ownership_transfer",{request_id:r.id,decision:"cancelled"}]]){
+    const b=document.createElement("button");b.type="button";b.textContent=caption;
+    b.onclick=()=>{if(active()&&b.isConnected&&confirm(caption+"?"))act(b,rpc,payload);};row.append(b);
+   }
+   transferRoot.append(row);
+  }
+  const history=document.createElement("details"),heading=document.createElement("summary");heading.textContent="Übertragungsverlauf (letzte 100 Anfragen)";history.append(heading);
+  for(const r of requests.filter(r=>r.status!=="pending")){
+   const p=document.createElement("p"),peer=profiles.find(p=>p.id===(r.recipient_id===user?r.requester_id:r.recipient_id));
+   p.textContent=(peer?.display_name||"Mitglied")+" · "+({accepted:"Angenommen",declined:"Abgelehnt",cancelled:"Zurückgezogen",expired:"Abgelaufen"}[r.status]||r.status)+" · "+new Date(r.resolved_at||r.created_at).toLocaleString();history.append(p);
+  }
+  transferRoot.append(history);void loadRecipients();
  }catch{
-  message="Änderung nicht bestätigt. Prüfe den aktuellen Stand vor einem erneuten Versuch. ";
+  if(active()){
+   transferRoot.textContent=prefix+"Anfragen konnten nicht geprüft werden (Zeitlimit oder Verbindungsfehler). ";
+   const retry=document.createElement("button");retry.type="button";retry.textContent="Erneut prüfen";
+   retry.onclick=()=>{if(active()&&retry.isConnected)renderTransfers(prefix);};transferRoot.append(retry);
+  }
  }
- if(current())await renderTransfers(message);
 }
-form.onsubmit=e=>{e.preventDefault();if(!active()||!send.isConnected)return;const [kind,id]=target.value.split(":");if(id&&recipient.value&&confirm("Übertragungsanfrage senden?"))act(send,"request_ownership_transfer",{kind,target:id,recipient:recipient.value});};const pendingTitle=document.createElement("h3");pendingTitle.textContent="Offene Anfragen ("+requests.filter(r=>r.status==="pending").length+")";transferRoot.append(pendingTitle);for(const r of requests.filter(r=>r.status==="pending")){const row=document.createElement("div");row.className="card";const incoming=r.recipient_id===user;const label=document.createElement("p");const peer=profiles.find(p=>p.id===(incoming?r.requester_id:r.recipient_id));label.textContent=(incoming?"Erhalten von: ":"Gesendet an: ")+(peer?.display_name||"Mitglied")+" · "+(r.group_id?"Gruppe":"Aktivität")+" · "+(r.group_id||r.event_id);row.append(label);for(const [caption,rpc,payload] of incoming?[["Annehmen","accept_ownership_transfer",{request_id:r.id}],["Ablehnen","close_ownership_transfer",{request_id:r.id,decision:"declined"}]]:[["Zurückziehen","close_ownership_transfer",{request_id:r.id,decision:"cancelled"}]]){const b=document.createElement("button");b.type="button";b.textContent=caption;b.onclick=()=>{if(active()&&b.isConnected&&confirm(caption+"?"))act(b,rpc,payload);};row.append(b);}transferRoot.append(row);}const history=document.createElement("details"),heading=document.createElement("summary");heading.textContent="Übertragungsverlauf (letzte 100 Anfragen)";history.append(heading);for(const r of requests.filter(r=>r.status!=="pending")){const p=document.createElement("p");const peer=profiles.find(p=>p.id===(r.recipient_id===user?r.requester_id:r.recipient_id));p.textContent=(peer?.display_name||"Mitglied")+" · "+({accepted:"Angenommen",declined:"Abgelehnt",cancelled:"Zurückgezogen",expired:"Abgelaufen"}[r.status]||r.status)+" · "+new Date(r.resolved_at||r.created_at).toLocaleString();history.append(p);}transferRoot.append(history);}catch{
- if(active()){
-  transferRoot.textContent=prefix+"Anfragen konnten nicht geprüft werden (Zeitlimit oder Verbindungsfehler). ";
-  const retry=document.createElement("button");retry.type="button";retry.textContent="Erneut prüfen";
-  retry.onclick=()=>{if(active()&&retry.isConnected)renderTransfers(prefix);};transferRoot.append(retry);
- }
-}}
 transferPanel.addEventListener("toggle",()=>{if(transferPanel.open&&privacyBox.open)renderTransfers();else retireTransfers(false);});
 privacyBox.addEventListener("toggle",()=>{if(!privacyBox.open)retireTransfers();});
 document.getElementById("logout").addEventListener("click",()=>retireTransfers());

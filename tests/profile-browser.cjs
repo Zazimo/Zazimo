@@ -758,7 +758,7 @@ test("ownership view clears synchronously and a detached old button cannot submi
         return Response.json([{id:requestId,requester_id:owner,recipient_id:other,group_id:group,event_id:null,status:"pending",created_at:new Date().toISOString(),resolved_at:null}]);
       }
       if(url.pathname==="/rest/v1/profiles"&&url.searchParams.get("select")==="id,display_name")
-        return Response.json([{id:owner,display_name:"Alex"},{id:other,display_name:"Sam"}]);
+        return Response.json([{id:owner,display_name:"Alex"},{id:other,display_name:"Sam"}].filter(p=>(url.searchParams.get("id")||"").slice(4,-1).split(",").includes(p.id)));
       if(url.pathname==="/rest/v1/rpc/close_ownership_transfer"){
         window.transferWrites.push({actor,body:JSON.parse(init.body)});
         return Response.json(true);
@@ -1195,4 +1195,60 @@ test("mobile notification pages and preference save recover without duplicate di
  await list.locator("p").filter({hasText:/Activity 1$/}).waitFor({state:"detached"});
  assert.deepEqual(await page.evaluate(()=>window.notificationPreferenceFixture.writes),[{reminders:true},{event_changes:false}]);
  assert.equal(await page.evaluate(()=>window.notificationPreferenceFixture.pages.filter(Boolean).length),1);
+});
+
+test("ownership transfer recipient choices follow the exact roster and retire stale lookups", async t => {
+  const {owner,other,page}=await setup(t,"ok",1,10);
+  const first=randomUUID(),second=randomUUID(),event=randomUUID(),third=randomUUID(),unrelated=randomUUID(),receipt=randomUUID();
+  await page.evaluate(({origin,actor,peer,first,second,event,third,unrelated,receipt})=>{
+    const originalFetch=window.fetch;
+    const f=window.transferRosterFixture={mode:"normal",reads:[],profiles:[],writes:[],wait:null};
+    window.confirm=()=>true;
+    window.fetch=async(input,init)=>{
+      const url=new URL(String(input),location.href);
+      if(url.origin!==origin)return originalFetch(input,init);
+      const q=url.searchParams,path=url.pathname;
+      if(path==="/rest/v1/community_groups"&&q.get("owner_id")==="eq."+actor&&q.has("offset"))return Response.json([{owner_id:actor,id:first,name:"First"},{owner_id:actor,id:second,name:"Second"}]);
+      if(path==="/rest/v1/events"&&q.get("organizer_id")==="eq."+actor&&q.has("offset"))return Response.json([{organizer_id:actor,id:event,title:"Event"}]);
+      if(path==="/rest/v1/ownership_transfer_requests")return Response.json([]);
+      if((path==="/rest/v1/community_members"&&q.get("select")==="group_id,user_id")||(path==="/rest/v1/event_participants"&&q.get("select")==="event_id,user_id")){
+        const field=path.endsWith("community_members")?"group_id":"event_id",target=q.get(field)?.slice(3);
+        f.reads.push({target,cursor:q.get("user_id")});
+        if(q.has("user_id"))return Response.json([]);
+        if(target===second&&f.mode==="stall"){await new Promise(r=>f.wait=r);return Response.json([{[field]:second,user_id:peer}]);}
+        if(target===second&&f.mode==="foreign")return Response.json([{[field]:first,user_id:peer}]);
+        return Response.json([{[field]:target,user_id:target===event?third:peer}]);
+      }
+      if(path==="/rest/v1/profiles"&&q.get("select")==="id,display_name"){
+        const ids=(q.get("id")||"").slice(4,-1).split(",");f.profiles.push(ids);
+        if(f.mode==="badProfiles")return Response.json([{id:unrelated,display_name:"Unrelated"}]);
+        return Response.json(ids.map(id=>({id,display_name:id===peer?"Eligible Sam":"Eligible event member"})));
+      }
+      if(path==="/rest/v1/rpc/request_ownership_transfer"){f.writes.push(JSON.parse(init.body));return Response.json(receipt);}
+      return originalFetch(input,init);
+    };
+  },{origin:api,actor:owner.id,peer:other.id,first,second,event,third,unrelated,receipt});
+  const privacy=page.locator("#accountPrivacy"),panel=page.locator("#accountTransferPanel"),root=page.locator("#accountTransferRoot");
+  await privacy.locator(":scope > summary").tap();await panel.locator(":scope > summary").tap();
+  const target=root.getByLabel("Gruppe oder Aktivität"),recipient=root.getByLabel("Neuer Organisator"),send=root.getByRole("button",{name:"Übertragungsanfrage senden"}),retry=root.getByRole("button",{name:"Teilnehmer erneut prüfen"});
+  await root.locator("select[aria-label='Neuer Organisator'] option").waitFor();
+  assert.deepEqual(await recipient.locator("option").evaluateAll(o=>o.map(x=>x.value)),[other.id]);
+  assert.deepEqual(await page.evaluate(()=>window.transferRosterFixture.profiles),[[other.id]]);
+  await page.evaluate(()=>window.transferRosterFixture.mode="stall");await target.selectOption("group:"+second);
+  await page.waitForFunction(()=>!!window.transferRosterFixture.wait);
+  assert.equal(await send.isDisabled(),true);
+  await target.selectOption("event:"+event);
+  await page.waitForFunction(id=>document.querySelector("#accountTransferRoot select[aria-label='Neuer Organisator']").value===id,third);
+  await page.evaluate(()=>window.transferRosterFixture.wait());await tick(page);
+  assert.deepEqual(await recipient.locator("option").evaluateAll(o=>o.map(x=>x.value)),[third]);
+  await page.evaluate(()=>window.transferRosterFixture.mode="foreign");await target.selectOption("group:"+second);
+  await retry.waitFor();assert.equal(await send.isDisabled(),true);
+  assert.equal(await recipient.locator("option").count(),0);
+  await page.evaluate(()=>window.transferRosterFixture.mode="badProfiles");await retry.tap();await retry.waitFor();
+  assert.equal(await send.isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.transferRosterFixture.writes),[]);
+  await page.evaluate(()=>window.transferRosterFixture.mode="normal");await retry.tap();
+  await page.waitForFunction(id=>document.querySelector("#accountTransferRoot select[aria-label='Neuer Organisator']").value===id,other.id);
+  await send.tap();await page.waitForFunction(()=>window.transferRosterFixture.writes.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.transferRosterFixture.writes),[{kind:"group",target:second,recipient:other.id}]);
 });
