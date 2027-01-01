@@ -34,6 +34,7 @@ async function check(browser,width){
  assert.equal(new URL(page.url()).searchParams.get('event'),'fixture-2');
  assert.equal(await page.evaluate(()=>emailCase.login),0);
  assert.equal(await page.evaluate(()=>localStorage.getItem('zazimo.auth.session.v1')),null);
+ assert.deepEqual(errors,[]);
  await page.locator('#linkedActivityAction').click();
  await page.locator('#email').fill('synthetic@example.test');await page.locator('#password').fill('synthetic-only');
  await page.locator('#loginBtn').click();
