@@ -1033,6 +1033,13 @@ async function checkDirectorySearchRecovery(browser,viewport){
   await page.waitForFunction(()=>memberSearchResult?.offset===30);
   const status=page.locator("#peopleStatus"),more=page.locator("#memberSearchMore"),names=page.locator("#peopleResults h3");
   assert.match(await status.textContent(),/30 members loaded.*More members/);
+  await page.evaluate(()=>{directoryFixture.originalCard=document.querySelector("#peopleResults article");directoryFixture.beforeLocaleCalls=directoryFixture.calls.length;});
+  await page.locator("#languageSelect").selectOption("sk");
+  assert.match(await status.textContent(),/Načítaní členovia: 30/);
+  assert.equal(await page.evaluate(()=>directoryFixture.originalCard===document.querySelector("#peopleResults article")),true);
+  assert.equal(await page.evaluate(()=>directoryFixture.calls.length),await page.evaluate(()=>directoryFixture.beforeLocaleCalls));
+  await page.locator("#languageSelect").selectOption("en");
+  assert.match(await status.textContent(),/30 members loaded.*More members/);
   assert.equal(await names.count(),30);assert.equal(await page.locator("#premiumCity").isDisabled(),true);
   assert.equal(await page.evaluate(()=>directoryFixture.calls.at(-1).body.premium_city),"");
   for(const mode of ["malformed","repeat"]){
