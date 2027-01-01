@@ -4,6 +4,7 @@ on:
     paths:
       - 'index.html'
       - 'supabase/drafts/event_waitlist.sql'
+      - 'supabase/release-candidates/20270101075100_event_waitlist.sql'
       - 'tests/db/event-waitlist-*'
       - 'tests/event-waitlist*'
       - '.github/workflows/event-waitlist.yml'
@@ -11,6 +12,7 @@ on:
     paths:
       - 'index.html'
       - 'supabase/drafts/event_waitlist.sql'
+      - 'supabase/release-candidates/20270101075100_event_waitlist.sql'
       - 'tests/db/event-waitlist-*'
       - 'tests/event-waitlist*'
       - '.github/workflows/event-waitlist.yml'
@@ -52,6 +54,43 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/db/event-waitlist-fixture.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/db/event-waitlist-acceptance.sql
           python3 -u tests/db/event-waitlist-concurrency.py
+  release-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16','17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_waitlist_release
+          POSTGRES_PASSWORD: local-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_waitlist_release"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rehearse versioned migration, legacy triggers and old client compatibility
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+          PGDATABASE: zazimo_waitlist_release
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/event-waitlist-release-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/event-waitlist-acceptance.sql
+          python3 -u tests/db/event-waitlist-concurrency.py
+          if psql -X -v ON_ERROR_STOP=1 -f supabase/release-candidates/20270101075100_event_waitlist.sql; then exit 1; fi
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/event-waitlist-release-postcheck.sql
   client:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
