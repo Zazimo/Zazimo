@@ -1,8 +1,8 @@
 # ZAZIMO development status
 
-- 2027-01-01: independent #84 reconciliation acceptance (test only), based on b0e46925. Exact live browser assertions ported into standalone offline-safe fixture with explicit German locale. Retain stronger integrated notification runtime unchanged; verify related friend activity, joined reminder, muted/pinned chat, partial read failures, lost acknowledgement receipt, retired callback and reconnect at 390/1280. CI required. #94 blocked on simulated GPS regression; no hosted or production change.
+- 2027-01-01: **#95 INTEGRATED, test-only live #84 reconciliation.** Exact `8383e448663c40f85ec8947d2834c7961a8be0e7` passed [push browser](https://github.com/Zazimo/Zazimo/actions/runs/53173242640) and [PR browser](https://github.com/Zazimo/Zazimo/actions/runs/53173272717), including related friend activity, joined reminder, muted/pinned chat, partial failures, lost acknowledgement receipt, retired callback, reconnect at 390/1280 and existing simulated GPS checks. Guarded nonforced fast-forward `b0e46925` → `8383e448` and identical integration readback; PR merged. No runtime, main or hosted DB change. #94 remains blocked separately by previously recorded simulated GPS test failures; no GPS modification or hosted testing.
 
-- 2027-01-01 #93: corrected locale-sensitive legacy browser fixture: explicit English selection, assert translated search-unavailable AND unknown completeness. Prior PR browser run 53161262944 exposed old hardcoded German expectation; no runtime change or relaxed assertions. Exact CI required before integration.
+- 2027-01-01 **#93 INTEGRATED:** locale-sensitive legacy browser fixture corrected without relaxed assertions. Exact `b0e46925eb0b76f01d843ec757f3213afbb40075` passed 2/2 push and 14/14 PR workflows; guarded integration verified (see #67).
 
 ## Live release reconciliation: member directory · 1 January 2027
 
