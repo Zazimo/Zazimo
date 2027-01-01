@@ -1,5 +1,9 @@
 # ZAZIMO development status
 
+## Ownership transfer mobile fixture selector correction · 1 January 2027
+
+During native run 53088396263 for [7fd666d](https://github.com/Zazimo/Zazimo/commit/7fd666d612dbe7e9e0b10405230c26a5ddc35631), a standalone local Chromium 390px mobile DOM check confirmed that a native `<option>` is not independently visible to Playwright even when its select is visible. Correct the new recipient test to await the actual selected value rather than the option visibility condition. Changed fixture parsed; runtime unchanged. Six predecessor exact-head workflows were already green (static 53088396202, chat 53088396249, pagination 53088396293, GPS 53088396192, application 53088396227, reconnect 53088396348); contacts and offline pending at inspection. The newer browser run may cancel the older run by design; require the corrected exact-head mobile/desktop browser result and remaining predecessor non-browser checks. No hosted writes or release changes.
+
 ## Ownership transfer recipient scope and roster recovery · 1 January 2027
 
 Exact predecessor [029832a](https://github.com/Zazimo/Zazimo/commit/029832a6f9aa5f221e5a4e3949db9a2cfeb187c5) passed [native browser smoke 53087978169](https://github.com/Zazimo/Zazimo/actions/runs/53087978169), including the corrected 112-test Node fixture and mobile avatar deadline checks. #59, current HEAD, open PR/work claims inspected. Read-only production catalog confirms owner-only group roster access, authenticated participant reads with block policies, private transfer-party visibility, and authoritative request/accept RPC checks for membership, participation, block/suspension and ownership. No member data read.

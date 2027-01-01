@@ -1231,7 +1231,8 @@ test("ownership transfer recipient choices follow the exact roster and retire st
   const privacy=page.locator("#accountPrivacy"),panel=page.locator("#accountTransferPanel"),root=page.locator("#accountTransferRoot");
   await privacy.locator(":scope > summary").tap();await panel.locator(":scope > summary").tap();
   const target=root.getByLabel("Gruppe oder Aktivität"),recipient=root.getByLabel("Neuer Organisator"),send=root.getByRole("button",{name:"Übertragungsanfrage senden"}),retry=root.getByRole("button",{name:"Teilnehmer erneut prüfen"});
-  await root.locator("select[aria-label='Neuer Organisator'] option").waitFor();
+  // Native select options have no independently visible mobile layout box.
+  await page.waitForFunction(id=>document.querySelector("#accountTransferRoot select[aria-label='Neuer Organisator']")?.value===id,other.id);
   assert.deepEqual(await recipient.locator("option").evaluateAll(o=>o.map(x=>x.value)),[other.id]);
   assert.deepEqual(await page.evaluate(()=>window.transferRosterFixture.profiles),[[other.id]]);
   await page.evaluate(()=>window.transferRosterFixture.mode="stall");await target.selectOption("group:"+second);
