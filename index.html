@@ -177,7 +177,7 @@ dialog[data-chat-report] .report-cancel{background:transparent;color:inherit;bor
 <section id="socialFeed" class="hidden" aria-labelledby="feedTitle"><div class="section-heading"><h2 id="feedTitle">Dein Community-Feed</h2><button id="feedRefresh" type="button" class="favorite">Aktualisieren</button></div><p id="feedStatus" class="small" role="status"></p><button id="feedLocation" type="button" class="favorite">📍 Standort in einer Gruppe teilen</button><div id="feedPosts"></div></section><section aria-labelledby="recommendationTitle"><div class="discovery-intro"><div><h2 id="recommendationTitle">Für dich entdecken</h2><p id="recommendationHint" class="small">Entdecke kommende Aktivitäten.</p></div></div><div id="recommendations" class="recommendation-grid"></div><div class="quick-categories" id="quickCategories" aria-label="Aktivitätskategorien"></div></section><div class="feature-strip"><div class="feature"><strong>🧭 Entdecken</strong>Finde Erlebnisse in deiner Nähe.</div><div class="feature"><strong>🤝 Mitmachen</strong>Triff Menschen mit gleichen Interessen.</div><div class="feature"><strong>✨ Organisieren</strong>Starte dein eigenes Treffen.</div></div><div class="section-heading"><h2>Aktivitäten entdecken</h2><span class="small">Deine Community, deine Erlebnisse</span></div>
 <div class="toolbar"><input id="activitySearch" type="search" placeholder="Titel, Ort oder Beschreibung suchen" aria-label="Aktivitäten suchen"><button id="clearActivitySearch" type="button" class="favorite" aria-label="Suche löschen" title="Suche löschen" hidden>✕</button><select id="categoryFilter" aria-label="Kategorie"><option value="">Alle Kategorien</option><option>Wandern</option><option>Sport</option><option>Radfahren</option><option>Laufen</option><option>Fitness</option><option>Reisen</option><option>Treffen</option><option>Spiele</option><option>Essen &amp; Trinken</option><option>Kultur</option><option>Musik</option><option>Tanzen</option><option>Sprachen</option><option>Restaurants</option><option>Nachtleben</option><option>Wellness</option><option>Natur &amp; Tiere</option><option>Kreativität</option><option>Bildung</option><option>Familie</option><option>Shopping &amp; Märkte</option><option>Feste &amp; Veranstaltungen</option><option>Wassersport</option><option>Wintersport</option><option>Sonstiges</option></select><select id="subcategoryFilter" aria-label="Unterkategorie"><option value="">Alle Unterkategorien</option></select><select id="sortOrder" aria-label="Sortierung"><option value="newest">Neueste zuerst</option><option value="recommended">Für dich empfohlen</option><option value="date">Nächster Termin</option><option value="title">Titel A–Z</option></select></div><label class="small"><input id="upcomingOnly" type="checkbox" style="width:auto"> Nur zukünftige Termine</label> <label class="small"><input id="weekendOnly" type="checkbox" style="width:auto"> Dieses Wochenende</label> <button type="button" class="favorite" id="activityToday">Heute</button> <button type="button" class="favorite" id="activityTomorrow">Morgen</button> <label class="small">Von <input id="activityDateFrom" type="date"></label> <label class="small">Bis <input id="activityDateTo" type="date" aria-describedby="activityDateWarning"></label><span id="activityDateWarning" role="status" class="small"></span> <label class="small"><input id="freePlacesOnly" type="checkbox" style="width:auto"> Nur freie Plätze</label> <label class="small"><input id="hideMyActivities" type="checkbox" style="width:auto"> Eigene Aktivitäten ausblenden</label> <button id="resetActivityFilters" type="button" class="favorite">Filter zurücksetzen</button> <label class="small"><input id="favoritesOnly" type="checkbox" aria-controls="activities" style="width:auto"> Nur Merkliste anzeigen</label> <label class="small"><input id="myEventsOnly" type="checkbox" style="width:auto"> Meine Aktivitäten</label> <label class="small"><input id="joinedOnly" type="checkbox" style="width:auto"> Meine Teilnahmen</label>
 <div><span id="favoriteStatus" class="small" role="status"></span> <button type="button" class="favorite" id="favoriteRetry" hidden>Merkliste neu laden</button></div>
-<p id="activityCount" class="small" role="status"></p>
+<p id="activityCount" class="small" role="status" aria-atomic="true"></p><button id="activityFeedRetry" type="button" class="favorite hidden" aria-describedby="activityCount">Erneut versuchen</button>
 <button id="exportJoinedCalendar" type="button" class="favorite hidden" aria-describedby="joinedCalendarNote">📅 Meine Teilnahmen als Kalender exportieren</button>
 <p id="joinedCalendarNote" class="small hidden"></p><p id="joinedCalendarStatus" class="small hidden" role="status" aria-atomic="true"></p>
 <div id="activities" class="activity-grid"></div>
@@ -267,39 +267,91 @@ let profileRefreshFlight=null;async function refreshProfiles(){if(!navigator.onL
 if(publicProfiles.length)return;
 publicProfiles=[];}refreshLikeProfiles?.();updateRecipients();})().finally(()=>{if(profileRefreshFlight===flight)profileRefreshFlight=null;});return flight.promise;}
 function updateRecipients(){const select=document.getElementById("messageRecipient");const selected=select.value;select.replaceChildren();for(const p of publicProfiles.filter(p=>p.id!==session?.user?.id)){const option=document.createElement("option");option.value=p.id;option.textContent=p.display_name||"ZAZIMO Mitglied";select.append(option);}if([...select.options].some(o=>o.value===selected))select.value=selected;if(select.value!==selected&&typeof messageDraftRecipient!=="undefined"&&messageDraftRecipient){select.dispatchEvent(new Event("change"));}}
-async function fetchAllRestRows(path,pageSize=500,maxPages=100){
- const result=[];
- const account=session?.user?.id;
- const token=session?.access_token;
+async function fetchAllRestRows(path,pageSize=500,maxPages=100,canContinue=()=>true){
+ const result=[],account=session?.user?.id,epoch=avatarAccountEpoch;
+ const current=()=>session?.user?.id===account&&avatarAccountEpoch===epoch&&!logoutInProgress&&canContinue();
  if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1000||!Number.isInteger(maxPages)||maxPages<1||!Number.isSafeInteger(pageSize*maxPages))throw Error("Invalid pagination settings");
- const separator=path.includes("?")?"&":"?";
- const seenPageSignatures=new Set();
- for(let page=0;page<maxPages;page++){
-  if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");
+ const separator=path.includes("?")?"&":"?",seenPageSignatures=new Set(),seenKeys=new Set(),controller=new AbortController();
+ const participantRows=path.split("?")[0]==="/rest/v1/event_participants";
+ const identity=value=>typeof value==="string"&&value.trim()!==""?value.toLowerCase():Number.isSafeInteger(value)?String(value):null;
+ const rowKey=row=>{
+  if(!row||typeof row!=="object"||Array.isArray(row))return null;
+  const keys=(participantRows?[row.event_id,row.user_id]:[row.id]).map(identity);
+  return keys.some(key=>key===null)?null:JSON.stringify(keys);
+ };
+ // Reject overlapping pages rather than silently publishing an inconsistent
+ // attendance/activity snapshot. Offset pagination is not a DB transaction:
+ // this detects duplicates but cannot prove no rows moved between requests.
+ const lease=eventAttachmentLease(45000);
+ let timer;
+ const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error("Pagination timed out"));controller.abort();},45000);});
+ const canSend=()=>current()&&navigator.onLine!==false&&!controller.signal.aborted&&lease.remaining()>0;
+ const checkPage=page=>{
+  if(!current())throw Error("Account changed during pagination");
   if(navigator.onLine===false)throw Error("Offline during pagination at page "+(page+1));
-  let rows;try{rows=await api(path+separator+"offset="+(page*pageSize)+"&limit="+pageSize);}catch(error){if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");throw Error("Failed to load page "+(page+1)+": "+(error?.message||"Network error"));}
-  if(session?.user?.id!==account||session?.access_token!==token)throw Error("Account changed during pagination");
-  if(!Array.isArray(rows))throw Error("Invalid paginated response");
-  if(rows.length>pageSize)throw Error("Paginated response exceeded requested page size");
-  if(rows.length===0)return result;
-  const signature=JSON.stringify(rows);
-  if(seenPageSignatures.has(signature))throw Error("Repeated pagination page "+(page+1)+"; refusing duplicate data");
-  seenPageSignatures.add(signature);
-  result.push(...rows);
-  if(rows.length<pageSize)return result;
- }
- throw Error("Pagination safety limit reached");
+  if(controller.signal.aborted||lease.remaining()===0)throw Error("Pagination timed out");
+ };
+ try{
+  for(let page=0;page<maxPages;page++){
+   checkPage(page);
+   let rows;try{rows=await Promise.race([api(path+separator+"offset="+(page*pageSize)+"&limit="+pageSize,{signal:controller.signal,strictJson:true,cache:"no-store",redirect:"error"},canSend),deadline]);}catch(error){checkPage(page);throw Error("Failed to load page "+(page+1)+": "+(error?.message||"Network error"));}
+   checkPage(page);
+   if(!Array.isArray(rows))throw Error("Invalid paginated response");
+   if(rows.length>pageSize)throw Error("Paginated response exceeded requested page size");
+   if(rows.length===0)return result;
+   const signature=JSON.stringify(rows);
+   if(seenPageSignatures.has(signature))throw Error("Repeated pagination page "+(page+1)+"; refusing duplicate data");
+   seenPageSignatures.add(signature);
+   for(const row of rows){
+    const key=rowKey(row);
+    if(key===null)throw Error("Invalid pagination row identity");
+    if(seenKeys.has(key))throw Error("Overlapping pagination rows at page "+(page+1));
+    seenKeys.add(key);
+   }
+   result.push(...rows);
+   if(rows.length<pageSize)return result;
+  }
+  throw Error("Pagination safety limit reached");
+ }finally{clearTimeout(timer);controller.abort();}
 }
 const attendanceRequestsPending=new Set();
-let occupancyRefreshInFlight=false;
+let occupancyRefreshFlight=null;
 async function refreshActivityOccupancy(){
- if(occupancyRefreshInFlight||document.hidden||!navigator.onLine||!session?.user?.id)return;
- occupancyRefreshInFlight=true;
- try{const viewer=session.user.id,epoch=avatarAccountEpoch;const [capacities,attendance]=await Promise.all([fetchAllRestRows("/rest/v1/events?select=id,capacity,title,description,location,starts_at,category,subcategory,organizer_id,group_id&order=id.asc"),fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc")]);if(session?.user?.id!==viewer||epoch!==avatarAccountEpoch)return;const capacityById=new Map(capacities.map(e=>[String(e.id),e.capacity]));const knownIds=new Set(remoteActivities.map(e=>String(e.id)));const incomingIds=new Set(capacities.map(e=>String(e.id)));if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!incomingIds.has(String(e.id)))){await refreshRemote();return;}if(session?.user?.id!==viewer)return;const latestById=new Map(capacities.map(e=>[String(e.id),normalizeActivityCategory(e)]));const previousActivities=remoteActivities;remoteActivities=remoteActivities.map(e=>{const latest=latestById.get(String(e.id));return latest?{...e,capacity:latest.capacity,name:latest.title,description:latest.description||"",place:latest.location||"",date:latest.starts_at,category:latest.category||"Sonstiges",subcategory:latest.subcategory||"",organizer_id:latest.organizer_id,group_id:latest.group_id}:e;});const previousParticipants=participants;const oldAttendanceKeys=new Set(previousParticipants.map(p=>String(p.event_id)+"|"+String(p.user_id)));const newAttendanceKeys=new Set(attendance.map(p=>String(p.event_id)+"|"+String(p.user_id)));const attendanceChanged=oldAttendanceKeys.size!==newAttendanceKeys.size||[...newAttendanceKeys].some(key=>!oldAttendanceKeys.has(key));const activitiesChanged=remoteActivities.some((e,i)=>{const old=previousActivities[i];return !old||["capacity","name","description","place","date","category","subcategory","organizer_id","group_id"].some(k=>old[k]!==e[k]);});participants=attendance;if(attendanceChanged||activitiesChanged)render();}catch(error){console.warn("Occupancy refresh failed",error);}finally{occupancyRefreshInFlight=false;}
+ const viewer=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!viewer||logoutInProgress||document.hidden||!navigator.onLine||occupancyRefreshFlight?.epoch===epoch)return;
+ if(activityFeedState==="loading"||attendanceFeedState==="loading")return;
+ const flight={epoch};occupancyRefreshFlight=flight;
+ const snapshot=activitySnapshotRevision,feedGeneration=remoteRefreshGeneration,attendanceGeneration=participantRefreshGeneration;
+ const current=()=>occupancyRefreshFlight===flight&&session?.user?.id===viewer&&avatarAccountEpoch===epoch&&!logoutInProgress&&activitySnapshotRevision===snapshot&&remoteRefreshGeneration===feedGeneration&&participantRefreshGeneration===attendanceGeneration&&navigator.onLine;
+ try{
+  if(activityFeedState!=="ready"||attendanceFeedState!=="ready"){await refreshRemote();return;}
+  const [capacities,attendance]=await Promise.all([fetchAllRestRows("/rest/v1/events?select=id,capacity,title,description,location,starts_at,category,subcategory,organizer_id,group_id&order=id.asc",500,100,current),fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc",500,100,current)]);
+  if(!current())return;
+  const knownIds=new Set(remoteActivities.map(e=>String(e.id))),incomingIds=new Set(capacities.map(e=>String(e.id)));
+  if(capacities.some(e=>!knownIds.has(String(e.id)))||remoteActivities.some(e=>!incomingIds.has(String(e.id)))){await refreshRemote();return;}
+  const latestById=new Map(capacities.map(e=>[String(e.id),normalizeActivityCategory(e)])),previousActivities=remoteActivities;
+  remoteActivities=remoteActivities.map(e=>{const latest=latestById.get(String(e.id));return latest?{...e,capacity:latest.capacity,name:latest.title,description:latest.description||"",place:latest.location||"",date:latest.starts_at,category:latest.category||"Sonstiges",subcategory:latest.subcategory||"",organizer_id:latest.organizer_id,group_id:latest.group_id}:e;});
+  const oldAttendanceKeys=new Set(participants.map(p=>String(p.event_id)+"|"+String(p.user_id))),newAttendanceKeys=new Set(attendance.map(p=>String(p.event_id)+"|"+String(p.user_id)));
+  const attendanceChanged=oldAttendanceKeys.size!==newAttendanceKeys.size||[...newAttendanceKeys].some(key=>!oldAttendanceKeys.has(key));
+  const activitiesChanged=remoteActivities.some((e,i)=>{const old=previousActivities[i];return !old||["capacity","name","description","place","date","category","subcategory","organizer_id","group_id"].some(k=>old[k]!==e[k]);});
+  participants=attendance;++activitySnapshotRevision;
+  if(attendanceChanged||activitiesChanged)render();
+ }catch(error){if(current()){activityFeedState=attendanceFeedState="error";render();console.warn("Occupancy refresh failed",error);}}
+ finally{if(occupancyRefreshFlight===flight)occupancyRefreshFlight=null;}
 }
 setInterval(refreshActivityOccupancy,45000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshActivityOccupancy();});
-window.addEventListener("online",refreshActivityOccupancy);let participantRefreshGeneration=0;async function refreshParticipants(){const generation=++participantRefreshGeneration;const user=session?.user?.id;if(!user)return;try{const rows=await fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc");if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;participants=rows;}catch{if(session?.user?.id!==user||generation!==participantRefreshGeneration)return;/* Keep the last known attendance list on transient network failures. */}render();}
+// The existing reconnect coordinator refreshes the full list and attendance.
+let participantRefreshGeneration=0;
+async function refreshParticipants(){
+ const generation=++participantRefreshGeneration,user=session?.user?.id,epoch=avatarAccountEpoch;
+ if(!user||logoutInProgress)return;
+ const current=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&generation===participantRefreshGeneration&&!logoutInProgress;
+ attendanceFeedState=navigator.onLine?"loading":"offline";
+ try{const rows=await fetchAllRestRows("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc",500,100,current);if(!current())return;participants=rows;++activitySnapshotRevision;attendanceFeedState="ready";}
+ catch{if(!current())return;attendanceFeedState=navigator.onLine?"error":"offline";}
+ if(current())render();
+}
 const eventListColumns="id,title,description,location,starts_at,organizer_id,capacity,group_id,category,subcategory";
 function eventFromRow(x){x=normalizeActivityCategory(x);return {id:x.id,name:x.title,place:x.location||"",date:x.starts_at,description:x.description||"",category:x.category||"Sonstiges",subcategory:x.subcategory||"",organizer_id:x.organizer_id,capacity:x.capacity,group_id:x.group_id};}
 let linkedActivityRequest=null,guestInvite=null,linkedActivityMode=null;
@@ -388,7 +440,8 @@ const pendingActivityPhotos=new Map();
 function resetActivityOnAccountChange(){
  pendingActivityPhotos.clear();
  resetLinkedActivity();
- document.getElementById("favoritesOnly").checked=false;
+ for(const id of ["favoritesOnly","myEventsOnly","joinedOnly","hideMyActivities"])document.getElementById(id).checked=false;
+ ++activitySnapshotRevision;activityFeedState=attendanceFeedState="idle";
  ++participantRefreshGeneration;
  ++remoteRefreshGeneration;
  remoteActivities=[];
@@ -405,7 +458,7 @@ function resetActivityOnAccountChange(){
   document.getElementById(id).textContent="";
  }
 }
-let remoteRefreshGeneration=0;
+let remoteRefreshGeneration=0,activitySnapshotRevision=0,activityFeedState="idle",attendanceFeedState="idle";
 function activityFeedHint(guest){
  const messages={
   de:["Melde dich an, um Online-Aktivitäten zu sehen.","Aktivitäten konnten nicht geladen werden. Bitte erneut versuchen."],
@@ -431,26 +484,23 @@ function activityFeedHint(guest){
  return (messages[currentLanguage]||messages.en)[guest?0:1];
 }
 async function refreshRemote(afterLogin=false){
- const generation=++remoteRefreshGeneration,user=session?.user?.id;
- // The live feed is for signed-in accounts. Leave the invite in the URL until then.
+ const generation=++remoteRefreshGeneration,user=session?.user?.id,epoch=avatarAccountEpoch;
  if(!user){
-  remoteActivities=[];
-  participants=[];
-  render();
-  openGuestLinkedActivity();
-  return;
+  remoteActivities=[];participants=[];++activitySnapshotRevision;activityFeedState=attendanceFeedState="idle";
+  render();openGuestLinkedActivity();return;
  }
- const current=()=>session?.user?.id===user&&generation===remoteRefreshGeneration;
- // setSession already started the invite lookup and loaded attendance on manual sign-in.
+ const current=()=>session?.user?.id===user&&avatarAccountEpoch===epoch&&generation===remoteRefreshGeneration&&!logoutInProgress;
+ if(!navigator.onLine){activityFeedState="offline";render();return;}
+ activityFeedState="loading";render();
  if(!afterLogin)void resolveLinkedActivity();
  try{
-  const rows=await fetchAllRestRows("/rest/v1/events?select="+eventListColumns+"&order=starts_at.asc,id.asc");
+  const rows=await fetchAllRestRows("/rest/v1/events?select="+eventListColumns+"&order=starts_at.asc,id.asc",500,100,current);
   if(!current())return;
-  remoteActivities=rows.map(eventFromRow);
+  remoteActivities=rows.map(eventFromRow);++activitySnapshotRevision;activityFeedState="ready";
   if(!afterLogin)await Promise.all([refreshParticipants(),refreshProfiles()]);
   if(current())render();
  }catch{
-  if(current())document.getElementById("activityCount").textContent=activityFeedHint(false);
+  if(current()){activityFeedState=navigator.onLine?"error":"offline";render();}
  }
 }
 const avatarCache=new Map(),avatarRequests=new WeakMap(),avatarObjectUrls=new Set();
@@ -2142,6 +2192,29 @@ function activityResultCount(locale,n){
  const row=forms[locale]||forms.en;
  return count+" "+(row[new Intl.PluralRules(locale).select(n)]||row.other);
 }
+const activityFeedCopy={
+ de:["Aktivitäten werden geladen…","Aktivitäten konnten nicht vollständig geladen werden.","Offline; Online-Aktivitäten nicht bestätigt.","Teilnahmen und freie Plätze nicht bestätigt.","{n} angezeigt; vollständige Ergebnisse unbekannt.","Erneut versuchen","Vollständige Ergebnisse noch nicht verfügbar."],
+ en:["Loading activities…","Activities could not be loaded completely.","Offline; online activities unconfirmed.","Attendance and available places unconfirmed.","{n} shown; complete results unknown.","Try again","Complete results are not available yet."],
+ sk:["Aktivity sa načítavajú…","Aktivity sa nepodarilo načítať úplne.","Offline; online aktivity nie sú potvrdené.","Účasť a voľné miesta nie sú potvrdené.","Zobrazených: {n}; úplné výsledky nie sú známe.","Skúsiť znova","Úplné výsledky zatiaľ nie sú dostupné."],
+ cs:["Aktivity se načítají…","Aktivity se nepodařilo načíst úplně.","Offline; online aktivity nejsou potvrzeny.","Účast a volná místa nejsou potvrzeny.","Zobrazeno: {n}; úplné výsledky nejsou známé.","Zkusit znovu","Úplné výsledky zatím nejsou dostupné."],
+ pl:["Wczytywanie aktywności…","Nie udało się wczytać wszystkich aktywności.","Offline; aktywności online niepotwierdzone.","Uczestnictwo i wolne miejsca niepotwierdzone.","Pokazano: {n}; pełne wyniki nieznane.","Spróbuj ponownie","Pełne wyniki nie są jeszcze dostępne."],
+ hu:["Programok betöltése…","Nem sikerült az összes programot betölteni.","Offline; az online programok nem ellenőrzöttek.","A részvétel és a szabad helyek nem ellenőrzöttek.","Megjelenítve: {n}; a teljes eredmény ismeretlen.","Próbáld újra","A teljes eredmény még nem érhető el."],
+ fr:["Chargement des activités…","Impossible de charger toutes les activités.","Hors ligne ; activités en ligne non confirmées.","Participations et places disponibles non confirmées.","{n} affichées ; résultats complets inconnus.","Réessayer","Les résultats complets ne sont pas encore disponibles."],
+ es:["Cargando actividades…","No se pudieron cargar todas las actividades.","Sin conexión; actividades en línea sin confirmar.","Participación y plazas disponibles sin confirmar.","{n} mostradas; resultados completos desconocidos.","Intentar de nuevo","Los resultados completos aún no están disponibles."]
+};
+function activityFeedStatus(count){
+ const status=document.getElementById("activityCount"),retry=document.getElementById("activityFeedRetry"),copy=activityFeedCopy[currentLanguage]||activityFeedCopy.en;
+ const signed=!!session?.user?.id,complete=!signed||activityFeedState==="ready"&&attendanceFeedState==="ready"&&navigator.onLine;
+ retry.textContent=copy[5];retry.classList.toggle("hidden",!signed||!navigator.onLine||activityFeedState!=="error"&&attendanceFeedState!=="error");
+ if(complete){
+  status.textContent=activityResultCount(currentLanguage,count);
+  if(!signed&&!linkedActivityId())status.textContent+=" · "+activityFeedHint(true);
+ }else{
+  const hint=!navigator.onLine?copy[2]:activityFeedState==="error"?copy[1]:activityFeedState!=="ready"?copy[0]:copy[3];
+  status.textContent=hint+" · "+copy[4].replace("{n}",String(count));
+ }
+ return complete;
+}
 function render(){
 syncCategoryLabels();renderRecommendations();
 const favoriteOwner=favoriteViewer(),favorites=readFavorites(favoriteOwner);
@@ -2186,9 +2259,8 @@ if(sort==="recommended"){const profile=publicProfiles.find(p=>p.id===session?.us
 if(sort==="newest")filtered.sort((a,b)=>{const timestamp=a=>{const value=a.created_at||a.createdAt||a.date;const time=value?new Date(value).getTime():NaN;return Number.isFinite(time)?time:0;};return timestamp(b)-timestamp(a);});
 if(sort==="title")filtered.sort((a,b)=>String(activityDisplay(a).name||a.title||"").localeCompare(String(activityDisplay(b).name||b.title||""),activityLocale(),{sensitivity:"base"}));
 if(sort==="date")filtered.sort((a,b)=>{const time=a=>{const parsed=a.date?new Date(a.date).getTime():NaN;return Number.isFinite(parsed)?parsed:Infinity;};return time(a)-time(b);});
-document.getElementById("activityCount").textContent=activityResultCount(currentLanguage,filtered.length);
-if(!session?.user?.id&&!linkedActivityId())document.getElementById("activityCount").textContent+=" · "+activityFeedHint(true);
-if(!filtered.length){const empty=document.createElement("div");empty.className="empty";empty.textContent=uiText("Keine Aktivitäten gefunden. Versuche andere Filter.");container.append(empty);}
+const completeFeed=activityFeedStatus(filtered.length);
+if(!filtered.length){const empty=document.createElement("div");empty.className="empty";empty.textContent=completeFeed?uiText("Keine Aktivitäten gefunden. Versuche andere Filter."):(activityFeedCopy[currentLanguage]||activityFeedCopy.en)[6];container.append(empty);}
 /* Spotlight only verified upcoming remote events, never sample or expired activities. */
 const spotlight=document.getElementById("upcomingSpotlight");
 const spotlightCards=document.getElementById("upcomingSpotlightCards");
@@ -5784,6 +5856,11 @@ recToggle.addEventListener("change",async()=>{const uid=session?.user?.id;if(!ui
 window.addEventListener("storage",event=>{const uid=session?.user?.id;if(!uid||event.key!=="zazimo.recommendations."+uid)return;refreshMemberRecommendations();});
 
 
+document.getElementById("activityFeedRetry").onclick=()=>{if(session?.user?.id&&navigator.onLine)void refreshRemote();};
+window.addEventListener("offline",()=>{
+ if(!session?.user?.id)return;
+ ++remoteRefreshGeneration;++participantRefreshGeneration;++activitySnapshotRevision;activityFeedState=attendanceFeedState="offline";render();
+});
 let reconnectRefreshPending=false;window.addEventListener("online",async()=>{if(reconnectRefreshPending)return;reconnectRefreshPending=true;let viewer=session?.user?.id;try{if(!session?.user&&!logoutInProgress)await restoreSession();viewer=session?.user?.id;if(!navigator.onLine)return;
  // Restart both chat reads immediately, once per reconnect. The feed can take longer.
  if(viewer&&!document.hidden){

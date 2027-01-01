@@ -19,7 +19,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  const noop=()=>{};
  const context={
   document:{getElementById:el,querySelectorAll:()=>[]},URLSearchParams,URL,location,history,navigator:{onLine:true},
-  currentLanguage:"en",session:null,remoteActivities:[],participants:[],participantRefreshGeneration:0,
+  currentLanguage:"en",session:null,remoteActivities:[],participants:[],participantRefreshGeneration:0,logoutInProgress:false,
   feedCalls:[],rendered:[],refreshProfiles:noop,
   fetchAllRestRows:async path=>{context.feedCalls.push(path);return [];},
   render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
