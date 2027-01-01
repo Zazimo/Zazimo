@@ -2784,8 +2784,9 @@ function validEventWaitlistReceipt(row,eventId,user){
   (row.state==="waiting"?Number.isSafeInteger(row.position)&&row.position>0:row.position===null)&&
   (row.promoted_at===null||(row.state==="joined"&&typeof row.promoted_at==="string"&&Number.isFinite(Date.parse(row.promoted_at))));
 }
+function validEventWaitlistId(id){return typeof id==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);}
 async function requestEventWaitlist(eventId,user,action,scope,current,request=api,within=readEventAttachmentMetadata){
- if(!validEventAttachmentFolder(eventId)||!validEventAttachmentFolder(user)||!["status","join","leave"].includes(action))throw Error("Invalid waitlist request");
+ if(!validEventWaitlistId(eventId)||!validEventWaitlistId(user)||!["status","join","leave"].includes(action))throw Error("Invalid waitlist request");
  const row=await within((signal,guard)=>request("/rest/v1/rpc/event_waitlist_action",{
   method:"POST",body:JSON.stringify({p_event:eventId,p_action:action}),signal,strictJson:true,cache:"no-store",redirect:"error"
  },guard),scope,current,15000);
@@ -2793,7 +2794,7 @@ async function requestEventWaitlist(eventId,user,action,scope,current,request=ap
  return row;
 }
 function mountEventWaitlist(anchor,a,user,active){
- const previous=document.getElementById("eventWaitlistPanel");previous?.remove();if(!a.id||!user||!validEventAttachmentFolder(a.id)||!validEventAttachmentFolder(user))return;
+ const previous=document.getElementById("eventWaitlistPanel");previous?.remove();if(!a.id||!user||!validEventWaitlistId(a.id)||!validEventWaitlistId(user))return;
  const eventId=a.id,epoch=avatarAccountEpoch,dialog=document.getElementById("eventDialog"),panel=document.createElement("section");
  panel.id="eventWaitlistPanel";panel.className="event-waitlist-panel";
  const t=(sk,de,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;panel.setAttribute("aria-label",t("Poradovník","Warteliste","Waitlist"));

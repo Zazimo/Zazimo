@@ -5,9 +5,8 @@ const {runInNewContext}=require('node:vm');
 const html=readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8');
 const slice=(from,to)=>{let a=html.indexOf(from),b=html.indexOf(to,a);assert.ok(a>=0&&b>a);return html.slice(a,b)};
 const deadline=slice('async function readEventAttachmentMetadata(','// Storage list rows are untrusted metadata');
-const validator=slice('function validEventAttachmentFolder(','// Bind each signed capability');
 const methods=slice('function validEventWaitlistReceipt(','function mountEventWaitlist(');
-const {validEventWaitlistReceipt:valid,requestEventWaitlist:request}=runInNewContext(deadline+'\n'+validator+'\n'+methods+'\n({validEventWaitlistReceipt,requestEventWaitlist})',{performance,setTimeout,clearTimeout,AbortController});
+const {validEventWaitlistReceipt:valid,requestEventWaitlist:request}=runInNewContext(deadline+'\n'+methods+'\n({validEventWaitlistReceipt,requestEventWaitlist})',{performance,setTimeout,clearTimeout,AbortController});
 const event='10000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000002',row={event_id:event,user_id:user,state:'waiting',position:1,promoted_at:null};
 test('only exact caller, event, state and position are accepted',()=>{
  assert.ok(valid(row,event,user));
