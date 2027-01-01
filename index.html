@@ -3224,7 +3224,7 @@ async function loadBlocks(){
   }
   blocksSnapshotKnown=true;
   blockedIds=next;
-  for(const id of blockedIds)observeLiveBlock(id);
+  for(const id of blockedIds){observeLiveBlock(id);retireActivityHistoryForMember(id);}
   if(blockedIds.includes(document.getElementById("messageRecipient").value))closeChatLocations();
   if(added){
    for(const dialog of document.querySelectorAll("dialog[data-event-chat]"))dialog._checkActivityPhotos?.();
@@ -3257,6 +3257,7 @@ document.getElementById("blockContact").addEventListener("click",async()=>{
  if(!blocked){
   clearLivePrecisionChoice();
   observeLiveBlock(id);
+  retireActivityHistoryForMember(id);
   closeChatLocations();
  }
  if(!navigator.onLine){status.textContent=memberNotice("offlineWrite");return;}
@@ -8894,35 +8895,57 @@ function activityHistoryButton(userId){
  b.onclick=()=>{if(b.isConnected&&viewer===session?.user?.id&&epoch===avatarAccountEpoch&&!logoutInProgress&&!blockedIds.includes(userId))return openActivityHistory(userId);};
  return b;
 }
+function validActivityHistorySnapshot(rows){
+ const ids=new Set();
+ return Array.isArray(rows)&&rows.length<=200&&rows.every(row=>{
+  if(!row||!validEventAttachmentFolder(row.id)||row.id!==row.id.toLowerCase()||ids.has(row.id)||typeof row.title!=="string"||typeof row.starts_at!=="string"||!Number.isFinite(Date.parse(row.starts_at))||typeof row.organized!=="boolean"||typeof row.joined!=="boolean"||(!row.organized&&!row.joined))return false;
+  ids.add(row.id);return true;
+ });
+}
+// A block intent or a newly discovered outgoing block retires already
+// rendered history as well as an outstanding read. Never reopen it implicitly.
+function retireActivityHistoryForMember(member){
+ for(const dialog of document.querySelectorAll("dialog[data-activity-history]"))
+  if(dialog._historyMember===member)dialog._retireHistory?.();
+}
 async function openActivityHistory(userId){
  const viewer=session?.user?.id,epoch=avatarAccountEpoch;
- if(!viewer||!userId||logoutInProgress||blockedIds.includes(userId))return;
- const d=document.createElement("dialog");d.setAttribute("data-activity-history","");d.className="detail-dialog";
+ if(!validEventAttachmentFolder(viewer)||!validEventAttachmentFolder(userId)||logoutInProgress||blockedIds.includes(userId)||pendingLocationBlock?.id===userId||document.hidden)return;
+ const d=document.createElement("dialog");d.setAttribute("data-activity-history","");d.className="detail-dialog";d._historyMember=userId;
  const h=document.createElement("h2");h.textContent="Aktivitäten · Verlauf";
  const body=document.createElement("div"),close=document.createElement("button"),retry=document.createElement("button");
- close.type="button";close.textContent="Schließen";close.onclick=()=>d.close();
+ close.type="button";close.textContent="Schließen";
  retry.type="button";retry.textContent="Erneut versuchen";retry.hidden=true;
  const notice=document.createElement("p");notice.setAttribute("role","status");
- let flight=null;
+ const lifecycle=new AbortController();let flight=null;
  d.append(h,notice,body,retry,close);
- d.addEventListener("close",()=>{flight?.abort();flight=null;body.replaceChildren();d.remove();},{once:true});
+ const retire=()=>{
+  if(lifecycle.signal.aborted)return;
+  lifecycle.abort();flight?.abort();flight=null;body.replaceChildren();
+  if(d.open)d.close();d.remove();
+ };
+ d._retireHistory=retire;close.onclick=retire;
+ d.addEventListener("close",retire,{once:true});
  document.body.append(d);d.showModal();
- const active=()=>d.open&&d.isConnected&&session?.user?.id===viewer&&avatarAccountEpoch===epoch&&!logoutInProgress&&!blockedIds.includes(userId);
+ const active=()=>!lifecycle.signal.aborted&&d.open&&d.isConnected&&session?.user?.id===viewer&&avatarAccountEpoch===epoch&&!logoutInProgress&&!blockedIds.includes(userId)&&pendingLocationBlock?.id!==userId;
+ const showRetry=()=>{body.replaceChildren();notice.textContent="Verlauf derzeit nicht verfügbar.";retry.disabled=retry.hidden=false;};
+ const suspend=()=>{
+  if(!active())return;
+  const previous=flight;flight=null;previous?.abort();showRetry();
+ };
+ window.addEventListener("offline",suspend,{signal:lifecycle.signal});
+ window.addEventListener("pagehide",suspend,{signal:lifecycle.signal});
+ document.addEventListener("visibilitychange",()=>{if(document.hidden)suspend();},{signal:lifecycle.signal});
  async function loadHistory(){
   if(!active()||flight)return;
+  if(document.hidden||navigator.onLine===false){showRetry();return;}
   retry.disabled=retry.hidden=true;body.replaceChildren();notice.textContent="Wird geladen …";
   const controller=new AbortController();flight=controller;
-  const canSend=()=>active()&&flight===controller&&!controller.signal.aborted&&navigator.onLine;
+  const current=()=>active()&&flight===controller&&!controller.signal.aborted&&!document.hidden&&navigator.onLine!==false;
   try{
-   if(!canSend())throw Error("History unavailable");
-   const rows=await boundedMemberPreferenceRequest(controller,()=>api("/rest/v1/rpc/member_activity_history",{method:"POST",cache:"no-store",signal:controller.signal,body:JSON.stringify({member:userId})},canSend));
-   if(!active()||flight!==controller)return;
-   if(!canSend())throw Error("History unavailable");
-   const ids=new Set();
-   if(!Array.isArray(rows)||rows.length>200||rows.some(row=>{
-    if(!row||typeof row.id!=="string"||!row.id||ids.has(row.id)||typeof row.title!=="string"||typeof row.starts_at!=="string"||!Number.isFinite(Date.parse(row.starts_at))||typeof row.organized!=="boolean"||typeof row.joined!=="boolean"||(!row.organized&&!row.joined))return true;
-    ids.add(row.id);return false;
-   }))throw Error("Invalid history");
+   const rows=await readEventAttachmentMetadata((signal,valid)=>api("/rest/v1/rpc/member_activity_history",{method:"POST",cache:"no-store",redirect:"error",strictJson:true,signal,body:JSON.stringify({member:userId})},valid),controller,current,15000);
+   if(!current())return;
+   if(!validActivityHistorySnapshot(rows))throw Error("Invalid history");
    notice.textContent="";
    const now=Date.now(),groups=[["Organisiert",x=>x.organized],["Vergangene Anmeldungen",x=>x.joined&&Date.parse(x.starts_at)<now],["Geplante Anmeldungen",x=>x.joined&&Date.parse(x.starts_at)>=now]];
    if(rows.length){
@@ -8936,9 +8959,8 @@ async function openActivityHistory(userId){
     for(const x of matches){const p=document.createElement("p");p.textContent=x.title+" · "+new Date(x.starts_at).toLocaleDateString();body.append(p);}
    }
   }catch{
-   if(!active())return;
-   body.replaceChildren();notice.textContent="Verlauf derzeit nicht verfügbar.";retry.disabled=retry.hidden=false;
-  }finally{if(flight===controller)flight=null;}
+   if(active()&&flight===controller)showRetry();
+  }finally{if(flight===controller)flight=null;controller.abort();}
  }
  retry.onclick=loadHistory;
  await loadHistory();

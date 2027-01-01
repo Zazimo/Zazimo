@@ -526,9 +526,14 @@ async function checkDirectory(browser, viewport) {
       }
       if(path.includes('/rpc/member_activity_history')){
         if(!guard())throw Error('Retired history request');
+        if(options.strictJson!==true||options.redirect!=='error'||options.cache!=='no-store')throw Error('Unsafe history transport');
         demo.historyReads++;
-        return [{id:'history-activity',title:'Verified walk',starts_at:demo.historyMalformed?'not-a-date':'2026-01-01T10:00:00Z',organized:true,joined:true}];
+        const row={id:demo.session(7).user.id,title:'Verified walk',starts_at:demo.historyMalformed?'not-a-date':'2026-01-01T10:00:00Z',organized:true,joined:true};
+        if(demo.historyHold){demo.historySignal=options.signal;await new Promise(resolve=>demo.historyRelease=resolve);}
+        return demo.historyDuplicate?[row,{...row}]:[row];
       }
+      if(demo.historyBlockPeer&&path.includes('/user_blocks?')&&path.includes('select=blocked_id&order=blocked_id.asc'))
+        return path.includes('blocked_id=gt.')?[]:[{blocked_id:demo.session(3).user.id},{blocked_id:demo.session(4).user.id}];
       return original(path,options,guard,...rest);
     };
     document.getElementById('historyPrivacy').open=true;
@@ -543,6 +548,31 @@ async function checkDirectory(browser, viewport) {
   assert.doesNotMatch(await history.innerText(),/Verified walk/);
   await page.evaluate(()=>{demo.historyMalformed=false;});
   await history.getByRole('button',{name:'Erneut versuchen'}).click();
+  await history.getByText('Verified walk',{exact:false}).first().waitFor();
+  // Suspended or malformed history must not retain an earlier complete snapshot.
+  await page.evaluate(()=>{demo.historyDuplicate=true;window.dispatchEvent(new Event('pagehide'));});
+  assert.doesNotMatch(await history.innerText(),/Verified walk/);
+  await history.getByRole('button',{name:'Erneut versuchen'}).click();
+  await history.getByRole('button',{name:'Erneut versuchen'}).waitFor();
+  assert.match(await history.innerText(),/Verlauf derzeit nicht verfügbar/);
+  assert.doesNotMatch(await history.innerText(),/Verified walk/);
+  await page.evaluate(()=>{demo.historyDuplicate=false;demo.historyHold=true;});
+  await history.getByRole('button',{name:'Erneut versuchen'}).click();
+  await page.waitForFunction(()=>demo.historyRelease);
+  try{
+    await page.context().setOffline(true);
+    await page.waitForFunction(()=>demo.historySignal.aborted);
+    await page.evaluate(()=>{demo.historyHold=false;demo.historyRelease();});
+    assert.doesNotMatch(await history.innerText(),/Verified walk/);
+  }finally{await page.context().setOffline(false);}
+  await history.getByRole('button',{name:'Erneut versuchen'}).click();
+  await history.getByText('Verified walk',{exact:false}).first().waitFor();
+  await history.getByRole('button',{name:'Schließen'}).click();
+  await page.evaluate(()=>openActivityHistory(demo.session(3).user.id));
+  await history.getByText('Verified walk',{exact:false}).first().waitFor();
+  await page.evaluate(async()=>{demo.historyBlockPeer=true;await loadBlocks();});
+  assert.equal(await history.count(),0);
+  await page.evaluate(async()=>{demo.historyBlockPeer=false;await loadBlocks();await openActivityHistory(session.user.id);});
   await history.getByText('Verified walk',{exact:false}).first().waitFor();
   await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('historySave').onclick();});
   assert.deepEqual(await page.evaluate(()=>[demo.historyWrites,document.querySelectorAll('dialog[data-activity-history]').length,document.getElementById('historySave').disabled]),[1,0,true]);
