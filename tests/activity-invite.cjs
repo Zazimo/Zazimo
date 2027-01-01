@@ -337,7 +337,7 @@ function rosterHarness(sourceText=source){
  const start=sourceText.indexOf("function showEventMembers(a)"),end=sourceText.indexOf("\nfunction eventShareLink",start);
  assert.ok(start>=0&&end>start);
  const calls=[],profiles=[],dialogs=[],alerts=[];
- const node=tag=>({tag,children:[],dataset:{},open:false,isConnected:true,textContent:"",disabled:false,append(...children){this.children.push(...children);},replaceChildren(){this.children=[];this.textContent="";},remove(){this.isConnected=false;},close(){this.open=false;},showModal(){this.open=true;},addEventListener(){}});
+ const node=tag=>({tag,children:[],dataset:{},attributes:{},setAttribute(name,value){this.attributes[name]=String(value);},open:false,isConnected:true,textContent:"",disabled:false,append(...children){this.children.push(...children);},replaceChildren(){this.children=[];this.textContent="";},remove(){this.isConnected=false;},close(){this.open=false;},showModal(){this.open=true;},addEventListener(){}});
  const context={AbortController,performance,setTimeout,clearTimeout,session:{user:{id:"owner"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"en",publicProfiles:[{id:"owner"},{id:"participant",display_name:"Participant"}],navigator:{onLine:true},confirm:()=>true,alert:m=>alerts.push(m),presenceAvatar:()=>node("avatar"),refreshPresence(){},refreshParticipants:async()=>{},openMemberProfile:p=>profiles.push(p.id),document:{createElement:node,body:{append:d=>dialogs.push(d)}},api:async(path,options={},guard)=>{calls.push({path,options,guard});return context.respond(path,options,guard);}};
  let present=true;context.respond=async(path,options)=>{if(options.method==="DELETE"){present=false;return [{event_id:"event",user_id:"participant"}];}return path.includes("/events?")?[{id:"event",organizer_id:"owner"}]:path.includes("/event_coordinators")?[]:present?[{event_id:"event",user_id:"participant"}]:[];};
  const helperStart=sourceText.indexOf("async function readEventAttachmentMetadata("),helperEnd=sourceText.indexOf("\nfunction validEventAttachmentName",helperStart);assert.ok(helperStart>=0&&helperEnd>helperStart);vm.runInNewContext(sourceText.slice(helperStart,helperEnd)+"\n"+sourceText.slice(start,end),context);
@@ -347,6 +347,7 @@ function rosterHarness(sourceText=source){
 }
 test("retired activity roster cannot reopen a profile or remove a member after same-ID account reset",async()=>{
  const h=rosterHarness(),d=h.open();await tick();
+ assert.equal(d.attributes["aria-label"],"Teilnehmende · Hike");
  const [profile,remove]=h.controls(d);assert.ok(profile&&remove);
  h.context.avatarAccountEpoch+=2;
  profile.onclick();await remove.onclick();

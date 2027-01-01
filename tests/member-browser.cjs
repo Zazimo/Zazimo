@@ -22,6 +22,7 @@ async function checkDirectory(browser, viewport) {
       searches: [], sends: 0, likes: 0, nearbyCalls: 0, recommendationProfileReads:0, notificationWrites:0, recommendationWrites:0, recommendationEnabled:true
     };
     const notificationRows = new Map();
+    const educationSettings=new Map(); demo.educationWrites=0;demo.educationSearches=[];
     const people = [profile(3, '  '), profile(3, 'Roma'), profile(4, 'Blocked')];
     window.fetch = async (url, opts = {}) => {
       const { pathname, searchParams } = new URL(url, location.href);
@@ -38,7 +39,27 @@ async function checkDirectory(browser, viewport) {
       if (pathname.endsWith('/is_platform_admin')) return response(false);
       if (pathname.endsWith('/premium_entitlements')) {
         if (demo.delayPremium) await new Promise(resolve => { demo.releasePremium = resolve; });
-        return response([{ user_id:searchParams.get('user_id')?.slice(3),valid_until: '2099-01-01T00:00:00Z' }]);
+        return response(demo.noPremium?[]:[{ user_id:searchParams.get('user_id')?.slice(3),valid_until: '2099-01-01T00:00:00Z' }]);
+      }
+      if(pathname.endsWith('/my_member_education')){
+        const owner=uid(Number((opts.headers?.Authorization||opts.headers?.authorization||'').split('fixture-').at(-1))||1);
+        return response(educationSettings.get(owner)||{user_id:owner,education_level:null,discoverable:false,revision:0});
+      }
+      if(pathname.endsWith('/set_my_member_education')){
+        const owner=uid(Number((opts.headers?.Authorization||opts.headers?.authorization||'').split('fixture-').at(-1))||1);
+        const body=JSON.parse(opts.body);
+        const prior=educationSettings.get(owner);
+        if(body.p_revision!==(prior?.revision||0)) return Response.json({message:'education_changed'},{status:409});
+        const next={user_id:owner,education_level:body.p_level,discoverable:body.p_discoverable,revision:body.p_revision+1};
+        ++demo.educationWrites;
+        educationSettings.set(owner,next);
+        if(demo.loseEducationReceipt){demo.loseEducationReceipt=false;throw new TypeError('Lost receipt');}
+        return response(next);
+      }
+      if(pathname.endsWith('/search_members_by_education')){
+        demo.educationSearches.push(JSON.parse(opts.body));
+        if(demo.noPremium||demo.failEducation) return Response.json({message:'Unavailable'},{status:403});
+        return response([profile(8,'Academic match')]);
       }
       if (pathname.endsWith('/search_members_advanced')) {
         demo.searches.push(JSON.parse(opts.body));
@@ -158,6 +179,39 @@ async function checkDirectory(browser, viewport) {
   assert.deepEqual(await names.allTextContents(),['Roma']);
   assert.equal(await page.evaluate(()=>memberSearchRetry),false);
   await page.evaluate(() => { document.getElementById('premiumPeopleFilters').open = true; });
+  // Optional educational settings are private by default and changes must be
+  // confirmed by the own-account receipt, including a lost save response.
+  await page.evaluate(()=>{document.getElementById('educationPrivacy').open=true;});
+  await page.waitForFunction(()=>!document.getElementById('educationLevel').disabled);
+  assert.equal(await page.locator('#educationLevel').inputValue(),'');
+  assert.equal(await page.locator('#educationDiscoverable').isChecked(),false);
+  await page.locator('#educationLevel').selectOption('bachelor');
+  await page.locator('#educationDiscoverable').check();
+  await page.locator('#educationSave').click();
+  await page.waitForFunction(()=>demo.educationWrites===1&&!document.getElementById('educationSave').disabled);
+  await page.evaluate(()=>{demo.loseEducationReceipt=true;});
+  await page.locator('#educationDiscoverable').uncheck();
+  await page.locator('#educationSave').click();
+  await page.waitForFunction(()=>demo.educationWrites===2&&!document.getElementById('educationSave').disabled);
+  assert.equal(await page.locator('#educationDiscoverable').isChecked(),false);
+  await page.evaluate(()=>{document.getElementById('educationPrivacy').open=false;});
+  await page.locator('#premiumEducation').selectOption('bachelor');
+  await page.waitForFunction(()=>demo.educationSearches.at(-1)?.p_level==='bachelor'&&document.querySelector('#peopleResults h3')?.textContent==='Academic match');
+  assert.deepEqual(await names.allTextContents(),['Academic match']);
+  await page.evaluate(()=>{document.getElementById('nearbyPanel').open=true;});
+  await click('nearbySearch');
+  assert.equal(await page.locator('#nearbyStatus').textContent(),'Education filtering and nearby search cannot yet be combined.');
+  assert.equal(await page.evaluate(()=>demo.nearbyCalls),0);
+  await page.evaluate(()=>{document.getElementById('nearbyPanel').open=false;});
+  await page.evaluate(()=>{demo.failEducation=true;});
+  await page.locator('#premiumEducation').selectOption('master');
+  await page.waitForFunction(()=>memberSearchRetry&&demo.educationSearches.at(-1)?.p_level==='master');
+  assert.deepEqual(await names.allTextContents(),[]);
+  await page.evaluate(async()=>{demo.noPremium=true;demo.failEducation=false;await loadPeoplePremium();});
+  assert.equal(await page.locator('#premiumEducation').isDisabled(),true);
+  assert.equal(await page.locator('#premiumEducation').inputValue(),'');
+  await page.evaluate(async()=>{demo.noPremium=false;await loadPeoplePremium();});
+  assert.equal(await page.locator('#premiumEducation').isEnabled(),true);
   await page.locator('#premiumCity').fill('Rome');
   await page.waitForFunction(() => demo.searches.at(-1).premium_city === 'Rome');
   await click('peopleClose');
@@ -264,6 +318,7 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(() => {demo.invalidLikePair=true;return openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'),
     display_name: 'Old name', city: 'Old city', avatar_path: null });});
   assert.equal(await page.locator('dialog[data-member-profile-dialog] h2').innerText(), 'Roma');
+  assert.equal(await page.getByRole('dialog',{name:'Roma',exact:true}).isVisible(),true);
   assert.doesNotMatch(await page.locator('dialog[data-member-profile-dialog]').innerText(), /Old name|Old city/);
   const photoAction=page.locator('dialog[data-member-profile-dialog] [data-photo-like-action]');
   await page.waitForFunction(()=>{const b=document.querySelector('[data-photo-like-action]');return b&&!b.disabled&&!b.hasAttribute('aria-pressed');});
@@ -830,6 +885,9 @@ async function checkDirectory(browser, viewport) {
     assert.equal(await page.evaluate(()=>demo.adminReportsFixture.warningWrites),1);
     await dialog.getByRole('button',{name:'Kommunikation beschränken',exact:true}).click();
     const nested=page.locator('dialog[data-admin-dialog]').last();
+    assert.equal(await page.getByRole('dialog',{name:'Kommunikation beschränken',exact:true}).isVisible(),true);
+    assert.equal(await nested.getByRole('combobox',{name:'Dauer in Tagen'}).isVisible(),true);
+    assert.equal(await nested.getByRole('textbox',{name:'Begründung'}).isVisible(),true);
     await nested.locator('textarea').fill('restriction browser fixture');
     await nested.getByRole('button',{name:'Beschränkung bestätigen'}).click();
     await nested.getByText(/Speicherstatus unklar/).waitFor();

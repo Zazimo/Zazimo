@@ -1,0 +1,53 @@
+name: Premium education candidate
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'supabase/release-candidates/20270101094000_member_education.sql'
+      - 'tests/db/member-education-*'
+      - 'tests/member-browser.cjs'
+      - '.github/workflows/member-education.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'supabase/release-candidates/20270101094000_member_education.sql'
+      - 'tests/db/member-education-*'
+      - 'tests/member-browser.cjs'
+      - '.github/workflows/member-education.yml'
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16','17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_DB: zazimo_education_test
+          POSTGRES_PASSWORD: local-fixture-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zazimo_education_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate isolated PostgreSQL education candidate
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: local-fixture-only
+          PGDATABASE: zazimo_education_test
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/member-education-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/db/member-education-acceptance.sql
