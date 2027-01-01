@@ -149,15 +149,27 @@ async function main(){
   assert.equal(await g.locator('.event-photo-tile').count(),0);
   assert.equal(await galleryButton(g,'Auswahl als ZIP herunterladen').isDisabled(),true);
   assert.equal(downloads,0);
-  await galleryButton(g,'Schließen').click();await mobile.locator('dialog[data-event-chat]').getByRole('button',{name:'Schließen',exact:true}).click();
-  await mobile.locator('#closeDetail').click();await detail(mobile);
+  step('removed-member-close-gallery');
+  await galleryButton(g,'Schließen').click();await g.waitFor({state:'detached'});
+  const oldChat=mobile.locator('dialog[data-event-chat]');
+  await oldChat.getByRole('button',{name:'Schließen',exact:true}).click();
+  await oldChat.waitFor({state:'detached'});
+  await mobile.locator('#closeDetail').click();
+  await mobile.locator('#eventDialog').waitFor({state:'hidden'});
+  // The native close event retires the linked activity URL asynchronously.
+  // Wait for that real state transition, otherwise refresh can reopen it
+  // over the normal activity card before the next UI click.
+  await mobile.waitForFunction(()=>!new URL(location.href).searchParams.has('event'));
+  step('removed-member-reopen-detail');
+  await detail(mobile);
   assert.equal(await mobile.locator('#eventChatOpen').isVisible(),false);
+  step('retained-member-download');
   // A different still-enrolled member retains ordinary access.
   const g2=galleryFor(desktop);
   const retained=await takeDownload(desktop,g2,tile(desktop,g2,exact.name).getByRole('button',{name:'Original herunterladen',exact:true}));
   assert.deepEqual(retained.bytes,Buffer.from(exact.bytes,'base64'));
   assert.deepEqual(errors,[]);
-  console.log('PASS: removed attendee denied fresh Storage signing, cleared gallery, no new entry; other attendee retained access');
+  console.log('PASS: removed attendee denied fresh signing, gallery cleared, no new entry, other attendee retained access');
  }finally{for(const context of contexts)await context.close();await browser.close();}
 }
 main().catch(()=>{console.error('FAIL_STAGE: '+stage);process.exitCode=1;});
