@@ -94,6 +94,7 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(() => openMemberProfile({ ...publicProfiles.find(p => p.display_name === 'Roma'),
     display_name: 'Old name', city: 'Old city', avatar_path: null }));
   assert.equal(await page.locator('dialog[data-member-profile-dialog] h2').innerText(), 'Roma');
+  assert.equal(await page.getByRole('dialog',{name:'Roma',exact:true}).isVisible(),true);
   assert.doesNotMatch(await page.locator('dialog[data-member-profile-dialog]').innerText(), /Old name|Old city/);
   const like = page.locator('dialog[data-member-profile-dialog] button[aria-pressed]');
   const likes = page.locator('dialog[open] [data-photo-like-quota]');
