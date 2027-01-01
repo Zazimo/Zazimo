@@ -28,7 +28,7 @@ function setup(){
   }
  };
  vm.runInNewContext(slice('const headers=(token)','let profileRefreshFlight=')+
-  slice('async function readEventAttachmentMetadata(','\nfunction validEventAttachmentName')+
+  slice('async function readEventAttachmentMetadata(','\nfunction validEventAttachmentName')+'\n'+
   slice('const avatarCache=','function showAuth()'),runtime);
  function image(){
   const item={dataset:{},isConnected:true,removeAttribute(name){delete this[name];},async decode(){}};
@@ -133,6 +133,18 @@ test('cache expiration uses monotonic time and partial or oversized responses ar
   pending=read(a,'p/bad');calls.at(-1).finish(...args);await pending;assert.equal(a.src,undefined);
  }
  assert.equal(calls.length,5);
+});
+
+test('card construction can start detached but only connected current nodes receive URLs',async()=>{
+ const {calls,live,image,read}=setup(),a=image(),b=image(),c=image();
+ a.isConnected=false;b.isConnected=false;c.isConnected=false;
+ const first=read(a,'p/card'),unused=read(b,'p/card'),old=read(c,'p/old');
+ const next=read(c,'p/new');a.isConnected=true;c.isConnected=true;
+ assert.equal(calls.length,3);
+ calls[0].finish(4);calls[1].finish(5);calls[2].finish(6);
+ await Promise.all([first,unused,old,next]);
+ assert.match(a.src,/\/4$/);assert.equal(b.src,undefined);assert.match(c.src,/\/6$/);
+ assert.equal(live.size,0);
 });
 
 test('JSON endpoints still use the standard response parser',async()=>{

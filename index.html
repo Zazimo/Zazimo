@@ -608,15 +608,18 @@ async function setAvatarSource(img,path){
  avatarRequests.set(img,request);
  img.removeAttribute("src");
  const active=()=>!!user&&session?.user?.id===user&&!!session.access_token&&avatarAccountEpoch===epoch&&!logoutInProgress&&avatarController===scope&&!scope.signal.aborted;
- const current=()=>active()&&avatarRequests.get(img)===request&&img.isConnected&&!request.signal.aborted;
- if(!path||!current())return;
+ // Card builders request photos before inserting their nodes into the document.
+ // A still-detached or superseded node must never receive a private URL.
+ const originCurrent=()=>active()&&avatarRequests.get(img)===request&&!request.signal.aborted;
+ const current=()=>originCurrent()&&img.isConnected;
+ if(!path||!originCurrent())return;
  // Retire one image without cancelling a shared fetch still needed by others.
  // Account retirement aborts all child waits and revokes their private URLs.
  const retire=()=>request.abort();
  scope.signal.addEventListener("abort",retire,{once:true});
  let url=null;
  try{
-  const blob=await readEventAttachmentMetadata(()=>readAvatar(path,active,scope),request,current,20000);
+  const blob=await readEventAttachmentMetadata(()=>readAvatar(path,active,scope),request,originCurrent,20000);
   if(!current())return;
   url=URL.createObjectURL(blob);
   avatarObjectUrls.add(url);

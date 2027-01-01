@@ -355,7 +355,8 @@ test("mobile avatar decode deadline revokes the private URL and permits a fresh 
   window.setTimeout=(fn,ms,...args)=>ms===10000?(expire=()=>fn(...args),987654321):oldSet(fn,ms,...args);
   window.clearTimeout=id=>{if(id!==987654321)oldClear(id);};
   try{
-   const first=setAvatarSource(img,path);await waiting;
+   // Real card builders create the image and start its read before insertion.
+   img.remove();const first=setAvatarSource(img,path);document.body.append(img);await waiting;
    const retired=img.getAttribute("src");const live=avatarObjectUrls.has(retired);
    expire();await first;
    const cleared=!img.hasAttribute("src")&&!avatarObjectUrls.has(retired);
