@@ -141,6 +141,8 @@ header .logo{letter-spacing:-1.3px;font-weight:850}header nav{align-items:center
 .hero-art-center strong{max-width:94%;font-size:clamp(19px,2.4vw,30px);line-height:1.15;text-wrap:balance;overflow-wrap:anywhere}
 [dir=rtl] .hero h1,[dir=rtl] .hero .eyebrow,[dir=rtl] .hero-art-center{letter-spacing:normal}
 @media(max-width:760px){.hero-inner{grid-template-columns:minmax(0,1fr)}}
+
+.event-waitlist-panel{margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}.event-waitlist-panel p{margin:6px 0 12px}.event-waitlist-actions{display:flex;flex-wrap:wrap;gap:8px}.event-waitlist-actions button{min-height:44px;margin:0}.event-waitlist-actions button[hidden]{display:none}@media(max-width:420px){.event-waitlist-actions{display:grid;grid-template-columns:1fr}}
 </style></head>
 <body>
 <a class="skip-link" href="#main-content">Zum Hauptinhalt springen</a>
@@ -2775,6 +2777,74 @@ function bindActivityAttendance(join,a,joined){
   }
  });
 }
+// Candidate waitlist UI uses only the authenticated caller's exact state.
+function validEventWaitlistReceipt(row,eventId,user){
+ const states=["unavailable","available","full","waiting","joined"];
+ return !!row&&row.event_id===eventId&&row.user_id===user&&states.includes(row.state)&&
+  (row.state==="waiting"?Number.isSafeInteger(row.position)&&row.position>0:row.position===null)&&
+  (row.promoted_at===null||(row.state==="joined"&&typeof row.promoted_at==="string"&&Number.isFinite(Date.parse(row.promoted_at))));
+}
+async function requestEventWaitlist(eventId,user,action,scope,current,request=api,within=readEventAttachmentMetadata){
+ if(!validEventAttachmentFolder(eventId)||!validEventAttachmentFolder(user)||!["status","join","leave"].includes(action))throw Error("Invalid waitlist request");
+ const row=await within((signal,guard)=>request("/rest/v1/rpc/event_waitlist_action",{
+  method:"POST",body:JSON.stringify({p_event:eventId,p_action:action}),signal,strictJson:true,cache:"no-store",redirect:"error"
+ },guard),scope,current,15000);
+ if(!current()||scope.signal.aborted||!validEventWaitlistReceipt(row,eventId,user))throw Error("Invalid waitlist receipt");
+ return row;
+}
+function mountEventWaitlist(anchor,a,user,active){
+ const previous=document.getElementById("eventWaitlistPanel");previous?.remove();if(!a.id||!user||!validEventAttachmentFolder(a.id)||!validEventAttachmentFolder(user))return;
+ const eventId=a.id,epoch=avatarAccountEpoch,dialog=document.getElementById("eventDialog"),panel=document.createElement("section");
+ panel.id="eventWaitlistPanel";panel.className="event-waitlist-panel";
+ const t=(sk,de,en)=>currentLanguage==="sk"?sk:currentLanguage==="de"?de:en;panel.setAttribute("aria-label",t("Poradovník","Warteliste","Waitlist"));
+ const heading=document.createElement("strong"),status=document.createElement("p"),action=document.createElement("button"),refresh=document.createElement("button");
+ heading.textContent=t("Účasť a poradovník","Teilnahme und Warteliste","Attendance and waitlist");
+ status.setAttribute("role","status");status.textContent=t("Over dostupnosť miesta.","Platzverfügbarkeit prüfen.","Check seat availability.");
+ action.type=refresh.type="button";action.hidden=true;refresh.textContent=t("Overiť miesto","Platz prüfen","Check availability");
+ const controls=document.createElement("div");controls.className="event-waitlist-actions";controls.append(action,refresh);panel.append(heading,status,controls);anchor.after(panel);
+ const scope=new AbortController(),current=()=>active()&&panel.isConnected&&avatarAccountEpoch===epoch&&session?.user?.id===user&&!!session?.access_token&&!logoutInProgress&&!scope.signal.aborted;
+ dialog.addEventListener("close",()=>scope.abort(),{once:true});
+ let busy=false,next=null;
+ const update=row=>{
+  if(!current())return;
+  action.hidden=true;next=null;
+  if(row.state==="waiting"){
+   status.textContent=t("V poradovníku: miesto č. ","In der Warteliste: Platz Nr. ","On the waitlist: position ")+row.position;
+   next="leave";action.textContent=t("Odísť z poradovníka","Warteliste verlassen","Leave waitlist");action.hidden=false;
+  }else if(row.state==="joined"){
+   status.textContent=row.promoted_at?t("Uvoľnilo sa miesto. Si prihlásený!","Ein Platz wurde frei. Du bist angemeldet!","A seat opened. You are attending!"):t("Si prihlásený.","Du nimmst teil.","You are attending.");
+  }else if(row.state==="available"||row.state==="full"){
+   status.textContent=row.state==="full"?t("Aktivita je plná. Zaraď sa do poradovníka.","Die Aktivität ist voll. Du kannst dich auf die Warteliste setzen.","The activity is full. Join the waitlist."):t("Miesto je voľné.","Ein Platz ist frei.","A seat is available.");
+   next="join";action.textContent=row.state==="full"?t("Pridať sa do poradovníka","Auf die Warteliste","Join waitlist"):t("Prihlásiť sa","Teilnehmen","Join activity");action.hidden=false;
+  }else status.textContent=t("Aktivita nie je dostupná.","Aktivität nicht verfügbar.","Activity unavailable.");
+  if(row.state!=="unavailable"){
+   const joined=row.state==="joined",known=participants.some(p=>p.event_id===eventId&&p.user_id===user);
+   if(joined!==known){
+    ++participantRefreshGeneration;++activitySnapshotRevision;participants=participants.filter(p=>p.event_id!==eventId||p.user_id!==user);
+    if(joined)participants.push({event_id:eventId,user_id:user});render();void refreshParticipants();
+   }
+   if(joined){const chat=document.getElementById("eventChatOpen");if(chat&&current())chat.hidden=false;}
+  }
+ };
+ const go=async desired=>{
+  if(busy||!current())return;
+  if(!navigator.onLine){status.textContent=t("Bez spojenia. Skús to znova.","Offline. Bitte erneut versuchen.","Offline. Retry when connected.");return;}
+  busy=true;action.disabled=refresh.disabled=true;status.textContent=t("Overujem stav…","Status wird geprüft…","Checking status…");
+  try{
+   let row;
+   try{row=await requestEventWaitlist(eventId,user,desired,scope,current);}
+   catch(error){
+    if(desired==="status"||!current()||!navigator.onLine)throw error;
+    // A transmitted mutation may have succeeded. Only reconcile via status.
+    row=await requestEventWaitlist(eventId,user,"status",scope,current);
+   }
+   update(row);
+  }catch{if(current()){next=null;action.hidden=true;status.textContent=t("Stav sa nepotvrdil. Over miesto pred ďalším pokusom.","Status nicht bestätigt. Bitte Platz erneut prüfen.","Status unconfirmed. Check availability before retrying.");}}
+  finally{busy=false;if(current()){action.disabled=refresh.disabled=false;refresh.textContent=t("Obnoviť stav","Status aktualisieren","Refresh status");}}
+ };
+ refresh.onclick=()=>go("status");action.onclick=()=>next&&go(next);
+ // A recent or promoted member can always use explicit refresh; no hidden writes.
+};
 function showDetails(a){
 const display = activityDisplay(a);
 const members = document.getElementById("eventMembersOpen"),dialog=document.getElementById("eventDialog");
@@ -2791,7 +2861,7 @@ resetEventComment();
 currentEventId=eventId;document.getElementById("commentForm").classList.toggle("hidden",!a.id||!session?.user);document.getElementById("commentStatus").textContent=!session?.user?uiText("Zum Kommentieren bitte anmelden."):"";document.getElementById("detailTitle").textContent=display.name;document.getElementById("detailCategory").textContent=activityCategoryLabel(a.category,a.subcategory);const meta=document.getElementById("detailMeta");meta.replaceChildren();for(const value of ["📍 "+(display.place||uiText("Ort folgt")),"📅 "+(activityDateText(a.date))]){const span=document.createElement("span");span.textContent=value;meta.append(span);}document.getElementById("detailDescription").textContent=display.description||uiText("Keine Beschreibung vorhanden.");const organizer=publicProfiles.find(p=>p.id===a.organizer_id);document.getElementById("detailHost").textContent=uiText("👑 Organisiert von")+": "+(organizer?.display_name||uiText("ZAZIMO Mitglied"))+(organizer?.bio?" · "+organizer.bio:"")+(organizer?.interests?.length?" · "+uiText("Interessen")+": "+organizer.interests.join(", "):"");document.getElementById("detailAttendance").textContent=a.id?participants.filter(p=>p.event_id===a.id).length+" / "+a.capacity+" "+(currentLanguage==="sk"?"účastníkov":"Teilnehmende"):uiText("Demo-Aktivität");document.getElementById("detailCountdown").textContent=eventCountdownText(a.date);const directionsButton=document.getElementById("detailDirections");const destination=activityMapPoint(a.place||a.location)?.pair || String(a.place||a.location||"").trim();directionsButton.hidden=!destination;directionsButton.onclick=()=>{if(!active()||!destination)return;const url="https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(destination);window.open(url,"_blank","noopener,noreferrer");};document.getElementById("detailCopy").onclick=async()=>{if(!active())return;const link=eventShareLink(a);const date=activityDateText(a.date);const details=[display.name||a.title||"Aktivität",date,display.place||uiText("Ort folgt"),meetingPointLink(a.place||a.location),display.description||"",link].filter(Boolean).join("\n");try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(details);if(active())alert(uiText("Details kopiert."));}else if(active())prompt(uiText("Details kopieren")+":",details);}catch{if(active())prompt(uiText("Details kopieren")+":",details);}};const calendarButton=document.getElementById("detailCalendar");calendarButton.disabled=!a.date||!Number.isFinite(new Date(a.date).getTime());calendarButton.onclick=()=>{if(active()&&!calendarButton.disabled)downloadEventCalendar(a);};
 const whatsappButton = document.getElementById("detailWhatsApp");
 whatsappButton.hidden = a.id == null || !String(a.id).trim();
-whatsappButton.onclick=()=>{if(!active()||whatsappButton.hidden||a.id==null||!String(a.id).trim())return;const title=String(display.name||a.title||"Aktivität na ZAZIMO");const link=eventShareLink(a);const shareUrl="https://wa.me/?text="+encodeURIComponent(title+"\n"+link);const anchor=document.createElement("a");anchor.href=shareUrl;anchor.target="_blank";anchor.rel="noopener noreferrer";anchor.setAttribute("aria-label",uiText("Aktivität über WhatsApp teilen"));document.body.append(anchor);try{anchor.click();}finally{anchor.remove();}};document.getElementById("detailShare").onclick=async()=>{if(!active())return;const link=eventShareLink(a);if(navigator.share){try{await navigator.share({title:display.name,url:link});return;}catch(error){if(error?.name==="AbortError")return;}}if(!active())return;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(link);if(active())alert(uiText("Link kopiert."));return;}}catch(error){console.warn("Link konnte nicht kopiert werden:",error);}if(active())prompt(uiText("Link kopieren")+":",link);};dialog.showModal();void loadComments();if(chat.hidden&&eventId&&user&&active())api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id",{cache:"no-store"},active).then(rows=>{if(active()&&Array.isArray(rows)&&rows.some(r=>r?.user_id===user))chat.hidden=false;}).catch(()=>{});if(a.id){const url=new URL(location.href);url.searchParams.set("event",String(a.id));history.replaceState(history.state,"",url.pathname+url.search+url.hash);}}
+whatsappButton.onclick=()=>{if(!active()||whatsappButton.hidden||a.id==null||!String(a.id).trim())return;const title=String(display.name||a.title||"Aktivität na ZAZIMO");const link=eventShareLink(a);const shareUrl="https://wa.me/?text="+encodeURIComponent(title+"\n"+link);const anchor=document.createElement("a");anchor.href=shareUrl;anchor.target="_blank";anchor.rel="noopener noreferrer";anchor.setAttribute("aria-label",uiText("Aktivität über WhatsApp teilen"));document.body.append(anchor);try{anchor.click();}finally{anchor.remove();}};document.getElementById("detailShare").onclick=async()=>{if(!active())return;const link=eventShareLink(a);if(navigator.share){try{await navigator.share({title:display.name,url:link});return;}catch(error){if(error?.name==="AbortError")return;}}if(!active())return;try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(link);if(active())alert(uiText("Link kopiert."));return;}}catch(error){console.warn("Link konnte nicht kopiert werden:",error);}if(active())prompt(uiText("Link kopieren")+":",link);};dialog.showModal();mountEventWaitlist(document.getElementById("detailAttendance"),a,user,active);void loadComments();if(chat.hidden&&eventId&&user&&active())api("/rest/v1/event_coordinators?event_id=eq."+encodeURIComponent(eventId)+"&user_id=eq."+encodeURIComponent(user)+"&select=user_id",{cache:"no-store"},active).then(rows=>{if(active()&&Array.isArray(rows)&&rows.some(r=>r?.user_id===user))chat.hidden=false;}).catch(()=>{});if(a.id){const url=new URL(location.href);url.searchParams.set("event",String(a.id));history.replaceState(history.state,"",url.pathname+url.search+url.hash);}}
 document.getElementById("closeDetail").addEventListener("click",()=>document.getElementById("eventDialog").close());
 document.getElementById("eventDialog").addEventListener("close",closeLinkedActivity);
 document.getElementById("resetDialog").addEventListener("close",()=>{
@@ -2947,7 +3017,7 @@ favorite.addEventListener("click",()=>{
   if(favorite.isConnected&&!favorite.disabled)void setFavorite(a,favoriteOwner,favorite.getAttribute("aria-pressed")!=="true");
 });
 const detailsButton=document.createElement("button");detailsButton.type="button";detailsButton.textContent=uiText("Details ansehen");bindActivityDetails(detailsButton,a);card.append(pill,title,place,date,desc,detailsButton,favorite);
-if(a.id){const attendees=participants.filter(p=>p.event_id===a.id);const count=attendees.length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" "+uiText("Teilnehmer");card.append(info);const organizer=publicProfiles.find(p=>p.id===a.organizer_id);if(organizer){const host=document.createElement("p");host.className="small";host.textContent=uiText("👑 Organisiert von")+": "+(organizer.display_name||uiText("ZAZIMO Mitglied"))+(organizer.city?" · "+organizer.city:"");card.append(host);if(organizer.avatar_path){const avatar=document.createElement("img");avatar.className="avatar-small";avatar.alt=uiText("Profilfoto");avatar.loading="lazy";setAvatarSource(avatar,organizer.avatar_path);card.insertBefore(avatar,host);}if(organizer.bio){const bio=document.createElement("p");bio.className="small";bio.textContent=organizer.bio.slice(0,160);card.append(bio);}if(organizer.interests?.length){const interests=document.createElement("p");interests.className="small";interests.textContent=uiText("Interessen")+": "+organizer.interests.join(" · ");card.append(interests);}}if(count){const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent=uiText("Teilnehmende ansehen");details.append(summary);const names=document.createElement("p");names.className="small";names.textContent=attendees.map(p=>publicProfiles.find(profile=>profile.id===p.user_id)?.display_name||uiText("ZAZIMO Mitglied")).join(", ");details.append(names);card.append(details);}const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent=uiText("Ausgebucht");}if(joined||count<a.capacity)join.textContent=joined?uiText("Teilnahme absagen"):uiText("Teilnehmen");join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":uiText("Bitte zuerst anmelden");bindActivityAttendance(join,a,joined);card.append(join);if(session?.user)bindActivityCoordinatorControls(card,a);if(a.organizer_id===session?.user?.id)bindActivityOwnerControls(card,a);}
+if(a.id){const attendees=participants.filter(p=>p.event_id===a.id);const count=attendees.length;const info=document.createElement("p");info.className="small";info.textContent=count+" / "+(a.capacity||20)+" "+uiText("Teilnehmer");card.append(info);const organizer=publicProfiles.find(p=>p.id===a.organizer_id);if(organizer){const host=document.createElement("p");host.className="small";host.textContent=uiText("👑 Organisiert von")+": "+(organizer.display_name||uiText("ZAZIMO Mitglied"))+(organizer.city?" · "+organizer.city:"");card.append(host);if(organizer.avatar_path){const avatar=document.createElement("img");avatar.className="avatar-small";avatar.alt=uiText("Profilfoto");avatar.loading="lazy";setAvatarSource(avatar,organizer.avatar_path);card.insertBefore(avatar,host);}if(organizer.bio){const bio=document.createElement("p");bio.className="small";bio.textContent=organizer.bio.slice(0,160);card.append(bio);}if(organizer.interests?.length){const interests=document.createElement("p");interests.className="small";interests.textContent=uiText("Interessen")+": "+organizer.interests.join(" · ");card.append(interests);}}if(count){const details=document.createElement("details");const summary=document.createElement("summary");summary.textContent=uiText("Teilnehmende ansehen");details.append(summary);const names=document.createElement("p");names.className="small";names.textContent=attendees.map(p=>publicProfiles.find(profile=>profile.id===p.user_id)?.display_name||uiText("ZAZIMO Mitglied")).join(", ");details.append(names);card.append(details);}const joined=participants.some(p=>p.event_id===a.id&&p.user_id===session?.user?.id);const join=document.createElement("button");join.type="button";if(!joined&&count>=a.capacity){join.disabled=true;join.textContent=uiText("Ausgebucht");}if(joined||count<a.capacity)join.textContent=joined?uiText("Teilnahme absagen"):uiText("Teilnehmen");join.disabled=!session?.user||(!joined&&count>=a.capacity);join.title=session?.user?"":uiText("Bitte zuerst anmelden");bindActivityAttendance(join,a,joined);card.append(join);if(session?.user&&!joined&&count>=a.capacity){const queue=document.createElement("button");queue.type="button";queue.className="favorite";queue.textContent=currentLanguage==="sk"?"Poradovník":currentLanguage==="de"?"Warteliste":"Waitlist";bindActivityDetails(queue,a);card.append(queue);}if(session?.user)bindActivityCoordinatorControls(card,a);if(a.organizer_id===session?.user?.id)bindActivityOwnerControls(card,a);}
 container.append(card);
 });
 }
