@@ -60,7 +60,9 @@ test('late results cannot overwrite a new photo or cross an account change',asyn
  calls[1].finish(4);await second;calls[0].finish(3);await first;
  assert.match(a.src,/\/4$/);
  const abandoned=image(),pending=read(abandoned,'p/late');
- assert.match(source,/avatarAccountEpoch\+\+;resetAvatarReads\(\)/);
+ const sessionReset=slice('async function setSession(s)','resetProfilePhotos();');
+ // The attendance cleanup may run between epoch advancement and avatar retirement.
+ assert.match(sessionReset,/if\(previousUserId!==s\?\.user\?\.id\)\{avatarAccountEpoch\+\+;[^{}]*resetAvatarReads\(\);$/);
  context.avatarAccountEpoch++;context.resetAvatarReads();
  context.session={user:{id:'next'},access_token:'second'};
  assert.equal(a.src,undefined);assert.equal(calls[2].opts.signal.aborted,true);
