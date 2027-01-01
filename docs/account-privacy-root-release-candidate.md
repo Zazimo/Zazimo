@@ -1,0 +1,5 @@
+# Scoped root account-privacy release candidate
+
+Root base 7f47c10f40082dfff56ee542362798ff059f7190; derived from #82 without copying integration-only ownership transfers, account preferences or other features. Preserves #84 root notifications. Ports the bounded owner-scoped account reader, strict successful-JSON parsing only when explicitly requested, pane/session retirement, partial export and explicit manual-review request/cancel with authoritative read-back rather than mutation replay. Exact existing export key set, same profile RPC and seven tables, excludes messages/media. Eight locale labels with English fallback. This does not execute or enable account deletion or purge.
+
+Read-only production catalog confirms authenticated EXECUTE on manage_deletion_request(action text, expected_user uuid) -> timestamptz, my_profile_details() -> jsonb, and SELECT on all export field columns of the seven existing tables. No data rows read, no schema, grant, database or production write. Automated tests use isolated synthetic identities, no hosted or physical acceptance. Deployment requires exact current-root checks and separate authorization.

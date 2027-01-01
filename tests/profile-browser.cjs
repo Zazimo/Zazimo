@@ -33,7 +33,7 @@ function account(total, name) {
     display_name: name, city: name + " City", bio: "Výlet " + name, interests: ["Hiking", name], hidden_fields: [] };
 }
 
-async function setup(t, mode = "ok", total = 50, limit = 50) {
+async function setup(t, mode = "ok", total = 50, limit = 50, viewport = {width:390,height:844}) {
   const owner = account(total, "Alex"), other = account(1, "Sam");
   owner.limit = limit;
   other.limit = 10;
@@ -42,7 +42,7 @@ async function setup(t, mode = "ok", total = 50, limit = 50) {
   const details = ({ id, current, display_name, city, bio, interests, hidden_fields, revision }) =>
     ({ id, avatar_path: current, display_name, city, bio, interests, hidden_fields, revision });
   const page = await browser.newPage({
-    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "sk-SK", serviceWorkers: "block",
+    viewport, isMobile: viewport.width<500, hasTouch: viewport.width<500, locale: "sk-SK", serviceWorkers: "block",
   });
   page.setDefaultTimeout(7500);
   page.on("pageerror", e => state.errors.push(e.message));
@@ -492,3 +492,91 @@ test("a corrupt JPEG never reaches Storage or changes the current photo", async 
   assert.deepEqual([state.uploads, state.updates, state.deletes], [[], [], []]);
   assert.equal(owner.current, current);
 });
+
+test("account privacy controls: eight locales, exact partial export, manual review and lost cancel on mobile and desktop", async t=>{
+ for(const viewport of [{width:390,height:844},{width:1280,height:800}]){
+  const {owner,other,page,login}=await setup(t,"ok",1,10,viewport);
+  await page.evaluate(({origin,owner,other})=>{
+   const originalFetch=window.fetch,originalClick=HTMLAnchorElement.prototype.click;
+   const f=window.privacyFixture={stamps:{},writes:[],statusReads:0,confirmations:[],exports:[],loseCancel:false,blockingGroup:true};
+   window.confirm=text=>{f.confirmations.push(text);return true;};
+   window.fetch=async(input,init)=>{
+    const url=new URL(String(input),location.href),actor=session?.user?.id;
+    if(url.origin!==origin)return originalFetch(input,init);
+    if(url.pathname==="/rest/v1/rpc/manage_deletion_request"){
+     const body=JSON.parse(init.body);
+     if(![owner,other].includes(actor)||body.expected_user!==actor)throw Error("wrong actor");
+     if(body.action==="status"){f.statusReads++;return Response.json(f.stamps[actor]||null);}
+     f.writes.push({actor,action:body.action});
+     if(body.action==="request"){f.stamps[actor]="2026-12-30T12:00:00Z";return Response.json(f.stamps[actor]);}
+     if(body.action==="cancel"){delete f.stamps[actor];if(f.loseCancel){f.loseCancel=false;throw Error("lost cancel receipt");}return Response.json(null);}
+     throw Error("unexpected deletion operation");
+    }
+    if(url.pathname==="/rest/v1/community_groups"&&url.searchParams.get("select")==="owner_id,id,name"&&f.blockingGroup&&actor===owner)
+     return Response.json([{owner_id:owner,id:"fixture-group",name:"Untranslated group name"}]);
+    return originalFetch(input,init);
+   };
+   HTMLAnchorElement.prototype.click=function(){
+    if(this.download!=="zazimo-account.json")return originalClick.call(this);
+    originalFetch(this.href).then(r=>r.json()).then(data=>f.exports.push(data));
+   };
+  },{origin:api,owner:owner.id,other:other.id});
+  const privacy=page.locator("#accountPrivacy"),summary=privacy.locator(":scope > summary"),check=page.locator("#accountDeletionButton"),result=page.locator("#accountDeletionResult"),exportButton=page.locator("#accountExportButton"),language=page.locator("#languageSelect");
+  await summary.click();
+  const locales={
+   de:["Datenschutz und persönliche Daten","Kontodaten herunterladen (JSON)","Kontolöschung beantragen oder Status prüfen"],
+   en:["Privacy and personal data","Download account data (JSON)","Request account deletion or check status"],
+   sk:["Súkromie a osobné údaje","Stiahnuť údaje účtu (JSON)","Požiadať o vymazanie účtu alebo skontrolovať stav"],
+   cs:["Soukromí a osobní údaje","Stáhnout údaje účtu (JSON)","Požádat o odstranění účtu nebo zkontrolovat stav"],
+   pl:["Prywatność i dane osobowe","Pobierz dane konta (JSON)","Złóż wniosek o usunięcie konta lub sprawdź status"],
+   hu:["Adatvédelem és személyes adatok","Fiókadatok letöltése (JSON)","Fióktörlés kérése vagy az állapot ellenőrzése"],
+   fr:["Confidentialité et données personnelles","Télécharger les données du compte (JSON)","Demander la suppression du compte ou vérifier son statut"],
+   es:["Privacidad y datos personales","Descargar los datos de la cuenta (JSON)","Solicitar la eliminación de la cuenta o comprobar el estado"]
+  };
+  for(const [locale,labels] of Object.entries(locales)){
+   await language.selectOption(locale);
+   assert.deepEqual([await summary.textContent(),await exportButton.textContent(),await check.textContent()],labels);
+   assert.equal(await exportButton.getAttribute("aria-describedby"),"accountPrivacyScope");
+   assert.equal(await check.getAttribute("aria-controls"),"accountDeletionResult");
+  }
+  await language.selectOption("en");
+  assert.match(await page.locator("#accountPrivacyScope").textContent(),/JSON export is partial.*Messages and media are not included.*manual review.*does not automatically delete or deactivate/);
+  await check.click();
+  await result.getByText("Untranslated group name",{exact:true}).waitFor();
+  assert.equal(await result.locator("button").count(),0);
+  assert.match(await result.textContent(),/Transfer or close/);
+  await page.evaluate(()=>window.privacyFixture.blockingGroup=false);await check.click();
+  const request=result.getByRole("button",{name:"Request account deletion",exact:true});
+  await request.waitFor();
+  assert.match(await result.locator("#accountDeletionStatus").textContent(),/manual review.*remains active/);
+  assert.equal(await request.getAttribute("aria-describedby"),"accountDeletionStatus");
+  await request.evaluate(b=>window.retiredPrivacyRequest=b);
+  await request.click();const cancel=result.getByRole("button",{name:"Withdraw request",exact:true});await cancel.waitFor();
+  assert.match(await result.locator("#accountDeletionStatus").textContent(),/manual review.*still active/);
+  const before=await page.evaluate(()=>window.privacyFixture.statusReads);
+  await language.selectOption("sk");
+  assert.match(await result.locator("#accountDeletionStatus").textContent(),/manuálne posúdenie.*stále aktívny/);
+  await result.getByRole("button",{name:"Stiahnuť žiadosť",exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.privacyFixture.statusReads),before,"locale must not refresh private state or dispatch");
+  await language.selectOption("en");
+  await page.evaluate(()=>window.privacyFixture.loseCancel=true);await cancel.click();await request.waitFor();
+  assert.match(await result.textContent(),/Change not confirmed.*manual review/);
+  assert.deepEqual(await page.evaluate(()=>window.privacyFixture.writes),[{actor:owner.id,action:"request"},{actor:owner.id,action:"cancel"}]);
+  await exportButton.click();
+  await page.waitForFunction(()=>window.privacyFixture.exports.length===1);
+  const [exp]=await page.evaluate(()=>window.privacyFixture.exports);
+  assert.deepEqual(Object.keys(exp).sort(),["events","exported_at","groups","memberships","notifications","participation","profile","relationships","visits"]);
+  assert.equal(exp.profile.id,owner.id);
+  assert.equal(await exportButton.getAttribute("aria-describedby"),"accountPrivacyScope");
+  await login(other);assert.equal(await privacy.evaluate(el=>el.open),false);
+  assert.equal(await result.textContent(),"");
+  await summary.click();await check.click();await request.waitFor();
+  await page.evaluate(()=>window.retiredPrivacyRequest.onclick());await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(()=>window.privacyFixture.writes.length),2);
+  assert.match(await result.textContent(),/manual review.*remains active/);
+  assert.equal(await exportButton.isEnabled(),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true);
+ }
+});
+
+

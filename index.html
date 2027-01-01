@@ -253,7 +253,7 @@ async function api(path,options={},canSend=null,onHeaders=null){
   }
  }
  if(typeof canSend==="function"&&!canSend())throw Error("Request context changed");let response;try{response=await fetch(API+path,{...options,headers:{...headers(session?.access_token),...options.headers}});}catch(error){if(error instanceof TypeError)throw Error(navigator.onLine?"Server nicht erreichbar. Bitte Verbindung prüfen und erneut versuchen.":"Offline. Bitte Internetverbindung herstellen und erneut versuchen.");throw error;}const body=response.ok&&path.startsWith("/storage/v1/object/authenticated/avatars/")
-  ?await response.blob():await response.json().catch(()=>null);if(!response.ok){
+  ?await response.blob():await response.json().catch(error=>{if(options.strictJson&&response.ok)throw error;return null;});if(!response.ok){
   const error=Error(body?.msg||body?.message||body?.error_description||body?.error||"Serverfehler "+response.status);
   error.status=response.status;
   if(typeof body?.code==="string"&&/^PGRST[0-9]{3}$/.test(body.code))error.postgrestCode=body.code;
@@ -503,7 +503,7 @@ async function setAvatarSource(img,path){
  }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;document.getElementById("accountPrivacy")?.removeAttribute("open");for(const id of ["accountExportStatus","accountDeletionResult"])document.getElementById(id)?.replaceChildren();document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();if(s?.access_token&&!s.expires_at)s.expires_at=Math.floor(Date.now()/1000)+(s.expires_in||3600);try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:s.expires_at}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;if(typeof retireAccountDeletion==="function")retireAccountDeletion();if(typeof retireAccountExport==="function")retireAccountExport();document.getElementById("accountPrivacy")?.removeAttribute("open");document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();if(s?.access_token&&!s.expires_at)s.expires_at=Math.floor(Date.now()/1000)+(s.expires_in||3600);try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:s.expires_at}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -4919,67 +4919,143 @@ async function openMemberProfile(candidate,justRead=false){
 }
 function accountReader(){
  const user=session?.user?.id,epoch=avatarAccountEpoch;
- const active=()=>!!user&&session?.user?.id===user&&epoch===avatarAccountEpoch;
- async function read(table,owner,fields,order){
-   const rows=[];
-   while(active()){
-     const page=await api("/rest/v1/"+table+"?"+owner+"=eq."+encodeURIComponent(user)+"&select="+owner+","+fields+"&order="+order+".asc&limit=200&offset="+rows.length);
-     if(!active()||!Array.isArray(page)||page.some(row=>row[owner]!==user))throw Error();
-     if(!page.length)return rows;
-     rows.push(...page);
-     if(!order||order===owner||page.length<200)return rows;
-   }
-   throw Error();
+ const active=()=>!!user&&session?.user?.id===user&&epoch===avatarAccountEpoch&&!logoutInProgress;
+ async function request(path,options={},context=active){
+   const valid=()=>active()&&context();
+   if(!valid())throw Error("Request context changed");
+   const result=await api(path,{cache:"no-store",redirect:"error",...options},valid);
+   if(!valid())throw Error("Request context changed");
+   return result;
  }
- return {active,read};
-}
-const privacyBox=document.createElement("details");const privacyHeading=document.createElement("summary");privacyHeading.textContent="Datenschutz und persönliche Daten";const privacyNote=document.createElement("p");privacyNote.textContent="Der Export ist ein Teilauszug. Die Kontolöschung kann beantragt werden und erfolgt nicht automatisch. Der Download enthält Profil, eigene Aktivitäten und Gruppen, Mitgliedschaften, Teilnahmen sowie Benachrichtigungs-, Besuchs- und Beziehungseinstellungen. Nachrichten und Medien sind nicht enthalten.";const privacyExport=document.createElement("button");privacyExport.type="button";privacyExport.textContent="Kontodaten herunterladen (JSON)";const privacyStatus=document.createElement("p");privacyStatus.setAttribute("role","status");const deletionCheck=document.createElement("button");deletionCheck.type="button";deletionCheck.className="favorite";deletionCheck.textContent="Kontolöschung beantragen oder Status prüfen";const deletionResult=document.createElement("div");deletionResult.setAttribute("role","status");privacyBox.id="accountPrivacy";privacyStatus.id="accountExportStatus";deletionResult.id="accountDeletionResult";privacyBox.append(privacyHeading,privacyNote,privacyExport,privacyStatus,deletionCheck,deletionResult);deletionCheck.onclick=async()=>{
- const {active,read}=accountReader();
- if(!active()||deletionCheck.disabled)return;
- const user=session.user.id;
- const rpc=action=>api("/rest/v1/rpc/manage_deletion_request",{method:"POST",body:JSON.stringify({action,expected_user:user})},active);
- deletionCheck.disabled=true;
- deletionResult.textContent="Antragsstatus wird geprüft…";
- try{
-   const pending=await rpc("status");
-   if(!active())return;
-   if(!pending){
-     const [groups,events]=await Promise.all([read("community_groups","owner_id","id,name","id"),read("events","organizer_id","id,title","id")]);
-     if(!active())return;
-     if(groups.length||events.length){
-       deletionResult.textContent="Übertrage oder beende zuerst deine Gruppen und Aktivitäten.";
-       for(const row of [...groups,...events]){
-         const item=document.createElement("p");
-         item.textContent=row.name||row.title;
-         deletionResult.append(item);
-       }
-       return;
+ async function read(table,owner,fields,order,context=active,options={}){
+   const rows=[],seen=new Set();
+   for(let pageNumber=0;pageNumber<1000;pageNumber++){
+     const page=await request("/rest/v1/"+table+"?"+owner+"=eq."+encodeURIComponent(user)+"&select="+owner+","+fields+"&order="+order+".asc&limit=200&offset="+rows.length,options,context);
+     if(!Array.isArray(page)||page.length>200||page.some(row=>!row||row[owner]!==user))throw Error("Invalid account data");
+     for(const row of page){
+       const key=row[order];
+       if(typeof key!=="string"||!key||seen.has(key))throw Error("Invalid or repeated account data");
+       seen.add(key);
      }
+     rows.push(...page);
+     if(page.length<200)return rows;
    }
-   deletionResult.textContent=pending?"Antrag vom "+new Date(pending).toLocaleDateString("de-DE")+" gespeichert. Dein Konto ist weiterhin aktiv.":"Eine spätere Löschung entfernt auch private Nachrichten für beide Seiten. Sichere zuerst deine Daten. Der Antrag wird zur manuellen Prüfung gespeichert.";
-   const button=document.createElement("button");
-   button.type="button";
-   button.textContent=pending?"Antrag zurückziehen":"Kontolöschung beantragen";
-   deletionResult.append(button);
-   button.onclick=async()=>{
-     if(!active()||button.disabled||deletionCheck.disabled||!button.isConnected)return;
-     if(!pending&&!confirm("Kontolöschung zur manuellen Prüfung beantragen? Dein Konto bleibt zunächst aktiv."))return;
-     button.disabled=deletionCheck.disabled=true;
-     try{
-       const stamp=await rpc(pending?"cancel":"request");
-       if(!active())return;
-       if(Boolean(stamp)===Boolean(pending))throw Error();
-       deletionResult.textContent=pending?"Antrag zurückgezogen. Dein Konto bleibt aktiv.":"Antrag gespeichert. Dein Konto wurde noch nicht gelöscht. Öffne den Status erneut, um den Antrag zurückzuziehen.";
-     }catch{if(active())deletionResult.textContent="Änderung nicht bestätigt. Bitte Status erneut prüfen.";}
-     finally{deletionCheck.disabled=false;}
-   };
- }catch{if(active())deletionResult.textContent="Prüfung fehlgeschlagen. Bitte erneut versuchen.";}
- finally{deletionCheck.disabled=false;}
-};document.getElementById("logout").addEventListener("click",()=>deletionResult.replaceChildren());document.getElementById("profileForm").after(privacyBox);const transferPanel=document.createElement("details"),transferHeading=document.createElement("summary"),transferRoot=document.createElement("div");transferHeading.textContent="Organisation übertragen";transferPanel.append(transferHeading,transferRoot);privacyBox.append(transferPanel);let transferGeneration=0;async function renderTransfers(){const user=session?.user?.id,seq=++transferGeneration;const active=()=>session?.user?.id===user&&seq===transferGeneration&&transferPanel.open;transferRoot.textContent="Wird geladen…";if(!user)return;try{const [groups,events,requests,profiles]=await Promise.all([api("/rest/v1/community_groups?select=id,name&owner_id=eq."+encodeURIComponent(user)),api("/rest/v1/events?select=id,title&organizer_id=eq."+encodeURIComponent(user)),api("/rest/v1/ownership_transfer_requests?select=*&order=created_at.desc&limit=100"),api("/rest/v1/profiles?select=id,display_name&limit=1000")]);if(!active())return;transferRoot.replaceChildren();const status=document.createElement("p");status.setAttribute("role","status");const form=document.createElement("form"),target=document.createElement("select"),recipient=document.createElement("select"),send=document.createElement("button");target.setAttribute("aria-label","Gruppe oder Aktivität");recipient.setAttribute("aria-label","Neuer Organisator");for(const [kind,rows,key] of [["group",groups,"name"],["event",events,"title"]])for(const x of rows){const o=document.createElement("option");o.value=kind+":"+x.id;o.textContent=(kind==="group"?"Gruppe: ":"Aktivität: ")+x[key];target.append(o);}for(const p of profiles.filter(p=>p.id!==user)){const o=document.createElement("option");o.value=p.id;o.textContent=p.display_name;recipient.append(o);}send.textContent="Übertragungsanfrage senden";send.disabled=!target.options.length||!recipient.options.length;const note=document.createElement("p");note.textContent="Nur bestehende Gruppenmitglieder bzw. angemeldete Teilnehmer sind berechtigt. Bei Gruppenaktivitäten muss zuerst die Gruppe übertragen werden.";form.append(target,recipient,send);transferRoot.append(note,form,status);let busy=false;async function act(button,rpc,payload){if(busy||!active())return;busy=true;button.disabled=true;try{const result=await api("/rest/v1/rpc/"+rpc,{method:"POST",body:JSON.stringify(payload)});if(result===false)throw Error("Anfrage nicht mehr verfügbar.");if(active())await renderTransfers();}catch(e){if(active())status.textContent=e.message;}finally{busy=false;button.disabled=false;}}form.onsubmit=e=>{e.preventDefault();const [kind,id]=target.value.split(":");if(id&&recipient.value&&confirm("Übertragungsanfrage senden?"))act(send,"request_ownership_transfer",{kind,target:id,recipient:recipient.value});};const pendingTitle=document.createElement("h3");pendingTitle.textContent="Offene Anfragen ("+requests.filter(r=>r.status==="pending").length+")";transferRoot.append(pendingTitle);for(const r of requests.filter(r=>r.status==="pending")){const row=document.createElement("div");row.className="card";const incoming=r.recipient_id===user;const label=document.createElement("p");const peer=profiles.find(p=>p.id===(incoming?r.requester_id:r.recipient_id));label.textContent=(incoming?"Erhalten von: ":"Gesendet an: ")+(peer?.display_name||"Mitglied")+" · "+(r.group_id?"Gruppe":"Aktivität")+" · "+(r.group_id||r.event_id);row.append(label);for(const [caption,rpc,payload] of incoming?[["Annehmen","accept_ownership_transfer",{request_id:r.id}],["Ablehnen","close_ownership_transfer",{request_id:r.id,decision:"declined"}]]:[["Zurückziehen","close_ownership_transfer",{request_id:r.id,decision:"cancelled"}]]){const b=document.createElement("button");b.type="button";b.textContent=caption;b.onclick=()=>{if(confirm(caption+"?"))act(b,rpc,payload);};row.append(b);}transferRoot.append(row);}const history=document.createElement("details"),heading=document.createElement("summary");heading.textContent="Übertragungsverlauf (letzte 100 Anfragen)";history.append(heading);for(const r of requests.filter(r=>r.status!=="pending")){const p=document.createElement("p");const peer=profiles.find(p=>p.id===(r.recipient_id===user?r.requester_id:r.recipient_id));p.textContent=(peer?.display_name||"Mitglied")+" · "+({accepted:"Angenommen",declined:"Abgelehnt",cancelled:"Zurückgezogen",expired:"Abgelaufen"}[r.status]||r.status)+" · "+new Date(r.resolved_at||r.created_at).toLocaleString();history.append(p);}transferRoot.append(history);}catch(e){if(active())transferRoot.textContent=e.message;}}transferPanel.addEventListener("toggle",()=>{if(transferPanel.open)renderTransfers();else{++transferGeneration;transferRoot.replaceChildren();}});document.getElementById("logout").addEventListener("click",()=>{++transferGeneration;transferPanel.open=false;transferRoot.replaceChildren();});privacyExport.onclick=async()=>{
- const {active,read}=accountReader();
- if(!active()||privacyExport.disabled)return;
+   throw Error("Account export pagination limit reached");
+ }
+ return {user,active,request,read};
+}
+
+const privacyCopy={
+ de:["Datenschutz und persönliche Daten","Der JSON-Export ist nur ein Teilauszug: Profil, eigene Aktivitäten und Gruppen, Mitgliedschaften, Teilnahmen sowie Benachrichtigungs-, Besuchs- und Beziehungseinstellungen. Nachrichten und Medien sind nicht enthalten. Ein Löschantrag dient der manuellen Prüfung; er löscht oder deaktiviert dein Konto nicht automatisch.","Kontodaten herunterladen (JSON)","Kontolöschung beantragen oder Status prüfen","Antragsstatus wird geprüft…","Übertrage oder beende zuerst deine Gruppen und Aktivitäten.","Antrag vom {date} zur manuellen Prüfung gespeichert. Dein Konto ist weiterhin aktiv. Du kannst den Antrag zurückziehen.","Eine spätere Löschung entfernt auch private Nachrichten für beide Seiten. Sichere zuerst deine Daten. Der Antrag wird zur manuellen Prüfung gespeichert; dein Konto bleibt zunächst aktiv.","Antrag zurückziehen","Kontolöschung beantragen","Kontolöschung zur manuellen Prüfung beantragen? Dein Konto bleibt zunächst aktiv.","Für die Änderung ist eine Internetverbindung erforderlich.","Änderung nicht bestätigt. Aktueller Status: ","Prüfung fehlgeschlagen oder Zeitlimit erreicht. Bitte erneut versuchen.","Daten werden zusammengestellt…","Download gestartet. Bewahre die Datei sicher auf.","Export fehlgeschlagen oder Zeitlimit erreicht. Keine Datei erstellt. Bitte erneut versuchen.","Antrag wird gespeichert…","Antrag wird zurückgezogen…"],
+ en:["Privacy and personal data","The JSON export is partial: profile, your own activities and groups, memberships, participation, and notification, visit and relationship settings. Messages and media are not included. A deletion request is for manual review; it does not automatically delete or deactivate your account.","Download account data (JSON)","Request account deletion or check status","Checking request status…","Transfer or close your groups and activities first.","Request from {date} recorded for manual review. Your account is still active. You may withdraw the request.","A later deletion also removes private messages for both parties. Save your data first. The request will be recorded for manual review; your account remains active for now.","Withdraw request","Request account deletion","Request account deletion for manual review? Your account will remain active for now.","An internet connection is required to make this change.","Change not confirmed. Current status: ","Status check failed or timed out. Please try again.","Preparing account data…","Download started. Keep the file secure.","Export failed or timed out. No file was created. Please try again.","Recording request…","Withdrawing request…"],
+ sk:["Súkromie a osobné údaje","Export JSON je iba čiastočný: profil, tvoje aktivity a skupiny, členstvá, účasti a nastavenia upozornení, návštev a vzťahov. Správy ani médiá nie sú zahrnuté. Žiadosť o vymazanie podlieha manuálnemu posúdeniu; účet sa automaticky nevymaže ani nedeaktivuje.","Stiahnuť údaje účtu (JSON)","Požiadať o vymazanie účtu alebo skontrolovať stav","Kontrolujem stav žiadosti…","Najprv odovzdaj alebo ukonči svoje skupiny a aktivity.","Žiadosť z {date} je zaznamenaná na manuálne posúdenie. Účet je stále aktívny. Žiadosť môžeš stiahnuť.","Neskoršie vymazanie odstráni aj súkromné správy oboch strán. Najprv si ulož údaje. Žiadosť sa zaznamená na manuálne posúdenie; účet zatiaľ ostane aktívny.","Stiahnuť žiadosť","Požiadať o vymazanie účtu","Požiadať o vymazanie účtu na manuálne posúdenie? Účet zatiaľ ostane aktívny.","Na zmenu je potrebné internetové pripojenie.","Zmena nepotvrdená. Aktuálny stav: ","Kontrola zlyhala alebo vypršal čas. Skús znova.","Pripravujem údaje účtu…","Sťahovanie začaté. Súbor uchovaj bezpečne.","Export zlyhal alebo vypršal čas. Súbor sa nevytvoril. Skús znova.","Ukladám žiadosť…","Sťahujem žiadosť…"],
+ cs:["Soukromí a osobní údaje","Export JSON je pouze částečný: profil, tvé aktivity a skupiny, členství, účasti a nastavení oznámení, návštěv a vztahů. Zprávy ani média nezahrnuje. Žádost o odstranění podléhá ručnímu posouzení; účet se automaticky nesmaže ani nedeaktivuje.","Stáhnout údaje účtu (JSON)","Požádat o odstranění účtu nebo zkontrolovat stav","Kontroluji stav žádosti…","Nejprve předej nebo ukonči své skupiny a aktivity.","Žádost z {date} je zaznamenána k ručnímu posouzení. Účet je stále aktivní. Žádost můžeš stáhnout.","Pozdější odstranění smaže i soukromé zprávy obou stran. Nejprve si ulož údaje. Žádost bude zaznamenána k ručnímu posouzení; účet zatím zůstane aktivní.","Stáhnout žádost","Požádat o odstranění účtu","Požádat o ruční posouzení odstranění účtu? Účet zatím zůstane aktivní.","Pro změnu je nutné připojení k internetu.","Změna nepotvrzena. Aktuální stav: ","Kontrola selhala nebo vypršel čas. Zkus znovu.","Připravuji údaje účtu…","Stahování zahájeno. Soubor bezpečně ulož.","Export selhal nebo vypršel čas. Soubor nebyl vytvořen. Zkus znovu.","Ukládám žádost…","Stahuji žádost…"],
+ pl:["Prywatność i dane osobowe","Eksport JSON jest częściowy: profil, własne aktywności i grupy, członkostwa, uczestnictwo oraz ustawienia powiadomień, wizyt i relacji. Wiadomości i media nie są uwzględnione. Wniosek o usunięcie podlega ręcznej weryfikacji; nie usuwa ani nie dezaktywuje automatycznie konta.","Pobierz dane konta (JSON)","Złóż wniosek o usunięcie konta lub sprawdź status","Sprawdzanie statusu wniosku…","Najpierw przekaż lub zakończ swoje grupy i aktywności.","Wniosek z {date} zapisany do ręcznej weryfikacji. Konto jest nadal aktywne. Możesz wycofać wniosek.","Ewentualne późniejsze usunięcie skasuje również prywatne wiadomości obu stron. Najpierw zapisz dane. Wniosek zostanie zapisany do ręcznej weryfikacji; konto na razie pozostanie aktywne.","Wycofaj wniosek","Złóż wniosek o usunięcie konta","Złożyć wniosek o ręczną weryfikację usunięcia konta? Konto na razie pozostanie aktywne.","Zmiana wymaga połączenia z internetem.","Nie potwierdzono zmiany. Aktualny status: ","Sprawdzenie nie powiodło się lub upłynął limit czasu. Spróbuj ponownie.","Przygotowywanie danych konta…","Rozpoczęto pobieranie. Przechowuj plik bezpiecznie.","Eksport nie powiódł się lub upłynął limit czasu. Nie utworzono pliku. Spróbuj ponownie.","Zapisywanie wniosku…","Wycofywanie wniosku…"],
+ hu:["Adatvédelem és személyes adatok","A JSON-export részleges: profil, saját események és csoportok, tagságok, részvételek, valamint értesítési, látogatási és kapcsolati beállítások. Üzeneteket és médiát nem tartalmaz. A törlési kérelmet manuálisan bírálják el; nem törli és nem inaktiválja automatikusan a fiókot.","Fiókadatok letöltése (JSON)","Fióktörlés kérése vagy az állapot ellenőrzése","Kérelem állapotának ellenőrzése…","Először add át vagy zárd le a csoportjaidat és eseményeidet.","A {date} dátumú kérelem manuális elbírálásra rögzítve. A fiókod még aktív. Visszavonhatod a kérelmet.","Egy későbbi törlés a privát üzeneteket mindkét félnél eltávolítja. Előbb mentsd az adataidat. A kérelmet manuális elbírálásra rögzítjük; a fiókod egyelőre aktív marad.","Kérelem visszavonása","Fióktörlés kérése","Kéred a fióktörlés manuális elbírálását? A fiókod egyelőre aktív marad.","A módosításhoz internetkapcsolat szükséges.","A módosítás nincs megerősítve. Aktuális állapot: ","Az ellenőrzés sikertelen vagy túllépte az időkorlátot. Próbáld újra.","Fiókadatok előkészítése…","A letöltés elindult. Tárold biztonságosan a fájlt.","Az export sikertelen vagy túllépte az időkorlátot. Nem készült fájl. Próbáld újra.","Kérelem rögzítése…","Kérelem visszavonása…"],
+ fr:["Confidentialité et données personnelles","L’export JSON est partiel : profil, tes activités et groupes, adhésions, participations et paramètres de notifications, visites et relations. Les messages et les médias ne sont pas inclus. Une demande de suppression est examinée manuellement ; elle ne supprime ni ne désactive automatiquement ton compte.","Télécharger les données du compte (JSON)","Demander la suppression du compte ou vérifier son statut","Vérification du statut de la demande…","Transfère ou termine d’abord tes groupes et activités.","Demande du {date} enregistrée pour examen manuel. Ton compte reste actif. Tu peux retirer la demande.","Une suppression ultérieure supprimera aussi les messages privés des deux parties. Enregistre d’abord tes données. La demande sera enregistrée pour examen manuel ; ton compte reste actif pour le moment.","Retirer la demande","Demander la suppression du compte","Demander un examen manuel de la suppression du compte ? Ton compte restera actif pour le moment.","Une connexion Internet est nécessaire pour effectuer cette modification.","Modification non confirmée. Statut actuel : ","La vérification a échoué ou expiré. Réessaie.","Préparation des données du compte…","Téléchargement lancé. Conserve le fichier en sécurité.","L’export a échoué ou expiré. Aucun fichier créé. Réessaie.","Enregistrement de la demande…","Retrait de la demande…"],
+ es:["Privacidad y datos personales","La exportación JSON es parcial: perfil, tus actividades y grupos, membresías, participaciones y ajustes de notificaciones, visitas y relaciones. No incluye mensajes ni archivos multimedia. Una solicitud de eliminación se revisa manualmente; no elimina ni desactiva la cuenta de forma automática.","Descargar los datos de la cuenta (JSON)","Solicitar la eliminación de la cuenta o comprobar el estado","Comprobando el estado de la solicitud…","Transfiere o finaliza primero tus grupos y actividades.","Solicitud del {date} registrada para revisión manual. Tu cuenta sigue activa. Puedes retirar la solicitud.","Una eliminación posterior borrará también los mensajes privados de ambas partes. Guarda primero tus datos. La solicitud se registrará para revisión manual; tu cuenta seguirá activa por ahora.","Retirar solicitud","Solicitar la eliminación de la cuenta","¿Solicitar la revisión manual de la eliminación de la cuenta? Tu cuenta seguirá activa por ahora.","Se necesita una conexión a Internet para este cambio.","Cambio sin confirmar. Estado actual: ","La comprobación falló o agotó el tiempo. Inténtalo de nuevo.","Preparando los datos de la cuenta…","Descarga iniciada. Guarda el archivo de forma segura.","La exportación falló o agotó el tiempo. No se creó ningún archivo. Inténtalo de nuevo.","Registrando la solicitud…","Retirando la solicitud…"]
+};
+const privacyText=(key)=> (privacyCopy[currentLanguage]||privacyCopy.en)[key];
+const privacyBox=document.createElement("details"),privacyHeading=document.createElement("summary"),privacyNote=document.createElement("p"),privacyExport=document.createElement("button"),privacyStatus=document.createElement("p"),deletionCheck=document.createElement("button"),deletionResult=document.createElement("div");
+privacyHeading.id="accountPrivacyHeading";privacyNote.id="accountPrivacyScope";privacyNote.className="small";
+privacyExport.type="button";privacyExport.id="accountExportButton";privacyExport.setAttribute("aria-describedby",privacyNote.id);
+privacyStatus.setAttribute("role","status");privacyStatus.setAttribute("aria-atomic","true");privacyStatus.id="accountExportStatus";
+deletionCheck.type="button";deletionCheck.id="accountDeletionButton";deletionCheck.className="favorite";deletionCheck.setAttribute("aria-describedby",privacyNote.id);
+privacyBox.id="accountPrivacy";deletionResult.id="accountDeletionResult";deletionCheck.setAttribute("aria-controls",deletionResult.id);
+privacyBox.append(privacyHeading,privacyNote,privacyExport,privacyStatus,deletionCheck,deletionResult);
+let accountDeletionScope=null, deletionMessage=null,deletionView=null,deletionAction=null,exportStatusKey=null;
+function translateAccountPrivacy(){
+ privacyHeading.textContent=privacyText(0);privacyNote.textContent=privacyText(1);privacyExport.textContent=privacyText(2);deletionCheck.textContent=privacyText(3);
+ privacyStatus.textContent=exportStatusKey===null?"":privacyText(exportStatusKey);
+ if(deletionView&&deletionMessage&&deletionResult.contains(deletionMessage)){
+  const {key,uncertain,stamp}=deletionView;
+  const date=stamp?new Date(stamp).toLocaleDateString(currentLanguage):"";
+  deletionMessage.textContent=(uncertain?privacyText(12):"")+privacyText(key).replace("{date}",()=>date);
+ }
+ if(deletionAction&&deletionResult.contains(deletionAction.button))deletionAction.button.textContent=privacyText(deletionAction.key);
+}
+function setExportStatus(key){exportStatusKey=key;privacyStatus.textContent=key===null?"":privacyText(key);}
+function setDeletionMessage(key,uncertain=false,stamp=null){
+ if(!deletionMessage||!deletionResult.contains(deletionMessage)){
+  deletionMessage=document.createElement("p");deletionMessage.setAttribute("role","status");deletionMessage.setAttribute("aria-atomic","true");
+  deletionMessage.id="accountDeletionStatus";deletionResult.prepend(deletionMessage);
+ }
+ deletionView={key,uncertain,stamp};translateAccountPrivacy();
+}
+function retireAccountDeletion(){
+ accountDeletionScope?.abort();accountDeletionScope=null;
+ deletionCheck.disabled=false;deletionResult.replaceChildren();deletionMessage=deletionView=deletionAction=null;
+}
+function validDeletionStamp(value){
+ return value===null||(typeof value==="string"&&value.length>0&&Number.isFinite(Date.parse(value)));
+}
+async function refreshDeletionStatus(uncertain=false){
+ if(deletionCheck.disabled||!privacyBox.open)return;
+ const {user,active:sameAccount,read,request}=accountReader();
+ if(!sameAccount())return;
+ retireAccountDeletion();
+ const scope=accountDeletionScope=new AbortController();
+ const active=()=>sameAccount()&&privacyBox.open&&accountDeletionScope===scope&&!scope.signal.aborted;
+ const bounded=(task,current=active)=>readEventAttachmentMetadata(task,scope,current,15000);
+ const rpc=(action,signal,valid)=>request("/rest/v1/rpc/manage_deletion_request",{method:"POST",signal,strictJson:true,body:JSON.stringify({action,expected_user:user})},valid);
+ deletionCheck.disabled=true;
+ setDeletionMessage(4,uncertain);
+ try{
+  const {pending,groups,events}=await bounded(async(signal,valid)=>{
+   const pending=await rpc("status",signal,valid);
+   if(!valid()||!validDeletionStamp(pending))throw Error("Invalid deletion status");
+   if(pending!==null)return {pending,groups:[],events:[]};
+   const [groups,events]=await Promise.all([read("community_groups","owner_id","id,name","id",valid,{signal}),read("events","organizer_id","id,title","id",valid,{signal})]);
+   return {pending,groups,events};
+  });
+  if(!active())return;
+  if(groups.length||events.length){
+   setDeletionMessage(5,uncertain);
+   const list=document.createElement("ul");
+   for(const row of [...groups,...events]){const item=document.createElement("li");item.textContent=row.name||row.title;list.append(item);}
+   deletionResult.append(list);return;
+  }
+  setDeletionMessage(pending!==null?6:7,uncertain,pending);
+  const button=document.createElement("button");button.type="button";button.setAttribute("aria-describedby",deletionMessage.id);
+  deletionAction={button,key:pending!==null?8:9};deletionResult.append(button);translateAccountPrivacy();
+  const current=()=>active()&&button.isConnected&&deletionResult.contains(button);
+  button.onclick=async()=>{
+   if(!current()||button.disabled||deletionCheck.disabled)return;
+   if(pending===null&&!confirm(privacyText(10)))return;
+   if(!current())return;
+   if(!navigator.onLine){setDeletionMessage(11,uncertain);return;}
+   button.disabled=deletionCheck.disabled=true;setDeletionMessage(pending===null?17:18);
+   let confirmed=false;
+   try{
+    const stamp=await bounded((signal,valid)=>rpc(pending!==null?"cancel":"request",signal,valid),current);
+    confirmed=validDeletionStamp(stamp)&&(pending===null?stamp!==null:stamp===null);
+   }catch{}
+   if(!current())return;
+   // The server may finish a transmitted request despite a lost response.
+   // Always read its current state; never repeat the mutation automatically.
+   deletionCheck.disabled=false;
+   await refreshDeletionStatus(!confirmed);
+  };
+ }catch{
+  if(active())setDeletionMessage(13,uncertain);
+ }finally{if(active())deletionCheck.disabled=false;}
+}
+deletionCheck.onclick=()=>refreshDeletionStatus();
+privacyBox.addEventListener("toggle",()=>{if(!privacyBox.open)retireAccountDeletion();});
+document.getElementById("logout").addEventListener("click",retireAccountDeletion);
+document.getElementById("profileForm").after(privacyBox);const transferPanel=document.createElement("details"),transferHeading=document.createElement("summary"),transferRoot=document.createElement("div");transferHeading.textContent="Organisation übertragen";transferPanel.append(transferHeading,transferRoot);privacyBox.append(transferPanel);let transferGeneration=0;async function renderTransfers(){const user=session?.user?.id,seq=++transferGeneration;const active=()=>session?.user?.id===user&&seq===transferGeneration&&transferPanel.open;transferRoot.textContent="Wird geladen…";if(!user)return;try{const [groups,events,requests,profiles]=await Promise.all([api("/rest/v1/community_groups?select=id,name&owner_id=eq."+encodeURIComponent(user)),api("/rest/v1/events?select=id,title&organizer_id=eq."+encodeURIComponent(user)),api("/rest/v1/ownership_transfer_requests?select=*&order=created_at.desc&limit=100"),api("/rest/v1/profiles?select=id,display_name&limit=1000")]);if(!active())return;transferRoot.replaceChildren();const status=document.createElement("p");status.setAttribute("role","status");const form=document.createElement("form"),target=document.createElement("select"),recipient=document.createElement("select"),send=document.createElement("button");target.setAttribute("aria-label","Gruppe oder Aktivität");recipient.setAttribute("aria-label","Neuer Organisator");for(const [kind,rows,key] of [["group",groups,"name"],["event",events,"title"]])for(const x of rows){const o=document.createElement("option");o.value=kind+":"+x.id;o.textContent=(kind==="group"?"Gruppe: ":"Aktivität: ")+x[key];target.append(o);}for(const p of profiles.filter(p=>p.id!==user)){const o=document.createElement("option");o.value=p.id;o.textContent=p.display_name;recipient.append(o);}send.textContent="Übertragungsanfrage senden";send.disabled=!target.options.length||!recipient.options.length;const note=document.createElement("p");note.textContent="Nur bestehende Gruppenmitglieder bzw. angemeldete Teilnehmer sind berechtigt. Bei Gruppenaktivitäten muss zuerst die Gruppe übertragen werden.";form.append(target,recipient,send);transferRoot.append(note,form,status);let busy=false;async function act(button,rpc,payload){if(busy||!active())return;busy=true;button.disabled=true;try{const result=await api("/rest/v1/rpc/"+rpc,{method:"POST",body:JSON.stringify(payload)});if(result===false)throw Error("Anfrage nicht mehr verfügbar.");if(active())await renderTransfers();}catch(e){if(active())status.textContent=e.message;}finally{busy=false;button.disabled=false;}}form.onsubmit=e=>{e.preventDefault();const [kind,id]=target.value.split(":");if(id&&recipient.value&&confirm("Übertragungsanfrage senden?"))act(send,"request_ownership_transfer",{kind,target:id,recipient:recipient.value});};const pendingTitle=document.createElement("h3");pendingTitle.textContent="Offene Anfragen ("+requests.filter(r=>r.status==="pending").length+")";transferRoot.append(pendingTitle);for(const r of requests.filter(r=>r.status==="pending")){const row=document.createElement("div");row.className="card";const incoming=r.recipient_id===user;const label=document.createElement("p");const peer=profiles.find(p=>p.id===(incoming?r.requester_id:r.recipient_id));label.textContent=(incoming?"Erhalten von: ":"Gesendet an: ")+(peer?.display_name||"Mitglied")+" · "+(r.group_id?"Gruppe":"Aktivität")+" · "+(r.group_id||r.event_id);row.append(label);for(const [caption,rpc,payload] of incoming?[["Annehmen","accept_ownership_transfer",{request_id:r.id}],["Ablehnen","close_ownership_transfer",{request_id:r.id,decision:"declined"}]]:[["Zurückziehen","close_ownership_transfer",{request_id:r.id,decision:"cancelled"}]]){const b=document.createElement("button");b.type="button";b.textContent=caption;b.onclick=()=>{if(confirm(caption+"?"))act(b,rpc,payload);};row.append(b);}transferRoot.append(row);}const history=document.createElement("details"),heading=document.createElement("summary");heading.textContent="Übertragungsverlauf (letzte 100 Anfragen)";history.append(heading);for(const r of requests.filter(r=>r.status!=="pending")){const p=document.createElement("p");const peer=profiles.find(p=>p.id===(r.recipient_id===user?r.requester_id:r.recipient_id));p.textContent=(peer?.display_name||"Mitglied")+" · "+({accepted:"Angenommen",declined:"Abgelehnt",cancelled:"Zurückgezogen",expired:"Abgelaufen"}[r.status]||r.status)+" · "+new Date(r.resolved_at||r.created_at).toLocaleString();history.append(p);}transferRoot.append(history);}catch(e){if(active())transferRoot.textContent=e.message;}}transferPanel.addEventListener("toggle",()=>{if(transferPanel.open)renderTransfers();else{++transferGeneration;transferRoot.replaceChildren();}});document.getElementById("logout").addEventListener("click",()=>{++transferGeneration;transferPanel.open=false;transferRoot.replaceChildren();});let accountExportScope=null;
+function retireAccountExport(){
+ accountExportScope?.abort();accountExportScope=null;
+ privacyExport.disabled=false;setExportStatus(null);
+}
+privacyBox.addEventListener("toggle",()=>{if(!privacyBox.open)retireAccountExport();});
+privacyExport.onclick=async()=>{
+ const {user,active:sameAccount,read,request}=accountReader();
+ if(!sameAccount()||!privacyBox.open||privacyExport.disabled)return;
+ const scope=accountExportScope=new AbortController();
+ const active=()=>sameAccount()&&privacyBox.open&&accountExportScope===scope&&!scope.signal.aborted;
  privacyExport.disabled=true;
- privacyStatus.textContent="Daten werden zusammengestellt…";
+ setExportStatus(14);
  try{
    const specs={
      events:["events","organizer_id","id,title,description,location,starts_at,capacity,created_at,group_id,category,subcategory","id"],
@@ -4990,22 +5066,28 @@ const privacyBox=document.createElement("details");const privacyHeading=document
      visits:["visit_preferences","user_id","share_visits","user_id"],
      relationships:["relationship_preferences","user_id","seeking_relationship,anti_dating","user_id"]
    };
-   const profile=await api("/rest/v1/rpc/my_profile_details",{cache:"no-store",redirect:"error"},active);
-   if(!active()||!validOwnerProfile(profile,session?.user?.id))throw Error();
-   const data={exported_at:new Date().toISOString(),profile};
-   await Promise.all(Object.entries(specs).map(async([key,args])=>{
-     const rows=await read(...args);
-     data[key]=rows;
-   }));
+   const data=await readEventAttachmentMetadata(async(signal,valid)=>{
+     const profile=await request("/rest/v1/rpc/my_profile_details",{signal},valid);
+     if(!valid()||!validOwnerProfile(profile,user))throw Error("Invalid profile");
+     const result={exported_at:new Date().toISOString(),profile};
+     await Promise.all(Object.entries(specs).map(async([key,args])=>{
+       result[key]=await read(...args,valid,{signal});
+     }));
+     if(!valid())throw Error("Export retired");
+     return result;
+   },scope,active,60000);
    if(!active())return;
    const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
    const url=URL.createObjectURL(blob),link=document.createElement("a");
-   link.href=url;link.download="zazimo-account.json";link.click();
-   setTimeout(()=>URL.revokeObjectURL(url),1000);
-   privacyStatus.textContent="Download gestartet. Bewahre die Datei sicher auf.";
- }catch{if(active())privacyStatus.textContent="Export fehlgeschlagen. Keine Datei erstellt.";}
- finally{privacyExport.disabled=false;}
-};document.getElementById("logout").addEventListener("click",()=>{privacyBox.open=false;privacyStatus.textContent="";});
+   try{
+     if(!active())return;
+     link.href=url;link.download="zazimo-account.json";link.click();
+     setExportStatus(15);
+   }finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ }catch{if(active())setExportStatus(16);}
+ finally{if(active()){accountExportScope=null;privacyExport.disabled=false;}}
+};
+document.getElementById("logout").addEventListener("click",()=>{retireAccountExport();privacyBox.open=false;});
 document.getElementById("visitSettingsSave").onclick=async()=>{if(!session?.user)return;const status=document.getElementById("visitorsList");try{await api("/rest/v1/visit_preferences",{method:"POST",headers:{"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:session.user.id,share_visits:document.getElementById("shareVisits").checked})});status.textContent="Datenschutz gespeichert.";}catch(e){status.textContent=e.message;}};
 document.getElementById("visitorsOpen").onclick=async()=>{const root=document.getElementById("visitorsList");root.replaceChildren();if(!session?.user)return;try{const count=await api("/rest/v1/rpc/my_profile_visit_count",{method:"POST",body:"{}"});const total=document.createElement("h3");total.textContent=count+" Profilbesuche in 30 Tagen";root.append(total);const ent=await api("/rest/v1/premium_entitlements?select=valid_until");if(!ent.some(e=>new Date(e.valid_until)>new Date())){const note=document.createElement("p");note.textContent="Besucherlisten sind eine Premium-Funktion. Noch nicht buchbar.";root.append(note);return;}const rows=await api("/rest/v1/profile_visits?select=viewer_id,visited_at&order=visited_at.desc&limit=100");for(const v of rows){const p=document.createElement("p");const profile=publicProfiles.find(x=>x.id===v.viewer_id);if(profile?.avatar_path){const img=document.createElement("img");img.className="avatar-small";img.alt="Profilfoto";img.loading="lazy";img.decoding="async";setAvatarSource(img,profile.avatar_path);p.append(img);}p.append(document.createTextNode((profile?.display_name||"ZAZIMO Mitglied")+" · "+new Date(v.visited_at).toLocaleString()));root.append(p);}if(!rows.length){const note=document.createElement("p");note.textContent="Keine sichtbaren Besuche.";root.append(note);}}catch(e){root.textContent=e.message;}};
 document.getElementById("organizerStatsOpen").onclick=async()=>{const root=document.getElementById("organizerStats");root.replaceChildren();const user=session?.user?.id;if(!user)return;try{const stats=await api("/rest/v1/rpc/my_organizer_stats",{method:"POST",body:"{}"});if(session?.user?.id!==user)return;if(!stats){root.textContent="Nur mit aktivem Premium verfügbar.";return;}for(const [label,value] of [["Erstellte Aktivitäten",stats.events],["Anmeldungen",stats.registrations],["Gesamtkapazität",stats.capacity],["Auslastung",stats.capacity?Math.round(stats.registrations/stats.capacity*100)+" %":"–"]]){const p=document.createElement("p");p.textContent=label+": "+value;root.append(p);}}catch(e){root.textContent=e.message;}};
@@ -5464,6 +5546,7 @@ function translateStatic() {
   syncUserState();
   renderProfilePhotos();
   translateProfileVisibility();
+  translateAccountPrivacy();
   if(typeof renderNewMemberGuide==='function')renderNewMemberGuide();
   syncMessageCount(Number(document.getElementById("messagesOpen").dataset.unread) || 0);
   syncTheme();
