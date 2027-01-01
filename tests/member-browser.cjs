@@ -109,6 +109,7 @@ async function checkDirectory(browser, viewport) {
     };
   });
   await page.goto('https://app.invalid/');
+  await page.locator('#languageSelect').selectOption('en');
   await page.evaluate(() => setSession(demo.session(1)));
   const click = id => page.evaluate(id => document.getElementById(id).click(), id);
   await click('peopleOpen');
@@ -162,7 +163,7 @@ async function checkDirectory(browser, viewport) {
     try{await runMemberSearch();}finally{api=original;}
   });
   assert.equal(await page.evaluate(()=>memberSearchResult),null);
-  assert.match(await page.locator('#peopleStatus').textContent(),/Serversuche nicht verfügbar/);
+  assert.match(await page.locator('#peopleStatus').textContent(),/Server search unavailable.*complete results unknown/);
   assert.ok(!(await names.allTextContents()).includes('Unverified result'));
   await page.evaluate(()=>memberMore.onclick());
   assert.deepEqual(await names.allTextContents(),['Roma']);
@@ -174,7 +175,7 @@ async function checkDirectory(browser, viewport) {
     try{await runMemberSearch();}finally{api=original;}
   });
   assert.equal(await page.evaluate(()=>memberMore.classList.contains('hidden')),false);
-  assert.match(await page.locator('#peopleStatus').textContent(),/Serversuche nicht verfügbar/);
+  assert.match(await page.locator('#peopleStatus').textContent(),/Server search unavailable.*complete results unknown/);
   await page.evaluate(()=>memberMore.onclick());
   assert.deepEqual(await names.allTextContents(),['Roma']);
   assert.equal(await page.evaluate(()=>memberSearchRetry),false);

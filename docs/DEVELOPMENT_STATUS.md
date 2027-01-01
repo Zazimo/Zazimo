@@ -1,5 +1,7 @@
 # ZAZIMO development status
 
+- 2027-01-01 #93: corrected locale-sensitive legacy browser fixture: explicit English selection, assert translated search-unavailable AND unknown completeness. Prior PR browser run 53161262944 exposed old hardcoded German expectation; no runtime change or relaxed assertions. Exact CI required before integration.
+
 ## Live release reconciliation: member directory · 1 January 2027
 
 **IN PROGRESS, candidate only.** Based on verified #92 `a08c97ca715dc1e41053548299f8436966693e98`, port the residual #87 repeated-page protection, explicit localized known/unknown and retry status, accessible retry button and exact root unit/browser fixtures. Keep existing stricter account/pane/lease logic, education RPC and its fail-closed no-fallback UX; adapt only synthetic entitlement fixture to current owner-scoped read. Existing tests retained. First exact push/PR browser workflow failed the existing language-switch/in-flight friendship-button identity assertion: root-style directory rerender on language change conflicted with integrated mutation controls. Corrected locale refresh to update only search status/retry, preserve cards and controls, and added explicit locale/status/no extra RPC/card identity browser assertions. No original assertion weakened. #85 privacy runtime and controls already match live; no replay. Exact combined CI required before integration. No production, staging, GPS or data changes.
