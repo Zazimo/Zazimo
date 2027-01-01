@@ -313,22 +313,43 @@ async function fetchAllRestRows(path,pageSize=500,maxPages=100,canContinue=()=>t
  const result=[],account=session?.user?.id,epoch=avatarAccountEpoch;
  const current=()=>session?.user?.id===account&&avatarAccountEpoch===epoch&&!logoutInProgress&&canContinue();
  if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1000||!Number.isInteger(maxPages)||maxPages<1||!Number.isSafeInteger(pageSize*maxPages))throw Error("Invalid pagination settings");
- const separator=path.includes("?")?"&":"?",seenPageSignatures=new Set(),controller=new AbortController();
+ const separator=path.includes("?")?"&":"?",seenPageSignatures=new Set(),seenKeys=new Set(),controller=new AbortController();
+ const participantRows=path.split("?")[0]==="/rest/v1/event_participants";
+ const identity=value=>typeof value==="string"&&value.trim()!==""?value.toLowerCase():Number.isSafeInteger(value)?String(value):null;
+ const rowKey=row=>{
+  if(!row||typeof row!=="object"||Array.isArray(row))return null;
+  const keys=(participantRows?[row.event_id,row.user_id]:[row.id]).map(identity);
+  return keys.some(key=>key===null)?null:JSON.stringify(keys);
+ };
+ // Reject overlapping pages rather than silently publishing an inconsistent
+ // attendance/activity snapshot. Offset pagination is not a DB transaction:
+ // this detects duplicates but cannot prove no rows moved between requests.
+ const lease=eventAttachmentLease(45000);
  let timer;
  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error("Pagination timed out"));controller.abort();},45000);});
- const canSend=()=>current()&&!controller.signal.aborted;
+ const canSend=()=>current()&&navigator.onLine!==false&&!controller.signal.aborted&&lease.remaining()>0;
+ const checkPage=page=>{
+  if(!current())throw Error("Account changed during pagination");
+  if(navigator.onLine===false)throw Error("Offline during pagination at page "+(page+1));
+  if(controller.signal.aborted||lease.remaining()===0)throw Error("Pagination timed out");
+ };
  try{
   for(let page=0;page<maxPages;page++){
-   if(!current())throw Error("Account changed during pagination");
-   if(navigator.onLine===false)throw Error("Offline during pagination at page "+(page+1));
-   let rows;try{rows=await Promise.race([api(path+separator+"offset="+(page*pageSize)+"&limit="+pageSize,{signal:controller.signal},canSend),deadline]);}catch(error){if(!current())throw Error("Account changed during pagination");throw Error("Failed to load page "+(page+1)+": "+(error?.message||"Network error"));}
-   if(!canSend())throw Error("Account changed during pagination");
+   checkPage(page);
+   let rows;try{rows=await Promise.race([api(path+separator+"offset="+(page*pageSize)+"&limit="+pageSize,{signal:controller.signal,strictJson:true,cache:"no-store",redirect:"error"},canSend),deadline]);}catch(error){checkPage(page);throw Error("Failed to load page "+(page+1)+": "+(error?.message||"Network error"));}
+   checkPage(page);
    if(!Array.isArray(rows))throw Error("Invalid paginated response");
    if(rows.length>pageSize)throw Error("Paginated response exceeded requested page size");
    if(rows.length===0)return result;
    const signature=JSON.stringify(rows);
    if(seenPageSignatures.has(signature))throw Error("Repeated pagination page "+(page+1)+"; refusing duplicate data");
    seenPageSignatures.add(signature);
+   for(const row of rows){
+    const key=rowKey(row);
+    if(key===null)throw Error("Invalid pagination row identity");
+    if(seenKeys.has(key))throw Error("Overlapping pagination rows at page "+(page+1));
+    seenKeys.add(key);
+   }
    result.push(...rows);
    if(rows.length<pageSize)return result;
   }

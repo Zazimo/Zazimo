@@ -7,10 +7,13 @@ const html = fs.readFileSync(require('node:path').join(__dirname, '..', 'index.h
 const start = html.indexOf('async function fetchAllRestRows(');
 const end = html.indexOf('\nconst attendanceRequestsPending', start);
 assert.ok(start >= 0 && end > start, 'pagination function must exist');
-const source = html.slice(start, end);
+const leaseStart = html.indexOf('function eventAttachmentLease(');
+const leaseEnd = html.indexOf('// Storage list rows are untrusted metadata', leaseStart);
+assert.ok(leaseStart >= 0 && leaseEnd > leaseStart);
+const source = html.slice(leaseStart, leaseEnd) + html.slice(start, end);
 
-function harness(api, online = true) {
-  const context = { api, navigator: { onLine: online }, session: { user: { id: 'one' }, access_token: 'token' }, avatarAccountEpoch: 0, logoutInProgress: false, AbortController, setTimeout, clearTimeout, Error, JSON, Set, Number };
+function harness(api, online = true, clock = { wall: () => Date.now(), mono: () => performance.now() }) {
+  const context = { api, navigator: { onLine: online }, session: { user: { id: 'one' }, access_token: 'token' }, avatarAccountEpoch: 0, logoutInProgress: false, AbortController, setTimeout, clearTimeout, Error, JSON, Set, Number, Date: {now: clock.wall}, performance: {now: clock.mono} };
   vm.createContext(context);
   vm.runInContext(source + '\nthis.fetchRows = fetchAllRestRows;', context);
   return context;
@@ -72,14 +75,58 @@ test('loads 1203 simulated records in 500-row batches without duplicates', async
   ]);
 });
 test('loads exactly 1000 simulated records with an empty terminal page', async () => {
-  const records = Array.from({length:1000}, (_, id) => ({id}));
+  const records = Array.from({length:1000}, (_, id) => ({event_id:'event-'+Math.floor(id/10),user_id:'user-'+(id%10)}));
   const ctx = harness(async path => {
     const params = new URL(path, 'https://example.test').searchParams;
     return records.slice(Number(params.get('offset')), Number(params.get('offset')) + Number(params.get('limit')));
   });
   const rows = await ctx.fetchRows('/rest/v1/event_participants?select=event_id,user_id',500,10);
   assert.equal(rows.length,1000);
-  assert.equal(new Set(Array.from(rows, x => x.id)).size,1000);
+  assert.equal(new Set(Array.from(rows, x => JSON.stringify([x.event_id,x.user_id]))).size,1000);
+});
+
+test('rejects partly overlapping event pages, including changed row contents', async () => {
+  const ctx = harness(async path => path.includes('offset=0') ? [{id:'A',capacity:10},{id:'B',capacity:20}] : [{id:'b',capacity:30}]);
+  await assert.rejects(ctx.fetchRows('/rest/v1/events',2,10), /Overlapping pagination rows at page 2/);
+});
+test('rejects duplicate or malformed participant identities without publishing a partial snapshot', async () => {
+  const a={event_id:'event',user_id:'one'}, b={event_id:'event',user_id:'two'};
+  const ctx=harness(async path=>path.includes('offset=0')?[a,b]:[{...b,other:'changed'}]);
+  await assert.rejects(ctx.fetchRows('/rest/v1/event_participants',2,10), /Overlapping pagination rows at page 2/);
+  for(const rows of [[a,a],[{event_id:'event'}],[null],[{event_id:'',user_id:'one'}]]){
+    const h=harness(async()=>rows);
+    await assert.rejects(h.fetchRows('/rest/v1/event_participants',3,10), /Overlapping pagination rows|Invalid pagination row identity/);
+  }
+  const h=harness(async()=>[a,b,{event_id:'second',user_id:'one'}]);
+  assert.equal((await h.fetchRows('/rest/v1/event_participants',4,10)).length,3);
+});
+test('all pages request strict fresh JSON without redirects and retire late offline replies', async () => {
+  let ctx, count=0;
+  ctx=harness(async(path,options,canSend)=>{
+    count++;
+    assert.equal(options.strictJson,true);
+    assert.equal(options.cache,'no-store');
+    assert.equal(options.redirect,'error');
+    assert.equal(canSend(),true);
+    if(count===1)return [{id:1},{id:2}];
+    ctx.navigator.onLine=false;
+    assert.equal(canSend(),false);
+    return [{id:3}];
+  });
+  await assert.rejects(ctx.fetchRows('/rest/v1/events',2,10), /Offline during pagination at page 2/);
+});
+test('wall or monotonic expiry rejects late pages before a delayed timeout callback', async () => {
+  for(const field of ['wall','mono']){
+    let wall=0,mono=0, calls=0;
+    const ctx=harness(async(path,options,canSend)=>{
+      calls++;
+      if(field==='wall')wall=45001;else mono=45001;
+      assert.equal(canSend(),false);
+      return [{id:1}];
+    },true,{wall:()=>wall,mono:()=>mono});
+    await assert.rejects(ctx.fetchRows('/rest/v1/events',2,10), /Pagination timed out/);
+    assert.equal(calls,1);
+  }
 });
 
 // The two-level Storage listing uses raw offsets independently of REST pagination.
