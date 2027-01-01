@@ -3361,6 +3361,28 @@ document.getElementById("mobileNav").addEventListener("click",e=>{const target=e
 let friendships=[];
 let friendshipLoadGeneration=0;async function loadFriendships(){const generation=++friendshipLoadGeneration,user=session?.user?.id;friendships=[];if(!user)return;const current=()=>generation===friendshipLoadGeneration&&session?.user?.id===user;try{const rows=await api("/rest/v1/friendships?select=id,requester_id,recipient_id,status",{},current);if(!current())return;friendships=rows;document.getElementById("friendStatus").textContent="";}catch(e){if(current())document.getElementById("friendStatus").textContent=e.message;}}
 function relation(p){return friendships.find(f=>f.requester_id===p.id||f.recipient_id===p.id);}
+// #55 scoped release: accept only the observed pending request. A lost
+// reply is reconciled by an exact read, never by replaying the mutation.
+async function acceptFriendshipAtQuota(f,viewer,peer,canSend,request=api){
+ if(!f?.id||f.status!=="pending"||f.recipient_id!==viewer||f.requester_id!==peer||!canSend())return "unknown";
+ const base="/rest/v1/friendships?id=eq."+encodeURIComponent(f.id)+
+  "&requester_id=eq."+encodeURIComponent(peer)+"&recipient_id=eq."+encodeURIComponent(viewer);
+ const accepted=rows=>Array.isArray(rows)&&rows.length===1&&rows[0]?.id===f.id&&
+  rows[0].requester_id===peer&&rows[0].recipient_id===viewer&&rows[0].status==="accepted";
+ try{
+  const result=await request(base+"&status=eq.pending",{method:"PATCH",headers:{"Prefer":"return=representation"},body:JSON.stringify({status:"accepted"}),cache:"no-store",redirect:"error",strictJson:true},canSend);
+  if(!canSend())return "unknown";
+  if(accepted(result))return "accepted";
+ }catch(error){
+  if(canSend()&&error?.message==="Free: daily new contact limit reached")return "limit";
+ }
+ if(!canSend())return "unknown";
+ try{
+  const result=await request(base+"&select=id,requester_id,recipient_id,status&limit=1",{cache:"no-store",redirect:"error",strictJson:true},canSend);
+  if(canSend()&&accepted(result))return "accepted";
+ }catch{}
+ return "unknown";
+}
 function friendControls(p){
  const box=document.createElement("div"),f=relation(p),viewer=session?.user?.id,epoch=avatarAccountEpoch;
  const incoming=f?.recipient_id===viewer;
@@ -3376,7 +3398,11 @@ function friendControls(p){
    b.disabled=true;
    try{
     if(action==="send")await api("/rest/v1/friendships",{method:"POST",body:JSON.stringify({requester_id:viewer,recipient_id:p.id})},canSend);
-    else if(action==="accept")await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id),{method:"PATCH",body:JSON.stringify({status:"accepted"})},canSend);
+    else if(action==="accept"){
+     const outcome=await acceptFriendshipAtQuota(f,viewer,p.id,canSend);
+     if(!current())return;
+     if(outcome!=="accepted"){status.textContent=memberNotice(outcome==="limit"?"friendAcceptLimit":"friendAcceptUnknown");return;}
+    }
     else await api("/rest/v1/friendships?id=eq."+encodeURIComponent(f.id),{method:"DELETE"},canSend);
     if(!current())return;
     await loadFriendships();
@@ -4338,6 +4364,8 @@ refreshAppeals=()=>{
 };
 more.onclick=loadAppeals;await loadAppeals();}catch{if(latest())list.textContent="Nicht verfügbar.";}}load();};
 const memberNotices={
+ friendAcceptLimit:["Die anfragende Person hat ihr Kontaktlimit erreicht. Die Anfrage bleibt offen. Bitte später erneut versuchen.","The requester has reached their contact limit. The request remains pending. Try again later.","Odosielateľ dosiahol limit kontaktov. Žiadosť zostáva otvorená. Skús ju prijať neskôr.","Odesílatel dosáhl limitu kontaktů. Žádost zůstává otevřená. Zkus ji přijmout později."],
+ friendAcceptUnknown:["Annahme nicht bestätigt. Bitte überprüfe den Status und versuche es bei Bedarf erneut.","Acceptance not confirmed. Check its status and retry if needed.","Prijatie sa nepotvrdilo. Over stav a podľa potreby skús znova.","Přijetí se nepotvrdilo. Ověř stav a podle potřeby to zkus znovu."],
  nearbyEmpty:["Keine Treffer. Prüfe den Suchradius und ob du deinen Standort in den letzten 30 Tagen geteilt hast.","No results. Check the radius and whether you shared your location within the last 30 days.","Bez výsledkov. Skontroluj okruh a či si za posledných 30 dní zdieľal polohu.","Bez výsledků. Zkontroluj okruh a zda jsi v posledních 30 dnech sdílel polohu."],
  contactsLeft:["Neue Kontakte: {n} von 5 übrig","New contacts: {n} of 5 left","Nové kontakty – zostáva {n} z 5","Nové kontakty – zbývá {n} z 5"],
  likesLeft:["Foto-Likes: {n} von 5 übrig","Photo likes: {n} of 5 left","Lajky na fotky – zostáva {n} z 5","Lajky na fotky – zbývá {n} z 5"],
