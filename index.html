@@ -178,7 +178,8 @@ dialog[data-chat-report] .report-cancel{background:transparent;color:inherit;bor
 <div class="toolbar"><input id="activitySearch" type="search" placeholder="Titel, Ort oder Beschreibung suchen" aria-label="Aktivitäten suchen"><button id="clearActivitySearch" type="button" class="favorite" aria-label="Suche löschen" title="Suche löschen" hidden>✕</button><select id="categoryFilter" aria-label="Kategorie"><option value="">Alle Kategorien</option><option>Wandern</option><option>Sport</option><option>Radfahren</option><option>Laufen</option><option>Fitness</option><option>Reisen</option><option>Treffen</option><option>Spiele</option><option>Essen &amp; Trinken</option><option>Kultur</option><option>Musik</option><option>Tanzen</option><option>Sprachen</option><option>Restaurants</option><option>Nachtleben</option><option>Wellness</option><option>Natur &amp; Tiere</option><option>Kreativität</option><option>Bildung</option><option>Familie</option><option>Shopping &amp; Märkte</option><option>Feste &amp; Veranstaltungen</option><option>Wassersport</option><option>Wintersport</option><option>Sonstiges</option></select><select id="subcategoryFilter" aria-label="Unterkategorie"><option value="">Alle Unterkategorien</option></select><select id="sortOrder" aria-label="Sortierung"><option value="newest">Neueste zuerst</option><option value="recommended">Für dich empfohlen</option><option value="date">Nächster Termin</option><option value="title">Titel A–Z</option></select></div><label class="small"><input id="upcomingOnly" type="checkbox" style="width:auto"> Nur zukünftige Termine</label> <label class="small"><input id="weekendOnly" type="checkbox" style="width:auto"> Dieses Wochenende</label> <button type="button" class="favorite" id="activityToday">Heute</button> <button type="button" class="favorite" id="activityTomorrow">Morgen</button> <label class="small">Von <input id="activityDateFrom" type="date"></label> <label class="small">Bis <input id="activityDateTo" type="date" aria-describedby="activityDateWarning"></label><span id="activityDateWarning" role="status" class="small"></span> <label class="small"><input id="freePlacesOnly" type="checkbox" style="width:auto"> Nur freie Plätze</label> <label class="small"><input id="hideMyActivities" type="checkbox" style="width:auto"> Eigene Aktivitäten ausblenden</label> <button id="resetActivityFilters" type="button" class="favorite">Filter zurücksetzen</button> <label class="small"><input id="favoritesOnly" type="checkbox" aria-controls="activities" style="width:auto"> Nur Merkliste anzeigen</label> <label class="small"><input id="myEventsOnly" type="checkbox" style="width:auto"> Meine Aktivitäten</label> <label class="small"><input id="joinedOnly" type="checkbox" style="width:auto"> Meine Teilnahmen</label>
 <div><span id="favoriteStatus" class="small" role="status"></span> <button type="button" class="favorite" id="favoriteRetry" hidden>Merkliste neu laden</button></div>
 <p id="activityCount" class="small" role="status"></p>
-<button id="exportJoinedCalendar" type="button" class="favorite hidden">📅 Meine Teilnahmen als Kalender exportieren</button>
+<button id="exportJoinedCalendar" type="button" class="favorite hidden" aria-describedby="joinedCalendarNote">📅 Meine Teilnahmen als Kalender exportieren</button>
+<p id="joinedCalendarNote" class="small hidden"></p><p id="joinedCalendarStatus" class="small hidden" role="status" aria-atomic="true"></p>
 <div id="activities" class="activity-grid"></div>
 <section id="form" class="card hidden">
 <h2>Neue Aktivität</h2>
@@ -503,7 +504,7 @@ async function setAvatarSource(img,path){
  }catch{if(current())img.alt="Profilfoto nicht verfügbar";}
 }
 function showAuth(){document.getElementById("authPanel").classList.remove("hidden");document.getElementById("authPanel").scrollIntoView({behavior:"smooth"});}
-async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;if(typeof retireAccountDeletion==="function")retireAccountDeletion();if(typeof retireAccountExport==="function")retireAccountExport();document.getElementById("accountPrivacy")?.removeAttribute("open");document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();if(s?.access_token&&!s.expires_at)s.expires_at=Math.floor(Date.now()/1000)+(s.expires_in||3600);try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:s.expires_at}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
+async function setSession(s){const previousUserId=session?.user?.id;if(previousUserId!==s?.user?.id){resetNotificationView();retireEventAttachmentDialogs();resetActivityOnAccountChange();invalidateMessageLocation();resetEventComment();closeDiscussion();resetAccountMap();for(const dialog of document.querySelectorAll("dialog[data-member-profile-dialog],dialog[data-sanctions-dialog],dialog[data-admin-dialog],dialog[data-chat-report],dialog[data-event-chat],dialog[data-activity-history],dialog[data-event-files]")){dialog.close();dialog.remove();}}if(previousUserId!==s?.user?.id&&typeof nearbyLocationRequest!=="undefined"){++nearbyLocationRequest;clearNearbySearch();document.getElementById("nearbyEnable").disabled=false;document.getElementById("nearbyDisable").disabled=false;nearbyLocationDisabling=false;}if(previousUserId!==s?.user?.id){avatarAccountEpoch++;resetAvatarReads();resetProfilePhotos();resetMemberDirectory();resetHistoryPrivacy();historyPanel.open=false;if(typeof retireJoinedCalendar==="function")retireJoinedCalendar();if(typeof retireAccountDeletion==="function")retireAccountDeletion();if(typeof retireAccountExport==="function")retireAccountExport();document.getElementById("accountPrivacy")?.removeAttribute("open");document.getElementById("avatarFile").value="";}session=s;if(previousUserId!==s?.user?.id)syncMessageCount(0);if(previousUserId!==s?.user?.id&&typeof activityForm!=="undefined"){activityForm.reset();document.getElementById("editEventId").value="";document.getElementById("eventGroupId").value="";document.getElementById("draftStatus").textContent="";document.getElementById("discardActivityDraft").classList.add("hidden");restoreActivityDraft();updateActivityPreview();}if(previousUserId!==s?.user?.id){for(const id of ["displayName","city","bio","interests"]){const field=document.getElementById(id);if(field)field.value="";}const avatar=document.getElementById("myAvatar");if(avatar){avatar.hidden=true;avatar.removeAttribute("src");}document.getElementById("profileStatus").textContent="";if(typeof pendingMessageIds!=="undefined")resetMessageSend();if(typeof messageDrafts!=="undefined")messageDrafts.clear();if(typeof messageDraftRecipient!=="undefined")messageDraftRecipient="";document.getElementById("messageBody").value="";document.getElementById("messageStatus").textContent="";messageCache=[];blockedIds=[];publicProfiles=[];document.getElementById("messageRecipient").replaceChildren();closeChatLocations();document.getElementById("messageThread").replaceChildren();document.getElementById("messageSummary").textContent="";document.getElementById("blockStatus").textContent="";}if(previousUserId!==s?.user?.id&&typeof refreshMemberRecommendations==="function")queueMicrotask(refreshMemberRecommendations);++receivedLikesRequest;refreshLikeProfiles=null;document.getElementById("receivedLikes").open=false;document.getElementById("receivedLikesList").replaceChildren();++memberWarningsRequest;document.getElementById("memberWarnings").open=false;document.getElementById("memberWarningsList").replaceChildren();const admin=document.getElementById("adminOpen");admin.hidden=true;if(s?.user)api("/rest/v1/rpc/is_platform_admin",{method:"POST",body:"{}"}).then(ok=>{if(session?.user?.id===s.user.id)admin.hidden=ok!==true;}).catch(()=>{});document.getElementById('showPremiumBadge').checked=true;document.getElementById('badgePreferenceStatus').textContent='';if(s?.user){api('/rest/v1/premium_badge_preferences?select=show_badge').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('showPremiumBadge').checked=rows[0]?.show_badge!==false;}).catch(()=>{});}document.getElementById('shareVisits').checked=false;document.getElementById('visitorsList').replaceChildren();if(s?.user){api('/rest/v1/visit_preferences?select=share_visits').then(rows=>{if(session?.user?.id===s.user.id)document.getElementById('shareVisits').checked=!!rows[0]?.share_visits;}).catch(()=>{});}syncNotifications();if(s?.access_token&&!s.expires_at)s.expires_at=Math.floor(Date.now()/1000)+(s.expires_in||3600);try{if(s?.refresh_token)localStorage.setItem(sessionKey,JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,expires_at:s.expires_at}));else if(!s)localStorage.removeItem(sessionKey);}catch{}const user=s?.user;if(previousUserId!==user?.id){render();if(!user)openGuestLinkedActivity();}syncUserState();document.getElementById("logout").classList.toggle("hidden",!user);document.getElementById("authOpen").classList.toggle("hidden",!!user);document.getElementById("authPanel").classList.toggle("hidden",!!user);document.getElementById("profilePanel").classList.toggle("hidden",!user);document.getElementById("messagesOpen").classList.toggle("hidden",!user);document.getElementById("messagesPanel").classList.add("hidden");stopMessageRefresh();if(unreadRefreshTimer){clearInterval(unreadRefreshTimer);unreadRefreshTimer=null;}if(user){refreshUnreadBadge();unreadRefreshTimer=setInterval(refreshUnreadBadge,30000);}else syncMessageCount(0);document.getElementById("storageNotice").textContent=user?"Diese Aktivität wird online für alle gespeichert.":"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.";if(user){const epoch=avatarAccountEpoch,attendance=refreshParticipants();if(previousUserId!==user.id)void resolveLinkedActivity(attendance);await attendance;if(epoch!==avatarAccountEpoch)return;if(previousUserId!==user.id)await loadProfileEditor(user.id,epoch);}}
 const sampleActivities=[
 {name:"Gemeinsame Wanderung",place:"München",date:"",description:"Natur entdecken und neue Leute kennenlernen.",category:"Wandern"},
 {name:"Darts Abend",place:"München",date:"",description:"Gemeinsam Darts spielen und Spaß haben.",category:"Sport"}
@@ -1966,9 +1967,116 @@ function calendarMeetingFields(a,escapeText) {
   fields.push("DESCRIPTION:"+escapeText(description));
   return fields;
 }
-function exportJoinedCalendar(){if(!session?.user)return;const user=session.user.id;const joined=new Set(participants.filter(p=>p.user_id===user).map(p=>String(p.event_id)));const events=remoteActivities.filter(a=>a.id!=null&&joined.has(String(a.id))&&a.date&&Number.isFinite(new Date(a.date).getTime()));if(!events.length){alert(currentLanguage==="sk"?"Nemáš žiadne termíny na export.":"Keine Termine zum Exportieren vorhanden.");return;}const stamp=d=>d.toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");const esc=v=>String(v||"").replace(/\\/g,"\\\\").replace(/\r\n?|\n/g,"\\n").replace(/,/g,"\\,").replace(/;/g,"\\;");const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//ZAZIMO//My Events//DE"];for(const a of events){const start=new Date(a.date);lines.push("BEGIN:VEVENT","UID:"+esc(a.id)+"@zazimo","DTSTAMP:"+stamp(new Date()),"DTSTART:"+stamp(start),"DTEND:"+stamp(new Date(start.getTime()+7200000)),"SUMMARY:"+esc(a.name),...calendarMeetingFields(a,esc),"URL:"+esc(eventShareLink(a)),"END:VEVENT");}lines.push("END:VCALENDAR");const url=URL.createObjectURL(new Blob([lines.join("\r\n")+"\r\n"],{type:"text/calendar;charset=utf-8"}));const link=document.createElement("a");link.href=url;link.download="zazimo-meine-aktivitaeten.ics";document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-document.getElementById("exportJoinedCalendar").addEventListener("click",exportJoinedCalendar);
-function downloadEventCalendar(a){const start=new Date(a.date);if(!Number.isFinite(start.getTime()))return;const format=d=>d.toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");const escape=v=>String(v||"").replace(/\\/g,"\\\\").replace(/\r\n?|\n/g,"\\n").replace(/,/g,"\\,").replace(/;/g,"\\;");const end=new Date(start.getTime()+2*60*60*1000);const link=eventShareLink(a);const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//ZAZIMO//Events//DE","BEGIN:VEVENT","UID:"+escape(a.id||activityId(a))+"@zazimo","DTSTAMP:"+format(new Date()),"DTSTART:"+format(start),"DTEND:"+format(end),"SUMMARY:"+escape(a.name||a.title),...calendarMeetingFields(a,escape),"URL:"+escape(link),"END:VEVENT","END:VCALENDAR"];const blob=new Blob([lines.join("\r\n")+"\r\n"],{type:"text/calendar;charset=utf-8"});const url=URL.createObjectURL(blob);const anchor=document.createElement("a");anchor.href=url;anchor.download="zazimo-aktivita.ics";document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+// RFC 5545: fold at 75 UTF-8 octets including the continuation space.
+function calendarFoldLine(line){
+ let parts=[],part="",size=0;
+ for(const ch of line){
+  const cp=ch.codePointAt(0),bytes=cp<=0x7f?1:cp<=0x7ff?2:cp<=0xffff?3:4;
+  if(size+bytes>75){parts.push(part);part=" ";size=1;}
+  part+=ch;size+=bytes;
+ }
+ parts.push(part);return parts.join("\r\n");
+}
+function calendarEscapeText(value){
+ return String(value??"").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").replace(/\\/g,"\\\\").replace(/\r\n?|\n/g,"\\n").replace(/,/g,"\\,").replace(/;/g,"\\;");
+}
+function calendarStamp(date){
+ const year=date.getUTCFullYear();
+ return Number.isFinite(date.getTime())&&year>=1&&year<=9999?date.toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,""):"";
+}
+function calendarEventLines(a,now){
+ if(!a?.date)return null;
+ const start=new Date(a.date),end=new Date(start.getTime()+7200000);
+ const from=calendarStamp(start),to=calendarStamp(end),stamp=calendarStamp(now);
+ if(!from||!to||!stamp)return null;
+ return ["BEGIN:VEVENT","UID:"+calendarEscapeText(a.id||activityId(a))+"@zazimo","DTSTAMP:"+stamp,"DTSTART:"+from,"DTEND:"+to,"SUMMARY:"+calendarEscapeText(a.name||a.title),...calendarMeetingFields(a,calendarEscapeText),"URL:"+eventShareLink(a),"END:VEVENT"];
+}
+function serializeActivityCalendar(events,product,now=new Date()){
+ const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:"+product];
+ let count=0;
+ for(const a of events){const entry=calendarEventLines(a,now);if(entry){lines.push(...entry);++count;}}
+ if(!count)return "";
+ lines.push("END:VCALENDAR");
+ return lines.map(calendarFoldLine).join("\r\n")+"\r\n";
+}
+function saveActivityCalendar(content,filename){
+ const url=URL.createObjectURL(new Blob([content],{type:"text/calendar;charset=utf-8"}));
+ const link=document.createElement("a");link.href=url;link.download=filename;
+ try{document.body.append(link);link.click();}
+ finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
+const joinedCalendarCopy={
+ de:["Der Export ist eine Momentaufnahme. Änderungen werden nicht automatisch in deinem Kalender aktualisiert.","Teilnahmen und aktuelle Termine werden geladen…","Keine Termine zum Exportieren vorhanden.","Download der Kalenderdatei gestartet.","Termine konnten nicht vollständig geladen werden. Keine Datei erstellt. Bitte erneut versuchen."],
+ en:["This export is a snapshot. Changes do not automatically update your calendar.","Loading your joined activities and current dates…","No activities to export.","Calendar download started.","Activities could not be loaded completely. No file was created. Please try again."],
+ sk:["Export je aktuálny snímok. Zmeny sa v tvojom kalendári neaktualizujú automaticky.","Načítavajú sa tvoje účasti a aktuálne termíny…","Nemáš žiadne termíny na export.","Sťahovanie kalendárového súboru sa začalo.","Aktivity sa nepodarilo načítať úplne. Súbor nebol vytvorený. Skús to znova."],
+ cs:["Export je aktuální snímek. Změny se v kalendáři neaktualizují automaticky.","Načítají se tvoje účasti a aktuální termíny…","Nemáš žádné termíny k exportu.","Stahování kalendářového souboru zahájeno.","Aktivity se nepodařilo načíst úplně. Soubor nebyl vytvořen. Zkus to znovu."],
+ pl:["Eksport jest migawką. Zmiany nie aktualizują automatycznie kalendarza.","Wczytywanie Twoich uczestnictw i aktualnych terminów…","Brak terminów do eksportu.","Rozpoczęto pobieranie pliku kalendarza.","Nie udało się wczytać wszystkich aktywności. Nie utworzono pliku. Spróbuj ponownie."],
+ hu:["Az export pillanatfelvétel. A változások nem frissülnek automatikusan a naptáradban.","A részvételeid és az aktuális időpontok betöltése…","Nincs exportálható időpont.","Naptárfájl letöltése elindult.","Nem sikerült az összes eseményt betölteni. Nem készült fájl. Próbáld újra."],
+ fr:["Cet export est un instantané. Les modifications ne mettent pas automatiquement à jour ton calendrier.","Chargement de tes participations et des dates actuelles…","Aucune activité à exporter.","Téléchargement du fichier calendrier lancé.","Impossible de charger toutes les activités. Aucun fichier créé. Réessaie."],
+ es:["La exportación es una instantánea. Los cambios no actualizan automáticamente tu calendario.","Cargando tus participaciones y fechas actuales…","No hay actividades para exportar.","Descarga del archivo de calendario iniciada.","No se pudieron cargar todas las actividades. No se creó ningún archivo. Inténtalo de nuevo."]
+};
+let joinedCalendarScope=null,joinedCalendarStatusKey=null;
+const joinedCalendarButton=document.getElementById("exportJoinedCalendar"),joinedCalendarNote=document.getElementById("joinedCalendarNote"),joinedCalendarStatus=document.getElementById("joinedCalendarStatus");
+function translateJoinedCalendar(){
+ const copy=joinedCalendarCopy[currentLanguage]||joinedCalendarCopy.en;
+ joinedCalendarNote.textContent=copy[0];
+ joinedCalendarStatus.textContent=joinedCalendarStatusKey===null?"":copy[joinedCalendarStatusKey];
+}
+function setJoinedCalendarStatus(key){joinedCalendarStatusKey=key;translateJoinedCalendar();}
+function retireJoinedCalendar(){
+ joinedCalendarScope?.abort();joinedCalendarScope=null;joinedCalendarButton.disabled=false;setJoinedCalendarStatus(null);
+}
+async function readJoinedCalendar(user,request,valid,signal){
+ const ids=[];let cursor="";
+ // Page to an empty response, including if a backend row cap is below 200.
+ for(let page=0;page<100;page++){
+  if(!valid())throw Error("Calendar context retired");
+  const rows=await request("/rest/v1/event_participants?select=event_id,user_id&user_id=eq."+encodeURIComponent(user)+"&order=event_id.asc&limit=200"+(cursor?"&event_id=gt."+cursor:""),{signal,strictJson:true},valid);
+  if(!valid()||!Array.isArray(rows)||rows.length>200)throw Error("Invalid attendance snapshot");
+  if(!rows.length)break;
+  for(const row of rows){
+   if(row?.user_id!==user||!validGroupNotificationId(row.event_id)||row.event_id<=cursor)throw Error("Invalid or repeated attendance identity");
+   cursor=row.event_id;ids.push(cursor);
+  }
+  if(page===99)throw Error("Attendance pagination safety limit reached");
+ }
+ const events=[];
+ for(let offset=0;offset<ids.length;offset+=100){
+  const batch=ids.slice(offset,offset+100),remaining=new Set(batch);
+  const rows=await request("/rest/v1/events?select=id,title,description,location,starts_at&id=in.("+batch.join(",")+")&order=id.asc&limit=100",{signal,strictJson:true},valid);
+  if(!valid()||!Array.isArray(rows)||rows.length!==batch.length)throw Error("Incomplete joined event snapshot");
+  for(const row of rows){
+   if(!row||!remaining.delete(row.id)||typeof row.title!=="string"||(row.description!==null&&typeof row.description!=="string")||(row.location!==null&&typeof row.location!=="string")||typeof row.starts_at!=="string"||!calendarStamp(new Date(row.starts_at))||!calendarStamp(new Date(Date.parse(row.starts_at)+7200000)))throw Error("Invalid or repeated event snapshot");
+   events.push({id:row.id,name:row.title,description:row.description||"",place:row.location||"",date:row.starts_at});
+  }
+ }
+ if(!valid())throw Error("Calendar context retired");
+ return events.sort((a,b)=>Date.parse(a.date)-Date.parse(b.date)||a.id.localeCompare(b.id));
+}
+async function exportJoinedCalendar(){
+ if(joinedCalendarButton.disabled)return;
+ const {user,active:sameAccount,request}=accountReader();
+ if(!sameAccount())return;
+ const scope=joinedCalendarScope=new AbortController();
+ const active=()=>sameAccount()&&joinedCalendarScope===scope&&!scope.signal.aborted;
+ joinedCalendarButton.disabled=true;setJoinedCalendarStatus(1);
+ try{
+  if(!navigator.onLine)throw Error("Offline");
+  const events=await readEventAttachmentMetadata((signal,valid)=>readJoinedCalendar(user,request,()=>valid()&&navigator.onLine,signal),scope,active,60000);
+  if(!active()||!navigator.onLine)throw Error("Calendar context changed");
+  if(!events.length){setJoinedCalendarStatus(2);return;}
+  const content=serializeActivityCalendar(events,"-//ZAZIMO//My Events//DE");
+  if(!content)throw Error("No valid events");
+  saveActivityCalendar(content,"zazimo-meine-aktivitaeten.ics");setJoinedCalendarStatus(3);
+ }catch{if(active())setJoinedCalendarStatus(4);}
+ finally{if(active()){joinedCalendarScope=null;joinedCalendarButton.disabled=false;}}
+}
+joinedCalendarButton.addEventListener("click",exportJoinedCalendar);
+window.addEventListener("offline",()=>{if(joinedCalendarScope){retireJoinedCalendar();setJoinedCalendarStatus(4);}});
+function downloadEventCalendar(a){
+ const content=serializeActivityCalendar([a],"-//ZAZIMO//Events//DE");
+ if(content)saveActivityCalendar(content,"zazimo-aktivita.ics");
+}
 function eventCountdownText(date) {
   const start = new Date(date).getTime(), sk = currentLanguage === "sk";
   if (!date || !Number.isFinite(start)) return sk ? "Termín zatiaľ nie je určený" : "Termin noch offen";
@@ -2055,7 +2163,7 @@ document.getElementById("activityDateTo").setAttribute("aria-invalid",String(inv
 const dateKey=a=>{const d=new Date(a.date);return a.date&&Number.isFinite(d.getTime())?[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-"):"";};
 const sort=document.getElementById("sortOrder").value;
 const uniqueActivities=[...new Map([...sampleActivities,...localActivitiesForDisplay(),...remoteActivities].filter(Boolean).map(a=>[favoriteActivityId(a),a])).values()];
-document.getElementById("exportJoinedCalendar").classList.toggle("hidden",!session?.user||!participants.some(p=>p.user_id===session.user.id&&remoteActivities.some(a=>String(a.id)===String(p.event_id)&&a.date&&Number.isFinite(new Date(a.date).getTime()))));
+for(const id of ["exportJoinedCalendar","joinedCalendarNote","joinedCalendarStatus"])document.getElementById(id).classList.toggle("hidden",!session?.user);
 const terms = query.split(/\s+/).filter(Boolean);
 // The visible shortcut text is local. The stored category keys remain stable.
 const shortcut = query && Array.from(document.querySelectorAll(".hero-shortcuts a[data-hero-search]"))
@@ -5547,6 +5655,7 @@ function translateStatic() {
   renderProfilePhotos();
   translateProfileVisibility();
   translateAccountPrivacy();
+  translateJoinedCalendar();
   if(typeof renderNewMemberGuide==='function')renderNewMemberGuide();
   syncMessageCount(Number(document.getElementById("messagesOpen").dataset.unread) || 0);
   syncTheme();

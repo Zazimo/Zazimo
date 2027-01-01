@@ -251,4 +251,83 @@ require("node:test")("Notification root candidate on desktop and mobile",async()
  finally{await browser.close();}
 });
 
+
+async function checkJoinedCalendarRoot(browser,viewport){
+ const page=await browser.newPage({viewport,serviceWorkers:"block"}),errors=[];
+ page.on("pageerror",error=>errors.push(error.message));
+ try{
+  await page.route("**/*",route=>route.request().url()==="https://app.invalid/"?route.fulfill({contentType:"text/html",body:html}):route.abort());
+  await page.addInitScript(()=>{window.fetch=async()=>Response.json([]);});
+  await page.goto("https://app.invalid/");
+  await page.evaluate(async()=>{
+   const user="aaaabbbb-cccc-4ddd-8eee-000000999001",other="aaaabbbb-cccc-4ddd-8eee-000000999002";
+   const id=n=>"aaaabbbb-cccc-4ddd-8eee-"+String(n).padStart(12,"0");
+   const ids=Array.from({length:201},(_,i)=>id(i+1));
+   const f=window.calFixture={user,other,ids,files:[],calls:[],mode:"ok",changed:false};
+   const original=api;
+   api=async(path,options={},guard,...rest)=>{
+    if(path.startsWith("/rest/v1/event_participants?select=event_id,user_id&user_id=")&&path.includes("&order=event_id.asc&limit=200")){
+     const q=new URL(path,location.href).searchParams;
+     const actor=q.get("user_id").slice(3);
+     if(actor!==session.user.id)throw Error("Cross-account membership");
+     const cursor=q.get("event_id")?.slice(3)||"";
+     f.calls.push({kind:"membership",cursor,actor});
+     if(f.mode==="failPage"&&cursor)throw Error("Second page unavailable");
+     if(f.mode==="stall"&&!cursor){f.entered=true;f.signal=options.signal;await new Promise(r=>f.release=r);}
+     return (actor===other?[]:ids.filter(x=>x>cursor).slice(0,200)).map(event_id=>({event_id,user_id:actor}));
+    }
+    if(path.startsWith("/rest/v1/events?select=id,title,description,location,starts_at&id=in.")){
+     const q=new URL(path,location.href).searchParams,requested=q.get("id").slice(4,-1).split(",");
+     f.calls.push({kind:"event",requested});
+     if(requested.some(x=>!ids.includes(x)))throw Error("Unjoined event queried");
+     const rows=requested.map(x=>({id:x,title:x===ids.at(-1)?(f.changed?"Rescheduled late activity":"Late activity"):"Joined "+x.slice(-3),description:"Meeting",location:"München · 48.13714,11.57540",starts_at:x===ids.at(-1)&&f.changed?"2099-01-03T11:00:00Z":"2099-01-01T10:00:00Z"}));
+     if(f.mode==="badEvent")rows[0].id=id(999);
+     return rows;
+    }
+    return original(path,options,guard,...rest);
+   };
+   const realObject=URL.createObjectURL,realClick=HTMLAnchorElement.prototype.click;
+   URL.createObjectURL=function(blob){const url=realObject.call(this,blob);if(blob.type.startsWith("text/calendar"))blob.text().then(text=>f.files.push(text));return url;};
+   HTMLAnchorElement.prototype.click=function(){if(this.download==="zazimo-meine-aktivitaeten.ics")return;return realClick.call(this);};
+   await setSession({user:{id:user,email:"a@example.invalid"},access_token:"fixture"});
+   remoteActivities=[{id:ids[0],name:"Old cached activity",date:"2098-01-01"}];
+   participants=[{event_id:ids[0],user_id:user}];
+   render();
+  });
+  await page.locator("#languageSelect").selectOption("en");
+  const button=page.locator("#exportJoinedCalendar"),status=page.locator("#joinedCalendarStatus");
+  await button.waitFor();assert.match(await page.locator("#joinedCalendarNote").textContent(),/snapshot.*not automatically/);
+  await button.click();await page.waitForFunction(()=>calFixture.files.length===1);
+  let file=await page.evaluate(()=>calFixture.files[0].replace(/\r\n /g,""));
+  assert.equal((file.match(/BEGIN:VEVENT/g)||[]).length,201);
+  assert.match(file,/SUMMARY:Late activity/);assert.doesNotMatch(file,/Old cached activity|20980101/);
+  assert.equal(new Set(file.match(/^UID:.*$/gm)).size,201);
+  let calls=await page.evaluate(()=>calFixture.calls);
+  assert.equal(calls.filter(x=>x.kind==="membership").length,3);assert.equal(calls.filter(x=>x.kind==="event").length,3);
+  assert.ok(calls.filter(x=>x.kind==="event").every(x=>x.requested.length<=100));
+  await page.evaluate(()=>calFixture.changed=true);await button.click();await page.waitForFunction(()=>calFixture.files.length===2);
+  file=await page.evaluate(()=>calFixture.files[1].replace(/\r\n /g,""));
+  assert.match(file,/DTSTART:20990103T110000Z[\s\S]*SUMMARY:Rescheduled late activity/);
+  for(const mode of ["failPage","badEvent"]){
+   await page.evaluate(mode=>calFixture.mode=mode,mode);await button.click();
+   await status.getByText("Activities could not be loaded completely. No file was created. Please try again.",{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>calFixture.files.length),2);assert.equal(await button.isEnabled(),true);
+  }
+  await page.evaluate(()=>calFixture.mode="stall");await button.click();
+  await page.waitForFunction(()=>calFixture.entered);
+  await page.evaluate(async()=>{await setSession({user:{id:calFixture.other,email:"b@example.invalid"},access_token:"fixture-b"});calFixture.release();calFixture.mode="ok";});
+  assert.equal(await page.evaluate(()=>calFixture.signal.aborted),true);
+  assert.equal(await button.isEnabled(),true);await button.click();
+  await status.getByText("No activities to export.",{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>calFixture.files.length),2);
+  assert.deepEqual(errors,[]);
+  console.log("Validated complete joined calendar export, reschedule and retired account at "+viewport.width+" × "+viewport.height);
+ }finally{await page.close();}
+}
+require("node:test")("Joined calendar root candidate on desktop and mobile",async()=>{
+ const browser=await chromium.launch();
+ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}])await checkJoinedCalendarRoot(browser,viewport);}
+ finally{await browser.close();}
+});
+
 require('./profile-browser.cjs');
