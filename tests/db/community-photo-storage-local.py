@@ -2,7 +2,7 @@
 Exercise the exact existing draft with local Auth, Storage and PostgREST.
 No hosted credentials, configured project or real member data.
 """
-import base64, http.client, json, os, re, runpy, secrets, subprocess, tempfile, time, uuid
+import base64, hashlib, http.client, json, os, re, runpy, secrets, subprocess, tempfile, time, uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -66,6 +66,64 @@ def signed_bytes(key, token, path):
     status, raw = storage(key, token, "/storage/v1" + signed)
     require(status == 200 and raw == PHOTO, "Authorized original bytes mismatch")
 
+
+# Release-rehearsal assertions use only the disposable loopback database.
+# Pin the already-reviewed draft: this is not a new migration or deployment.
+POLICY_SNAPSHOT = """select jsonb_build_object(
+  'policies', (select jsonb_object_agg(p.polname, jsonb_build_object(
+    'oid', p.oid, 'command', p.polcmd, 'permissive', p.polpermissive,
+    'roles', p.polroles::text, 'using', pg_get_expr(p.polqual,p.polrelid),
+    'check', pg_get_expr(p.polwithcheck,p.polrelid)))
+    from pg_policy p where p.polrelid='storage.objects'::regclass),
+  'relation', (select jsonb_build_object('acl', c.relacl::text,
+    'owner', c.relowner, 'rls', c.relrowsecurity, 'force_rls', c.relforcerowsecurity)
+    from pg_class c where c.oid='storage.objects'::regclass),
+  'bucket', (select to_jsonb(b) from storage.buckets b where id='community-photos'),
+  'objects', (select coalesce(jsonb_agg(to_jsonb(o) order by o.id),'[]'::jsonb)
+    from storage.objects o where bucket_id='community-photos')
+)::text;"""
+
+def assert_only_upload_check_changed(before, after):
+    require(set(before) == set(after), "Snapshot shape changed")
+    for key in ("relation", "bucket", "objects"):
+        require(before[key] == after[key], "Unexpected change to " + key)
+    old_policies, new_policies = before["policies"], after["policies"]
+    require(set(old_policies) == set(new_policies), "Policy inventory changed")
+    for name in old_policies:
+        old, new = old_policies[name], new_policies[name]
+        if name != "community_photo_upload":
+            require(old == new, "Unrelated policy changed")
+        else:
+            require(old["check"] != new["check"], "Upload check did not change")
+            require({k:v for k,v in old.items() if k != "check"} ==
+                    {k:v for k,v in new.items() if k != "check"},
+                    "Upload policy metadata or authority changed")
+    require("community_photo_upload" in old_policies, "Expected upload policy missing")
+
+def rehearse_policy_release():
+    raw = (ROOT / "supabase/drafts/community_photo_owner_path.sql").read_bytes()
+    require(hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+            == "274dd7c813f6c7644aa54b1e37dfff2305084677", "Reviewed SQL blob drift")
+    migration = raw.decode("utf-8")
+    require(re.findall(r"(?im)^\s*(begin|commit|rollback)\s*;\s*$", migration)
+            == ["begin", "commit"], "Unexpected migration transaction boundaries")
+    require(migration.rstrip().endswith("commit;"), "Missing final commit")
+    before = json.loads(sql(POLICY_SNAPSHOT))
+    require(before["relation"]["rls"] and len(before["objects"]) == 1
+            and before["bucket"]["public"] is False, "Unexpected local rehearsal baseline")
+    # Inspect the exact change inside its transaction, then deliberately roll back.
+    probe = migration.rstrip().removesuffix("commit;") + POLICY_SNAPSHOT + "\nrollback;\n"
+    preview = json.loads(sql(probe))
+    assert_only_upload_check_changed(before, preview)
+    require(json.loads(sql(POLICY_SNAPSHOT)) == before, "Rollback changed the baseline")
+    sql(migration)
+    committed = json.loads(sql(POLICY_SNAPSHOT))
+    assert_only_upload_check_changed(before, committed)
+    require(committed == preview, "Committed state differs from rollback rehearsal")
+    sql(migration)
+    require(json.loads(sql(POLICY_SNAPSHOT)) == committed, "Exact repeat changed state")
+    print("PASS: exact policy rollback and repeat preserve private bucket, original object, grants and unrelated policies", flush=True)
+
 def exercise(cfg):
     key, admin = cfg["ANON_KEY"], cfg["SERVICE_ROLE_KEY"]
     ids, tokens = [], []
@@ -97,7 +155,7 @@ def exercise(cfg):
     require(sql("select count(*) from storage.objects where bucket_id='community-photos'") == "1", "Unexpected original object count")
     print("PASS: original owner-only failure reproduced; member upload preserved", flush=True)
 
-    sql((ROOT / "supabase/drafts/community_photo_owner_path.sql").read_text())
+    rehearse_policy_release()
     require(ok(upload(key, tokens[0], owner_path)[0]), "Corrected owner-only upload failed")
     denied(upload(key, tokens[2], object_path(group, ids[2], "outsider-photo.png")), "Nonmember upload")
     denied(upload(key, tokens[1], object_path(group, ids[0], "mismatch.png")), "Wrong owner folder")
