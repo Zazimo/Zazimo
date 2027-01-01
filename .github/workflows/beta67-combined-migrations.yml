@@ -1,0 +1,32 @@
+name: Combined beta migration rehearsal
+on:
+  push:
+    paths:
+      - 'tests/db/beta67-*'
+      - 'tests/db/beta67-*/**'
+      - 'tests/db/unified-contact-local-auth.py'
+      - 'supabase/release-candidates/**'
+      - 'supabase/drafts/photo_like_quota_after_insert.sql'
+      - '.github/workflows/beta67-combined-migrations.yml'
+  pull_request:
+    paths:
+      - 'tests/db/beta67-*'
+      - 'tests/db/beta67-*/**'
+      - 'tests/db/unified-contact-local-auth.py'
+      - 'supabase/release-candidates/**'
+      - 'supabase/drafts/photo_like_quota_after_insert.sql'
+      - '.github/workflows/beta67-combined-migrations.yml'
+permissions:
+  contents: read
+jobs:
+  combined:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - run: python3 -u tests/db/beta67-combined-migrations-local.py
