@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "purpose": "review-only beta database release manifest; not executable deployment",
+  "reference_combined_commit": "e104e702af955477d221c029e3c91810c70af669",
+  "reference_rehearsal_commit": "0b29b5c87843dfdb54284f6c3fffe63579786d1b",
+  "release_gate": "https://github.com/Zazimo/Zazimo/pull/90",
+  "transaction_mode": "each original candidate transaction; no automatic replay",
+  "candidates": [
+    {
+      "path": "supabase/release-candidates/20270101075100_event_waitlist.sql",
+      "version": "20270101075100",
+      "git_blob": "faee1b5f4ab51454269705f0f2163b034ca97099",
+      "sha256": "ccf996cb30113c625d400b654cb748215e7cbf7e213fe0dc22a94a8fc95cfb80"
+    },
+    {
+      "path": "supabase/release-candidates/20270101080000_photo_like_quota_after_insert.sql",
+      "version": "20270101080000",
+      "git_blob": "10d0ea1c26ef3d30d0b6f7ac5e7303e80444312f",
+      "sha256": "22191d30c99ab4e8030b654f0781f80282cba1d5421d69fea8f867cd53170602"
+    },
+    {
+      "path": "supabase/release-candidates/20270101084000_unified_contact_on_accept.sql",
+      "version": "20270101084000",
+      "git_blob": "11b5e2a6870a140434294a6f6ae19c9e0b8e6266",
+      "sha256": "876a2d5a54bd446b76b198f40d4d3f906507e6fdf393f4f1c2ec957a60dba9fc"
+    },
+    {
+      "path": "supabase/release-candidates/20270101094000_member_education.sql",
+      "version": "20270101094000",
+      "git_blob": "74a63fcbc280eaeaf2b8b141d307038b95e53652",
+      "sha256": "ccc8b787caa3d4ffd7ddabbe4e3ff1629b1ec2cc8161a52a6f9f09901f70ae67"
+    }
+  ]
+}
