@@ -1,0 +1,49 @@
+name: Real community photo browser journey
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/community-photo-browser.cjs'
+      - 'tests/db/community-photo-browser-local.py'
+      - 'tests/db/community-photo-storage-fixture.sql'
+      - 'tests/db/beta-group-journey-fixture.sql'
+      - 'tests/db/beta-web-journey-*'
+      - 'tests/db/event-waitlist-fixture.sql'
+      - 'tests/db/unified-contact-local-auth.py'
+      - 'supabase/drafts/event_waitlist.sql'
+      - 'supabase/drafts/community_photo_owner_path.sql'
+      - '.github/workflows/community-photo-browser.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tests/community-photo-browser.cjs'
+      - 'tests/db/community-photo-browser-local.py'
+      - 'tests/db/community-photo-storage-fixture.sql'
+      - 'tests/db/beta-group-journey-fixture.sql'
+      - 'tests/db/beta-web-journey-*'
+      - 'tests/db/event-waitlist-fixture.sql'
+      - 'tests/db/unified-contact-local-auth.py'
+      - 'supabase/drafts/event_waitlist.sql'
+      - 'supabase/drafts/community_photo_owner_path.sql'
+      - '.github/workflows/community-photo-browser.yml'
+permissions:
+  contents: read
+jobs:
+  community-photo-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node --check tests/community-photo-browser.cjs && python3 -m py_compile tests/db/community-photo-browser-local.py
+      - name: Run real mobile and desktop photo UI with disposable local Auth and Storage
+        run: python3 -u tests/db/community-photo-browser-local.py
