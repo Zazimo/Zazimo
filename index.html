@@ -2385,7 +2385,7 @@ for(const m of conversation){
   const card=retained.get(key);
   retained.delete(key);
   thread.append(card);
-  card.querySelector("button[data-live-share]")?._liveMap?.invalidateSize();
+  card.querySelector("button[data-live-share]")?._resizeLocationMap?.();
   continue;
  }
 const p=document.createElement("p");p.className="card"+(m.sender_id===session.user.id?" mine":"");const identity=document.createElement("span");identity.className="chat-identity";identity.append(presenceAvatar(m.sender_id),document.createTextNode(m.sender_id===session.user.id?"Ich":(publicProfiles.find(x=>x.id===m.sender_id)?.display_name||"Kontakt")));const body=document.createElement("span");body.textContent=m.body;const liveMatch=/^🛰 Live-Standort: ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(m.body);if(liveMatch){body.textContent="🛰 Live-Standort";const open=document.createElement("button");open.type="button";open.className="favorite";open.textContent=uiText("Standort anzeigen");open.dataset.liveShare=liveMatch[1];open._liveMessageKey=key;const hideLocation=document.createElement("button");
