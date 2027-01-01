@@ -1,0 +1,48 @@
+name: Beta Auth email acceptance
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/auth-email-return*.cjs'
+      - 'tests/db/beta-auth-email-local.py'
+      - 'tests/db/auth-email-local-helper.py'
+      - '.github/workflows/beta-auth-email.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tests/auth-email-return*.cjs'
+      - 'tests/db/beta-auth-email-local.py'
+      - 'tests/db/auth-email-local-helper.py'
+      - '.github/workflows/beta-auth-email.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/auth-email-return.cjs
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/auth-email-return-browser.cjs
+  captured-email:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Capture actual confirmation and recovery mail on disposable Supabase
+        run: python3 -u tests/db/beta-auth-email-local.py
