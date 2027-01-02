@@ -1082,4 +1082,79 @@ require("node:test")("Member search recovery root candidate on desktop and mobil
 });
 
 
+async function checkActivityDiscoveryRecovery(browser,viewport){
+ const page=await browser.newPage({viewport,serviceWorkers:"block"}),errors=[];
+ page.on("pageerror",error=>errors.push(error.message));
+ try{
+  await page.route("**/*",route=>route.request().url()==="https://app.invalid/"?route.fulfill({contentType:"text/html",body:html}):route.abort());
+  await page.addInitScript(()=>{window.fetch=async()=>Response.json([]);});
+  await page.goto("https://app.invalid/");
+  await page.evaluate(async()=>{
+   const user="aaaabbbb-cccc-4ddd-8eee-000000999001",other="aaaabbbb-cccc-4ddd-8eee-000000999002";
+   const id=n=>"aaaabbbb-cccc-4ddd-8eee-"+String(n).padStart(12,"0");
+   const rows=Array.from({length:501},(_,i)=>({id:id(i+1),title:i===500?"Alpine late activity":"Unrelated "+i,description:"Walk",location:i===500?"Žilina":"Elsewhere",starts_at:i===500?"2099-01-03T11:00:00Z":"2099-01-01T10:00:00Z",organizer_id:user,capacity:10,category:i===500?"Wandern":"Sport",subcategory:null,group_id:null}));
+   const f=window.activityFeedFixture={user,other,rows,mode:"failure",calls:[]};
+   const orig=api;
+   api=async(path,options={},guard,...rest)=>{
+    if(path.startsWith("/rest/v1/events?select=id,title,description,location,starts_at,organizer_id,capacity,group_id,category,subcategory&order=starts_at.asc,id.asc")){
+     const q=new URL(path,location.href).searchParams,offset=Number(q.get("offset")),actor=session?.user?.id;
+     f.calls.push({actor,offset});if(actor===other)return [];
+     if(offset===500){
+      if(f.mode==="failure")throw Error("Second page unavailable");
+      if(f.mode==="overlap")return [{...rows[0],title:"Overlapping corrupt result"}];
+      if(f.mode==="stall"){
+       f.entered=true;f.signal=options.signal;await new Promise(r=>f.release=r);
+       return [{...rows[500],title:"Retired account activity"}];
+      }
+     }
+     return rows.slice(offset,offset+500);
+    }
+    if(path.startsWith("/rest/v1/event_participants?select=event_id,user_id&order=event_id.asc,user_id.asc"))return [];
+    return orig(path,options,guard,...rest);
+   };
+   await setSession({user:{id:user,email:"a@example.invalid"},access_token:"fixture"});
+   document.getElementById("activitySearch").value="Alpine zilina";
+   document.getElementById("categoryFilter").value="Wandern";
+   document.getElementById("activityDateFrom").value="2099-01-02";
+   document.getElementById("activityDateTo").value="2099-01-04";
+   await refreshRemote();
+  });
+  await page.locator("#languageSelect").selectOption("en");
+  const status=page.locator("#activityCount"),retry=page.locator("#activityFeedRetry"),names=page.locator("#activities h3");
+  assert.match(await status.textContent(),/Activities could not be loaded completely.*complete results unknown/);
+  assert.equal(await names.count(),0);assert.equal(await retry.isVisible(),true);
+  assert.match(await page.locator("#activities .empty").textContent(),/Complete results are not available/);
+  await page.locator("#activitySearch").fill("Alpine");
+  assert.match(await status.textContent(),/complete results unknown/);
+  await page.evaluate(()=>activityFeedFixture.mode="ok");await retry.click();
+  await page.waitForFunction(()=>activityFeedState==="ready"&&attendanceFeedState==="ready"&&remoteActivities.length===501);
+  assert.deepEqual(await names.allTextContents(),["Alpine late activity"]);
+  assert.equal(await retry.isVisible(),false);assert.match(await status.textContent(),/1 activity found/i);
+  assert.deepEqual(await page.evaluate(()=>activityFeedFixture.calls.filter(x=>x.actor===activityFeedFixture.user).map(x=>x.offset)),[0,500,0,500]);
+  await page.evaluate(()=>{activityFeedFixture.mode="overlap";return refreshRemote();});
+  assert.equal(await page.evaluate(()=>remoteActivities.length),501);
+  assert.deepEqual(await names.allTextContents(),["Alpine late activity"]);
+  assert.match(await status.textContent(),/complete results unknown/);
+  await page.evaluate(()=>{activityFeedFixture.mode="stall";activityFeedFixture.old=refreshRemote();});
+  await page.waitForFunction(()=>activityFeedFixture.entered);
+  await page.evaluate(async()=>{
+   document.getElementById("joinedOnly").checked=true;
+   await setSession({user:{id:activityFeedFixture.other,email:"b@example.invalid"},access_token:"fixture-b"});
+   await refreshRemote();activityFeedFixture.release();await activityFeedFixture.old;
+  });
+  assert.equal(await page.evaluate(()=>activityFeedFixture.signal.aborted),true);
+  assert.equal(await page.evaluate(()=>document.getElementById("joinedOnly").checked),false);
+  assert.equal(await names.count(),0);
+  assert.equal(await page.evaluate(()=>remoteActivities.length),0);
+  assert.doesNotMatch(await status.textContent(),/unknown/);
+  assert.deepEqual(errors,[]);
+  console.log("Validated complete activity discovery filters, partial failure, late-page retry and retired account at "+viewport.width+" × "+viewport.height);
+ }finally{await page.close();}
+}
+require("node:test")("Activity discovery recovery root candidate on desktop and mobile",async()=>{
+ const browser=await chromium.launch();
+ try{for(const viewport of [{width:1280,height:800},{width:390,height:844}])await checkActivityDiscoveryRecovery(browser,viewport);}
+ finally{await browser.close();}
+});
+
 require('./profile-browser.cjs');

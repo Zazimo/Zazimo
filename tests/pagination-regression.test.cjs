@@ -669,8 +669,8 @@ function occupancyHarness(fetchAllRestRows){
   remoteActivities:[{id:'one',name:'Current',capacity:8}],participants:[],navigator:{onLine:true},document:{hidden:false,addEventListener:noop},window:{addEventListener:noop},setInterval:noop,console,
   fetchAllRestRows,normalizeActivityCategory:x=>x,renders:0,retries:0};
  ctx.render=()=>ctx.renders++;ctx.refreshRemote=async()=>ctx.retries++;
- vm.runInNewContext(html.slice(occupancyStart,occupancyEnd)+'\nthis.occupancy=refreshActivityOccupancy;this.revision=()=>++activitySnapshotRevision;this.recovery=()=>{activityFeedNeedsRecovery=true;};',ctx);
- return ctx;
+ vm.runInNewContext(html.slice(occupancyStart,occupancyEnd)+'\nthis.occupancy=refreshActivityOccupancy;this.revision=()=>++activitySnapshotRevision;this.recovery=()=>{activityFeedState="error";};this.ready=()=>{activityFeedState=attendanceFeedState="ready";};this.loading=()=>{activityFeedState="loading";};this.states=()=>[activityFeedState,attendanceFeedState];',ctx);
+ ctx.ready();return ctx;
 }
 test('occupancy cannot overwrite a newer activity snapshot',async()=>{
  let finish;
@@ -694,6 +694,19 @@ test('a pending old-account occupancy does not block the new account',async()=>{
  assert.equal(ctx.remoteActivities[0].name,'New account');
  finish([{id:'one',title:'Old account',capacity:8}]);await pending;
  assert.equal(ctx.remoteActivities[0].name,'New account');
+});
+
+test('occupancy failure preserves the snapshot, marks counts unknown and permits recovery',async()=>{
+ const ctx=occupancyHarness(()=>{throw Error('Synthetic network error');});
+ await ctx.occupancy();
+ assert.equal(ctx.remoteActivities[0].name,'Current');
+ assert.deepEqual(Array.from(ctx.states()),['error','error']);
+ assert.equal(ctx.renders,1);await ctx.occupancy();assert.equal(ctx.retries,1);
+});
+test('occupancy does not compete with an in-flight full discovery load',async()=>{
+ let calls=0;
+ const ctx=occupancyHarness(()=>{calls++;return Promise.resolve([]);});
+ ctx.loading();await ctx.occupancy();assert.equal(calls,0);assert.equal(ctx.retries,0);
 });
 
 const profileFlightStart=html.indexOf('let profileRefreshFlight=null;'),profileFlightEnd=html.indexOf('\nfunction updateRecipients()',profileFlightStart);

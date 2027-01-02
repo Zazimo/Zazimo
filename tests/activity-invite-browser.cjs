@@ -171,9 +171,9 @@ async function inviteFlow(browser, variant) {
   }
   assert.equal(await page.evaluate(() => activityTest.lookups), ordinary ? 0 : variant==='malformed'?2:1);
   if(variant==='recovery'){
-    await page.locator('#activityCount').filter({hasText:'Could not load activities.'}).waitFor();
+    await page.locator('#activityCount').filter({hasText:'Activities could not be loaded completely.'}).waitFor();
     await page.locator('#myEventsOnly').check();
-    assert.match(await page.locator('#activityCount').innerText(),/Could not load activities/);
+    assert.match(await page.locator('#activityCount').innerText(),/Activities could not be loaded completely.*complete results unknown/);
     await page.evaluate(()=>refreshActivityOccupancy());
     assert.equal(await page.evaluate(()=>activityTest.feeds),2);
   }
