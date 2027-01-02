@@ -11021,7 +11021,248 @@ const recommendationMessages={
  "Speichern fehlgeschlagen. Bitte erneut versuchen.":["Could not save. Please try again.","Uloženie zlyhalo. Skús znova.","Uložení selhalo. Zkus to znovu."],
  "Speichern nicht bestätigt. Bitte Einstellung prüfen.":["Save not confirmed. Check the current setting.","Uloženie nie je potvrdené. Skontroluj aktuálne nastavenie.","Uložení není potvrzeno. Zkontroluj aktuální nastavení."],
  "Einstellung erneut prüfen":["Check setting again","Znova skontrolovať nastavenie","Znovu zkontrolovat nastavení"]
-};function recText(key){if(currentLanguage==="de")return key;const values=recommendationMessages[key];return values?.[currentLanguage==="sk"?1:currentLanguage==="cs"?2:0]||key;}
+};
+// Additional supported locales follow the same status-key order as above.
+const recommendationExtraLocales={
+  "pl": [
+    "Profil niedostępny.",
+    "Nie udało się otworzyć profilu.",
+    "Ustawienia rekomendacji są niedostępne.",
+    "Rekomendacje wyłączone.",
+    "Zaloguj się, aby zobaczyć rekomendacje.",
+    "Wczytywanie rekomendacji…",
+    "Brak rekomendacji.",
+    "Rekomendacje są obecnie niedostępne.",
+    "Zapisywanie ustawienia…",
+    "Nie udało się zapisać. Spróbuj ponownie.",
+    "Zapis niepotwierdzony. Sprawdź ustawienie.",
+    "Sprawdź ustawienie ponownie"
+  ],
+  "hu": [
+    "A profil nem érhető el.",
+    "A profil nem nyitható meg.",
+    "Az ajánlási beállítások nem érhetők el.",
+    "Az ajánlások kikapcsolva.",
+    "Jelentkezz be az ajánlások megtekintéséhez.",
+    "Ajánlások betöltése…",
+    "Még nincsenek ajánlások.",
+    "Az ajánlások jelenleg nem érhetők el.",
+    "Beállítás mentése…",
+    "A mentés sikertelen. Próbáld újra.",
+    "A mentés nincs megerősítve. Ellenőrizd a beállítást.",
+    "Beállítás ellenőrzése újra"
+  ],
+  "fr": [
+    "Profil indisponible.",
+    "Impossible d’ouvrir le profil.",
+    "Paramètres de recommandation indisponibles.",
+    "Recommandations désactivées.",
+    "Connectez-vous pour voir les recommandations.",
+    "Chargement des recommandations…",
+    "Aucune recommandation pour le moment.",
+    "Recommandations momentanément indisponibles.",
+    "Enregistrement du paramètre…",
+    "Échec de l’enregistrement. Réessayez.",
+    "Enregistrement non confirmé. Vérifiez le paramètre.",
+    "Revérifier le paramètre"
+  ],
+  "es": [
+    "Perfil no disponible.",
+    "No se pudo abrir el perfil.",
+    "Configuración de recomendaciones no disponible.",
+    "Recomendaciones desactivadas.",
+    "Inicia sesión para ver las recomendaciones.",
+    "Cargando recomendaciones…",
+    "Aún no hay recomendaciones.",
+    "Recomendaciones no disponibles por ahora.",
+    "Guardando la configuración…",
+    "No se pudo guardar. Inténtalo de nuevo.",
+    "Guardado no confirmado. Comprueba la configuración.",
+    "Volver a comprobar la configuración"
+  ],
+  "pt": [
+    "Perfil indisponível.",
+    "Não foi possível abrir o perfil.",
+    "Definições de recomendações indisponíveis.",
+    "Recomendações desativadas.",
+    "Inicie sessão para ver as recomendações.",
+    "A carregar recomendações…",
+    "Ainda não há recomendações.",
+    "Recomendações indisponíveis de momento.",
+    "A guardar a definição…",
+    "Não foi possível guardar. Tente novamente.",
+    "Gravação não confirmada. Verifique a definição.",
+    "Verificar novamente a definição"
+  ],
+  "it": [
+    "Profilo non disponibile.",
+    "Impossibile aprire il profilo.",
+    "Impostazioni dei suggerimenti non disponibili.",
+    "Suggerimenti disattivati.",
+    "Accedi per vedere i suggerimenti.",
+    "Caricamento dei suggerimenti…",
+    "Nessun suggerimento per ora.",
+    "Suggerimenti al momento non disponibili.",
+    "Salvataggio dell’impostazione…",
+    "Salvataggio non riuscito. Riprova.",
+    "Salvataggio non confermato. Controlla l’impostazione.",
+    "Controlla di nuovo l’impostazione"
+  ],
+  "tr": [
+    "Profil kullanılamıyor.",
+    "Profil açılamadı.",
+    "Öneri ayarları kullanılamıyor.",
+    "Öneriler devre dışı.",
+    "Önerileri görmek için giriş yap.",
+    "Öneriler yükleniyor…",
+    "Henüz öneri yok.",
+    "Öneriler şu anda kullanılamıyor.",
+    "Ayar kaydediliyor…",
+    "Kaydedilemedi. Tekrar dene.",
+    "Kayıt doğrulanmadı. Ayarı kontrol et.",
+    "Ayarı tekrar kontrol et"
+  ],
+  "uk": [
+    "Профіль недоступний.",
+    "Не вдалося відкрити профіль.",
+    "Налаштування рекомендацій недоступні.",
+    "Рекомендації вимкнено.",
+    "Увійдіть, щоб переглянути рекомендації.",
+    "Завантаження рекомендацій…",
+    "Рекомендацій поки немає.",
+    "Рекомендації наразі недоступні.",
+    "Збереження налаштування…",
+    "Не вдалося зберегти. Спробуйте ще раз.",
+    "Збереження не підтверджено. Перевірте налаштування.",
+    "Перевірити налаштування ще раз"
+  ],
+  "ru": [
+    "Профиль недоступен.",
+    "Не удалось открыть профиль.",
+    "Настройки рекомендаций недоступны.",
+    "Рекомендации отключены.",
+    "Войдите, чтобы увидеть рекомендации.",
+    "Загрузка рекомендаций…",
+    "Пока нет рекомендаций.",
+    "Рекомендации сейчас недоступны.",
+    "Сохранение настройки…",
+    "Не удалось сохранить. Попробуйте снова.",
+    "Сохранение не подтверждено. Проверьте настройку.",
+    "Проверить настройку снова"
+  ],
+  "ar": [
+    "الملف الشخصي غير متاح.",
+    "تعذر فتح الملف الشخصي.",
+    "إعدادات التوصيات غير متاحة.",
+    "التوصيات معطلة.",
+    "سجّل الدخول لعرض التوصيات.",
+    "جارٍ تحميل التوصيات…",
+    "لا توجد توصيات بعد.",
+    "التوصيات غير متاحة حاليًا.",
+    "جارٍ حفظ الإعداد…",
+    "تعذر الحفظ. حاول مرة أخرى.",
+    "لم يتم تأكيد الحفظ. تحقق من الإعداد.",
+    "تحقق من الإعداد مجددًا"
+  ],
+  "hi": [
+    "प्रोफ़ाइल उपलब्ध नहीं है।",
+    "प्रोफ़ाइल नहीं खुल सकी।",
+    "सुझाव की सेटिंग उपलब्ध नहीं है।",
+    "सुझाव बंद हैं।",
+    "सुझाव देखने के लिए साइन इन करें।",
+    "सुझाव लोड हो रहे हैं…",
+    "अभी कोई सुझाव नहीं है।",
+    "सुझाव अभी उपलब्ध नहीं हैं।",
+    "सेटिंग सहेजी जा रही है…",
+    "सहेजा नहीं जा सका। फिर कोशिश करें।",
+    "सहेजने की पुष्टि नहीं हुई। सेटिंग जाँचें।",
+    "सेटिंग फिर जाँचें"
+  ],
+  "zh": [
+    "个人资料不可用。",
+    "无法打开个人资料。",
+    "推荐设置不可用。",
+    "推荐已关闭。",
+    "请登录以查看推荐。",
+    "正在加载推荐…",
+    "暂无推荐。",
+    "推荐暂时不可用。",
+    "正在保存设置…",
+    "保存失败，请重试。",
+    "保存尚未确认，请检查设置。",
+    "重新检查设置"
+  ],
+  "ja": [
+    "プロフィールを利用できません。",
+    "プロフィールを開けませんでした。",
+    "おすすめ設定を利用できません。",
+    "おすすめは無効です。",
+    "おすすめを見るにはログインしてください。",
+    "おすすめを読み込み中…",
+    "まだおすすめはありません。",
+    "現在おすすめを利用できません。",
+    "設定を保存中…",
+    "保存できませんでした。再試行してください。",
+    "保存を確認できませんでした。設定を確認してください。",
+    "設定を再確認"
+  ],
+  "ko": [
+    "프로필을 이용할 수 없습니다.",
+    "프로필을 열 수 없습니다.",
+    "추천 설정을 이용할 수 없습니다.",
+    "추천이 꺼져 있습니다.",
+    "추천을 보려면 로그인하세요.",
+    "추천을 불러오는 중…",
+    "아직 추천이 없습니다.",
+    "현재 추천을 이용할 수 없습니다.",
+    "설정을 저장하는 중…",
+    "저장하지 못했습니다. 다시 시도하세요.",
+    "저장이 확인되지 않았습니다. 설정을 확인하세요.",
+    "설정 다시 확인"
+  ],
+  "id": [
+    "Profil tidak tersedia.",
+    "Profil tidak dapat dibuka.",
+    "Pengaturan rekomendasi tidak tersedia.",
+    "Rekomendasi dinonaktifkan.",
+    "Masuk untuk melihat rekomendasi.",
+    "Memuat rekomendasi…",
+    "Belum ada rekomendasi.",
+    "Rekomendasi saat ini tidak tersedia.",
+    "Menyimpan pengaturan…",
+    "Gagal menyimpan. Coba lagi.",
+    "Penyimpanan belum dikonfirmasi. Periksa pengaturan.",
+    "Periksa kembali pengaturan"
+  ]
+};
+const recommendationCountLabels={
+  "de": "Empfohlene Mitglieder: ",
+  "sk": "Počet odporúčaných členov: ",
+  "cs": "Počet doporučených členů: ",
+  "en": "Recommended members: ",
+  "pl": "Polecani członkowie: ",
+  "hu": "Ajánlott tagok: ",
+  "fr": "Membres recommandés : ",
+  "es": "Miembros recomendados: ",
+  "pt": "Membros recomendados: ",
+  "it": "Membri suggeriti: ",
+  "tr": "Önerilen üyeler: ",
+  "uk": "Рекомендовані учасники: ",
+  "ru": "Рекомендованные участники: ",
+  "ar": "الأعضاء الموصى بهم: ",
+  "hi": "सुझाए गए सदस्य: ",
+  "zh": "推荐成员：",
+  "ja": "おすすめメンバー：",
+  "ko": "추천 회원: ",
+  "id": "Anggota yang direkomendasikan: "
+};
+const recommendationStatusKeys=Object.keys(recommendationMessages);
+function recText(key){
+ if(currentLanguage==="de")return key;
+ const values=recommendationMessages[key];
+ const extra=recommendationExtraLocales[currentLanguage];
+ return extra?.[recommendationStatusKeys.indexOf(key)]||values?.[currentLanguage==="sk"?1:currentLanguage==="cs"?2:0]||key;
+}
 let recRequest=0,recWriteFlight=null,recReadScope=null;
 let recommendationStatus = "";
 function setRecommendationStatus(value) {
@@ -11029,8 +11270,7 @@ function setRecommendationStatus(value) {
   if (typeof value !== "number") {
     recStatus.textContent = recText(value);
   } else {
-    recStatus.textContent = currentLanguage === "sk" ? "Počet odporúčaných členov: " + value
-      : value + (value === 1 ? " Mitglied empfohlen" : " Mitglieder empfohlen");
+    recStatus.textContent = currentLanguage === "de" ? value + (value === 1 ? " Mitglied empfohlen" : " Mitglieder empfohlen") : (recommendationCountLabels[currentLanguage] || recommendationCountLabels.en) + value;
   }
 }
 function recommendationLabel(key) {

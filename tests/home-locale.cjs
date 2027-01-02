@@ -215,6 +215,19 @@ module.exports = async function checkHomeLocale(browser, width) {
   await page.click('#closeDetail');
   await language.selectOption('de');
   assert.equal(await member.locator('button').innerText(), 'Profil ansehen');
+  // All supported language choices update actual status and retry copy without reloading cards.
+  const counts={"de":"","sk":"Počet odporúčaných členov: ","cs":"Počet doporučených členů: ","en":"Recommended members: ","pl":"Polecani członkowie: ","hu":"Ajánlott tagok: ","fr":"Membres recommandés : ","es":"Miembros recomendados: ","pt":"Membros recomendados: ","it":"Membri suggeriti: ","tr":"Önerilen üyeler: ","uk":"Рекомендовані учасники: ","ru":"Рекомендованные участники: ","ar":"الأعضاء الموصى بهم: ","hi":"सुझाए गए सदस्य: ","zh":"推荐成员：","ja":"おすすめメンバー：","ko":"추천 회원: ","id":"Anggota yang direkomendasikan: "};
+  const guestMessages={"de":"Bitte anmelden, um Empfehlungen zu sehen.","sk":"Ak chceš vidieť odporúčania, prihlás sa.","cs":"Přihlas se pro zobrazení doporučení.","en":"Sign in to see recommendations.","pl":"Zaloguj się, aby zobaczyć rekomendacje.","hu":"Jelentkezz be az ajánlások megtekintéséhez.","fr":"Connectez-vous pour voir les recommandations.","es":"Inicia sesión para ver las recomendaciones.","pt":"Inicie sessão para ver as recomendações.","it":"Accedi per vedere i suggerimenti.","tr":"Önerileri görmek için giriş yap.","uk":"Увійдіть, щоб переглянути рекомендації.","ru":"Войдите, чтобы увидеть рекомендации.","ar":"سجّل الدخول لعرض التوصيات.","hi":"सुझाव देखने के लिए साइन इन करें।","zh":"请登录以查看推荐。","ja":"おすすめを見るにはログインしてください。","ko":"추천을 보려면 로그인하세요.","id":"Masuk untuk melihat rekomendasi."};
+  const retryMessages={"de":"Einstellung erneut prüfen","sk":"Znova skontrolovať nastavenie","cs":"Znovu zkontrolovat nastavení","en":"Check setting again","pl":"Sprawdź ustawienie ponownie","hu":"Beállítás ellenőrzése újra","fr":"Revérifier le paramètre","es":"Volver a comprobar la configuración","pt":"Verificar novamente a definição","it":"Controlla di nuovo l’impostazione","tr":"Ayarı tekrar kontrol et","uk":"Перевірити налаштування ще раз","ru":"Проверить настройку снова","ar":"تحقق من الإعداد مجددًا","hi":"सेटिंग फिर जाँचें","zh":"重新检查设置","ja":"設定を再確認","ko":"설정 다시 확인","id":"Periksa kembali pengaturan"};
+  await page.evaluate(()=>{window.__localeRecommendationCard=recRoot.querySelector('button');});
+  for(const [locale,prefix] of Object.entries(counts)){
+    await language.selectOption(locale);
+    assert.equal(await page.innerText('#recommendationsStatus'),locale==='de'?'1 Mitglied empfohlen':prefix+'1');
+    const labels=await page.evaluate(()=>[recText('Bitte anmelden, um Empfehlungen zu sehen.'),recRetry.textContent,recRoot.querySelector('button')===window.__localeRecommendationCard]);
+    assert.deepEqual(labels,[guestMessages[locale],retryMessages[locale],true]);
+    assert.equal(await member.locator('h3').innerText(),'Anzeigen');
+  }
+  await language.selectOption('de');
   assert.equal(recommendationRequests, 1, 'Switching languages should reuse the member list');
   assert.deepEqual(errors, []);
   await page.close();
