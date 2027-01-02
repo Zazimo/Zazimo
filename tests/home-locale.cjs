@@ -338,10 +338,29 @@ module.exports = async function checkHomeLocale(browser, width) {
   await page.fill('#date','2099-01-03T18:00');
   await page.fill('#description','Synthetic description');
   await page.selectOption('#category','Sport');
+  // Actual guest save errors are stable localized UI, never raw browser/transport exceptions.
+  await page.evaluate(async()=>{document.getElementById('name').value=' ';await saveActivity({preventDefault(){},currentTarget:document.getElementById('activityForm')});});
+  assert.equal(await page.locator('#saveStatus').getAttribute('data-message'),'invalid');
+  assert.equal(await page.innerText('#saveStatus'),"Enter a title, place, description, valid date and positive participant limit.");
+  await language.selectOption('sk');assert.equal(await page.innerText('#saveStatus'),"Vyplň názov, miesto, opis, platný termín a kladný počet účastníkov.");
+  await page.fill('#name','Synthetic cleanup activity');
+  await language.selectOption('en');
+  await page.evaluate(async()=>{const store=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key===storageKey)throw Error('synthetic private browser detail');return store.call(this,key,value);};try{await saveActivity({preventDefault(){},currentTarget:document.getElementById('activityForm')});}finally{Storage.prototype.setItem=store;}});
+  assert.equal(await page.locator('#saveStatus').getAttribute('data-message'),'failed');
+  assert.equal(await page.innerText('#saveStatus'),"Activity could not be saved. Check your entries and try again.");
+  assert.doesNotMatch(await page.innerText('#saveStatus'),/private browser detail/);
+  assert.equal(await page.inputValue('#name'),'Synthetic cleanup activity');
+  for(const locale of await language.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value))){
+    await language.selectOption(locale);
+    assert.ok((await page.innerText('#saveStatus')).trim());
+    if(locale!=='de')assert.notEqual(await page.innerText('#saveStatus'),"Aktivität konnte nicht gespeichert werden. Prüfe deine Eingaben und versuche es erneut.");
+  }
+  await language.selectOption('en');
   const beforeSave=await page.evaluate(()=>savedActivities.length);
   await page.evaluate(key=>{const remove=Storage.prototype.removeItem;window.restoreDraftRemove=()=>{Storage.prototype.removeItem=remove;};Storage.prototype.removeItem=function(name){if(name===key)throw new Error('synthetic unavailable storage');return remove.call(this,name);};},draftKey);
   await page.locator('#activityForm button[type="submit"]').click();
   await page.waitForFunction(()=>document.getElementById('draftStatus').dataset.message==='cleanupFailed');
+  assert.equal(await page.locator('#saveStatus').isVisible(),false);
   assert.equal(await page.evaluate(()=>savedActivities.length),beforeSave+1);
   assert.equal(await page.inputValue('#name'),'');
   assert.equal(await page.locator('#discardActivityDraft').isVisible(),true);
