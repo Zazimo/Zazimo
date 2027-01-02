@@ -165,3 +165,53 @@ for(const width of [390,1280]){
   }finally{await context.close();await browser.close();await close();}
  });
 }
+
+for(const width of [390,1280]){
+ test('actual app update preserves current page on offline or failed registration and retries at '+width,{timeout:90000},async()=>{
+  const {state,origin,close}=await fixture(true);
+  state.version='old';
+  const browser=await chromium.launch();
+  const context=await browser.newContext({locale:'de-DE',viewport:{width,height:844},serviceWorkers:'allow',reducedMotion:'reduce'});
+  const page=await context.newPage();
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await context.route('**/*',route=>new URL(route.request().url()).origin===new URL(origin).origin?route.continue():route.abort());
+  try{
+   await page.goto(origin,{waitUntil:'load'});
+   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+   assert.equal(await page.locator('#appUpdate').isVisible(),false,'first controller is not an update');
+   state.version='new';
+   assert.equal(await update(page),'activated');
+   await page.locator('#appUpdate').waitFor({state:'visible'});
+   await page.locator('#languageSelect').selectOption('sk');
+   assert.match(await page.innerText('#appUpdate'),/Aktualizovať/);
+   await page.evaluate(()=>{window.__updatePageSentinel='original';});
+   state.offline=true;await context.setOffline(true);
+   await page.locator('#appUpdate').click();
+   await page.locator('#appUpdateStatus').waitFor({state:'visible'});
+   assert.match(await page.innerText('#appUpdateStatus'),/Offline/);
+   assert.equal(await page.evaluate(()=>window.__updatePageSentinel),'original');
+   assert.equal(await page.locator('#appUpdate').isEnabled(),true);
+   state.offline=false;await context.setOffline(false);
+   await page.evaluate(()=>{
+    const sw=navigator.serviceWorker;
+    window.__originalGetRegistration=sw.getRegistration;
+    sw.getRegistration=()=>Promise.reject(Error('synthetic registration failure'));
+   });
+   await page.locator('#appUpdate').click();
+   await page.waitForFunction(()=>document.querySelector('#appUpdateStatus').textContent.includes('nepotvrdila'));
+   assert.equal(await page.evaluate(()=>window.__updatePageSentinel),'original');
+   assert.equal(await page.locator('#appUpdate').isEnabled(),true);
+   await page.locator('#languageSelect').selectOption('en');
+   assert.match(await page.innerText('#appUpdateStatus'),/Update not confirmed/);
+   await page.evaluate(()=>{
+    navigator.serviceWorker.getRegistration=window.__originalGetRegistration;
+    delete window.__originalGetRegistration;
+   });
+   await Promise.all([page.waitForNavigation({waitUntil:'load'}),page.locator('#appUpdate').click()]);
+   assert.equal(await page.evaluate(()=>window.__updatePageSentinel),undefined,'explicit successful retry reloaded the page');
+   assert.equal(await page.locator('#appUpdate').isVisible(),false);
+   assert.deepEqual(errors,[]);
+  }finally{await context.close();await browser.close();await close();}
+ });
+}
