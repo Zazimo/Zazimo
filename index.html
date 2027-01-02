@@ -10260,9 +10260,201 @@ function resetPrivateProfileReads(){
 }
 document.getElementById("logout").addEventListener("click",resetPrivateProfileReads);
 document.getElementById("saveBadgePreference").onclick=()=>badgePreferenceView.save();
-for(const option of document.querySelectorAll('input[name="premiumPlan"]'))option.addEventListener("change",()=>{document.getElementById("premiumPlanSummary").textContent=option.value==="yearly"?(currentLanguage==="sk"?"49,99 € ročne · úspora 21,89 € oproti mesačnému plánu · ukážka":"49,99 € jährlich · 21,89 € Ersparnis gegenüber Monatsabo · Vorschau"):(currentLanguage==="sk"?"5,99 € mesačne · 71,88 € za 12 mesiacov · ukážka":"5,99 € monatlich · 71,88 € in 12 Monaten · Vorschau");});let premiumStatusGeneration=0,premiumStatusController=null;
+for(const option of document.querySelectorAll('input[name="premiumPlan"]'))option.addEventListener("change",()=>{document.getElementById("premiumPlanSummary").textContent=option.value==="yearly"?(currentLanguage==="sk"?"49,99 € ročne · úspora 21,89 € oproti mesačnému plánu · ukážka":"49,99 € jährlich · 21,89 € Ersparnis gegenüber Monatsabo · Vorschau"):(currentLanguage==="sk"?"5,99 € mesačne · 71,88 € za 12 mesiacov · ukážka":"5,99 € monatlich · 71,88 € in 12 Monaten · Vorschau");});let premiumStatusGeneration=0,premiumStatusController=null,premiumStatusView=null;
+// Display-only snapshot; never used to determine entitlements or permissions.
+// A locale change does not dispatch a new membership request.
+const premiumStatusLabels={
+ "de": [
+  "Bitte anmelden, um deinen Mitgliedschaftsstatus zu sehen.",
+  "Mitgliedschaft wird geprüft…",
+  "Dein aktueller Tarif: Free",
+  "Premium aktiv bis ",
+  "Verbleibende Mitgliedschaftstage: ",
+  "Mitgliedschaftsstatus nicht verfügbar.",
+  "Erneut versuchen"
+ ],
+ "sk": [
+  "Prihlás sa, aby si videl stav členstva.",
+  "Overujem členstvo…",
+  "Tvoj aktuálny program: Free",
+  "Premium aktívne do ",
+  "Zostávajúce dni členstva: ",
+  "Stav členstva nie je dostupný.",
+  "Skúsiť znova"
+ ],
+ "cs": [
+  "Přihlas se pro zobrazení stavu členství.",
+  "Ověřuji členství…",
+  "Tvůj aktuální tarif: Free",
+  "Premium aktivní do ",
+  "Zbývající dny členství: ",
+  "Stav členství není dostupný.",
+  "Zkusit znovu"
+ ],
+ "en": [
+  "Sign in to see your membership status.",
+  "Checking membership…",
+  "Your current plan: Free",
+  "Premium active until ",
+  "Membership days remaining: ",
+  "Membership status unavailable.",
+  "Try again"
+ ],
+ "pl": [
+  "Zaloguj się, aby zobaczyć status członkostwa.",
+  "Sprawdzanie członkostwa…",
+  "Twój obecny plan: Free",
+  "Premium aktywne do ",
+  "Pozostałe dni członkostwa: ",
+  "Status członkostwa jest niedostępny.",
+  "Spróbuj ponownie"
+ ],
+ "hu": [
+  "Jelentkezz be a tagsági állapot megtekintéséhez.",
+  "Tagság ellenőrzése…",
+  "Jelenlegi csomagod: Free",
+  "Premium aktív eddig: ",
+  "Hátralévő tagsági napok: ",
+  "A tagsági állapot nem érhető el.",
+  "Próbáld újra"
+ ],
+ "fr": [
+  "Connectez-vous pour voir votre statut d’abonnement.",
+  "Vérification de l’abonnement…",
+  "Votre forfait actuel : Free",
+  "Premium actif jusqu’au ",
+  "Jours d’abonnement restants : ",
+  "Statut d’abonnement indisponible.",
+  "Réessayer"
+ ],
+ "es": [
+  "Inicia sesión para ver el estado de tu membresía.",
+  "Comprobando membresía…",
+  "Tu plan actual: Free",
+  "Premium activo hasta ",
+  "Días de membresía restantes: ",
+  "Estado de membresía no disponible.",
+  "Intentar de nuevo"
+ ],
+ "pt": [
+  "Inicie sessão para ver o estado da sua adesão.",
+  "A verificar a adesão…",
+  "O seu plano atual: Free",
+  "Premium ativo até ",
+  "Dias de adesão restantes: ",
+  "Estado da adesão indisponível.",
+  "Tentar novamente"
+ ],
+ "it": [
+  "Accedi per vedere lo stato della tua iscrizione.",
+  "Verifica dell’iscrizione…",
+  "Il tuo piano attuale: Free",
+  "Premium attivo fino al ",
+  "Giorni di iscrizione rimanenti: ",
+  "Stato dell’iscrizione non disponibile.",
+  "Riprova"
+ ],
+ "tr": [
+  "Üyelik durumunu görmek için giriş yap.",
+  "Üyelik kontrol ediliyor…",
+  "Mevcut planın: Free",
+  "Premium bitiş tarihi: ",
+  "Kalan üyelik günü: ",
+  "Üyelik durumu kullanılamıyor.",
+  "Tekrar dene"
+ ],
+ "uk": [
+  "Увійдіть, щоб переглянути стан членства.",
+  "Перевірка членства…",
+  "Ваш поточний тариф: Free",
+  "Premium діє до ",
+  "Залишилося днів членства: ",
+  "Стан членства недоступний.",
+  "Спробувати ще раз"
+ ],
+ "ru": [
+  "Войдите, чтобы посмотреть статус подписки.",
+  "Проверка подписки…",
+  "Ваш текущий тариф: Free",
+  "Premium действует до ",
+  "Осталось дней подписки: ",
+  "Статус подписки недоступен.",
+  "Повторить попытку"
+ ],
+ "ar": [
+  "سجّل الدخول لعرض حالة عضويتك.",
+  "جارٍ التحقق من العضوية…",
+  "خطتك الحالية: Free",
+  "Premium نشط حتى ",
+  "أيام العضوية المتبقية: ",
+  "حالة العضوية غير متاحة.",
+  "حاول مجددًا"
+ ],
+ "hi": [
+  "सदस्यता की स्थिति देखने के लिए साइन इन करें।",
+  "सदस्यता की जाँच हो रही है…",
+  "आपकी वर्तमान योजना: Free",
+  "Premium सक्रिय है इस तारीख तक: ",
+  "सदस्यता के शेष दिन: ",
+  "सदस्यता की स्थिति उपलब्ध नहीं है।",
+  "फिर कोशिश करें"
+ ],
+ "zh": [
+  "请登录以查看会员状态。",
+  "正在检查会员状态…",
+  "当前套餐：Free",
+  "Premium 有效期至 ",
+  "会员剩余天数：",
+  "会员状态暂不可用。",
+  "重试"
+ ],
+ "ja": [
+  "会員状況を確認するにはログインしてください。",
+  "会員状況を確認中…",
+  "現在のプラン：Free",
+  "Premium 有効期限：",
+  "会員資格の残り日数：",
+  "会員状況を確認できません。",
+  "再試行"
+ ],
+ "ko": [
+  "멤버십 상태를 보려면 로그인하세요.",
+  "멤버십 확인 중…",
+  "현재 요금제: Free",
+  "Premium 유효 기간: ",
+  "남은 멤버십 일수: ",
+  "멤버십 상태를 확인할 수 없습니다.",
+  "다시 시도"
+ ],
+ "id": [
+  "Masuk untuk melihat status keanggotaan Anda.",
+  "Memeriksa keanggotaan…",
+  "Paket Anda saat ini: Free",
+  "Premium aktif hingga ",
+  "Sisa hari keanggotaan: ",
+  "Status keanggotaan tidak tersedia.",
+  "Coba lagi"
+ ]
+};
+function renderPremiumStatus(){
+ const status=document.getElementById("premiumAccountStatus"),hint=document.getElementById("premiumExpiryHint"),retry=document.getElementById("premiumStatusRetry");
+ const labels=premiumStatusLabels[currentLanguage]||premiumStatusLabels.en;
+ const view=premiumStatusView;
+ retry.textContent=labels[6];retry.hidden=true;hint.textContent="";
+ if(!view||view.user!==(session?.user?.id||null)||view.epoch!==avatarAccountEpoch||logoutInProgress||document.getElementById("premiumPanel").classList.contains("hidden")){
+  status.textContent="";return;
+ }
+ if(view.kind==="guest"){status.textContent=labels[0];return;}
+ if(view.kind==="loading"){status.textContent=labels[1];return;}
+ if(view.kind==="unavailable"){status.textContent=labels[5];retry.hidden=false;return;}
+ const now=Date.now();
+ if(view.expiry>now){
+  status.textContent=labels[3]+new Date(view.expiry).toLocaleString(currentLanguage,{dateStyle:"medium",timeStyle:"short"});
+  hint.textContent=labels[4]+Math.ceil((view.expiry-now)/86400000);
+ }else status.textContent=labels[2];
+}
 function resetPremiumStatus(){
- ++premiumStatusGeneration;premiumStatusController?.abort();premiumStatusController=null;
+ ++premiumStatusGeneration;premiumStatusController?.abort();premiumStatusController=null;premiumStatusView=null;
  document.getElementById("premiumAccountStatus").textContent="";
  document.getElementById("premiumExpiryHint").textContent="";
  document.getElementById("premiumStatusRetry").hidden=true;
@@ -10270,23 +10462,19 @@ function resetPremiumStatus(){
 async function loadPremiumStatus(){
  resetPremiumStatus();
  const {user,active,request}=accountReader(),generation=premiumStatusGeneration;
- const panel=document.getElementById("premiumPanel"),status=document.getElementById("premiumAccountStatus"),hint=document.getElementById("premiumExpiryHint"),retry=document.getElementById("premiumStatusRetry");
+ const panel=document.getElementById("premiumPanel"),epoch=avatarAccountEpoch;
  if(panel.classList.contains("hidden"))return;
- status.textContent=user?"Mitgliedschaft wird geprüft…":"Bitte anmelden, um deinen Mitgliedschaftsstatus zu sehen.";
+ const view=premiumStatusView={user:user||null,epoch,kind:user?"loading":"guest",expiry:0};
+ renderPremiumStatus();
  if(!user)return;
  const controller=new AbortController();premiumStatusController=controller;
- const current=()=>active()&&generation===premiumStatusGeneration&&!panel.classList.contains("hidden");
+ const current=()=>active()&&generation===premiumStatusGeneration&&premiumStatusView===view&&!panel.classList.contains("hidden");
  const canSend=()=>current()&&navigator.onLine&&!controller.signal.aborted;
  try{
   const expiry=await boundedMemberPreferenceRequest(controller,()=>readOwnPremiumExpiry(user,request,canSend,controller.signal));
   if(!canSend())throw Error("Membership read retired");
-  const now=Date.now();
-  if(expiry>now){
-   const days=Math.ceil((expiry-now)/86400000);
-   hint.textContent=currentLanguage==="sk"?"Zostávajúce dni členstva: "+days:"Verbleibende Mitgliedschaftstage: "+days;
-  }
-  status.textContent=expiry>now?"Premium aktiv bis "+new Date(expiry).toLocaleString(document.documentElement.lang||"de",{dateStyle:"medium",timeStyle:"short"}):"Dein aktueller Tarif: Free";
- }catch{if(current()){status.textContent="Mitgliedschaftsstatus nicht verfügbar.";retry.hidden=false;}}
+  view.kind="resolved";view.expiry=expiry;renderPremiumStatus();
+ }catch{if(current()){view.kind="unavailable";renderPremiumStatus();}}
  finally{if(premiumStatusController===controller)premiumStatusController=null;}
 }
 document.getElementById("premiumOpen").addEventListener("click",loadPremiumStatus);
@@ -10973,6 +11161,7 @@ function translateStatic() {
   translateProfileVisibility();
   translateEducationControls();
   translateAccountPrivacy();
+  renderPremiumStatus();
   translateJoinedCalendar();
   refreshDirectorySearchStatus();
   if(typeof renderNewMemberGuide==='function')renderNewMemberGuide();

@@ -15,6 +15,8 @@ module.exports = async function checkHomeLocale(browser, width) {
     category: 'Sport', starts_at: '2099-01-02T18:00:00Z', capacity: 10, organizer_id: 'host'
   };
   let recommendationRequests = 0;
+  let premiumMode=null,premiumRequests=0;
+  const premiumExpiry=new Date(Date.now()+3*86400000).toISOString();
   const feedRequests = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -27,6 +29,11 @@ module.exports = async function checkHomeLocale(browser, width) {
         user_id: '00000000-0000-4000-8000-000000000002', display_name: 'Anzeigen',
         common_interests: ['Heute', 'Beziehung'], distance_km: 8.6
       }] });
+    }
+    if(premiumMode!==null&&url.pathname==='/rest/v1/premium_entitlements'&&url.searchParams.get('select')==='user_id,valid_until'){
+      premiumRequests++;
+      const actor=url.searchParams.get('user_id')?.slice(3);
+      return route.fulfill({json:premiumMode==='active'?[{user_id:actor,valid_until:premiumExpiry}]:premiumMode==='invalid'?[{user_id:actor,valid_until:'invalid'}]:[]});
     }
     if (url.pathname.startsWith('/rest/v1/')) {
       if (url.pathname === '/rest/v1/events') feedRequests.push(route.request().headers().authorization);
@@ -229,6 +236,55 @@ module.exports = async function checkHomeLocale(browser, width) {
   }
   await language.selectOption('de');
   assert.equal(recommendationRequests, 1, 'Switching languages should reuse the member list');
+  // Membership view is localized without additional reads or stale account data.
+  premiumMode='free';
+  await page.click('#premiumOpen');
+  await page.waitForFunction(()=>document.getElementById('premiumAccountStatus').textContent==='Dein aktueller Tarif: Free');
+  const freeReads=premiumRequests;
+  for(const locale of await language.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value))){
+    await language.selectOption(locale);
+    const shown=await page.innerText('#premiumAccountStatus');
+    assert.match(shown,/Free/);
+    if(locale!=='de')assert.doesNotMatch(shown,/Dein aktueller Tarif/);
+    assert.equal(await page.innerText('#premiumExpiryHint'),'');
+  }
+  assert.equal(premiumRequests,freeReads,'Locale switch must not re-read membership');
+  await language.selectOption('en');
+  assert.equal(await page.innerText('#premiumAccountStatus'),'Your current plan: Free');
+  await page.click('#premiumClose');
+  premiumMode='active';
+  await page.click('#premiumOpen');
+  await page.waitForFunction(()=>document.getElementById('premiumAccountStatus').textContent.startsWith('Premium active until '));
+  assert.equal(await page.innerText('#premiumExpiryHint'),'Membership days remaining: 3');
+  const activeReads=premiumRequests;
+  await language.selectOption('sk');
+  assert.match(await page.innerText('#premiumAccountStatus'),/^Premium aktívne do /);
+  assert.equal(await page.innerText('#premiumExpiryHint'),'Zostávajúce dni členstva: 3');
+  assert.equal(premiumRequests,activeReads);
+  await page.click('#premiumClose');
+  assert.equal(await page.innerText('#premiumAccountStatus'),'');
+  assert.equal(await page.innerText('#premiumExpiryHint'),'');
+  premiumMode='invalid';
+  await page.click('#premiumOpen');
+  await page.waitForFunction(()=>document.getElementById('premiumAccountStatus').textContent==='Stav členstva nie je dostupný.');
+  assert.equal(await page.locator('#premiumStatusRetry').isVisible(),true);
+  await language.selectOption('en');
+  assert.equal(await page.innerText('#premiumAccountStatus'),'Membership status unavailable.');
+  assert.equal(await page.innerText('#premiumStatusRetry'),'Try again');
+  assert.equal(await page.innerText('#premiumExpiryHint'),'');
+  premiumMode='free';
+  await page.click('#premiumStatusRetry');
+  await page.waitForFunction(()=>document.getElementById('premiumAccountStatus').textContent==='Your current plan: Free');
+  assert.equal(await page.locator('#premiumStatusRetry').isVisible(),false);
+  await page.click('#premiumClose');
+  await page.evaluate(()=>{session=null;resetPremiumStatus();});
+  const guestReads=premiumRequests;
+  await page.click('#premiumOpen');
+  assert.equal(await page.innerText('#premiumAccountStatus'),'Sign in to see your membership status.');
+  await language.selectOption('fr');
+  assert.equal(await page.innerText('#premiumAccountStatus'),'Connectez-vous pour voir votre statut d’abonnement.');
+  assert.equal(premiumRequests,guestReads,'Guest membership view must not query');
+  await page.click('#premiumClose');
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Home language checks passed at ' + width + 'px');
