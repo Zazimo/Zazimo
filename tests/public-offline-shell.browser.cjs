@@ -154,7 +154,20 @@ for(const width of [390,1280]){
    assert.equal(await page.inputValue('#languageSelect'),'sk');
    assert.equal(await page.innerText('#userState'),'Režim hosťa');
    assert.equal(await page.getAttribute('html','data-theme'),theme);
-   assert.equal(await page.evaluate(()=>typeof activityPhotoDimensions),'function');
+   // The live root retains the original local-only preview helper, not the
+   // integrated activity-cover candidate. Verify its observable behavior
+   // offline instead of requiring a global from the unreleased helper.
+   const photo=page.locator('#activityPhoto');
+   const preview=page.locator('#activityPhotoPreview');
+   const status=page.locator('#activityPhotoStatus');
+   await photo.setInputFiles({name:'offline-preview.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=','base64')});
+   assert.equal(await preview.evaluate(img=>img.hidden),false);
+   assert.match(await preview.getAttribute('src'),/^blob:/);
+   assert.match(await status.textContent(),/Vorschau bereit/);
+   await photo.setInputFiles([]);
+   assert.equal(await preview.evaluate(img=>img.hidden),true);
+   assert.equal(await preview.getAttribute('src'),null);
+   assert.equal(await status.textContent(),'');
    assert.equal(await catalogRead(page),catalog);
    await page.locator('[data-hero-search="Wandern"]').click();
    assert.equal(await page.inputValue('#activitySearch'),'Turistika');
