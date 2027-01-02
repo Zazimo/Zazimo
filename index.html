@@ -11156,7 +11156,7 @@ const connectionStatus=document.getElementById("connectionStatus");function upda
 const appUpdateButton=document.getElementById("appUpdate"),appUpdateStatus=document.getElementById("appUpdateStatus");
 if("serviceWorker" in navigator){
  const sw=navigator.serviceWorker;
- let refreshing=false,hadController=Boolean(sw.controller),updateState="";
+ let refreshing=false,hadController=Boolean(sw.controller),updateState="",activationPending=false;
  const updateLabels={
   de:["Aktualisieren","Aktualisierung wird vorbereitet…","Offline. Stelle die Verbindung wieder her und versuche es erneut.","Aktualisierung nicht bestätigt. Bitte erneut versuchen."],
   sk:["Aktualizovať","Pripravuje sa aktualizácia…","Offline. Obnov pripojenie a skús to znova.","Aktualizácia sa nepotvrdila. Skús to znova."],
@@ -11186,18 +11186,19 @@ if("serviceWorker" in navigator){
   appUpdateStatus.classList.toggle("hidden",!message);
   appUpdateButton.disabled=refreshing;
  }
- function showAppUpdate(){appUpdateButton.classList.remove("hidden");renderAppUpdate();}
+ function showAppUpdate(waiting=false){activationPending=waiting;appUpdateButton.classList.remove("hidden");renderAppUpdate();}
  languageSelect.addEventListener("change",renderAppUpdate);
  sw.addEventListener("controllerchange",()=>{
   if(!hadController){hadController=Boolean(sw.controller);return;}
+  activationPending=false;
   if(!refreshing)showAppUpdate();
  });
  sw.ready.then(registration=>{
-  if(registration.waiting)showAppUpdate();
+  if(registration.waiting)showAppUpdate(true);
   registration.addEventListener("updatefound",()=>{
    const worker=registration.installing;
    if(worker)worker.addEventListener("statechange",()=>{
-    if(worker.state==="installed"&&sw.controller)showAppUpdate();
+    if(worker.state==="installed"&&sw.controller&&registration.waiting)showAppUpdate(true);
    });
   });
  }).catch(()=>{});
@@ -11215,13 +11216,13 @@ if("serviceWorker" in navigator){
   try{
    const registration=await Promise.race([sw.getRegistration(new URL("./",location.href).href),interrupted]);
    if(!registration||!navigator.onLine)throw Error("Update unavailable");
-   if(registration.waiting&&sw.controller===startingController){
+   if((registration.waiting||activationPending)&&sw.controller===startingController){
     const changed=new Promise(resolve=>{
      controllerChanged=()=>{if(sw.controller&&sw.controller!==startingController)resolve();};
      sw.addEventListener("controllerchange",controllerChanged);
      controllerChanged();
     });
-    if(sw.controller===startingController)registration.waiting.postMessage({type:"SKIP_WAITING"});
+    if(sw.controller===startingController)registration.waiting?.postMessage({type:"SKIP_WAITING"});
     await Promise.race([changed,interrupted]);
    }
    if(!sw.controller||!navigator.onLine)throw Error("Update unavailable");

@@ -193,10 +193,25 @@ for(const width of [390,1280]){
    assert.equal(await page.evaluate(()=>window.__updatePageSentinel),'original');
    assert.equal(await page.locator('#appUpdate').isEnabled(),true);
    state.offline=false;await context.setOffline(false);
+   // Lose the connection while a registration lookup is pending; a second
+   // click must not start another lookup, and a late result cannot reload.
    await page.evaluate(()=>{
     const sw=navigator.serviceWorker;
     window.__originalGetRegistration=sw.getRegistration;
-    sw.getRegistration=()=>Promise.reject(Error('synthetic registration failure'));
+    window.__updateLookups=0;
+    sw.getRegistration=()=>{window.__updateLookups++;return new Promise(resolve=>{window.__resolveUpdateLookup=resolve;});};
+   });
+   await page.locator('#appUpdate').click();
+   await page.waitForFunction(()=>document.querySelector('#appUpdate').disabled);
+   await page.evaluate(()=>document.querySelector('#appUpdate').dispatchEvent(new MouseEvent('click')));
+   assert.equal(await page.evaluate(()=>window.__updateLookups),1);
+   state.offline=true;await context.setOffline(true);
+   await page.waitForFunction(()=>!document.querySelector('#appUpdate').disabled&&document.querySelector('#appUpdateStatus').textContent.includes('Offline'));
+   await page.evaluate(async()=>window.__resolveUpdateLookup(await window.__originalGetRegistration.call(navigator.serviceWorker)));
+   assert.equal(await page.evaluate(()=>window.__updatePageSentinel),'original');
+   state.offline=false;await context.setOffline(false);
+   await page.evaluate(()=>{
+    navigator.serviceWorker.getRegistration=()=>Promise.reject(Error('synthetic registration failure'));
    });
    await page.locator('#appUpdate').click();
    await page.waitForFunction(()=>document.querySelector('#appUpdateStatus').textContent.includes('nepotvrdila'));
