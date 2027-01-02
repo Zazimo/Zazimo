@@ -547,7 +547,7 @@ async function checkDirectory(browser, viewport) {
   assert.deepEqual(await page.evaluate(()=>[demo.presenceWrites,document.getElementById('presencePrivacy').open,document.getElementById('presenceSave').disabled,document.getElementById('presenceStatus').textContent]),[1,false,true,'']);
   // Relationship and badge preferences recover uncertain saves without changing product rules.
   await page.evaluate(async()=>{
-    const original=api;demo.preferenceWrites=[];demo.relationshipPreference={seeking_relationship:true,anti_dating:false};demo.badgeVisible=true;
+    const original=api;demo.preferenceWrites=[];demo.relationshipPreference={seeking_relationship:true,anti_dating:false};demo.badgePreferences=new Map([[session.user.id,true]]);
     api=async(path,options,guard,...rest)=>{
       if(path.includes('/relationship_preferences')||path.includes('/premium_badge_preferences')){
         if(!guard())throw Error('Retired preference');
@@ -555,11 +555,13 @@ async function checkDirectory(browser, viewport) {
         if(options.method==='POST'){
           const row=JSON.parse(options.body);demo.preferenceWrites.push(row);
           if(relationship)demo.relationshipPreference={seeking_relationship:row.seeking_relationship,anti_dating:row.anti_dating};
-          else demo.badgeVisible=row.show_badge;
+          else demo.badgePreferences.set(row.user_id,row.show_badge);
           throw Error('Simulated lost response');
         }
-        return [{user_id:session.user.id,...(relationship?demo.relationshipPreference:{show_badge:demo.badgeVisible})}];
+        if(!relationship&&!demo.badgePreferences.has(session.user.id))return [];
+        return [{user_id:session.user.id,...(relationship?demo.relationshipPreference:{show_badge:demo.badgePreferences.get(session.user.id)})}];
       }
+      if(path.endsWith('/rpc/active_premium_members'))return demo.badgePreferences.get(demo.session(1).user.id)===false?[]:[{member_id:demo.session(1).user.id}];
       return original(path,options,guard,...rest);
     };
     document.getElementById('relationshipPrivacy').open=true;
@@ -569,7 +571,17 @@ async function checkDirectory(browser, viewport) {
   await page.evaluate(async()=>{document.getElementById('relationshipMode').value='anti';await document.getElementById('relationshipSave').onclick();document.getElementById('showPremiumBadge').checked=false;await document.getElementById('saveBadgePreference').onclick();});
   assert.deepEqual(await page.evaluate(()=>demo.preferenceWrites.map(({user_id,...row})=>row)),[{seeking_relationship:false,anti_dating:true},{show_badge:false}]);
   assert.deepEqual(await page.evaluate(()=>[document.getElementById('relationshipStatus').textContent,document.getElementById('badgePreferenceStatus').textContent]),['Aktuelle Einstellung bestätigt.','Aktuelle Einstellung bestätigt.']);
-  await page.evaluate(async()=>{await setSession(demo.session(2));await setSession(demo.session(1));await document.getElementById('relationshipSave').onclick();});
+  // Badge visibility is independent of the authoritative entitlement read.
+  await page.evaluate(async()=>{
+    demo.delaySearch=false;demo.noPremium=false;
+    document.getElementById('peoplePanel').classList.remove('hidden');
+    await loadPeoplePremium();
+  });
+  assert.deepEqual(await page.evaluate(()=>[premiumMemberIds.has(session.user.id),peoplePremiumUntil>Date.now(),document.getElementById('premiumCity').disabled,document.querySelector('#nearbyRadius option[value="10"]').disabled]),[false,true,false,false]);
+  await page.evaluate(async()=>{await setSession(demo.session(2));await badgePreferenceView.load();});
+  assert.equal(await page.locator('#showPremiumBadge').isChecked(),true);
+  await page.evaluate(async()=>{await setSession(demo.session(1));await badgePreferenceView.load();await document.getElementById('relationshipSave').onclick();});
+  assert.equal(await page.locator('#showPremiumBadge').isChecked(),false);
   assert.deepEqual(await page.evaluate(()=>[demo.preferenceWrites.length,document.getElementById('relationshipPrivacy').open,document.getElementById('relationshipSave').disabled]),[2,false,true]);
   // History settings use an owner-scoped snapshot; an uncertain write is never replayed.
   await page.evaluate(()=>{
