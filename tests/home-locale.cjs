@@ -296,6 +296,16 @@ module.exports = async function checkHomeLocale(browser, width) {
   await page.reload();
   await page.locator('.hero button[onclick="showForm()"]').click();
   assert.equal(await page.inputValue('#category'),'Sport');
+  // A failed local discard must not reset the editor or claim that its stored draft is gone.
+  await page.evaluate(key=>{const remove=Storage.prototype.removeItem;window.restoreDraftRemove=()=>{Storage.prototype.removeItem=remove;};Storage.prototype.removeItem=function(name){if(name===key)throw new Error('synthetic unavailable storage');return remove.call(this,name);};},draftKey);
+  await page.click('#discardActivityDraft');
+  assert.equal(await page.inputValue('#category'),'Sport');
+  assert.equal(await page.evaluate(key=>JSON.parse(localStorage.getItem(key))?.category,draftKey),'Sport');
+  assert.equal(await page.innerText('#draftStatus'),'Entwurf konnte nicht verworfen werden. Bitte erneut versuchen.');
+  assert.equal(await page.locator('#discardActivityDraft').isVisible(),true);
+  await language.selectOption('en');
+  assert.equal(await page.innerText('#draftStatus'),'Draft could not be discarded. Please try again.');
+  await page.evaluate(()=>window.restoreDraftRemove());
   await page.click('#discardActivityDraft');
   assert.equal(await page.inputValue('#category'),'');
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),null);
@@ -320,6 +330,29 @@ module.exports = async function checkHomeLocale(browser, width) {
   await page.evaluate(()=>{session=null;updateActivityPreview();});
   await language.selectOption('en');
   assert.equal(await page.innerText('#storageNotice'),'Without signing in, activities are saved only in this browser.');
+  // A successfully saved local activity must never be resubmitted merely because
+  // removing its old draft failed. Keep the cleanup warning visible and retryable.
+  await page.fill('#name','Synthetic cleanup activity');
+  await page.fill('#place','Synthetic meeting point');
+  await page.fill('#date','2099-01-03T18:00');
+  await page.fill('#description','Synthetic description');
+  await page.selectOption('#category','Sport');
+  const beforeSave=await page.evaluate(()=>savedActivities.length);
+  await page.evaluate(key=>{const remove=Storage.prototype.removeItem;window.restoreDraftRemove=()=>{Storage.prototype.removeItem=remove;};Storage.prototype.removeItem=function(name){if(name===key)throw new Error('synthetic unavailable storage');return remove.call(this,name);};},draftKey);
+  await page.locator('#activityForm button[type="submit"]').click();
+  await page.waitForFunction(()=>document.getElementById('draftStatus').dataset.message==='cleanupFailed');
+  assert.equal(await page.evaluate(()=>savedActivities.length),beforeSave+1);
+  assert.equal(await page.inputValue('#name'),'');
+  assert.equal(await page.locator('#discardActivityDraft').isVisible(),true);
+  assert.equal(await page.innerText('#draftStatus'),'Activity saved. The old draft could not be removed. Discard it before reloading.');
+  assert.equal(await page.evaluate(key=>JSON.parse(localStorage.getItem(key))?.name,draftKey),'Synthetic cleanup activity');
+  await page.evaluate(()=>showForm());
+  assert.equal(await page.inputValue('#name'),'');
+  assert.equal(await page.evaluate(()=>savedActivities.length),beforeSave+1);
+  await page.evaluate(()=>window.restoreDraftRemove());
+  await page.click('#discardActivityDraft');
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),null);
+  assert.equal(await page.innerText('#draftStatus'),'');
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Home language checks passed at ' + width + 'px');
