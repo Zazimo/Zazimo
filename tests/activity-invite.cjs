@@ -19,7 +19,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  const noop=()=>{};
  const context={
   document:{getElementById:el,querySelectorAll:()=>[]},URLSearchParams,URL,location,history,navigator:{onLine:true},
-  currentLanguage:"en",session:null,remoteActivities:[],participants:[],participantRefreshGeneration:0,
+  currentLanguage:"en",uiText:key=>key,session:null,remoteActivities:[],participants:[],participantRefreshGeneration:0,
   feedCalls:[],rendered:[],refreshProfiles:noop,
   fetchAllRestRows:async path=>{context.feedCalls.push(path);return [];},
   render:()=>{context.rendered.push(context.remoteActivities.map(row=>row.id));},
@@ -48,7 +48,7 @@ function harness(respond,search="?event=fixture-2",attendance=async()=>{}){
  assert.ok(galleryStart>=0&&galleryEnd>galleryStart);
  const boundedStart=source.indexOf("async function readEventAttachmentMetadata("),boundedEnd=source.indexOf("\nfunction validEventAttachmentName",boundedStart);
  assert.ok(boundedStart>=0&&boundedEnd>boundedStart);
- vm.runInNewContext(source.slice(boundedStart,boundedEnd)+"\n"+source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function retireSocialFeed(")+"\n"+line("function resetSocialFeed(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
+ vm.runInNewContext(source.slice(boundedStart,boundedEnd)+"\n"+source.slice(persistenceStart,persistenceEnd)+"\n"+source.slice(categoryStart,categoryEnd)+"\n"+source.slice(begin,end)+"\n"+source.slice(galleryStart,galleryEnd)+"\n"+line("let feedGeneration=")+"\n"+line("function retireSocialFeed(")+"\n"+line("function resetSocialFeed(")+"\n"+line("function renderActivityStorageNotice(")+"\n"+line("async function setSession(")+"\n"+line("async function authenticate("),context);
  return {...context,context,el,account,calls,shown,notice:el("linkedActivityStatus"),action:el("linkedActivityAction"),
   status:el("authStatus"),dialog:el("eventDialog"),close(){el("eventDialog").close();context.closeLinkedActivity();}};
 }
@@ -60,6 +60,7 @@ test("fresh sign-in opens the exact shared activity without a poll",async()=>{
  assert.equal(h.calls.length,0);
  await h.authenticate("login");
  assert.equal(h.status.textContent,"Erfolgreich angemeldet.");
+ assert.equal(h.el("storageNotice").textContent,"Nach erfolgreichem Speichern wird die Aktivität online gespeichert.");
  assert.match(h.calls[1],/\/rest\/v1\/events\?select=.*&id=eq\.fixture-2&limit=1$/);
  await new Promise(setImmediate);
  assert.deepEqual(h.shown.map(row=>[row.id,row.name]),[["fixture-2","Synthetic invite"]]);
@@ -137,6 +138,7 @@ test("account change drops a late response from the old session",async()=>{
  await h.setSession(h.account);
  const pending=tick();
  await h.setSession(null);
+ assert.equal(h.el("storageNotice").textContent,"Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.");
  await h.setSession(h.account);
  finish([{id:"fixture-2",title:"Old session result"}]);
  await pending;
