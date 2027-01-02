@@ -7,6 +7,8 @@ on:
       - 'data/interest-catalog.json'
       - 'manifest.webmanifest'
       - 'homepage-shortcuts.js'
+      - 'activity-photo-preview.js'
+      - 'index.html'
       - 'zazimo-icon.svg'
       - '.github/workflows/public-offline-shell.yml'
   pull_request:
@@ -16,6 +18,8 @@ on:
       - 'data/interest-catalog.json'
       - 'manifest.webmanifest'
       - 'homepage-shortcuts.js'
+      - 'activity-photo-preview.js'
+      - 'index.html'
       - 'zazimo-icon.svg'
       - '.github/workflows/public-offline-shell.yml'
   workflow_dispatch:

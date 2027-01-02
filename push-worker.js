@@ -23,8 +23,8 @@ self.addEventListener("notificationclick",event=>{
 });
 
 // Cache only complete public application shell assets. Never cache authenticated API responses.
-const SHELL_CACHE="zazimo-shell-v13-complete-public-shell";
-const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg","./homepage-shortcuts.js","./data/interest-catalog.json"];
+const SHELL_CACHE="zazimo-shell-v14-complete-app-shell";
+const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg","./homepage-shortcuts.js","./activity-photo-preview.js","./data/interest-catalog.json"];
 const shellRequest=path=>new Request(new URL(path,self.registration.scope),{credentials:"omit",redirect:"error",cache:"reload"});
 const canCacheShell=(response,request)=>response.status===200&&response.type==="basic"&&!response.redirected&&response.url===request.url&&!response.headers.has("Set-Cookie")&&!/\b(?:private|no-store)\b/i.test(response.headers.get("Cache-Control")||"")&&!/(?:^|,)\s*(?:cookie|authorization|\*)\s*(?:,|$)/i.test(response.headers.get("Vary")||"");
 self.addEventListener("install",event=>{
