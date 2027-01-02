@@ -553,7 +553,7 @@ function editorStaffHarness(sourceText=source){
  const saveStart=sourceText.indexOf("let activitySavePending=false;"),saveEnd=sourceText.indexOf('document.getElementById("activitySearch")',saveStart);
  assert.ok(helperStart>=0&&helperEnd>helperStart&&saveStart>=0&&saveEnd>saveStart);
  const fields={},calls=[],alerts=[],opens=[],refreshes=[],markers=new Map();
- const node=tag=>({tag,children:[],handlers:{},isConnected:true,disabled:false,open:false,value:"",hidden:false,textContent:"",classList:{add(){},remove(){}},
+ const node=tag=>({tag,children:[],handlers:{},dataset:{},isConnected:true,disabled:false,open:false,value:"",hidden:false,textContent:"",classList:{add(){},remove(){}},
   append(...children){this.children.push(...children);},replaceChildren(){this.children=[];this.textContent="";},setAttribute(){},addEventListener(name,fn){this.handlers[name]=fn;},querySelector(){return this.submit??=node("submit");},reset(){}});
  const el=id=>fields[id]??=node(id);
  const context={AbortController,performance,setTimeout,clearTimeout,crypto:require("node:crypto").webcrypto,TextEncoder,navigator:{onLine:true},showEventMembers:()=>opens.push("roster"),session:{user:{id:"viewer"}},avatarAccountEpoch:0,logoutInProgress:false,currentLanguage:"de",activityEditorRevision:0,draftFields:["name","place","date","capacity","description","category","subcategory"],savedActivities:[],storageKey:"guest",publicProfiles:[{id:"target",display_name:"Target"}],participants:[],uiText:x=>x,presenceAvatar:()=>node("avatar"),document:{getElementById:el,createElement:node,createTextNode:x=>x},window:{localStorage:{setItem(){}},sessionStorage:{getItem:k=>markers.get(k)??null,setItem:(k,v)=>markers.set(k,v),removeItem:k=>markers.delete(k)},scrollTo(){}},syncSubcategoryOptions(){},showForm:mode=>opens.push(mode),clearActivityDraft(){},render(){},updateActivityPreview(){},refreshRemote:async()=>refreshes.push("remote"),refreshParticipants:async()=>refreshes.push("participants"),confirm:()=>true,alert:m=>alerts.push(m),api:async(path,options,guard)=>{calls.push({path,options,guard});if(guard&&!guard())throw Error("Retired request");return context.respond(path,options,guard);}};
@@ -659,6 +659,28 @@ test("a late edit preflight cannot dispatch after its monotonic lease expires",a
  h.context.respond=async()=>{now=15001;return [{id:"event",organizer_id:"viewer"}];};
  await h.submit();assert.equal(h.calls.length,1);assert.equal(h.calls[0].guard(),false);assert.equal(h.el("activityForm").querySelector().disabled,false);
 });
+test("activity save feedback never publishes raw preflight failures and preserves the draft",async()=>{
+ const h=editorStaffHarness();h.fill("Keep","","event");
+ h.context.respond=async()=>{throw Error("synthetic transport detail: private-field");};
+ await h.submit();
+ assert.equal(h.el("saveStatus").dataset.message,"failed");
+ assert.equal(h.el("saveStatus").textContent,"Aktivität konnte nicht gespeichert werden. Prüfe deine Eingaben und versuche es erneut.");
+ assert.doesNotMatch(h.el("saveStatus").textContent,/private-field|transport detail/);
+ assert.equal(h.el("name").value,"Keep");
+ assert.equal(h.calls.filter(c=>c.options?.method==="PATCH").length,0);
+ h.context.respond=async()=>[];await h.submit();
+ assert.equal(h.el("saveStatus").dataset.message,"permission");
+ assert.equal(h.el("saveStatus").textContent,"Die Berechtigung für diese Aktivität konnte nicht bestätigt werden. Prüfe die Aktivität und deine Rolle.");
+ h.context.retireActivityEditor();assert.equal(h.el("saveStatus").hidden,true);assert.equal(h.el("saveStatus").dataset.message,"");
+ h.fill(" ");await h.submit();assert.equal(h.el("saveStatus").dataset.message,"invalid");assert.equal(h.calls.length,2);
+});
+test("activity save feedback keeps ambiguous writes distinct from confirmed preflight failure",async()=>{
+ const h=editorStaffHarness();h.fill("Edit","","event");
+ h.context.respond=async(path,options)=>{if(options?.method==="PATCH")throw Error("synthetic ambiguous receipt");return [{id:"event",organizer_id:"viewer"}];};
+ await h.submit();assert.equal(h.el("saveStatus").dataset.message,"edit");assert.equal(h.el("saveStatus").textContent,"Änderung nicht bestätigt. Prüfe die aktualisierte Aktivitätenliste vor einem neuen Versuch.");
+ assert.equal(h.calls.filter(c=>c.options?.method==="PATCH").length,1);assert.deepEqual(h.refreshes,["remote"]);
+});
+
 test("event deletion validates current owner and refreshes after an ambiguous response without replay",async()=>{
  const h=editorStaffHarness(),card=h.node("card");h.context.bindActivityOwnerControls(card,h.event);
  const remove=card.children[1];let owner="other";
