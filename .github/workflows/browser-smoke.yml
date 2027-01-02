@@ -1,9 +1,9 @@
 name: Browser smoke tests
 on:
   push:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/avatar-reads.cjs', 'tests/new-member-guide.cjs', 'tests/new-member-guide-browser.cjs', 'tests/activity-invite.cjs', 'tests/meeting-export.test.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/avatar-reads.cjs', 'tests/new-member-guide.cjs', 'tests/new-member-guide-browser.cjs', 'tests/activity-invite.cjs', 'tests/meeting-export.test.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', 'tests/navigation-motion.browser.cjs', '.github/workflows/browser-smoke.yml']
   pull_request:
-    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/avatar-reads.cjs', 'tests/new-member-guide.cjs', 'tests/new-member-guide-browser.cjs', 'tests/activity-invite.cjs', 'tests/meeting-export.test.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', '.github/workflows/browser-smoke.yml']
+    paths: ['index.html', 'homepage-shortcuts.js', 'data/interest-catalog.json', 'tests/activity-categories.cjs', 'tests/group-meeting-point.browser.cjs', 'tests/home-locale.cjs', 'tests/event-chat-browser.cjs', 'tests/event-gallery-browser.cjs', 'tests/member-directory.cjs', 'tests/member-browser.cjs', 'tests/profile-browser.cjs', 'tests/avatar-reads.cjs', 'tests/new-member-guide.cjs', 'tests/new-member-guide-browser.cjs', 'tests/activity-invite.cjs', 'tests/meeting-export.test.cjs', 'tests/activity-invite-browser.cjs', 'tests/gps-logout.browser.mjs', 'tests/gps-contact-quota.browser.mjs', 'tests/gps-receiver.browser.mjs', 'tests/message-recovery.browser.mjs', 'tests/gps-hosted-staging.test.mjs', 'tests/gps-sender-release.test.mjs', 'tests/navigation-motion.browser.cjs', '.github/workflows/browser-smoke.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -84,6 +84,8 @@ jobs:
             }
           } finally {await browser.close();}
           JS
+      - name: Verify live motion preference and keyboard return-to-top navigation
+        run: node --test tests/navigation-motion.browser.cjs
       - name: Check members on desktop and mobile in Chromium
         run: node tests/member-browser.cjs
       - name: Check related notifications, muted chats and announcement receipts on mobile and desktop
