@@ -309,6 +309,7 @@ module.exports = async function checkHomeLocale(browser, width) {
   await page.click('#discardActivityDraft');
   assert.equal(await page.inputValue('#category'),'');
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),null);
+  await language.selectOption('de');
   await page.evaluate(()=>{session={user:{id:'draft-fixture',email:'draft@example.invalid'},access_token:'test-draft'};});
   await page.fill('#name','Synthetic draft');
   assert.equal(await page.innerText('#storageNotice'),'Nach erfolgreichem Speichern wird die Aktivität online gespeichert.');
