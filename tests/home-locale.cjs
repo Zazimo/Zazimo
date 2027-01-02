@@ -285,6 +285,41 @@ module.exports = async function checkHomeLocale(browser, width) {
   assert.equal(await page.innerText('#premiumAccountStatus'),'Connectez-vous pour voir votre statut d’abonnement.');
   assert.equal(premiumRequests,guestReads,'Guest membership view must not query');
   await page.click('#premiumClose');
+  // A category-only draft must survive an actual reload; a signed-in editor
+  // must not revert to the guest/local-only notice on input or locale changes.
+  await language.selectOption('de');
+  await page.locator('.hero button[onclick="showForm()"]').click();
+  assert.equal(await page.innerText('#storageNotice'), 'Ohne Anmeldung bleiben Aktivitäten nur in diesem Browser gespeichert.');
+  await page.selectOption('#category','Sport');
+  const draftKey='zazimo.activity.draft.v2.guest';
+  assert.equal(await page.evaluate(key=>JSON.parse(localStorage.getItem(key))?.category,draftKey),'Sport');
+  await page.reload();
+  await page.locator('.hero button[onclick="showForm()"]').click();
+  assert.equal(await page.inputValue('#category'),'Sport');
+  await page.click('#discardActivityDraft');
+  assert.equal(await page.inputValue('#category'),'');
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),draftKey),null);
+  await page.evaluate(()=>{session={user:{id:'draft-fixture',email:'draft@example.invalid'},access_token:'test-draft'};});
+  await page.fill('#name','Synthetic draft');
+  assert.equal(await page.innerText('#storageNotice'),'Nach erfolgreichem Speichern wird die Aktivität online gespeichert.');
+  await language.selectOption('sk');
+  assert.equal(await page.innerText('#storageNotice'),'Po úspešnom uložení sa aktivita uloží online.');
+  await page.fill('#description','Synthetic description');
+  assert.equal(await page.innerText('#storageNotice'),'Po úspešnom uložení sa aktivita uloží online.');
+  await language.selectOption('en');
+  assert.equal(await page.innerText('#storageNotice'),'After a successful save, the activity is stored online.');
+  for(const locale of await language.locator('option').evaluateAll(nodes=>nodes.map(node=>node.value))){
+    await language.selectOption(locale);
+    const shown=await page.innerText('#storageNotice');
+    assert.ok(shown.trim());
+    assert.doesNotMatch(shown,/Ohne Anmeldung|Bez prihlásenia|Without signing in/);
+    if(locale!=='de')assert.notEqual(shown,'Nach erfolgreichem Speichern wird die Aktivität online gespeichert.');
+    assert.equal(await page.inputValue('#name'),'Synthetic draft');
+  }
+  await page.click('#discardActivityDraft');
+  await page.evaluate(()=>{session=null;updateActivityPreview();});
+  await language.selectOption('en');
+  assert.equal(await page.innerText('#storageNotice'),'Without signing in, activities are saved only in this browser.');
   assert.deepEqual(errors, []);
   await page.close();
   console.log('Home language checks passed at ' + width + 'px');
