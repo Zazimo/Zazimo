@@ -22,12 +22,25 @@ self.addEventListener("notificationclick",event=>{
  })());
 });
 
-// Cache only public application shell assets. Never cache authenticated API responses.
-const SHELL_CACHE="zazimo-shell-v12-favorites-gallery";
-const canCacheShell=response=>response.ok&&!response.headers.has("Set-Cookie")&&!/\b(?:private|no-store)\b/i.test(response.headers.get("Cache-Control")||"")&&!/(?:^|,)\s*(?:cookie|authorization|\*)\s*(?:,|$)/i.test(response.headers.get("Vary")||"");
-const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg","./homepage-shortcuts.js"];
+// Cache only complete public application shell assets. Never cache authenticated API responses.
+const SHELL_CACHE="zazimo-shell-v13-complete-public-shell";
+const SHELL_ASSETS=["./","./index.html","./manifest.webmanifest","./zazimo-icon.svg","./homepage-shortcuts.js","./data/interest-catalog.json"];
+const shellRequest=path=>new Request(new URL(path,self.registration.scope),{credentials:"omit",redirect:"error",cache:"reload"});
+const canCacheShell=(response,request)=>response.status===200&&response.type==="basic"&&!response.redirected&&response.url===request.url&&!response.headers.has("Set-Cookie")&&!/\b(?:private|no-store)\b/i.test(response.headers.get("Cache-Control")||"")&&!/(?:^|,)\s*(?:cookie|authorization|\*)\s*(?:,|$)/i.test(response.headers.get("Vary")||"");
 self.addEventListener("install",event=>{
- event.waitUntil((async()=>{const cache=await caches.open(SHELL_CACHE);await Promise.all(SHELL_ASSETS.map(async path=>{try{const request=new Request(new URL(path,self.registration.scope),{cache:"reload"});const response=await fetch(request);if(canCacheShell(response))await cache.put(request,response);}catch(error){console.warn("Offline shell asset unavailable",path,error);}}));await self.skipWaiting();})());
+ event.waitUntil((async()=>{
+  // Reject the installation unless every public asset is available. The
+  // previous worker remains active on a failed or incomplete update.
+  const entries=await Promise.all(SHELL_ASSETS.map(async path=>{
+   const request=shellRequest(path);
+   const response=await fetch(request);
+   if(!canCacheShell(response,request))throw Error("Public shell asset unavailable: "+path);
+   return [request,response];
+  }));
+  const cache=await caches.open(SHELL_CACHE);
+  await Promise.all(entries.map(([request,response])=>cache.put(request,response)));
+  await self.skipWaiting();
+ })());
 });
 self.addEventListener("activate",event=>{
  event.waitUntil((async()=>{const keys=await caches.keys();await Promise.all(keys.filter(key=>key.startsWith("zazimo-shell-")&&key!==SHELL_CACHE).map(key=>caches.delete(key)));await self.clients.claim();})());
@@ -35,21 +48,19 @@ self.addEventListener("activate",event=>{
 self.addEventListener("fetch",event=>{
  const request=event.request;
  if(request.method!=="GET"||new URL(request.url).origin!==self.location.origin)return;
- const url=new URL(request.url);
- const scope=new URL(self.registration.scope);
+ const url=new URL(request.url),scope=new URL(self.registration.scope);
  if(!url.pathname.startsWith(scope.pathname))return;
- const isNavigation=request.mode==="navigate";
- const isShellAsset=SHELL_ASSETS.some(path=>new URL(path,scope).pathname===url.pathname);
- const canonicalRequest=new Request(new URL(SHELL_ASSETS.find(path=>new URL(path,scope).pathname===url.pathname)||"./index.html",scope));
- if(!isShellAsset||url.search||request.headers.has("Authorization")||request.headers.has("Range")||request.cache==="no-store")return;
+ const path=SHELL_ASSETS.find(path=>new URL(path,scope).pathname===url.pathname);
+ if(!path||url.search||request.headers.has("Authorization")||request.headers.has("Range")||request.cache==="no-store")return;
+ const canonicalRequest=shellRequest(path);
  event.respondWith((async()=>{
   try{
    const response=await fetch(request);
-   if(response.type==="basic"&&isShellAsset&&canCacheShell(response)){try{const cache=await caches.open(SHELL_CACHE);await cache.put(canonicalRequest,response.clone());}catch(error){console.warn("Offline cache write failed",error);}}
+   if(canCacheShell(response,canonicalRequest)){try{const cache=await caches.open(SHELL_CACHE);await cache.put(canonicalRequest,response.clone());}catch(error){console.warn("Offline cache write failed",error);}}
    return response;
   }catch(error){
    const cache=await caches.open(SHELL_CACHE);
-   const cached=await cache.match(isNavigation?new URL("./index.html",scope):canonicalRequest);
+   const cached=await cache.match(canonicalRequest);
    if(cached)return cached;
    throw error;
   }

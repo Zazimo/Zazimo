@@ -1,0 +1,36 @@
+name: Public offline shell acceptance
+on:
+  push:
+    paths:
+      - 'push-worker.js'
+      - 'tests/public-offline-shell.browser.cjs'
+      - 'data/interest-catalog.json'
+      - 'manifest.webmanifest'
+      - 'homepage-shortcuts.js'
+      - 'zazimo-icon.svg'
+      - '.github/workflows/public-offline-shell.yml'
+  pull_request:
+    paths:
+      - 'push-worker.js'
+      - 'tests/public-offline-shell.browser.cjs'
+      - 'data/interest-catalog.json'
+      - 'manifest.webmanifest'
+      - 'homepage-shortcuts.js'
+      - 'zazimo-icon.svg'
+      - '.github/workflows/public-offline-shell.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check push-worker.js && node --check tests/public-offline-shell.browser.cjs
+      - run: npm install --no-save --ignore-scripts playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node --test tests/public-offline-shell.browser.cjs
